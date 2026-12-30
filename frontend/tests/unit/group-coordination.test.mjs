@@ -11,9 +11,9 @@
  * backend/tests/test_group_coordination_routes.py.
  */
 
-import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { test } from "node:test";
 
 import {
   ASSIGNMENT_INTENTS,
@@ -34,7 +34,10 @@ import {
   roomHeadline,
 } from "../../src/lib/group-coordination-model.ts";
 
-const clientSource = readFileSync(new URL("../../src/lib/group-coordination.ts", import.meta.url), "utf8");
+const clientSource = readFileSync(
+  new URL("../../src/lib/group-coordination.ts", import.meta.url),
+  "utf8",
+);
 const panelSource = readFileSync(
   new URL("../../src/components/sections/GroupCoordinationPanel.tsx", import.meta.url),
   "utf8",
@@ -141,7 +144,10 @@ test("crashed is red and unresponsive is amber", () => {
   // still running, so the tones must differ and neither may be muted.
   assert.equal(activityBadge(agent({ activity: "crashed" })).tone, "red");
   assert.equal(activityBadge(agent({ activity: "unresponsive" })).tone, "amber");
-  assert.notEqual(activityBadge(agent({ activity: "crashed" })).tone, activityBadge(agent({ activity: "unresponsive" })).tone);
+  assert.notEqual(
+    activityBadge(agent({ activity: "crashed" })).tone,
+    activityBadge(agent({ activity: "unresponsive" })).tone,
+  );
 });
 
 test("an unrecognised state word is not measured, never healthy", () => {
@@ -159,7 +165,10 @@ test("the most urgent members sort first", () => {
     agent({ bot_name: "c", activity: "crashed" }),
     agent({ bot_name: "d", activity: "blocked" }),
   ]);
-  assert.deepEqual(ordered.map((a) => a.activity), ["crashed", "blocked", "working", "idle"]);
+  assert.deepEqual(
+    ordered.map((a) => a.activity),
+    ["crashed", "blocked", "working", "idle"],
+  );
 });
 
 // ── Rule 3: both membership counts travel ──────────────────────────────────
@@ -176,13 +185,21 @@ test("the headline count is the effective one, and the direct one is context", (
 });
 
 test("a room where every member is direct says so rather than showing arithmetic", () => {
-  const headline = roomHeadline({ effective_count: 4, direct_count: 4, agents: Array.from({ length: 4 }, () => agent()) });
+  const headline = roomHeadline({
+    effective_count: 4,
+    direct_count: 4,
+    agents: Array.from({ length: 4 }, () => agent()),
+  });
   assert.equal(headline.primary, "4 bots");
   assert.match(headline.caption, /all members are direct/);
 });
 
 test("an unreadable roster count is disclosed, not rendered as zero", () => {
-  const headline = roomHeadline({ effective_count: 2, direct_count: null, agents: Array.from({ length: 2 }, () => agent()) });
+  const headline = roomHeadline({
+    effective_count: 2,
+    direct_count: null,
+    agents: Array.from({ length: 2 }, () => agent()),
+  });
   assert.equal(headline.primary, "2 bots");
   assert.doesNotMatch(headline.caption, /0 direct/);
 });
@@ -192,10 +209,17 @@ test("an unreadable roster count is disclosed, not rendered as zero", () => {
 test("a live claim is never reclaimable, whatever the conflict says", () => {
   // `unresponsive` is not dead. Offering reclaim here would hand live work to a
   // second agent, which is the exact failure this rule prevents.
-  const affordance = reclaimAffordance(
-    claim({ state: "active" }),
-    { subject: "src/api.py", kind: "file", holders: ["scout", "other"], claim_ids: ["c1", "c2"], reasons: [], states: {}, reclaimable: false, dead_holder: null, detail: "" },
-  );
+  const affordance = reclaimAffordance(claim({ state: "active" }), {
+    subject: "src/api.py",
+    kind: "file",
+    holders: ["scout", "other"],
+    claim_ids: ["c1", "c2"],
+    reasons: [],
+    states: {},
+    reclaimable: false,
+    dead_holder: null,
+    detail: "",
+  });
   assert.equal(affordance.allowed, false);
   assert.match(affordance.reason, /has not crashed/);
 });
@@ -271,7 +295,10 @@ test("a failed read gets a specific title, never a generic one", () => {
  * Gateway 422s on or hides a claim the Gateway would have taken.
  */
 test("the assignment vocabulary is the server's, not the client's", () => {
-  assert.deepEqual([...ASSIGNMENT_KINDS], ["file", "dir", "symbol", "task", "artifact", "requirement"]);
+  assert.deepEqual(
+    [...ASSIGNMENT_KINDS],
+    ["file", "dir", "symbol", "task", "artifact", "requirement"],
+  );
   assert.deepEqual([...ASSIGNMENT_INTENTS], ["reading", "editing", "reviewing"]);
 });
 
@@ -303,13 +330,20 @@ test("every assignment problem names its field, so the message can sit beside th
   });
   const fields = new Set(problems.map((p) => p.field));
   for (const expected of ["holder", "subject", "detail", "kind", "intent", "ttl_seconds"]) {
-    assert.ok(fields.has(expected), `expected a problem for ${expected}, got ${[...fields].join(", ")}`);
+    assert.ok(
+      fields.has(expected),
+      `expected a problem for ${expected}, got ${[...fields].join(", ")}`,
+    );
   }
   for (const p of problems) assert.ok(p.problem.length > 0, `${p.field} has an empty message`);
 });
 
 test("a claim with no holder would record nothing, and says so before the round trip", () => {
-  const problems = assignmentProblems({ ...emptyAssignmentDraft(), holder: "   ", subject: "src/api.py" });
+  const problems = assignmentProblems({
+    ...emptyAssignmentDraft(),
+    holder: "   ",
+    subject: "src/api.py",
+  });
   assert.equal(problems.length, 1);
   assert.equal(problems[0].field, "holder");
   assert.match(problems[0].problem, /hold it/);
@@ -343,9 +377,18 @@ test("a holder outside the roster is a warning, never a refusal", () => {
 });
 
 test("a roster holder, and an unknown roster, raise no warning", () => {
-  assert.deepEqual(assignmentWarnings({ ...emptyAssignmentDraft(), holder: "coder", subject: "a" }, ["coder", "ghost"]), []);
+  assert.deepEqual(
+    assignmentWarnings({ ...emptyAssignmentDraft(), holder: "coder", subject: "a" }, [
+      "coder",
+      "ghost",
+    ]),
+    [],
+  );
   // An unreadable roster means we do not know — not that the holder is absent.
-  assert.deepEqual(assignmentWarnings({ ...emptyAssignmentDraft(), holder: "anyone", subject: "a" }, []), []);
+  assert.deepEqual(
+    assignmentWarnings({ ...emptyAssignmentDraft(), holder: "anyone", subject: "a" }, []),
+    [],
+  );
 });
 
 test("the receipt is written from the server's response, not from the draft", () => {
@@ -372,7 +415,11 @@ test("the receipt is written from the server's response, not from the draft", ()
  */
 test("the receipt's time claim is a fixed property and cannot age into a contradiction", () => {
   const created = 1_000_000;
-  const at = (offsetSeconds) => assignmentReceipt(claim({ created_at: created, expires_at: created + 600 }), created + offsetSeconds);
+  const at = (offsetSeconds) =>
+    assignmentReceipt(
+      claim({ created_at: created, expires_at: created + 600 }),
+      created + offsetSeconds,
+    );
 
   // Two readings, 240s apart, produce the *same* sentence: nothing in it moves.
   assert.equal(at(0), at(240));
@@ -381,10 +428,16 @@ test("the receipt's time claim is a fixed property and cannot age into a contrad
   assert.doesNotMatch(at(0), /expires in/);
 
   // An expiry the server never sent stays "not reported", never "forever".
-  assert.match(assignmentReceipt(claim({ created_at: created, expires_at: Number.NaN }), created), /expiry not reported/);
+  assert.match(
+    assignmentReceipt(claim({ created_at: created, expires_at: Number.NaN }), created),
+    /expiry not reported/,
+  );
 
   // The arithmetic is reported rather than resolved in the hold's favour.
-  assert.match(assignmentReceipt(claim({ created_at: created, expires_at: created - 5 }), created), /lease already over/);
+  assert.match(
+    assignmentReceipt(claim({ created_at: created, expires_at: created - 5 }), created),
+    /lease already over/,
+  );
 });
 
 test("a claim the server did not confirm as live never claims a hold", () => {
@@ -401,9 +454,18 @@ test("an expiry the server never sent is reported, never read as forever", () =>
 
 test("a live lease counts down and tightens to amber in its last 30s", () => {
   const now = 1000;
-  assert.deepEqual(claimExpiryView(claim({ expires_at: now + 600 }), now), { label: "expires in 10m", tone: "green" });
-  assert.deepEqual(claimExpiryView(claim({ expires_at: now + 45 }), now), { label: "expires in 45s", tone: "green" });
-  assert.deepEqual(claimExpiryView(claim({ expires_at: now + 10 }), now), { label: "expires in 10s", tone: "amber" });
+  assert.deepEqual(claimExpiryView(claim({ expires_at: now + 600 }), now), {
+    label: "expires in 10m",
+    tone: "green",
+  });
+  assert.deepEqual(claimExpiryView(claim({ expires_at: now + 45 }), now), {
+    label: "expires in 45s",
+    tone: "green",
+  });
+  assert.deepEqual(claimExpiryView(claim({ expires_at: now + 10 }), now), {
+    label: "expires in 10s",
+    tone: "amber",
+  });
 });
 
 test("an expired claim reports how long ago, and stops counting", () => {
@@ -457,8 +519,16 @@ test("a room never read says so rather than reading as just-read", () => {
 
 test("a fresh read is green and an aged one is disclosed as stale", () => {
   const now = 60_000;
-  assert.deepEqual(lastReadView(now - 200, now), { label: "read just now", tone: "green", stale: false });
-  assert.deepEqual(lastReadView(now - 4_000, now), { label: "read 4s ago", tone: "green", stale: false });
+  assert.deepEqual(lastReadView(now - 200, now), {
+    label: "read just now",
+    tone: "green",
+    stale: false,
+  });
+  assert.deepEqual(lastReadView(now - 4_000, now), {
+    label: "read 4s ago",
+    tone: "green",
+    stale: false,
+  });
   // Past two poll intervals the LIVE toggle is still on while the reads are
   // failing — the one healthy-looking case that can still be lying.
   const stale = lastReadView(now - 11_000, now);
@@ -538,7 +608,10 @@ test("a rejected room read is retried rather than accepted as the final answer",
   assert.match(panelSource, /\}, \[roomDiscovery\]\);/);
   const declared = (panelSource.match(/const ROOM_RETRY_DELAYS_MS = \[([^\]]*)\];/) || [])[1];
   assert.ok(declared, "the retry ladder must be declared");
-  const rungs = declared.split(",").map((s) => s.trim()).filter(Boolean);
+  const rungs = declared
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   // Bounded in both directions: enough attempts to outlast a cold boot, and a
   // finite count so a Gateway that never comes up stops probing.
   assert.equal(rungs.length, 6, `expected a bounded ladder, found ${rungs.length} rungs`);
@@ -546,7 +619,10 @@ test("a rejected room read is retried rather than accepted as the final answer",
   // nothing to retry, and scheduling one there would probe forever.
   const schedules = panelSource.match(/window\.setTimeout\(discover, delay\)/g) || [];
   assert.equal(schedules.length, 1, `expected one scheduled retry, found ${schedules.length}`);
-  assert.match(panelSource, /if \(delay !== undefined\) timer = window\.setTimeout\(discover, delay\);/);
+  assert.match(
+    panelSource,
+    /if \(delay !== undefined\) timer = window\.setTimeout\(discover, delay\);/,
+  );
 });
 
 /**
@@ -560,7 +636,10 @@ test("a rejected room read is retried rather than accepted as the final answer",
 test("a failed room read and an empty server answer are never the same sentence", () => {
   // The failure branch must be checked first and must carry the server's own
   // reason, not a generic "could not load".
-  assert.match(panelSource, /roomsError !== null\s*\?\s*`The room list could not be read — \$\{roomsError\}/);
+  assert.match(
+    panelSource,
+    /roomsError !== null\s*\?\s*`The room list could not be read — \$\{roomsError\}/,
+  );
   const titleIdx = panelSource.indexOf('title="No room selected"');
   assert.ok(titleIdx > 0, "the empty state must exist");
   const errCheck = panelSource.indexOf("roomsError !== null", titleIdx);
@@ -590,7 +669,11 @@ test("discovery settles on both paths so the Retry control never sticks disabled
   // Cleared only on success would leave the control permanently dead after one
   // rejection, which is the state this whole ladder exists to escape.
   const settles = panelSource.match(/setRoomsDiscovering\(false\);/g) || [];
-  assert.equal(settles.length, 2, `expected the flag cleared on both paths, found ${settles.length}`);
+  assert.equal(
+    settles.length,
+    2,
+    `expected the flag cleared on both paths, found ${settles.length}`,
+  );
   // In flight, so a double click cannot open two competing ladders.
   assert.match(panelSource, /<RetryRoomsButton\s+busy=\{roomsDiscovering\}/);
   assert.match(panelSource, /disabled=\{props\.busy\}/);

@@ -24,7 +24,9 @@ export function runUsageFields(record: Readonly<Record<string, unknown>>): RunUs
   return {
     total_input_tokens: totalInput,
     total_output_tokens: totalOutput,
-    total_tokens: count(record["total_tokens"]) ?? (totalInput !== null && totalOutput !== null ? totalInput + totalOutput : null),
+    total_tokens:
+      count(record["total_tokens"]) ??
+      (totalInput !== null && totalOutput !== null ? totalInput + totalOutput : null),
     llm_call_count: count(record["llm_call_count"]),
     lead_agent_tokens: count(record["lead_agent_tokens"]),
     subagent_tokens: count(record["subagent_tokens"]),

@@ -8,10 +8,6 @@
 // with the panels mounted where they were.
 
 import { Pause, Play, RefreshCw } from "lucide-react";
-import { Btn, EmptyState, ErrorBox } from "@/components/ui";
-import { MasterDetail, PageHeader } from "@/components/patterns";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { Sheet } from "@/components/primitives/overlays/Sheet";
 import { ConversationList } from "@/components/messages/ConversationList";
 import { MessagesFilterBar } from "@/components/messages/MessagesFilterBar";
 import { RoomSwitcher } from "@/components/messages/RoomSwitcher";
@@ -19,6 +15,10 @@ import { RoomView } from "@/components/messages/RoomView";
 import { SearchResults } from "@/components/messages/SearchResults";
 import { ShortcutHelp } from "@/components/messages/ShortcutHelp";
 import { useMessagesWorkspace } from "@/components/messages/useMessagesWorkspace";
+import { MasterDetail, PageHeader } from "@/components/patterns";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { Sheet } from "@/components/primitives/overlays/Sheet";
+import { Btn, EmptyState, ErrorBox } from "@/components/ui";
 
 export function MessagesSection(props: {
   threadId: string | null;
@@ -74,9 +74,7 @@ export function MessagesSection(props: {
           description="Group rooms and direct threads in one inbox, with the open room's transcript, roster, activity and composer. External conversations live in the External Phoenix view."
           badge={
             totalUnread > 0 ? (
-              <span
-                className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-bold text-primary-foreground"
-              >
+              <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-bold text-primary-foreground">
                 {totalUnread}
               </span>
             ) : undefined
@@ -115,11 +113,7 @@ export function MessagesSection(props: {
           listWidth={320}
           list={<ConversationList model={model} />}
           detail={
-            searchActive ? (
-              <SearchResults model={model} />
-            ) : sel ? (
-              <RoomView model={model} />
-            ) : null
+            searchActive ? <SearchResults model={model} /> : sel ? <RoomView model={model} /> : null
           }
           empty={
             <div className="flex h-full items-center justify-center p-6">

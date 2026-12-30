@@ -22,13 +22,7 @@ import type { Filter } from "./types";
 /* ---------------- the two chip rows ---------------- */
 
 /** The six scopes of the inbox; exactly one is active. */
-export type InboxScope =
-  | "all"
-  | "groups"
-  | "direct"
-  | "projects"
-  | "companies"
-  | "archived";
+export type InboxScope = "all" | "groups" | "direct" | "projects" | "companies" | "archived";
 
 /** The five filters of the inbox; exactly one is active. */
 export type InboxFilter = "needs-you" | "unread" | "a2a" | "a2u" | "all";
@@ -73,8 +67,7 @@ export const FILTER_LABELS: Record<Filter, string> = {
  * still expresses every combination the two rows did.
  */
 export type InboxChip =
-  | { id: InboxScope; facet: "scope"; shared?: boolean }
-  | { id: Filter; facet: "focus" };
+  { id: InboxScope; facet: "scope"; shared?: boolean } | { id: Filter; facet: "focus" };
 
 /**
  * Every chip, in reading order.
@@ -115,23 +108,12 @@ export function chipLabel(chip: InboxChip): string {
  * scope on the row now, so the row is `INBOX_CHIPS`. The five values stay the
  * type's own enumeration for the pure matching tests.
  */
-export const INBOX_FILTERS: readonly InboxFilter[] = [
-  "needs-you",
-  "unread",
-  "a2a",
-  "a2u",
-  "all",
-];
+export const INBOX_FILTERS: readonly InboxFilter[] = ["needs-you", "unread", "a2a", "a2u", "all"];
 
 /* ---------------- one attention model ---------------- */
 
 /** Why a conversation is asking for the reader's attention, most urgent first. */
-export type AttentionKind =
-  | "approval"
-  | "input"
-  | "failure"
-  | "running"
-  | "unread";
+export type AttentionKind = "approval" | "input" | "failure" | "running" | "unread";
 
 export const ATTENTION_ORDER: readonly AttentionKind[] = [
   "approval",
@@ -256,9 +238,7 @@ export function resolveUnread(input: {
   reported?: boolean;
 }): UnreadFact {
   const measured =
-    input.reported === false ||
-    input.count === null ||
-    input.count === undefined
+    input.reported === false || input.count === null || input.count === undefined
       ? null
       : Math.max(0, Math.floor(input.count));
   if (measured === null) {
@@ -307,11 +287,7 @@ function lastLive(messages: readonly InboxMessage[]): InboxMessage | null {
  * recipient, which is not evidence that it was you - the same rule
  * `isInboundToUser` applies to A→U.
  */
-function addressedToMe(
-  item: InboxItem,
-  message: InboxMessage,
-  me: string,
-): boolean {
+function addressedToMe(item: InboxItem, message: InboxMessage, me: string): boolean {
   if (!me || message.sender === me) return false;
   if (message.to) return message.to === me;
   return item.kind === "group";
@@ -394,11 +370,7 @@ export function matchesScope(item: InboxItem, scope: InboxScope): boolean {
  * `unread` requires a measured positive count; `needs-you` is the attention
  * family that asks for a decision, an answer or a failure read.
  */
-export function matchesInboxFilter(
-  item: InboxItem,
-  filter: InboxFilter,
-  me: string,
-): boolean {
+export function matchesInboxFilter(item: InboxItem, filter: InboxFilter, me: string): boolean {
   switch (filter) {
     case "all":
       return true;
@@ -516,11 +488,7 @@ export function inboxSections<T extends InboxItem>(
   };
   for (const item of items) {
     const attention = attentionOf(item, me);
-    if (
-      attention === "approval" ||
-      attention === "input" ||
-      attention === "failure"
-    ) {
+    if (attention === "approval" || attention === "input" || attention === "failure") {
       buckets["needs-you"].push(item);
     } else if (attention === "unread") {
       buckets.unread.push(item);
@@ -550,10 +518,7 @@ export function orderedSections<T extends InboxItem>(
 ): InboxSection<T>[] {
   return sections
     .filter((section) => section.rows.length > 0)
-    .sort(
-      (a, b) =>
-        INBOX_SECTION_ORDER.indexOf(a.key) - INBOX_SECTION_ORDER.indexOf(b.key),
-    );
+    .sort((a, b) => INBOX_SECTION_ORDER.indexOf(a.key) - INBOX_SECTION_ORDER.indexOf(b.key));
 }
 
 /**
@@ -609,10 +574,7 @@ export interface InboxEmptyState {
  * `InboxFilter` bridge existed only to translate between two spellings of the
  * same values.
  */
-export function inboxEmptyState(
-  scope: InboxScope,
-  filter: Filter,
-): InboxEmptyState {
+export function inboxEmptyState(scope: InboxScope, filter: Filter): InboxEmptyState {
   const scopeLabel = SCOPE_LABELS[scope];
   switch (filter) {
     case "needs-you":

@@ -74,7 +74,14 @@ test("a legacy row with an object schedule_cron falls back to the display schedu
 
 test("an explicit schedule_type/schedule_spec still wins", async () => {
   setHttpHandler(() => ({
-    tasks: [{ id: "job_old", title: "Old", schedule_type: "cron", schedule_spec: { cron: "*/5 * * * *" } }],
+    tasks: [
+      {
+        id: "job_old",
+        title: "Old",
+        schedule_type: "cron",
+        schedule_spec: { cron: "*/5 * * * *" },
+      },
+    ],
   }));
   const [task] = await scheduled.listScheduledTasks();
   assert.equal(scheduled.describeSchedule(task), "Cron: */5 * * * *");

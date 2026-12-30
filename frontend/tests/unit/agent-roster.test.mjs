@@ -1,7 +1,7 @@
-import test from "node:test";
 import assert from "node:assert/strict";
-import { createInlineTestModuleTools } from "../support/test-modules.mjs";
+import test from "node:test";
 import { createRecordingHttpClientStub } from "../support/http-answer-harness.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
 const { read: readSource } = createInlineTestModuleTools(import.meta.url);

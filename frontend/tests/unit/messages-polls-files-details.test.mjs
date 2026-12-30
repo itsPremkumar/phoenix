@@ -15,14 +15,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  MESSAGES_MODULES,
-  compile,
-  moduleSource,
-} from "./messages-test-helpers.mjs";
-import {
   assertForbiddenScanDetectsProbes,
   assertNoForbiddenConstructs,
 } from "./messages-scaffold-helpers.mjs";
+import { compile, MESSAGES_MODULES, moduleSource } from "./messages-test-helpers.mjs";
 
 const MODULES = MESSAGES_MODULES;
 const POLL_RULES = moduleSource("poll-card.ts");
@@ -35,9 +31,7 @@ const DETAILS = moduleSource("DetailsPane.tsx");
 const TRANSCRIPT = moduleSource("RoomTranscript.tsx");
 // The workspace hook and the poll hook it composes: the poll state and its
 // actions moved to use-room-polls.ts, so the pins read the pair.
-const HOOK = ["useMessagesWorkspace.ts", "use-room-polls.ts"]
-  .map(moduleSource)
-  .join("\n");
+const HOOK = ["useMessagesWorkspace.ts", "use-room-polls.ts"].map(moduleSource).join("\n");
 
 /* -- load the shipped pure modules ---------------------------------------- */
 
@@ -58,8 +52,7 @@ const fixturePoll = {
   closed: false,
 };
 
-const occurrences = (source, pattern) =>
-  (source.match(pattern) ?? []).length;
+const occurrences = (source, pattern) => (source.match(pattern) ?? []).length;
 
 /* -- 1. the poll card ----------------------------------------------------- */
 
@@ -141,22 +134,10 @@ test("poll cards are placed in the transcript by their own timestamp", () => {
     { id: "p0", created_at: "2026-12-10T09:00:00Z" },
     { id: "p3", created_at: "2026-12-10T11:00:00Z" },
   ];
-  const timeline = interleavePollRuns(messages, polls, (rows) =>
-    rows.map((message) => message.id),
-  );
+  const timeline = interleavePollRuns(messages, polls, (rows) => rows.map((message) => message.id));
   assert.deepEqual(
-    timeline.map((item) =>
-      item.kind === "poll" ? `poll:${item.poll.id}` : `run:${item.run}`,
-    ),
-    [
-      "poll:p0",
-      "run:m1",
-      "poll:p1",
-      "run:m2",
-      "poll:p2",
-      "run:m3",
-      "poll:p3",
-    ],
+    timeline.map((item) => (item.kind === "poll" ? `poll:${item.poll.id}` : `run:${item.run}`)),
+    ["poll:p0", "run:m1", "poll:p1", "run:m2", "poll:p2", "run:m3", "poll:p3"],
     "a poll sits before the first message newer than it; an old poll leads and a new one trails",
   );
   // The transcript consumes the merge instead of re-sorting messages itself.
@@ -358,11 +339,7 @@ test("the Files tab lists real thread uploads or states that room files are not 
   for (const field of ["file.name", "file.size", "file.type"]) {
     assert.ok(FILES.includes(field), `a row shows ${field}`);
   }
-  for (const invented of [
-    "api-contract.md",
-    "board-snapshot.png",
-    "standup-notes.md",
-  ]) {
+  for (const invented of ["api-contract.md", "board-snapshot.png", "standup-notes.md"]) {
     assert.ok(!FILES.includes(invented), `no invented row: ${invented}`);
   }
 });

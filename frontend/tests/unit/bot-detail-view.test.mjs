@@ -22,7 +22,10 @@ import test from "node:test";
  *      bypass the one helper that owns the query shape.
  */
 
-const view = readFileSync(new URL("../../src/components/bots/BotDetailView.tsx", import.meta.url), "utf8");
+const view = readFileSync(
+  new URL("../../src/components/bots/BotDetailView.tsx", import.meta.url),
+  "utf8",
+);
 const primitives = readFileSync(
   new URL("../../src/components/bots/detail-primitives.tsx", import.meta.url),
   "utf8",
@@ -66,7 +69,10 @@ test("the client reads every route the page's sections render", () => {
   // The kill switch is read through `bot-working-status`, which owns that
   // envelope; the page must still consume it, which the section test below
   // pins rather than this one.
-  const working = readFileSync(new URL("../../src/lib/bot-working-status.ts", import.meta.url), "utf8");
+  const working = readFileSync(
+    new URL("../../src/lib/bot-working-status.ts", import.meta.url),
+    "utf8",
+  );
   assert.ok(working.includes("/bots/kill-switch"));
 });
 
@@ -139,7 +145,10 @@ test("the board read is its own state, not folded into the bundle", () => {
   // pure), but the *read* does not.
   assert.match(view, /fetchKanbanTasks\(\)/);
   assert.match(view, /const \[kanban, setKanban\]/);
-  const bundle = client.slice(client.indexOf("export interface BotDetailBundle"), client.indexOf("export interface BotInboxMessage"));
+  const bundle = client.slice(
+    client.indexOf("export interface BotDetailBundle"),
+    client.indexOf("export interface BotInboxMessage"),
+  );
   assert.doesNotMatch(bundle, /kanban/i, "the per-section bundle must not grow a board read");
 });
 

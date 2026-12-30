@@ -30,7 +30,10 @@ const chatView = [
 test("the detail panel is actually rendered inside an expanded project card", () => {
   // A client module nothing imports is dead code. The panel has to be mounted by
   // the section the operator reaches from the project list.
-  assert.match(projectDetailPanel, /import\s*\{[^}]*ProjectOverviewPanel[^}]*\}\s*from\s*"@\/components\/projects\/project-overview-panel"/);
+  assert.match(
+    projectDetailPanel,
+    /import\s*\{[^}]*ProjectOverviewPanel[^}]*\}\s*from\s*"@\/components\/projects\/project-overview-panel"/,
+  );
   assert.match(projectDetailPanel, /<ProjectOverviewPanel[\s\S]{0,200}projectId=\{p\.id\}/);
 });
 
@@ -39,7 +42,11 @@ test("a collapsed project card states what the server already told it", () => {
   // them is why a project said nothing about itself until you opened it.
   assert.match(projectsSection, /p\.instructions/, "instructions must be shown, not only editable");
   assert.match(projectsSection, /p\.updated_at/, "the project must say when it last changed");
-  assert.match(projectsSection, /p\.id\.slice\(0, 8\)/, "the project id must be reachable from the UI");
+  assert.match(
+    projectsSection,
+    /p\.id\.slice\(0, 8\)/,
+    "the project id must be reachable from the UI",
+  );
   assert.match(projectsSection, /Project id: \$\{p\.id\}/, "and the full id must be available");
   // The chat and bot counts come from data already fetched for this card.
   assert.match(projectsSection, /\{total\} chat\{total === 1 \? "" : "s"\}/);
@@ -82,7 +89,11 @@ test("the deep per-project surface is handed the project that was opened", () =>
   // Switching views alone is not enough: Workforce defaulted to the first
   // project, so the jump landed on a different project than the one opened.
   assert.match(chatView, /setFocusedProjectId\(projectId\)/, "the opened project must be recorded");
-  assert.match(chatView, /focusedProjectId=\{focusedProjectId\}/, "and passed to the workforce view");
+  assert.match(
+    chatView,
+    /focusedProjectId=\{focusedProjectId\}/,
+    "and passed to the workforce view",
+  );
 
   // Both of Workforce's project selectors must honour it — a single guarded one
   // still lets the other silently fall back to the first project.
@@ -91,7 +102,7 @@ test("the deep per-project surface is handed the project that was opened", () =>
     focused.length >= 3,
     `expected the focus in the prop, the war-room selector and the presence selector, found ${focused.length}`,
   );
-  assert.match(workforce, /const focused = focusedProjectId !== null && rows\.some/);
+  assert.match(workforce, /const focused =\s*focusedProjectId !== null && rows\.some/);
   // The fallback must be the first project, and only when the focus does not apply.
   assert.match(workforce, /const firstProject = rows\[0\]/);
   assert.match(workforce, /if \(focused\) setSelectedProject\(focusedProjectId\)/);
@@ -120,6 +131,10 @@ test("the panel is read-only, and points at the live controls rather than copyin
   // two controls for one thing; the panel links instead.
   assert.match(overviewPanel, /onOpenLive/);
   assert.match(overviewPanel, /Live controls/);
-  assert.doesNotMatch(overviewPanel, /\bmethod:\s*"(POST|PATCH|PUT|DELETE)"/, "the digest must not mutate");
+  assert.doesNotMatch(
+    overviewPanel,
+    /\bmethod:\s*"(POST|PATCH|PUT|DELETE)"/,
+    "the digest must not mutate",
+  );
   assert.doesNotMatch(overviewPanel, /<input/, "a read-only digest must not offer editable fields");
 });

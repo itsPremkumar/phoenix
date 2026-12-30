@@ -12,7 +12,9 @@ describe("EmptyState", () => {
       />,
     );
     expect(screen.getByText("No bots yet")).toBeInTheDocument();
-    expect(screen.getByText("Create one to give the Gateway something to route.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Create one to give the Gateway something to route."),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create bot" })).toBeInTheDocument();
   });
 

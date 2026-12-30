@@ -1,5 +1,5 @@
-import type * as React from "react";
 import { ChevronRight } from "lucide-react";
+import type * as React from "react";
 import Link from "@/components/Link";
 
 /**

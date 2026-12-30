@@ -1,9 +1,36 @@
 "use client";
 
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Activity,
+  AlertTriangle,
+  BarChart3,
+  Bot,
+  Clock,
+  Layers,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  Users,
+} from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import {
+  Badge,
+  Btn,
+  EmptyState,
+  ErrorBox,
+  Field,
+  Notice,
+  SkeletonList,
+  StatCard,
+} from "@/components/ui";
+import { errMsg } from "@/lib/http";
+import {
+  type Analytics,
   agreeingMembers,
+  type ContributionDraft,
   closeRoomConfirmation,
   closeWarRoom,
   contributeToWarRoom,
@@ -14,36 +41,29 @@ import {
   fetchTriggerPolicy,
   fetchWarRoom,
   fetchWarRoomAnalytics,
-  fetchWarRoomTranscript,
   fetchWarRooms,
+  fetchWarRoomTranscript,
   formatDuration,
-  statusTone,
-  summariseRun,
-  taintedReceipts,
-  unmetStages,
-  TAINT_BADGE,
-  VERIFICATION_BADGE,
-  WAR_ROOM_POLICIES,
-  WAR_ROOM_STANCES,
-  type Analytics,
-  type ContributionDraft,
   type MemberReceipt,
   type QuorumDecision,
   type RunListItem,
   type StageResult,
+  statusTone,
+  summariseRun,
+  TAINT_BADGE,
   type Transcript,
   type TriggerDecision,
   type TriggerPolicy,
+  taintedReceipts,
+  unmetStages,
+  VERIFICATION_BADGE,
   type Verification,
+  WAR_ROOM_POLICIES,
+  WAR_ROOM_STANCES,
   type WarRoomPolicy,
   type WarRoomRun,
   type WarRoomStance,
 } from "@/lib/war-room";
-import { EmptyState, ErrorBox, StatCard, Btn, Badge, SkeletonList, Field, Notice } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { errMsg } from "@/lib/http";
-import { Activity, AlertTriangle, BarChart3, Bot, Clock, Layers, RefreshCw, Send, ShieldAlert, Users } from "lucide-react";
 
 type SubTab = "runs" | "analytics" | "trigger";
 
@@ -411,11 +431,15 @@ export function WarRoomRunsSection() {
                             type="button"
                             onClick={() => void openRun(item)}
                             className={`w-full rounded-md border px-3 py-2 text-left ${
-                              active ? "border-primary/60 bg-primary/5" : "border-border hover:border-primary/40"
+                              active
+                                ? "border-primary/60 bg-primary/5"
+                                : "border-border hover:border-primary/40"
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="truncate text-sm font-medium">{item.topic || item.run_id}</span>
+                              <span className="truncate text-sm font-medium">
+                                {item.topic || item.run_id}
+                              </span>
                               <Badge tone={toneFor(item.status)}>{item.status}</Badge>
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -423,14 +447,18 @@ export function WarRoomRunsSection() {
                                 <Clock className="size-3" />
                                 {item.started_at || "no timestamp"}
                               </span>
-                              {item.strategy && item.strategy !== "legacy_fixed" && <span>{item.strategy}</span>}
+                              {item.strategy && item.strategy !== "legacy_fixed" && (
+                                <span>{item.strategy}</span>
+                              )}
                               {item.tainted && (
                                 <span className="inline-flex items-center gap-1 text-destructive">
                                   <ShieldAlert className="size-3" /> tainted
                                 </span>
                               )}
                               {item.verification && (
-                                <span className={VERIFICATION_BADGE[item.verification]}>{item.verification}</span>
+                                <span className={VERIFICATION_BADGE[item.verification]}>
+                                  {item.verification}
+                                </span>
                               )}
                             </div>
                           </button>
@@ -442,7 +470,10 @@ export function WarRoomRunsSection() {
               </section>
 
               <section aria-labelledby={detailHeadingId} className="min-w-0 space-y-2">
-                <h2 id={detailHeadingId} className="flex items-center gap-1.5 text-sm font-semibold">
+                <h2
+                  id={detailHeadingId}
+                  className="flex items-center gap-1.5 text-sm font-semibold"
+                >
                   <Activity className="size-3.5" /> Run evidence
                 </h2>
                 <StateBoundary
@@ -450,7 +481,10 @@ export function WarRoomRunsSection() {
                   error={detailError}
                   empty={selected === null}
                   emptyState={
-                    <EmptyState title="Select a run" hint="Stage-by-stage evidence, quorum tallies, dissent and the transcript appear here." />
+                    <EmptyState
+                      title="Select a run"
+                      hint="Stage-by-stage evidence, quorum tallies, dissent and the transcript appear here."
+                    />
                   }
                   skeleton={<SkeletonList rows={6} />}
                   onRetry={retrySelected}
@@ -475,13 +509,21 @@ export function WarRoomRunsSection() {
 
         {subTab === "analytics" && (
           <div role="tabpanel" aria-label={SUBTAB_LABELS.analytics}>
-            <AnalyticsPanel analytics={analytics} error={analyticsError} onRetry={() => void loadAnalytics()} />
+            <AnalyticsPanel
+              analytics={analytics}
+              error={analyticsError}
+              onRetry={() => void loadAnalytics()}
+            />
           </div>
         )}
 
         {subTab === "trigger" && (
           <div role="tabpanel" aria-label={SUBTAB_LABELS.trigger} className="space-y-4">
-            <TriggerPolicyPanel policy={policy} error={policyError} onRetry={() => void loadPolicy()} />
+            <TriggerPolicyPanel
+              policy={policy}
+              error={policyError}
+              onRetry={() => void loadPolicy()}
+            />
             <SettingsCard
               title="Would a room open on this?"
               description="Read-only. Simulates the auto-trigger with it switched on, and changes no stored policy."
@@ -583,8 +625,9 @@ function CreateRoomForm(props: {
           </Btn>
         </div>
         <p className="text-xs text-muted-foreground">
-          Quorum policy <span className="font-mono">{props.policy}</span>: {POLICY_HINTS[props.policy]}. Supporting
-          contributions are counted against every contribution in the round.
+          Quorum policy <span className="font-mono">{props.policy}</span>:{" "}
+          {POLICY_HINTS[props.policy]}. Supporting contributions are counted against every
+          contribution in the round.
         </p>
         {props.error && <ErrorBox message={props.error} />}
       </form>
@@ -607,7 +650,8 @@ function ContributionForm(props: {
   const [draft, setDraft] = useState<ContributionDraft>(EMPTY_CONTRIBUTION);
   const problems = contributionProblems(draft);
   const touched = draft.author.length > 0 || draft.body.length > 0;
-  const set = (patch: Partial<ContributionDraft>) => setDraft((current) => ({ ...current, ...patch }));
+  const set = (patch: Partial<ContributionDraft>) =>
+    setDraft((current) => ({ ...current, ...patch }));
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -617,7 +661,11 @@ function ContributionForm(props: {
   };
 
   return (
-    <form onSubmit={(event) => void submit(event)} aria-label="Add a contribution" className="space-y-2">
+    <form
+      onSubmit={(event) => void submit(event)}
+      aria-label="Add a contribution"
+      className="space-y-2"
+    >
       <div className="flex flex-col gap-2 sm:flex-row">
         <input
           aria-label="Contribution author"
@@ -704,8 +752,14 @@ function RunDetail({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">{run.topic || run.run_id}</h3>
           <div className="flex items-center gap-1.5">
-            <Badge tone={lifecycle === "open" ? "green" : lifecycle === "closed" ? "gray" : "amber"}>
-              {lifecycle === "open" ? "open" : lifecycle === "closed" ? "closed" : "lifecycle unknown"}
+            <Badge
+              tone={lifecycle === "open" ? "green" : lifecycle === "closed" ? "gray" : "amber"}
+            >
+              {lifecycle === "open"
+                ? "open"
+                : lifecycle === "closed"
+                  ? "closed"
+                  : "lifecycle unknown"}
             </Badge>
             <Badge tone={toneFor(run.status)}>{run.status}</Badge>
             {run.verification && <Badge tone="blue">{run.verification as Verification}</Badge>}
@@ -723,18 +777,26 @@ function RunDetail({
             <AlertTriangle className="size-3" /> quorum not met at: {unmet.join(", ")}
           </p>
         )}
-        {run.failure_reason && <p className="mt-1 text-xs text-destructive">{run.failure_reason}</p>}
+        {run.failure_reason && (
+          <p className="mt-1 text-xs text-destructive">{run.failure_reason}</p>
+        )}
         {(run.transcript_errors?.length ?? 0) > 0 && (
-          <p className="mt-1 text-xs text-agent-status-attention">transcript faults recorded: {run.transcript_errors.length}</p>
+          <p className="mt-1 text-xs text-agent-status-attention">
+            transcript faults recorded: {run.transcript_errors.length}
+          </p>
         )}
         {(run.receipt_loss?.length ?? 0) > 0 && (
-          <p className="mt-1 text-xs text-agent-status-attention">receipts that could not be persisted: {run.receipt_loss.length}</p>
+          <p className="mt-1 text-xs text-agent-status-attention">
+            receipts that could not be persisted: {run.receipt_loss.length}
+          </p>
         )}
       </div>
 
       <div className="rounded-md border border-border p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Lifecycle</h4>
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Lifecycle
+          </h4>
           {lifecycle === "open" && (
             <Btn
               variant="ghost"
@@ -750,11 +812,13 @@ function RunDetail({
           <ContributionForm busy={busy === "contribute"} onSubmit={onContribute} />
         ) : lifecycle === "closed" ? (
           <p className="text-xs text-muted-foreground">
-            This room is closed. The server refuses further contributions, and the transcript stays readable.
+            This room is closed. The server refuses further contributions, and the transcript stays
+            readable.
           </p>
         ) : (
           <p className="text-xs text-muted-foreground">
-            The room&apos;s lifecycle was not reported, so no write control is shown. Re-read the run to try again.
+            The room&apos;s lifecycle was not reported, so no write control is shown. Re-read the
+            run to try again.
           </p>
         )}
         {lifecycleError && <ErrorBox message={lifecycleError} />}
@@ -763,7 +827,9 @@ function RunDetail({
 
       {run.synthesis && (
         <div className="rounded-md border border-border p-3">
-          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Synthesis</h4>
+          <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Synthesis
+          </h4>
           <pre className="max-h-56 overflow-auto whitespace-pre-wrap text-xs">{run.synthesis}</pre>
         </div>
       )}
@@ -771,11 +837,12 @@ function RunDetail({
       {tainted.length > 0 && (
         <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
           <h4 className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-destructive">
-            <ShieldAlert className="size-3.5" /> {tainted.length} contribution(s) matched an injection heuristic
+            <ShieldAlert className="size-3.5" /> {tainted.length} contribution(s) matched an
+            injection heuristic
           </h4>
           <p className="mb-2 text-xs text-destructive/80">
-            These were redacted before re-entering another participant&apos;s prompt. The run cannot report a clean
-            success while one is unaddressed.
+            These were redacted before re-entering another participant&apos;s prompt. The run cannot
+            report a clean success while one is unaddressed.
           </p>
           <ul className="space-y-1">
             {tainted.map((receipt) => (
@@ -783,7 +850,9 @@ function RunDetail({
                 <span className="font-medium">{receipt.participant}</span> @ {receipt.stage}:{" "}
                 <span className={TAINT_BADGE[receipt.taint]}>{receipt.taint}</span>
                 {receipt.taint_categories.length > 0 && (
-                  <span className="ml-1 text-muted-foreground">({receipt.taint_categories.join(", ")})</span>
+                  <span className="ml-1 text-muted-foreground">
+                    ({receipt.taint_categories.join(", ")})
+                  </span>
                 )}
               </li>
             ))}
@@ -793,17 +862,22 @@ function RunDetail({
 
       {dissentStages.length > 0 && (
         <div className="rounded-md border border-agent-status-attention/40 bg-agent-status-attention/5 p-3">
-          <h4 className="mb-1 text-xs font-semibold text-agent-status-attention">Preserved minority views</h4>
+          <h4 className="mb-1 text-xs font-semibold text-agent-status-attention">
+            Preserved minority views
+          </h4>
           <p className="mb-2 text-xs text-agent-status-attention/80">
-            Non-agreeing positions are kept verbatim. A consensus number with the objection deleted is a quieter lie
-            than no number at all.
+            Non-agreeing positions are kept verbatim. A consensus number with the objection deleted
+            is a quieter lie than no number at all.
           </p>
           <div className="space-y-2">
             {dissentStages.map(([stage, members]) => (
               <div key={stage}>
                 <div className="text-xs font-medium">{stage}</div>
                 {Object.entries(members).map(([member, text]) => (
-                  <pre key={member} className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-xs text-muted-foreground">
+                  <pre
+                    key={member}
+                    className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap text-xs text-muted-foreground"
+                  >
                     {`@${member}: ${text}`}
                   </pre>
                 ))}
@@ -826,7 +900,9 @@ function RunDetail({
       </div>
 
       <div className="rounded-md border border-border p-3">
-        <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Transcript</h4>
+        <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          Transcript
+        </h4>
         {transcriptError ? (
           <ErrorBox
             message={`The transcript could not be read, so its messages are unknown rather than absent. (${transcriptError})`}
@@ -862,7 +938,11 @@ function StageCard({ stage }: { stage: StageResult }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="rounded-md border border-border">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
+      >
         <span className="flex items-center gap-2 text-sm font-medium">
           <Activity className="size-3.5" /> {stage.name}
         </span>
@@ -885,7 +965,9 @@ function StageCard({ stage }: { stage: StageResult }) {
             ))}
           </ul>
           {stage.synthesis && (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-xs">{stage.synthesis}</pre>
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-xs">
+              {stage.synthesis}
+            </pre>
           )}
         </div>
       )}
@@ -906,13 +988,19 @@ function QuorumCard({ quorum }: { quorum: QuorumDecision }) {
       {c && (
         <>
           <div className="flex flex-wrap gap-3">
-            <span className="text-agent-status-online">agreeing: {c.agreeing.join(", ") || "-"}</span>
-            <span className="text-agent-status-attention">dissenting: {c.dissenting.join(", ") || "-"}</span>
+            <span className="text-agent-status-online">
+              agreeing: {c.agreeing.join(", ") || "-"}
+            </span>
+            <span className="text-agent-status-attention">
+              dissenting: {c.dissenting.join(", ") || "-"}
+            </span>
             <span className="text-muted-foreground">isolated: {c.isolated.join(", ") || "-"}</span>
             <span className="text-muted-foreground">unparsed: {c.unparsed.join(", ") || "-"}</span>
           </div>
           {c.agreed_claims.length > 0 && (
-            <p className="mt-1 text-muted-foreground">agreed claims: {c.agreed_claims.join(" | ")}</p>
+            <p className="mt-1 text-muted-foreground">
+              agreed claims: {c.agreed_claims.join(" | ")}
+            </p>
           )}
           {c.correlation_adjusted && (
             <p className="mt-1 text-muted-foreground">
@@ -937,14 +1025,30 @@ function ReceiptRow({ receipt }: { receipt: MemberReceipt }) {
   const [open, setOpen] = useState(false);
   return (
     <li className="rounded border border-border">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left"
+      >
         <span className="flex items-center gap-1.5 text-xs">
           <Bot className="size-3" /> {receipt.participant}
-          {receipt.taint !== "clean" && <span className={TAINT_BADGE[receipt.taint]}>{receipt.taint}</span>}
+          {receipt.taint !== "clean" && (
+            <span className={TAINT_BADGE[receipt.taint]}>{receipt.taint}</span>
+          )}
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="text-xs text-muted-foreground">{formatDuration(receipt.duration_ms)}</span>
-          <Badge tone={receipt.status === "contributed" ? "green" : receipt.status === "failed" || receipt.status === "timeout" ? "red" : "amber"}>
+          <span className="text-xs text-muted-foreground">
+            {formatDuration(receipt.duration_ms)}
+          </span>
+          <Badge
+            tone={
+              receipt.status === "contributed"
+                ? "green"
+                : receipt.status === "failed" || receipt.status === "timeout"
+                  ? "red"
+                  : "amber"
+            }
+          >
             {receipt.status}
           </Badge>
         </span>
@@ -957,7 +1061,9 @@ function ReceiptRow({ receipt }: { receipt: MemberReceipt }) {
               {receipt.self_confidence != null && ` (self-reported ${receipt.self_confidence})`}
             </p>
           )}
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-xs">{receipt.output || receipt.error}</pre>
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-xs">
+            {receipt.output || receipt.error}
+          </pre>
         </div>
       )}
     </li>
@@ -984,9 +1090,21 @@ function AnalyticsPanel({
       {analytics && duration && (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard label="Runs" value={String(analytics.runs)} sub={`${analytics.unreadable} unreadable`} />
-            <StatCard label="Tainted runs" value={String(analytics.tainted_runs)} sub="screened contributions flagged" />
-            <StatCard label="Stages with dissent" value={String(analytics.stages_with_dissent)} sub="minority views preserved" />
+            <StatCard
+              label="Runs"
+              value={String(analytics.runs)}
+              sub={`${analytics.unreadable} unreadable`}
+            />
+            <StatCard
+              label="Tainted runs"
+              value={String(analytics.tainted_runs)}
+              sub="screened contributions flagged"
+            />
+            <StatCard
+              label="Stages with dissent"
+              value={String(analytics.stages_with_dissent)}
+              sub="minority views preserved"
+            />
             <StatCard label="Duration p95" value={duration.value} sub={duration.sub} />
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -1009,7 +1127,10 @@ function AnalyticsPanel({
  */
 export function durationTile(d: Analytics["duration_seconds"]): { value: string; sub: string } {
   if (!(d.count > 0)) {
-    return { value: "not measured", sub: "no room has closed yet, so there is no duration to summarise" };
+    return {
+      value: "not measured",
+      sub: "no room has closed yet, so there is no duration to summarise",
+    };
   }
   const rooms = `${d.count} closed room${d.count === 1 ? "" : "s"}`;
   return {
@@ -1037,7 +1158,10 @@ function Distribution({ title, data }: { title: string; data: Record<string, num
                 <span className="text-muted-foreground">{count}</span>
               </div>
               <div className="mt-0.5 h-1.5 rounded bg-muted">
-                <div className="h-1.5 rounded bg-muted-foreground" style={{ width: `${Math.round((count / total) * 100)}%` }} />
+                <div
+                  className="h-1.5 rounded bg-muted-foreground"
+                  style={{ width: `${Math.round((count / total) * 100)}%` }}
+                />
               </div>
             </li>
           ))}
@@ -1091,11 +1215,15 @@ function DecisionCard({ decision }: { decision: TriggerDecision }) {
   return (
     <div
       className={`mt-3 rounded-md border p-3 text-xs ${
-        decision.open_room ? "border-agent-status-online/40 bg-agent-status-online/5" : "border-border"
+        decision.open_room
+          ? "border-agent-status-online/40 bg-agent-status-online/5"
+          : "border-border"
       }`}
     >
       <div className="mb-1 flex items-center gap-2">
-        <Badge tone={decision.open_room ? "green" : "gray"}>{decision.open_room ? "would open" : "would not open"}</Badge>
+        <Badge tone={decision.open_room ? "green" : "gray"}>
+          {decision.open_room ? "would open" : "would not open"}
+        </Badge>
         <span className="font-medium">gate: {decision.gate}</span>
       </div>
       <p className="text-muted-foreground">{decision.rationale}</p>

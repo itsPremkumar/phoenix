@@ -105,10 +105,7 @@ test("a call with no result says so instead of borrowing a verdict", () => {
 });
 
 test("tool output is indented, so embedded fences cannot break the doc", () => {
-  const md = exportToolCall(
-    { name: "t", output: "```\ncode\n```", status: "completed" },
-    0,
-  );
+  const md = exportToolCall({ name: "t", output: "```\ncode\n```", status: "completed" }, 0);
   // No new fence opened: the output rides as an indented block.
   assert.ok(!md.includes("```\n    ```"), md);
   assert.ok(md.includes("    ```"), md);

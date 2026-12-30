@@ -18,7 +18,10 @@ import test from "node:test";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const stripComments = (source) =>
-  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\{\/\*[\s\S]*?\*\/\}/g, "").replace(/^\s*\/\/.*$/gm, "");
+  source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
+    .replace(/^\s*\/\/.*$/gm, "");
 
 const MENU_PANELS = [
   "../../src/components/chat-shell/BotDropdownMenu.tsx",
@@ -33,14 +36,30 @@ test("mixed-content popovers are labelled dialogs, not menus", () => {
   for (const relative of MENU_PANELS) {
     const source = stripComments(read(relative));
     assert.doesNotMatch(source, /role="menu"/, `${relative}: the panel holds non-menuitem rows`);
-    assert.doesNotMatch(source, /role="menuitem"/, `${relative}: a plain button is not a menu item`);
+    assert.doesNotMatch(
+      source,
+      /role="menuitem"/,
+      `${relative}: a plain button is not a menu item`,
+    );
     const usesSharedDialog = /<FloatingMenuDialog\b/.test(source);
     if (usesSharedDialog) {
-      assert.match(source, /<FloatingMenuDialog\b/, `${relative}: the picker uses the shared panel`);
-      assert.match(FLOATING_MENU_DIALOG, /createPortal\(/, "the shared panel is portalled out of clipped ancestors");
+      assert.match(
+        source,
+        /<FloatingMenuDialog\b/,
+        `${relative}: the picker uses the shared panel`,
+      );
+      assert.match(
+        FLOATING_MENU_DIALOG,
+        /createPortal\(/,
+        "the shared panel is portalled out of clipped ancestors",
+      );
     }
     const dialogSource = usesSharedDialog ? FLOATING_MENU_DIALOG : source;
-    assert.match(dialogSource, /<dialog/, `${relative}: the popover needs an honest dialog element`);
+    assert.match(
+      dialogSource,
+      /<dialog/,
+      `${relative}: the popover needs an honest dialog element`,
+    );
     assert.match(
       dialogSource,
       /<dialog[\s\S]{0,120}?aria-label=/,
@@ -52,8 +71,16 @@ test("mixed-content popovers are labelled dialogs, not menus", () => {
 test("triggers advertise the dialog they open, not a menu", () => {
   for (const relative of MENU_PANELS) {
     const source = stripComments(read(relative));
-    assert.doesNotMatch(source, /aria-haspopup="(true|menu)"/, `${relative}: haspopup must match the popup role`);
-    assert.match(source, /aria-haspopup="dialog"/, `${relative}: the trigger must declare its dialog`);
+    assert.doesNotMatch(
+      source,
+      /aria-haspopup="(true|menu)"/,
+      `${relative}: haspopup must match the popup role`,
+    );
+    assert.match(
+      source,
+      /aria-haspopup="dialog"/,
+      `${relative}: the trigger must declare its dialog`,
+    );
   }
 });
 
@@ -71,5 +98,8 @@ test("NavTabs Escape returns focus to its trigger through the shared hook", () =
     "a keyboard dismissal must hand focus back to the trigger, not body",
   );
   // The nav's first Escape clears a half-typed query; only the second closes.
-  assert.match(nav, /if \(query\.trim\(\)\) \{\s*setQuery\(""\);\s*searchRef\.current\?\.focus\(\);/);
+  assert.match(
+    nav,
+    /if \(query\.trim\(\)\) \{\s*setQuery\(""\);\s*searchRef\.current\?\.focus\(\);/,
+  );
 });

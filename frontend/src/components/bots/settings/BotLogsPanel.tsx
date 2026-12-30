@@ -15,20 +15,20 @@
  * turns into a request per keystroke.
  */
 
-import { useState } from "react";
 import { AlertTriangle, RefreshCw, Search } from "lucide-react";
+import { useState } from "react";
 
 import { Badge, Btn, Field, inputCls } from "@/components/ui";
 import {
   BOT_LOG_LEVEL_FILTERS,
   BOT_LOG_LIMITS,
-  fetchBotLogs,
-  filterLogLines,
-  logsUnavailableNotice,
   type BotLogLevel,
   type BotLogLevelFilter,
   type BotLogLimit,
   type BotLogsPage,
+  fetchBotLogs,
+  filterLogLines,
+  logsUnavailableNotice,
 } from "@/lib/bot-logs";
 import { errMsg } from "@/lib/http";
 import { useAsyncRead } from "@/lib/use-async-read";
@@ -80,26 +80,33 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
   const levelReported = page !== null && page.lines.some((line) => line.level !== "unknown");
   if (page !== null && !levelReported && level !== "ALL") setLevel("ALL");
   const visible =
-    page === null
-      ? []
-      : filterLogLines(page.lines, { level, component, search }).slice(0, limit);
+    page === null ? [] : filterLogLines(page.lines, { level, component, search }).slice(0, limit);
   const loading = read.state === "loading";
 
   return (
-    <section className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4" data-panel="bot-logs">
+    <section
+      className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4"
+      data-panel="bot-logs"
+    >
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Logs</h2>
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Logs
+          </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Per-bot log lines as the Gateway reports them. A field the Gateway did not send is shown as
-            not reported, never filled in.
+            Per-bot log lines as the Gateway reports them. A field the Gateway did not send is shown
+            as not reported, never filled in.
           </p>
         </div>
         <Btn
           variant="ghost"
           onClick={() => reload()}
           disabled={loading}
-          title={unavailable ? "Retry: the Gateway may have started reporting logs." : "Read the logs again"}
+          title={
+            unavailable
+              ? "Retry: the Gateway may have started reporting logs."
+              : "Read the logs again"
+          }
         >
           <RefreshCw className={`size-3 ${loading ? "animate-spin" : ""}`} /> Refresh
         </Btn>
@@ -179,9 +186,7 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
       )}
 
       {loading && (
-        <output className="block text-sm text-muted-foreground">
-          Reading the per-bot log…
-        </output>
+        <output className="block text-sm text-muted-foreground">Reading the per-bot log…</output>
       )}
 
       {read.state === "error" && (
@@ -210,7 +215,9 @@ export function BotLogsPanel({ name }: BotLogsPanelProps) {
       {page?.available &&
         (visible.length === 0 ? (
           <p className="text-xs italic text-muted-foreground">
-            {page.lines.length === 0 ? "No log lines reported." : "No log lines match these filters."}
+            {page.lines.length === 0
+              ? "No log lines reported."
+              : "No log lines match these filters."}
           </p>
         ) : (
           <ul

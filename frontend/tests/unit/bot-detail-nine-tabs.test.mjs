@@ -307,7 +307,7 @@ test("counts equal the rows rendered or are marked as a cap", () => {
 
 test("the access tab names the sandbox's absence instead of showing an empty policy", () => {
   assert.match(accessTab, /SECTION_TITLES\.sandboxPolicy/);
-  assert.match(accessTab, /no per-bot sandbox-policy read/i);
+  assert.match(accessTab, /no per-bot\s+sandbox-policy\s+read/i);
   // The absence is a sentence with its reason, never a null row that the
   // primitive could silently turn into an empty policy.
   assert.match(accessTab, /not available yet/);
@@ -334,8 +334,8 @@ test("the skills tab separates selected from authored and says which is which", 
   assert.match(skillsTab, /SECTION_TITLES\.authoredSkills/);
   assert.match(skillsTab, /SECTION_TITLES\.skillPending/);
   assert.match(skillsTab, /unrestricted === true/);
-  assert.match(skillsTab, /not an empty\s+selection/);
-  assert.match(skillsTab, /not offered here/);
+  assert.match(skillsTab, /not\s+an empty\s+selection/);
+  assert.match(skillsTab, /not\s+offered here/);
 });
 
 test("the view carries the nine panels' real content", () => {

@@ -12,13 +12,18 @@
 // - the component is read-only: it imports no mutating swarm action;
 // - ChatView mounts it, and the mount hands lifecycle control to Team Ops.
 
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import test from "node:test";
-import assert from "node:assert/strict";
 import ts from "@typescript/typescript6";
-import { controllableHttpStubUrl, moduleUrl, stubUrl as makeStubUrl } from "../support/test-modules.mjs";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
+import {
+  controllableHttpStubUrl,
+  moduleUrl,
+  rewriteModuleImports,
+  stubUrl as makeStubUrl,
+} from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -33,7 +38,9 @@ const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf
 // ---------------------------------------------------------------------------
 
 const stubUrl = controllableHttpStubUrl();
-const teamopsUrl = moduleUrl("teamops", { stubs: { "./http": stubUrl, "./api-envelope": moduleUrl("api-envelope") } });
+const teamopsUrl = moduleUrl("teamops", {
+  stubs: { "./http": stubUrl, "./api-envelope": moduleUrl("api-envelope") },
+});
 const { swarmRunRows, swarmRecoveryBanner } = await import(
   moduleUrl("swarm-run-board", { stubs: { "@/lib/teamops": teamopsUrl } })
 );
@@ -55,8 +62,22 @@ const swarm = (over = {}) => ({
 test("non-terminal swarms carry their honest row", () => {
   const rows = swarmRunRows([swarm()]);
   assert.deepEqual(
-    rows.map((r) => ({ id: r.id, status: r.status, paused: r.paused, topology: r.topology, requestedConcurrency: r.requestedConcurrency })),
-    [{ id: "swm-abc123", status: "running", paused: false, topology: "read_fanout", requestedConcurrency: "ceiling 8" }],
+    rows.map((r) => ({
+      id: r.id,
+      status: r.status,
+      paused: r.paused,
+      topology: r.topology,
+      requestedConcurrency: r.requestedConcurrency,
+    })),
+    [
+      {
+        id: "swm-abc123",
+        status: "running",
+        paused: false,
+        topology: "read_fanout",
+        requestedConcurrency: "ceiling 8",
+      },
+    ],
   );
   // The progress label is the Team Ops DAG's own language, reused verbatim.
   assert.ok(rows[0].progressLabel.length > 0);
@@ -71,7 +92,10 @@ test("a planning swarm is disclosed as not started, never counted as running", (
 
   const component = read("../../src/components/SwarmRunBoard.tsx");
   assert.ok(component.includes("not started"), "the header names never-started swarms");
-  assert.ok(!component.includes("rows.length} running"), "the header must not call every row running");
+  assert.ok(
+    !component.includes("rows.length} running"),
+    "the header must not call every row running",
+  );
 });
 
 test("paused swarms stay visible and say so — they are not running", () => {
@@ -89,7 +113,10 @@ test("terminal swarms disappear from chat; Team Ops keeps the history", () => {
     swarm({ id: "swm-broke", status: "budget_exhausted" }),
     swarm({ id: "swm-stuck", status: "stalled" }),
   ]);
-  assert.deepEqual(rows.map((r) => r.id), ["swm-live"]);
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    ["swm-live"],
+  );
 });
 
 test("an unreported topology and an auto ceiling are disclosed, never defaulted", () => {
@@ -112,16 +139,25 @@ test("an empty list is an empty answer, not an error", () => {
 test("the board mutates nothing: no lifecycle action reaches it", () => {
   const component = read("../../src/components/SwarmRunBoard.tsx");
   for (const forbidden of ["swarmAction(", "createSwarm(", "run-async", "SWARM_ACTIONS"]) {
-    assert.ok(!component.includes(forbidden), `SwarmRunBoard must stay read-only; found "${forbidden}"`);
+    assert.ok(
+      !component.includes(forbidden),
+      `SwarmRunBoard must stay read-only; found "${forbidden}"`,
+    );
   }
-  assert.ok(component.includes("onOpenTeamOps"), "the board hands the operator to Team Ops instead of mutating");
+  assert.ok(
+    component.includes("onOpenTeamOps"),
+    "the board hands the operator to Team Ops instead of mutating",
+  );
 });
 
 test("the board's polling follows the Team Ops discipline", () => {
   const component = read("../../src/components/SwarmRunBoard.tsx");
   assert.ok(component.includes("hasRefreshableSwarms"), "polls only while a swarm is refreshable");
   assert.ok(component.includes("loadingRef"), "prevents overlapping reads");
-  assert.ok(!component.includes("setInterval(() => {\n      void loadList();\n    }, 1000)"), "does not invent its own faster cadence");
+  assert.ok(
+    !component.includes("setInterval(() => {\n      void loadList();\n    }, 1000)"),
+    "does not invent its own faster cadence",
+  );
 });
 
 test("ChatView mounts the board pinned to the swarm it dispatched, never reconstructs swarm data from prose", () => {
@@ -136,7 +172,7 @@ test("ChatView mounts the board pinned to the swarm it dispatched, never reconst
   );
   assert.match(
     chatView,
-    /<SwarmRunBoard\s+swarmId=\{pinnedSwarmId \?\? undefined\} onOpenTeamOps=\{/,
+    /<SwarmRunBoard\s+swarmId=\{pinnedSwarmId \?\? undefined\}\s+onOpenTeamOps=\{/,
     "ChatView mounts the board pinned to the dispatch's swarm id",
   );
 });
@@ -144,7 +180,7 @@ test("ChatView mounts the board pinned to the swarm it dispatched, never reconst
 test("a failed first read is named, never silent, and never 'no swarm is running'", () => {
   const component = read("../../src/components/SwarmRunBoard.tsx");
   assert.ok(
-    component.includes("this is not a claim that no swarm is running"),
+    /this is not a claim that no swarm is running/.test(component.replace(/\s+/g, " ")),
     "the empty-list-with-error state contradicts 'nothing running'",
   );
   assert.ok(
@@ -178,16 +214,25 @@ test("the banner names the count and the server's terminal_reason verbatim", () 
 
 test("a pause without the restart reason never renders a recovery banner", () => {
   assert.equal(swarmRecoveryBanner([swarm({ status: "paused" })]), null);
-  assert.equal(swarmRecoveryBanner([swarm({ status: "paused", terminalReason: "operator_paused" })]), null);
+  assert.equal(
+    swarmRecoveryBanner([swarm({ status: "paused", terminalReason: "operator_paused" })]),
+    null,
+  );
   assert.equal(swarmRecoveryBanner([swarm()]), null);
   assert.equal(swarmRecoveryBanner([]), null);
 });
 
 test("the board renders the banner through the lib projection and stays read-only", () => {
   const component = read("../../src/components/SwarmRunBoard.tsx");
-  assert.ok(component.includes("swarmRecoveryBanner("), "the banner is the lib projection, not inline logic");
+  assert.ok(
+    component.includes("swarmRecoveryBanner("),
+    "the banner is the lib projection, not inline logic",
+  );
   assert.ok(component.includes("data-swarm-recovery-banner"), "the banner is addressable");
-  assert.ok(component.includes("resume or abandon them in Team Ops"), "the banner hands lifecycle to Team Ops");
+  assert.ok(
+    component.includes("resume or abandon them in Team Ops"),
+    "the banner hands lifecycle to Team Ops",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -206,8 +251,8 @@ test("the board renders the banner through the lib projection and stays read-onl
 // ---------------------------------------------------------------------------
 
 const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => require("node:url").pathToFileURL(require.resolve(specifier)).href;
-
+const resolveUrl = (specifier) =>
+  require("node:url").pathToFileURL(require.resolve(specifier)).href;
 
 const reactStubUrl = makeStubUrl(`
 import { createElement } from "${resolveUrl("react")}";
@@ -325,22 +370,21 @@ export function pick(obj, keys, fallback) {
 }
 `);
 
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 /** Transpile the real component, rewiring only its imports. */
 const componentUrl = (stubs) => {
-  let source = read("../../src/components/SwarmRunBoard.tsx");
-  for (const [specifier, url] of Object.entries(stubs)) {
-    const pattern = new RegExp(`from\\s*["']${escapeRegExp(specifier)}["']`, "g");
-    let matched = false;
-    source = source.replace(pattern, () => {
-      matched = true;
-      return `from "${url}"`;
-    });
-    if (!matched) throw new Error(`SwarmRunBoard no longer imports ${specifier}`);
+  const { source, unmatched } = rewriteModuleImports(
+    read("../../src/components/SwarmRunBoard.tsx"),
+    stubs,
+  );
+  if (unmatched.length > 0) {
+    throw new Error(`SwarmRunBoard no longer imports ${unmatched[0]}`);
   }
   const code = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
   }).outputText;
   // The automatic JSX runtime import is emitted by the transpiler, not written
   // in the source, so it is rewired on the output rather than through `stubs`.

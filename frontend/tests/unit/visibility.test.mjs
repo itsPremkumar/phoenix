@@ -38,7 +38,10 @@ test("a poll released by its own catch-up is not restarted", (t) => {
   let refreshes = 0;
   let stop = () => {};
   stop = followVisibility(
-    () => globalThis.setInterval(() => { refreshes += 1; }, 3_000),
+    () =>
+      globalThis.setInterval(() => {
+        refreshes += 1;
+      }, 3_000),
     () => {
       refreshes += 1;
       stop();

@@ -16,8 +16,8 @@
 // The fixtures below use those exact numbers. A test that invents round figures
 // can pass against a derivation that would fail on the real payload.
 
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 // Wave 7.2: objectOr/measuredCount come from ./api-envelope (the real module,
@@ -114,7 +114,10 @@ test("an absent metadata block is 'not reported', never '0 unavailable'", () => 
   // The opposite error from the original defect, and just as wrong: claiming a
   // healthy tool set for a payload that never measured one.
   for (const bad of [undefined, null, {}, { metadata: undefined }, { metadata: null }]) {
-    const a = planToolAvailability({ tools: ["read_file"], ...(bad ? { metadata: bad.metadata } : {}) });
+    const a = planToolAvailability({
+      tools: ["read_file"],
+      ...(bad ? { metadata: bad.metadata } : {}),
+    });
     assert.equal(a.reported, false);
     assert.match(a.sentence, /availability not reported/);
     assert.doesNotMatch(a.sentence, /unavailable/);
@@ -213,7 +216,10 @@ test("total_skills:0 is a fact about the request, not about the installation", (
 
 test("a missing total_skills and a zero one are different readings", () => {
   assert.match(planProvisioning({ metadata: {} }).skillSentence, /not reported/);
-  assert.match(planProvisioning({ metadata: { total_skills: 0 } }).skillSentence, /0 skills selected/);
+  assert.match(
+    planProvisioning({ metadata: { total_skills: 0 } }).skillSentence,
+    /0 skills selected/,
+  );
 });
 
 test("MCP generation falls back to a not-reported sentence, not to silence", () => {

@@ -1,95 +1,13 @@
 "use client";
-import { useNoticeTimer } from "@/lib/use-notice";
-import { parseJsonInput } from "@/lib/json-input";
-import { epochSecondsStamp, rawTimestamp } from "@/lib/time";
 
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
-  listWorkflows,
-  createWorkflow,
-  getWorkflow,
-  listWorkflowRuns,
-  getWorkflowRun,
-  startWorkflowRun,
-  stepWorkflowRun,
-  resolveRunApproval,
-  replanWorkflowRun,
-  compensateWorkflowRun,
-  perceiveDynamicWorkflow,
-  executeDynamicWorkflow,
-  runWorkflowTurn,
-  getRunEvents,
-  getDurableRunEvents,
-  replayWorkflowRun,
-  projectWorkflowRun,
-  patchWorkflowRun,
-  getDurabilityStatus,
-  hydrateWorkflowEngine,
-  listWorkflowPlans,
-  recordWorkflowPlan,
-  listCheckpoints,
-  createCheckpoint,
-  getCheckpointDiff,
-  rollbackCheckpoint,
-  listJobs,
-  submitJob,
-  getJobLogs,
-  cancelJob,
-} from "@/lib/workflows";
-import type {
-  WorkflowListItem,
-  WorkflowDefinition,
-  WorkflowRun,
-  DynamicPerceiveResult,
-  DynamicExecuteResult,
-  TurnOutcome,
-  RunEvents,
-  DurableRunEvents,
-  ReplayReport,
-  ProjectReport,
-  DurabilityStatus,
-  HydrationReport,
-  PlanHistory,
-  Checkpoint,
-  CheckpointDiff,
-  JobRecord,
-  JobLogs,
-} from "@/lib/workflows";
-import {
-  listGoalContracts,
-  createGoalContract,
-  createGoalPlan,
-  approveGoalPlan,
-  createGoalAttempt,
-  transitionGoalAttempt,
-  auditGoalIntegrity,
-  listMissions,
-  createMission,
-  transitionMission,
-  attachMissionThread,
-  ATTEMPT_STATUSES,
-  MISSION_TRANSITION_TARGETS,
-} from "@/lib/goals";
-import type {
-  GoalContract,
-  PlanVersion,
-  TaskAttempt,
-  IntegrityReport,
-  Mission,
-  AttemptStatus,
-} from "@/lib/goals";
-import {
-  EmptyState,
-  ErrorBox,
-  Notice,
-  Btn,
-  Badge,
-  Field,
-  SkeletonList,
-  SubTabs,
-  subTabIds,
-  inputCls,
-} from "@/components/ui";
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   PageHeader,
   PageTabs,
@@ -97,12 +15,101 @@ import {
   SettingsRow,
   StateBoundary,
 } from "@/components/patterns";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { SectionBlock as Block } from "@/components/sections/SectionBlock";
 import { WorkflowRunInspector } from "@/components/sections/WorkflowRunInspector";
+import {
+  Badge,
+  Btn,
+  EmptyState,
+  ErrorBox,
+  Field,
+  inputCls,
+  Notice,
+  SkeletonList,
+  SubTabs,
+  subTabIds,
+} from "@/components/ui";
+import { optStr } from "@/lib/api-envelope";
+import type {
+  AttemptStatus,
+  GoalContract,
+  IntegrityReport,
+  Mission,
+  PlanVersion,
+  TaskAttempt,
+} from "@/lib/goals";
+import {
+  ATTEMPT_STATUSES,
+  approveGoalPlan,
+  attachMissionThread,
+  auditGoalIntegrity,
+  createGoalAttempt,
+  createGoalContract,
+  createGoalPlan,
+  createMission,
+  listGoalContracts,
+  listMissions,
+  MISSION_TRANSITION_TARGETS,
+  transitionGoalAttempt,
+  transitionMission,
+} from "@/lib/goals";
 import { errMsg } from "@/lib/http";
 import { runIndependentRead } from "@/lib/independent-read";
-import { optStr } from "@/lib/api-envelope";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { parseJsonInput } from "@/lib/json-input";
+import { epochSecondsStamp, rawTimestamp } from "@/lib/time";
+import { useNoticeTimer } from "@/lib/use-notice";
+import type {
+  Checkpoint,
+  CheckpointDiff,
+  DurabilityStatus,
+  DurableRunEvents,
+  DynamicExecuteResult,
+  DynamicPerceiveResult,
+  HydrationReport,
+  JobLogs,
+  JobRecord,
+  PlanHistory,
+  ProjectReport,
+  ReplayReport,
+  RunEvents,
+  TurnOutcome,
+  WorkflowDefinition,
+  WorkflowListItem,
+  WorkflowRun,
+} from "@/lib/workflows";
+import {
+  cancelJob,
+  compensateWorkflowRun,
+  createCheckpoint,
+  createWorkflow,
+  executeDynamicWorkflow,
+  getCheckpointDiff,
+  getDurabilityStatus,
+  getDurableRunEvents,
+  getJobLogs,
+  getRunEvents,
+  getWorkflow,
+  getWorkflowRun,
+  hydrateWorkflowEngine,
+  listCheckpoints,
+  listJobs,
+  listWorkflowPlans,
+  listWorkflowRuns,
+  listWorkflows,
+  patchWorkflowRun,
+  perceiveDynamicWorkflow,
+  projectWorkflowRun,
+  recordWorkflowPlan,
+  replanWorkflowRun,
+  replayWorkflowRun,
+  resolveRunApproval,
+  rollbackCheckpoint,
+  runWorkflowTurn,
+  startWorkflowRun,
+  stepWorkflowRun,
+  submitJob,
+} from "@/lib/workflows";
 
 type RetryActionSetter = Dispatch<SetStateAction<(() => void) | null>>;
 
@@ -120,23 +127,23 @@ async function runRetryableAction(
     setRetry(() => () => void runRetryableAction(action, setError, setRetry));
   }
 }
+
 import {
-  RefreshCw,
-  Plus,
   Check,
+  Eye,
+  GitCompare,
+  Plus,
+  RefreshCw,
+  Rocket,
+  RotateCcw,
+  ScrollText,
+  Search,
+  Wrench,
   X,
   Zap,
-  Search,
-  ScrollText,
-  RotateCcw,
-  GitCompare,
-  Rocket,
-  Eye,
-  Wrench,
 } from "lucide-react";
 
-type Tone =
-  "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
+type Tone = "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
 
 /** Badge tone per server-observed status; unknown values render neutral gray. */
 const STATUS_TONES: Record<string, Tone> = {
@@ -178,13 +185,7 @@ function statusTone(status: string): Tone {
   return STATUS_TONES[status] ?? "gray";
 }
 
-type PanelId =
-  | "workflows"
-  | "dynamic"
-  | "runs"
-  | "goals"
-  | "missions"
-  | "operations";
+type PanelId = "workflows" | "dynamic" | "runs" | "goals" | "missions" | "operations";
 
 type WorkflowView = "definitions" | "dynamic" | "runs";
 
@@ -252,11 +253,7 @@ export function WorkflowsSection() {
           }
         />
         {notice && <Notice message={notice} />}
-        <div
-          role="tabpanel"
-          aria-label={panelLabel(panel)}
-          className="min-w-0"
-        >
+        <div role="tabpanel" aria-label={panelLabel(panel)} className="min-w-0">
           {workflowView && (
             <WorkflowsPanel
               view={workflowView}
@@ -270,15 +267,9 @@ export function WorkflowsSection() {
             <GoalsPanel view="goals" refreshKey={refreshKey} onNotice={flash} />
           )}
           {panel === "missions" && (
-            <GoalsPanel
-              view="missions"
-              refreshKey={refreshKey}
-              onNotice={flash}
-            />
+            <GoalsPanel view="missions" refreshKey={refreshKey} onNotice={flash} />
           )}
-          {panel === "operations" && (
-            <OpsPanel refreshKey={refreshKey} onNotice={flash} />
-          )}
+          {panel === "operations" && <OpsPanel refreshKey={refreshKey} onNotice={flash} />}
         </div>
       </div>
     </div>
@@ -299,9 +290,7 @@ function WorkflowsPanel(props: {
   const [error, setError] = useState<string | null>(null);
   const [durability, setDurability] = useState<DurabilityStatus | null>(null);
   const [durabilityError, setDurabilityError] = useState<string | null>(null);
-  const [hydrateReport, setHydrateReport] = useState<HydrationReport | null>(
-    null,
-  );
+  const [hydrateReport, setHydrateReport] = useState<HydrationReport | null>(null);
   const [hydrating, setHydrating] = useState(false);
   const [draft, setDraft] = useState({
     id: "",
@@ -315,9 +304,7 @@ function WorkflowsPanel(props: {
   const [runErrors, setRunErrors] = useState<Record<string, string>>({});
   // Per-run event-log read failures. Kept apart from `runErrors`: the run row
   // itself was read, only its approval revision could not be.
-  const [approvalRevisionErrors, setApprovalRevisionErrors] = useState<
-    Record<string, string>
-  >({});
+  const [approvalRevisionErrors, setApprovalRevisionErrors] = useState<Record<string, string>>({});
   // The persisted run-list read's own failure. Kept apart from `error` (the
   // workflow-definition read) and from `runErrors` (per-run detail reads): a
   // failed list is not "no runs", and it must not blank the runs already known.
@@ -335,9 +322,7 @@ function WorkflowsPanel(props: {
   // error on screen would be worse than no button at all.
   const [detailRetry, setDetailRetry] = useState<(() => void) | null>(null);
   const [events, setEvents] = useState<RunEvents | null>(null);
-  const [durableEvents, setDurableEvents] = useState<DurableRunEvents | null>(
-    null,
-  );
+  const [durableEvents, setDurableEvents] = useState<DurableRunEvents | null>(null);
   const [replay, setReplay] = useState<ReplayReport | null>(null);
   const [project, setProject] = useState<ProjectReport | null>(null);
   const [approvalFeedback, setApprovalFeedback] = useState("");
@@ -346,11 +331,9 @@ function WorkflowsPanel(props: {
   const [turnOutcome, setTurnOutcome] = useState<TurnOutcome | null>(null);
   const [hydrateWorkflowId, setHydrateWorkflowId] = useState("");
   const [dynamicPrompt, setDynamicPrompt] = useState("");
-  const [dynamicPreview, setDynamicPreview] =
-    useState<DynamicPerceiveResult | null>(null);
+  const [dynamicPreview, setDynamicPreview] = useState<DynamicPerceiveResult | null>(null);
   const [dynamicExecuting, setDynamicExecuting] = useState(false);
-  const [dynamicResult, setDynamicResult] =
-    useState<DynamicExecuteResult | null>(null);
+  const [dynamicResult, setDynamicResult] = useState<DynamicExecuteResult | null>(null);
 
   const clearDetailError = useCallback(() => {
     setDetailError(null);
@@ -405,9 +388,7 @@ function WorkflowsPanel(props: {
         const runEvents = await getRunEvents(runId);
         const approvalRevisions: Record<string, number> = {};
         for (const event of runEvents.events) {
-          const existingRevision = event.node
-            ? approvalRevisions[event.node]
-            : undefined;
+          const existingRevision = event.node ? approvalRevisions[event.node] : undefined;
           if (
             event.event_type === "run.awaiting_approval" &&
             event.node &&
@@ -487,8 +468,7 @@ function WorkflowsPanel(props: {
           // changed waiting step drops the cached approval revision - it is
           // bound to one step and would be refused as stale anyway.
           const waitingChanged =
-            existing.waiting_nodes.join("\u0000") !==
-            r.waiting_nodes.join("\u0000");
+            existing.waiting_nodes.join("\u0000") !== r.waiting_nodes.join("\u0000");
           next[r.run_id] = {
             ...existing,
             workflow_id: r.workflow_id || existing.workflow_id,
@@ -499,9 +479,7 @@ function WorkflowsPanel(props: {
             failed_nodes: r.failed_nodes,
             waiting_nodes: r.waiting_nodes,
             waiting_reason: r.waiting_reason,
-            approval_revisions: waitingChanged
-              ? {}
-              : existing.approval_revisions,
+            approval_revisions: waitingChanged ? {} : existing.approval_revisions,
             created_at: r.created_at || existing.created_at,
             updated_at: r.updated_at || existing.updated_at,
           };
@@ -570,8 +548,7 @@ function WorkflowsPanel(props: {
     clearDetailError();
     try {
       // The backend generates the workflow id; only the name is required.
-      if (!draft.name.trim())
-        throw new Error("Workflow name is required.");
+      if (!draft.name.trim()) throw new Error("Workflow name is required.");
       const graph = draft.graphJson.trim()
         ? (parseJsonInput(draft.graphJson, "Graph") as Record<string, unknown>)
         : undefined;
@@ -672,10 +649,7 @@ function WorkflowsPanel(props: {
         throw new Error(
           "Patch JSON must be one object; its keys are merged into the run's results map.",
         );
-      const result = await patchWorkflowRun(
-        activeRunId,
-        parsed as Record<string, unknown>,
-      );
+      const result = await patchWorkflowRun(activeRunId, parsed as Record<string, unknown>);
       props.onNotice(
         `Results patch merged into run ${result.run_id} — ${Object.keys(result.results).length} result key(s) now recorded.`,
       );
@@ -813,9 +787,7 @@ function WorkflowsPanel(props: {
     });
 
   const activeRun = activeRunId ? (runs[activeRunId] ?? null) : null;
-  const runIds = Array.from(
-    new Set([...Object.keys(runs), ...Object.keys(runErrors)]),
-  );
+  const runIds = Array.from(new Set([...Object.keys(runs), ...Object.keys(runErrors)]));
   const runLabel = (id: string): string => {
     const run = runs[id];
     return run ? `${id} · ${run.status}` : id;
@@ -823,9 +795,7 @@ function WorkflowsPanel(props: {
 
   return (
     <div className="space-y-4">
-      {detailError && (
-        <ErrorBox message={detailError} onRetry={detailRetry ?? undefined} />
-      )}
+      {detailError && <ErrorBox message={detailError} onRetry={detailRetry ?? undefined} />}
 
       {props.view === "dynamic" && (
         <>
@@ -835,12 +805,10 @@ function WorkflowsPanel(props: {
             aside={<Badge tone="gray">observe · persist</Badge>}
           >
             <p className="text-xs text-muted-foreground">
-              These routes are thin:{" "}
-              <span className="font-mono">/dynamic/perceive</span> reports how
-              many workflow definitions it observed and echoes a graph
-              proposal; <span className="font-mono">/dynamic/execute</span>{" "}
-              persists a workflow definition. Neither one plans, decomposes,
-              assembles resources or executes a run.
+              These routes are thin: <span className="font-mono">/dynamic/perceive</span> reports
+              how many workflow definitions it observed and echoes a graph proposal;{" "}
+              <span className="font-mono">/dynamic/execute</span> persists a workflow definition.
+              Neither one plans, decomposes, assembles resources or executes a run.
             </p>
             <div className="flex gap-2 flex-wrap">
               <input
@@ -878,13 +846,11 @@ function WorkflowsPanel(props: {
               <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2 text-xs">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-semibold">Perceive:</span>
-                  <Badge tone="gray">
-                    {dynamicPreview.observed} workflow(s) observed
-                  </Badge>
+                  <Badge tone="gray">{dynamicPreview.observed} workflow(s) observed</Badge>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  The route returns no intent classification, goal
-                  decomposition or resource assembly, so none is shown.
+                  The route returns no intent classification, goal decomposition or resource
+                  assembly, so none is shown.
                 </p>
                 {dynamicPreview.proposal != null && (
                   <details>
@@ -906,25 +872,18 @@ function WorkflowsPanel(props: {
                   <Badge tone={statusTone(dynamicResult.state)}>
                     {dynamicResult.state || "state not reported"}
                   </Badge>
-                  <span className="font-mono">
-                    {dynamicResult.workflow_id}
-                  </span>
+                  <span className="font-mono">{dynamicResult.workflow_id}</span>
                   <span className="font-mono">
                     executor: {dynamicResult.executor || "not reported"}
                   </span>
                 </div>
-                <p className="text-muted-foreground">
-                  name: {dynamicResult.name}
-                </p>
+                <p className="text-muted-foreground">name: {dynamicResult.name}</p>
                 {dynamicResult.description && (
-                  <p className="text-muted-foreground">
-                    {dynamicResult.description}
-                  </p>
+                  <p className="text-muted-foreground">{dynamicResult.description}</p>
                 )}
                 <p className="text-muted-foreground">
-                  This route persisted the definition and returned it. It
-                  started no run, so there is no run id, status, wave or
-                  acceptance to report.
+                  This route persisted the definition and returned it. It started no run, so there
+                  is no run id, status, wave or acceptance to report.
                 </p>
               </div>
             )}
@@ -946,9 +905,7 @@ function WorkflowsPanel(props: {
                     <Field label="Id" hint="Unique id, e.g. nightly-report.">
                       <input
                         value={draft.id}
-                        onChange={(e) =>
-                          setDraft({ ...draft, id: e.target.value })
-                        }
+                        onChange={(e) => setDraft({ ...draft, id: e.target.value })}
                         placeholder="nightly-report"
                         className={inputCls}
                       />
@@ -956,9 +913,7 @@ function WorkflowsPanel(props: {
                     <Field label="Name">
                       <input
                         value={draft.name}
-                        onChange={(e) =>
-                          setDraft({ ...draft, name: e.target.value })
-                        }
+                        onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                         placeholder="Nightly report"
                         className={inputCls}
                       />
@@ -967,9 +922,7 @@ function WorkflowsPanel(props: {
                   <Field label="Description">
                     <input
                       value={draft.description}
-                      onChange={(e) =>
-                        setDraft({ ...draft, description: e.target.value })
-                      }
+                      onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                       placeholder="What this workflow does"
                       className={inputCls}
                     />
@@ -980,9 +933,7 @@ function WorkflowsPanel(props: {
                   >
                     <textarea
                       value={draft.graphJson}
-                      onChange={(e) =>
-                        setDraft({ ...draft, graphJson: e.target.value })
-                      }
+                      onChange={(e) => setDraft({ ...draft, graphJson: e.target.value })}
                       rows={4}
                       placeholder='{"nodes": {"n1": {"id": "n1", "type": "tool"}}, "edges": []}'
                       className={`${inputCls} font-mono`}
@@ -990,10 +941,7 @@ function WorkflowsPanel(props: {
                   </Field>
                   <div className="flex gap-2">
                     <Btn onClick={() => void onRegister()}>Save workflow</Btn>
-                    <Btn
-                      variant="ghost"
-                      onClick={() => props.onShowCreateChange(false)}
-                    >
+                    <Btn variant="ghost" onClick={() => props.onShowCreateChange(false)}>
                       Cancel
                     </Btn>
                   </div>
@@ -1012,11 +960,7 @@ function WorkflowsPanel(props: {
           <Block
             title="Workflow definitions"
             description="Registered definitions with their version history and graph inspection."
-            aside={
-              <Badge tone="gray">
-                {workflows.length} definition(s)
-              </Badge>
-            }
+            aside={<Badge tone="gray">{workflows.length} definition(s)</Badge>}
           >
             <StateBoundary
               loading={loading}
@@ -1040,33 +984,22 @@ function WorkflowsPanel(props: {
                 {workflows.map((w) => {
                   const plan = plans[w.id];
                   return (
-                    <div
-                      key={w.id}
-                      className="rounded-xl border border-border/60 bg-card p-4"
-                    >
+                    <div key={w.id} className="rounded-xl border border-border/60 bg-card p-4">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <p className="text-sm font-semibold flex-1 min-w-40">
-                          {w.name}
-                        </p>
+                        <p className="text-sm font-semibold flex-1 min-w-40">{w.name}</p>
                         {/* The Rust list rows carry neither version nor
                             node_count: a bare "v" badge and "0 node(s)"
                             claimed two measurements the server never made. */}
-                        {w.version !== null && (
-                          <Badge tone="blue">v{w.version}</Badge>
-                        )}
+                        {w.version !== null && <Badge tone="blue">v{w.version}</Badge>}
                         {w.node_count !== null ? (
                           <Badge tone="gray">{w.node_count} node(s)</Badge>
                         ) : (
                           <Badge tone="gray">node count not reported</Badge>
                         )}
                       </div>
-                      <p className="text-xs font-mono text-muted-foreground mt-0.5">
-                        {w.id}
-                      </p>
+                      <p className="text-xs font-mono text-muted-foreground mt-0.5">{w.id}</p>
                       {w.description && (
-                        <p className="text-xs text-muted-foreground mt-1">
-                          {w.description}
-                        </p>
+                        <p className="text-xs text-muted-foreground mt-1">{w.description}</p>
                       )}
                       <div className="flex gap-2 mt-2.5 flex-wrap">
                         <Btn onClick={() => void onStartRun(w.id)}>
@@ -1084,10 +1017,7 @@ function WorkflowsPanel(props: {
                       </div>
                       {plan && (
                         <p className="text-xs text-muted-foreground mt-2">
-                          revisions:{" "}
-                          {plan.versions.length > 0
-                            ? plan.versions.join(", ")
-                            : "none"}{" "}
+                          revisions: {plan.versions.length > 0 ? plan.versions.join(", ") : "none"}{" "}
                           · latest source: {plan.latest_source ?? "—"}
                         </p>
                       )}
@@ -1099,10 +1029,7 @@ function WorkflowsPanel(props: {
                             {definition.graph.edges.length} edge(s)
                           </p>
                           {Object.values(definition.graph.nodes).map((n) => (
-                            <p
-                              key={n.id}
-                              className="text-xs font-mono text-muted-foreground"
-                            >
+                            <p key={n.id} className="text-xs font-mono text-muted-foreground">
                               {n.id} · {n.type}
                               {n.requires_approval ? " · requires approval" : ""}
                               {n.status ? ` · ${n.status}` : ""}
@@ -1162,14 +1089,9 @@ function WorkflowsPanel(props: {
                     store {durability.store.writable ? "writable" : "NOT writable"}
                   </Badge>
                   <Badge tone={durability.dispatcher.attached ? "green" : "amber"}>
-                    sink{" "}
-                    {durability.dispatcher.attached ? "attached" : "detached"}
+                    sink {durability.dispatcher.attached ? "attached" : "detached"}
                   </Badge>
-                  <Badge
-                    tone={
-                      durability.dispatcher.write_failures > 0 ? "red" : "gray"
-                    }
-                  >
+                  <Badge tone={durability.dispatcher.write_failures > 0 ? "red" : "gray"}>
                     {durability.dispatcher.write_failures} write failure(s)
                   </Badge>
                 </>
@@ -1178,19 +1100,13 @@ function WorkflowsPanel(props: {
           >
             <StateBoundary
               loading={!durability && !durabilityError}
-              error={
-                durabilityError
-                  ? `Durability status unavailable: ${durabilityError}`
-                  : null
-              }
+              error={durabilityError ? `Durability status unavailable: ${durabilityError}` : null}
               onRetry={() => void load()}
               skeleton={<SkeletonList rows={2} />}
             >
               {durability && (
                 <div className="space-y-1 text-xs text-muted-foreground">
-                  <p className="font-mono break-all">
-                    store: {durability.store.store_dir || "—"}
-                  </p>
+                  <p className="font-mono break-all">store: {durability.store.store_dir || "—"}</p>
                   {durability.store.writable_detail && (
                     <p>detail: {durability.store.writable_detail}</p>
                   )}
@@ -1200,8 +1116,7 @@ function WorkflowsPanel(props: {
                     </p>
                   )}
                   <p>
-                    persisted runs on disk:{" "}
-                    {durability.store.persisted_run_count}
+                    persisted runs on disk: {durability.store.persisted_run_count}
                     {durability.store.persisted_runs.length > 0 &&
                       ` (${durability.store.persisted_runs.slice(0, 8).join(", ")}${durability.store.persisted_runs.length > 8 ? ", …" : ""})`}
                   </p>
@@ -1295,9 +1210,7 @@ function WorkflowsPanel(props: {
                   role="tabpanel"
                   id={subTabIds("workflow-runs", activeRunId ?? "").panel}
                   aria-labelledby={
-                    activeRunId
-                      ? subTabIds("workflow-runs", activeRunId).tab
-                      : undefined
+                    activeRunId ? subTabIds("workflow-runs", activeRunId).tab : undefined
                   }
                 >
                   {runIds.map((id) =>
@@ -1319,9 +1232,7 @@ function WorkflowsPanel(props: {
               title="Active run"
               aside={
                 <>
-                  <Badge tone={statusTone(activeRun.status)}>
-                    {activeRun.status}
-                  </Badge>
+                  <Badge tone={statusTone(activeRun.status)}>{activeRun.status}</Badge>
                   <Badge tone="gray">graph v{activeRun.graph_version}</Badge>
                 </>
               }
@@ -1343,9 +1254,7 @@ function WorkflowsPanel(props: {
                 <span>{activeRun.completed_nodes.length} completed</span>
                 <span>{activeRun.failed_nodes.length} failed</span>
                 <span>{activeRun.waiting_nodes.length} waiting</span>
-                <span>
-                  {Object.keys(activeRun.node_states).length} nodes total
-                </span>
+                <span>{Object.keys(activeRun.node_states).length} nodes total</span>
               </div>
               <div className="space-y-2">
                 <p className="text-xs font-semibold">Run actions</p>
@@ -1367,10 +1276,7 @@ function WorkflowsPanel(props: {
                   >
                     <RotateCcw className="size-3.5" /> Record compensation
                   </Btn>
-                  <Btn
-                    variant="ghost"
-                    onClick={() => void loadRun(activeRun.run_id)}
-                  >
+                  <Btn variant="ghost" onClick={() => void loadRun(activeRun.run_id)}>
                     <RefreshCw className="size-3.5" /> Reload
                   </Btn>
                   <Btn variant="ghost" onClick={() => void onReplay()}>
@@ -1389,88 +1295,82 @@ function WorkflowsPanel(props: {
               </div>
 
               {/* Human approvals — POST /workflows/runs/{id}/approvals/{node} */}
-              {activeRun.waiting_nodes.length > 0 &&
-                activeRun.status === "waiting_approval" && (
-                  <div className="rounded-lg border border-agent-status-attention/30 bg-agent-status-attention/5 p-2.5 space-y-2">
-                    <p className="text-xs font-semibold text-agent-status-attention">
-                      Waiting for approval: {activeRun.waiting_nodes.join(", ")}
+              {activeRun.waiting_nodes.length > 0 && activeRun.status === "waiting_approval" && (
+                <div className="rounded-lg border border-agent-status-attention/30 bg-agent-status-attention/5 p-2.5 space-y-2">
+                  <p className="text-xs font-semibold text-agent-status-attention">
+                    Waiting for approval: {activeRun.waiting_nodes.join(", ")}
+                  </p>
+                  {activeRunId && approvalRevisionErrors[activeRunId] && (
+                    <p className="text-xs text-destructive">
+                      The run&apos;s event log could not be read (
+                      {approvalRevisionErrors[activeRunId]}), so the displayed approval revision is
+                      unavailable and a decision is disabled. Reload the run to try the read again.
                     </p>
-                    {activeRunId && approvalRevisionErrors[activeRunId] && (
-                      <p className="text-xs text-destructive">
-                        The run&apos;s event log could not be read (
-                        {approvalRevisionErrors[activeRunId]}), so the displayed
-                        approval revision is unavailable and a decision is
-                        disabled. Reload the run to try the read again.
-                      </p>
-                    )}
-                    <input
-                      value={approvalFeedback}
-                      onChange={(e) => setApprovalFeedback(e.target.value)}
-                      placeholder="Feedback for the approver decision (optional)"
-                      className={inputCls}
-                    />
-                    <div className="flex gap-2 flex-wrap">
-                      {activeRun.waiting_nodes.map((nodeId) => {
-                        const revision = activeRun.approval_revisions[nodeId];
-                        const unavailable = revision === undefined;
-                        return (
-                          <span key={nodeId} className="flex gap-1.5">
-                            <Btn
-                              variant="ghost"
-                              disabled={unavailable}
-                              onClick={() => void onApproval(nodeId, true)}
-                              title={
-                                unavailable
-                                  ? `No approval revision for ${nodeId} is loaded; reload the run before deciding`
-                                  : `Approve ${nodeId}`
-                              }
-                            >
-                              <Check className="size-3.5" /> Approve {nodeId}
-                            </Btn>
-                            <Btn
-                              variant="danger"
-                              disabled={unavailable}
-                              onClick={() => void onApproval(nodeId, false)}
-                              title={
-                                unavailable
-                                  ? `No approval revision for ${nodeId} is loaded; reload the run before deciding`
-                                  : `Deny ${nodeId}`
-                              }
-                            >
-                              <X className="size-3.5" /> Deny
-                            </Btn>
-                          </span>
-                        );
-                      })}
-                    </div>
+                  )}
+                  <input
+                    value={approvalFeedback}
+                    onChange={(e) => setApprovalFeedback(e.target.value)}
+                    placeholder="Feedback for the approver decision (optional)"
+                    className={inputCls}
+                  />
+                  <div className="flex gap-2 flex-wrap">
+                    {activeRun.waiting_nodes.map((nodeId) => {
+                      const revision = activeRun.approval_revisions[nodeId];
+                      const unavailable = revision === undefined;
+                      return (
+                        <span key={nodeId} className="flex gap-1.5">
+                          <Btn
+                            variant="ghost"
+                            disabled={unavailable}
+                            onClick={() => void onApproval(nodeId, true)}
+                            title={
+                              unavailable
+                                ? `No approval revision for ${nodeId} is loaded; reload the run before deciding`
+                                : `Approve ${nodeId}`
+                            }
+                          >
+                            <Check className="size-3.5" /> Approve {nodeId}
+                          </Btn>
+                          <Btn
+                            variant="danger"
+                            disabled={unavailable}
+                            onClick={() => void onApproval(nodeId, false)}
+                            title={
+                              unavailable
+                                ? `No approval revision for ${nodeId} is loaded; reload the run before deciding`
+                                : `Deny ${nodeId}`
+                            }
+                          >
+                            <X className="size-3.5" /> Deny
+                          </Btn>
+                        </span>
+                      );
+                    })}
                   </div>
-                )}
+                </div>
+              )}
               {/* A waiting run whose node list is empty: say the Gateway named
                   none instead of rendering no approval surface at all. */}
-              {activeRun.status === "waiting_approval" &&
-                activeRun.waiting_nodes.length === 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    This run is waiting for approval, but the Gateway named no
-                    waiting node, so there is nothing to decide here. Reload the
-                    run or open its event log.
-                  </p>
-                )}
+              {activeRun.status === "waiting_approval" && activeRun.waiting_nodes.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  This run is waiting for approval, but the Gateway named no waiting node, so there
+                  is nothing to decide here. Reload the run or open its event log.
+                </p>
+              )}
 
               {/* Per-node states (server truth) */}
               <div className="space-y-1">
                 <p className="text-xs font-semibold">Node states</p>
                 <div className="flex gap-1.5 flex-wrap">
-                  {Object.entries(activeRun.node_states).map(
-                    ([nodeId, state]) => (
-                      <span
-                        key={nodeId}
-                        className="inline-flex items-center gap-1 rounded-lg border border-border/50 px-2 py-0.5 text-xs font-mono"
-                      >
-                        {nodeId}
-                        <Badge tone={statusTone(state)}>{state}</Badge>
-                      </span>
-                    ),
-                  )}
+                  {Object.entries(activeRun.node_states).map(([nodeId, state]) => (
+                    <span
+                      key={nodeId}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border/50 px-2 py-0.5 text-xs font-mono"
+                    >
+                      {nodeId}
+                      <Badge tone={statusTone(state)}>{state}</Badge>
+                    </span>
+                  ))}
                 </div>
               </div>
 
@@ -1500,9 +1400,9 @@ function WorkflowsPanel(props: {
                 </summary>
                 <div className="mt-2 space-y-2">
                   <p className="text-xs text-muted-foreground">
-                    Provide one JSON object; each key is merged into the run&apos;s
-                    results map (node id → result). This route does not edit the
-                    graph, so there is no patch status or new graph version.
+                    Provide one JSON object; each key is merged into the run&apos;s results map
+                    (node id → result). This route does not edit the graph, so there is no patch
+                    status or new graph version.
                   </p>
                   <textarea
                     value={patchText}
@@ -1520,9 +1420,7 @@ function WorkflowsPanel(props: {
               {/* Event log (in-memory) */}
               {events && (
                 <div className="space-y-1">
-                  <p className="text-xs font-semibold">
-                    Events: {events.count} recorded
-                  </p>
+                  <p className="text-xs font-semibold">Events: {events.count} recorded</p>
                   {[...events.events]
                     .reverse()
                     .slice(0, 50)
@@ -1556,10 +1454,8 @@ function WorkflowsPanel(props: {
                         className="text-xs text-destructive break-all"
                       >
                         corrupt tail
-                        {typeof c["line_number"] === "number"
-                          ? ` line ${c["line_number"]}`
-                          : ""}
-                        : {optStr(c["error"]) ?? JSON.stringify(c) ?? ""}
+                        {typeof c["line_number"] === "number" ? ` line ${c["line_number"]}` : ""}:{" "}
+                        {optStr(c["error"]) ?? JSON.stringify(c) ?? ""}
                       </p>
                     ))}
                   {[...durableEvents.events]
@@ -1588,8 +1484,7 @@ function WorkflowsPanel(props: {
                   run={activeRun}
                   onRunChange={(next) => {
                     // A response without a run id must never create an "" entry.
-                    if (next.run_id)
-                      setRuns((prev) => ({ ...prev, [next.run_id]: next }));
+                    if (next.run_id) setRuns((prev) => ({ ...prev, [next.run_id]: next }));
                   }}
                   onNotice={props.onNotice}
                 />
@@ -1606,9 +1501,8 @@ function WorkflowsPanel(props: {
                     <span>{replay.events} event(s) in the run log</span>
                   </p>
                   <p className="text-muted-foreground">
-                    This route reports replayability and lists the event log; it
-                    does not compare a folded replay against the live run, so no
-                    match/mismatch verdict is shown.
+                    This route reports replayability and lists the event log; it does not compare a
+                    folded replay against the live run, so no match/mismatch verdict is shown.
                   </p>
                   {replay.history.length > 0 && (
                     <details>
@@ -1620,8 +1514,7 @@ function WorkflowsPanel(props: {
                           key={`${e.seq}-${e.event_id}`}
                           className="text-xs font-mono text-muted-foreground break-all"
                         >
-                          {e.seq} · {e.event_type} · {e.node_id ?? "—"} ·{" "}
-                          {e.created_at}
+                          {e.seq} · {e.event_type} · {e.node_id ?? "—"} · {e.created_at}
                         </p>
                       ))}
                     </details>
@@ -1632,10 +1525,9 @@ function WorkflowsPanel(props: {
               {/* Projection report */}
               {project && (
                 <p className="text-xs text-muted-foreground">
-                  Projection: status {project.status} · last seq{" "}
-                  {project.last_seq} · {project.event_count} event(s) · graphs [
-                  {project.graph_versions.join(", ")}] · definition recorded:{" "}
-                  {project.definition_recorded ? "yes" : "no"}
+                  Projection: status {project.status} · last seq {project.last_seq} ·{" "}
+                  {project.event_count} event(s) · graphs [{project.graph_versions.join(", ")}] ·
+                  definition recorded: {project.definition_recorded ? "yes" : "no"}
                 </p>
               )}
             </Block>
@@ -1648,11 +1540,7 @@ function WorkflowsPanel(props: {
 
 /* ══ Panel 2: Goals & Missions ══════════════════════════════════════ */
 
-function GoalsPanel(props: {
-  view: GoalsView;
-  refreshKey: number;
-  onNotice: (m: string) => void;
-}) {
+function GoalsPanel(props: { view: GoalsView; refreshKey: number; onNotice: (m: string) => void }) {
   const [contracts, setContracts] = useState<GoalContract[]>([]);
   const [contractsLoading, setContractsLoading] = useState(true);
   const [contractsError, setContractsError] = useState<string | null>(null);
@@ -1665,27 +1553,20 @@ function GoalsPanel(props: {
   const [actionRetry, setActionRetry] = useState<(() => void) | null>(null);
   const [showCreateContract, setShowCreateContract] = useState(false);
   const [newObjective, setNewObjective] = useState("");
-  const [plansByContract, setPlansByContract] = useState<
-    Record<string, PlanVersion[]>
-  >({});
-  const [attemptsByPlan, setAttemptsByPlan] = useState<
-    Record<string, TaskAttempt[]>
-  >({});
+  const [plansByContract, setPlansByContract] = useState<Record<string, PlanVersion[]>>({});
+  const [attemptsByPlan, setAttemptsByPlan] = useState<Record<string, TaskAttempt[]>>({});
   const [planDrafts, setPlanDrafts] = useState<Record<string, string>>({});
   const [intentDrafts, setIntentDrafts] = useState<Record<string, string>>({});
-  const [attemptTarget, setAttemptTarget] = useState<
-    Record<string, AttemptStatus>
-  >({});
-  const [missionTarget, setMissionTarget] = useState<Record<string, string>>(
-    {},
-  );
+  const [attemptTarget, setAttemptTarget] = useState<Record<string, AttemptStatus>>({});
+  const [missionTarget, setMissionTarget] = useState<Record<string, string>>({});
   const [threadDrafts, setThreadDrafts] = useState<Record<string, string>>({});
   const [audit, setAudit] = useState({ goal: "", subtasks: "" });
   const [report, setReport] = useState<IntegrityReport | null>(null);
   const [auditing, setAuditing] = useState(false);
 
   const loadContracts = useCallback(
-    () => runIndependentRead(listGoalContracts, setContracts, setContractsLoading, setContractsError),
+    () =>
+      runIndependentRead(listGoalContracts, setContracts, setContractsLoading, setContractsError),
     [],
   );
 
@@ -1710,9 +1591,7 @@ function GoalsPanel(props: {
     act(async () => {
       if (!newObjective.trim()) throw new Error("Write the objective first.");
       const contract = await createGoalContract(newObjective.trim());
-      props.onNotice(
-        `Contract created — "${contract.objective}" (${contract.status}).`,
-      );
+      props.onNotice(`Contract created — "${contract.objective}" (${contract.status}).`);
       setNewObjective("");
       setShowCreateContract(false);
       await loadContracts();
@@ -1721,8 +1600,7 @@ function GoalsPanel(props: {
   const onSavePlan = (contractId: string) =>
     act(async () => {
       const raw = planDrafts[contractId]?.trim();
-      if (!raw)
-        throw new Error('Plan content is required, e.g. {"steps": ["…"]}.');
+      if (!raw) throw new Error('Plan content is required, e.g. {"steps": ["…"]}.');
       const parsed = parseJsonInput(raw, "Plan content") as Record<string, unknown>;
       const plan = await createGoalPlan(contractId, parsed);
       setPlansByContract((prev) => ({
@@ -1738,9 +1616,7 @@ function GoalsPanel(props: {
       const plan = await approveGoalPlan(contractId, version);
       setPlansByContract((prev) => ({
         ...prev,
-        [contractId]: (prev[contractId] ?? []).map((p) =>
-          p.id === plan.id ? plan : p,
-        ),
+        [contractId]: (prev[contractId] ?? []).map((p) => (p.id === plan.id ? plan : p)),
       }));
       props.onNotice(`Plan v${plan.version} is now "${plan.status}".`);
     });
@@ -1789,12 +1665,9 @@ function GoalsPanel(props: {
 
   const onAddMission = () =>
     act(async () => {
-      if (!newObjective.trim())
-        throw new Error("Write the mission objective first.");
+      if (!newObjective.trim()) throw new Error("Write the mission objective first.");
       const mission = await createMission(newObjective.trim());
-      props.onNotice(
-        `Mission ${mission.mission_id} created (${mission.status}).`,
-      );
+      props.onNotice(`Mission ${mission.mission_id} created (${mission.status}).`);
       await loadMissions();
     });
 
@@ -1812,17 +1685,13 @@ function GoalsPanel(props: {
       if (!threadId) throw new Error("Paste the thread id to attach.");
       const updated = await attachMissionThread(missionId, threadId);
       setThreadDrafts((prev) => ({ ...prev, [missionId]: "" }));
-      props.onNotice(
-        `Thread attached — mission now has ${updated.thread_ids.length} thread(s).`,
-      );
+      props.onNotice(`Thread attached — mission now has ${updated.thread_ids.length} thread(s).`);
       await loadMissions();
     });
 
   return (
     <div className="space-y-4">
-      {actionError && (
-        <ErrorBox message={actionError} onRetry={actionRetry ?? undefined} />
-      )}
+      {actionError && <ErrorBox message={actionError} onRetry={actionRetry ?? undefined} />}
 
       {props.view === "goals" && (
         <>
@@ -1836,10 +1705,7 @@ function GoalsPanel(props: {
             {showCreateContract && (
               <div className="flex gap-2 items-end flex-wrap">
                 <div className="flex-1 min-w-56">
-                  <Field
-                    label="Objective"
-                    hint="The goal this contract commits to."
-                  >
+                  <Field label="Objective" hint="The goal this contract commits to.">
                     <input
                       value={newObjective}
                       onChange={(e) => setNewObjective(e.target.value)}
@@ -1871,14 +1737,9 @@ function GoalsPanel(props: {
             >
               <div className="space-y-2">
                 {contracts.map((c) => (
-                  <div
-                    key={c.id}
-                    className="rounded-lg border border-border/50 p-3 space-y-2"
-                  >
+                  <div key={c.id} className="rounded-lg border border-border/50 p-3 space-y-2">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-xs font-semibold flex-1 min-w-40">
-                        {c.objective}
-                      </p>
+                      <p className="text-xs font-semibold flex-1 min-w-40">{c.objective}</p>
                       <Badge tone={statusTone(c.status)}>{c.status}</Badge>
                     </div>
                     <p className="text-xs font-mono text-muted-foreground">
@@ -1892,9 +1753,7 @@ function GoalsPanel(props: {
                         className="rounded-md border border-border/40 bg-muted/20 p-2 space-y-1.5"
                       >
                         <p className="text-xs flex items-center gap-2 flex-wrap">
-                          <span className="font-mono font-semibold">
-                            plan v{p.version}
-                          </span>
+                          <span className="font-mono font-semibold">plan v{p.version}</span>
                           <Badge tone={statusTone(p.status)}>{p.status}</Badge>
                         </p>
                         <p
@@ -1927,18 +1786,12 @@ function GoalsPanel(props: {
                               />
                             </Field>
                           </div>
-                          <Btn
-                            variant="ghost"
-                            onClick={() => void onStartAttempt(c.id, p.id)}
-                          >
+                          <Btn variant="ghost" onClick={() => void onStartAttempt(c.id, p.id)}>
                             Start attempt
                           </Btn>
                         </div>
                         {(attemptsByPlan[p.id] ?? []).map((a) => (
-                          <div
-                            key={a.id}
-                            className="flex items-center gap-2 flex-wrap text-xs"
-                          >
+                          <div key={a.id} className="flex items-center gap-2 flex-wrap text-xs">
                             <span className="font-mono">{a.id}</span>
                             <Badge tone={statusTone(a.status)}>{a.status}</Badge>
                             <span
@@ -1963,10 +1816,7 @@ function GoalsPanel(props: {
                                 </option>
                               ))}
                             </select>
-                            <Btn
-                              variant="ghost"
-                              onClick={() => void onAttemptTransition(c.id, a)}
-                            >
+                            <Btn variant="ghost" onClick={() => void onAttemptTransition(c.id, a)}>
                               Apply
                             </Btn>
                           </div>
@@ -2000,10 +1850,9 @@ function GoalsPanel(props: {
                   </div>
                 ))}
                 <p className="text-xs text-muted-foreground">
-                  Note: the API exposes no “list plans/attempts” route
-                  (goal_contracts.py has no GET for them), so plans and attempts
-                  appear here only after you create them in this session — ids
-                  come from the create responses.
+                  Note: the API exposes no “list plans/attempts” route (goal_contracts.py has no GET
+                  for them), so plans and attempts appear here only after you create them in this
+                  session — ids come from the create responses.
                 </p>
               </div>
             </StateBoundary>
@@ -2026,13 +1875,9 @@ function GoalsPanel(props: {
             <Field label="Subtasks" hint="One per line.">
               <textarea
                 value={audit.subtasks}
-                onChange={(e) =>
-                  setAudit({ ...audit, subtasks: e.target.value })
-                }
+                onChange={(e) => setAudit({ ...audit, subtasks: e.target.value })}
                 rows={3}
-                placeholder={
-                  "Build the email template\nAdd a kafka event stream\nWrite tests"
-                }
+                placeholder={"Build the email template\nAdd a kafka event stream\nWrite tests"}
                 className={inputCls}
               />
             </Field>
@@ -2047,20 +1892,15 @@ function GoalsPanel(props: {
                     {report.is_aligned ? "aligned" : "MISALIGNED"}
                   </Badge>
                   <Badge tone={report.scope_creep_detected ? "amber" : "gray"}>
-                    {report.scope_creep_detected
-                      ? "scope creep detected"
-                      : "no scope creep"}
+                    {report.scope_creep_detected ? "scope creep detected" : "no scope creep"}
                   </Badge>
-                  <Badge
-                    tone={report.overengineering_detected ? "amber" : "gray"}
-                  >
+                  <Badge tone={report.overengineering_detected ? "amber" : "gray"}>
                     {report.overengineering_detected
                       ? "overengineering detected"
                       : "no overengineering"}
                   </Badge>
                   <span>
-                    drift score {report.drift_score} ·{" "}
-                    {report.audited_subtasks_count} subtask(s)
+                    drift score {report.drift_score} · {report.audited_subtasks_count} subtask(s)
                   </span>
                 </p>
                 {report.findings.map((f) => (
@@ -2090,10 +1930,7 @@ function GoalsPanel(props: {
           <Block title="Missions">
             <div className="flex gap-2 items-end flex-wrap">
               <div className="flex-1 min-w-56">
-                <Field
-                  label="New mission objective"
-                  hint="3–5000 chars (server limit)."
-                >
+                <Field label="New mission objective" hint="3–5000 chars (server limit).">
                   <input
                     value={newObjective}
                     onChange={(e) => setNewObjective(e.target.value)}
@@ -2126,15 +1963,12 @@ function GoalsPanel(props: {
                     className="rounded-lg border border-border/50 p-3 space-y-2"
                   >
                     <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-xs font-semibold flex-1 min-w-40">
-                        {m.objective}
-                      </p>
+                      <p className="text-xs font-semibold flex-1 min-w-40">{m.objective}</p>
                       <Badge tone={statusTone(m.status)}>{m.status}</Badge>
                     </div>
                     <p className="text-xs font-mono text-muted-foreground">
-                      {m.mission_id} · {m.thread_ids.length} thread(s) ·{" "}
-                      {m.artifacts.length} artifact(s) · created{" "}
-                      {epochSecondsStamp(m.created_at)}
+                      {m.mission_id} · {m.thread_ids.length} thread(s) · {m.artifacts.length}{" "}
+                      artifact(s) · created {epochSecondsStamp(m.created_at)}
                     </p>
                     {m.thread_ids.length > 0 && (
                       <p className="text-xs font-mono text-muted-foreground break-all">
@@ -2159,10 +1993,7 @@ function GoalsPanel(props: {
                           </option>
                         ))}
                       </select>
-                      <Btn
-                        variant="ghost"
-                        onClick={() => void onMissionTransition(m)}
-                      >
+                      <Btn variant="ghost" onClick={() => void onMissionTransition(m)}>
                         Transition
                       </Btn>
                       <div className="flex-1 min-w-44">
@@ -2180,19 +2011,16 @@ function GoalsPanel(props: {
                           />
                         </Field>
                       </div>
-                      <Btn
-                        variant="ghost"
-                        onClick={() => void onAttachThread(m.mission_id)}
-                      >
+                      <Btn variant="ghost" onClick={() => void onAttachThread(m.mission_id)}>
                         Attach
                       </Btn>
                     </div>
                   </div>
                 ))}
                 <p className="text-xs text-muted-foreground">
-                  The server answers 404 when a transition is illegal for the
-                  mission’s current status (missions.py refuses outside its
-                  documented state machine) — nothing is applied client-side.
+                  The server answers 404 when a transition is illegal for the mission’s current
+                  status (missions.py refuses outside its documented state machine) — nothing is
+                  applied client-side.
                 </p>
               </div>
             </StateBoundary>
@@ -2205,10 +2033,7 @@ function GoalsPanel(props: {
 
 /* ══ Panel 3: Checkpoints & Jobs ════════════════════════════════════ */
 
-function OpsPanel(props: {
-  refreshKey: number;
-  onNotice: (m: string) => void;
-}) {
+function OpsPanel(props: { refreshKey: number; onNotice: (m: string) => void }) {
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
   const [cpLoading, setCpLoading] = useState(true);
   const [cpError, setCpError] = useState<string | null>(null);
@@ -2271,17 +2096,12 @@ function OpsPanel(props: {
   const act = (fn: () => Promise<void>) => runRetryableAction(fn, setActionError, setActionRetry);
 
   const checkpointRoot = (checkpointId: string) =>
-    checkpoints.find((checkpoint) => checkpoint.checkpoint_id === checkpointId)
-      ?.root_path || ".";
+    checkpoints.find((checkpoint) => checkpoint.checkpoint_id === checkpointId)?.root_path || ".";
 
   const onCreateCheckpoint = () =>
     act(async () => {
-      if (!cpDraft.label.trim())
-        throw new Error("Give the checkpoint a label.");
-      const created = await createCheckpoint(
-        cpDraft.label.trim(),
-        cpDraft.rootPath.trim() || ".",
-      );
+      if (!cpDraft.label.trim()) throw new Error("Give the checkpoint a label.");
+      const created = await createCheckpoint(cpDraft.label.trim(), cpDraft.rootPath.trim() || ".");
       props.onNotice(
         `Checkpoint ${created.checkpoint_id} created — ${created.files_count} file(s).`,
       );
@@ -2291,19 +2111,13 @@ function OpsPanel(props: {
 
   const onDiff = (checkpointId: string) =>
     act(async () => {
-      const diff = await getCheckpointDiff(
-        checkpointId,
-        checkpointRoot(checkpointId),
-      );
+      const diff = await getCheckpointDiff(checkpointId, checkpointRoot(checkpointId));
       setDiffs((prev) => ({ ...prev, [checkpointId]: diff }));
     });
 
   const onRollback = (checkpointId: string) =>
     act(async () => {
-      const result = await rollbackCheckpoint(
-        checkpointId,
-        checkpointRoot(checkpointId),
-      );
+      const result = await rollbackCheckpoint(checkpointId, checkpointRoot(checkpointId));
       props.onNotice(
         `Rolled back to ${result.checkpoint_id} — ${result.restored_files_count} file(s) restored.`,
       );
@@ -2312,17 +2126,14 @@ function OpsPanel(props: {
 
   const onSubmitJob = () =>
     act(async () => {
-      if (!jobDraft.command.trim())
-        throw new Error("Enter the command to run.");
+      if (!jobDraft.command.trim()) throw new Error("Enter the command to run.");
       const result = await submitJob({
         command: jobDraft.command.trim(),
         ...(jobDraft.title.trim() ? { title: jobDraft.title.trim() } : {}),
         priority: jobDraft.priority,
         timeout_seconds: Number(jobDraft.timeout) || 300,
       });
-      props.onNotice(
-        `Job ${result.job_id} queued as "${result.title}" (${result.priority}).`,
-      );
+      props.onNotice(`Job ${result.job_id} queued as "${result.title}" (${result.priority}).`);
       await loadJobs();
     });
 
@@ -2341,9 +2152,7 @@ function OpsPanel(props: {
 
   return (
     <div className="space-y-4">
-      {actionError && (
-        <ErrorBox message={actionError} onRetry={actionRetry ?? undefined} />
-      )}
+      {actionError && <ErrorBox message={actionError} onRetry={actionRetry ?? undefined} />}
 
       {/* Checkpoints — /checkpoints */}
       <Block title="Checkpoints (git-shadow snapshots)">
@@ -2352,9 +2161,7 @@ function OpsPanel(props: {
             <Field label="Label">
               <input
                 value={cpDraft.label}
-                onChange={(e) =>
-                  setCpDraft({ ...cpDraft, label: e.target.value })
-                }
+                onChange={(e) => setCpDraft({ ...cpDraft, label: e.target.value })}
                 placeholder="Before billing refactor"
                 className={inputCls}
               />
@@ -2364,9 +2171,7 @@ function OpsPanel(props: {
             <Field label="Root path" hint="Server-side working directory.">
               <input
                 value={cpDraft.rootPath}
-                onChange={(e) =>
-                  setCpDraft({ ...cpDraft, rootPath: e.target.value })
-                }
+                onChange={(e) => setCpDraft({ ...cpDraft, rootPath: e.target.value })}
                 className={`${inputCls} font-mono`}
               />
             </Field>
@@ -2397,17 +2202,11 @@ function OpsPanel(props: {
                   className="rounded-lg border border-border/50 p-3 space-y-1.5"
                 >
                   <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-xs font-semibold flex-1 min-w-40">
-                      {c.label}
-                    </p>
+                    <p className="text-xs font-semibold flex-1 min-w-40">{c.label}</p>
                     <Badge tone="gray">{c.files_count} file(s)</Badge>
                     <Badge
                       tone={
-                        c.test_passed === true
-                          ? "green"
-                          : c.test_passed === false
-                            ? "red"
-                            : "gray"
+                        c.test_passed === true ? "green" : c.test_passed === false ? "red" : "gray"
                       }
                     >
                       {c.test_passed === true
@@ -2439,13 +2238,8 @@ function OpsPanel(props: {
                         {diff.diff_count} file(s) differ from current workspace
                       </p>
                       {Object.entries(diff.diffs).map(([file, diff]) => (
-                        <details
-                          key={file}
-                          className="rounded border border-border/40 p-1.5"
-                        >
-                          <summary className="text-xs font-mono cursor-pointer">
-                            {file}
-                          </summary>
+                        <details key={file} className="rounded border border-border/40 p-1.5">
+                          <summary className="text-xs font-mono cursor-pointer">{file}</summary>
                           <pre className="text-xs font-mono text-muted-foreground whitespace-pre-wrap break-all max-h-64 overflow-y-auto">
                             {diff}
                           </pre>
@@ -2462,10 +2256,7 @@ function OpsPanel(props: {
 
       {/* Jobs — /jobs */}
       <Block title="Background jobs">
-        <SettingsRow
-          label="Status filter"
-          description="Narrow the queue to one job status."
-        >
+        <SettingsRow label="Status filter" description="Narrow the queue to one job status.">
           <div className="flex items-center gap-2 flex-wrap">
             <select
               value={jobStatus}
@@ -2476,14 +2267,7 @@ function OpsPanel(props: {
               title="Filter by status"
             >
               <option value="">all statuses</option>
-              {[
-                "queued",
-                "running",
-                "completed",
-                "failed",
-                "timed_out",
-                "cancelled",
-              ].map((s) => (
+              {["queued", "running", "completed", "failed", "timed_out", "cancelled"].map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
@@ -2495,20 +2279,15 @@ function OpsPanel(props: {
           </div>
         </SettingsRow>
         <p className="text-xs text-muted-foreground">
-          Submitting a host job requires an authenticated operator session — the
-          server enforces this (jobs.py) and the API answers 403 otherwise.
+          Submitting a host job requires an authenticated operator session — the server enforces
+          this (jobs.py) and the API answers 403 otherwise.
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <div className="sm:col-span-2">
-            <Field
-              label="Command"
-              hint="Shell string or command to run on the host."
-            >
+            <Field label="Command" hint="Shell string or command to run on the host.">
               <input
                 value={jobDraft.command}
-                onChange={(e) =>
-                  setJobDraft({ ...jobDraft, command: e.target.value })
-                }
+                onChange={(e) => setJobDraft({ ...jobDraft, command: e.target.value })}
                 placeholder="node --version"
                 className={`${inputCls} font-mono`}
               />
@@ -2517,9 +2296,7 @@ function OpsPanel(props: {
           <Field label="Title">
             <input
               value={jobDraft.title}
-              onChange={(e) =>
-                setJobDraft({ ...jobDraft, title: e.target.value })
-              }
+              onChange={(e) => setJobDraft({ ...jobDraft, title: e.target.value })}
               placeholder="Check node version"
               className={inputCls}
             />
@@ -2527,9 +2304,7 @@ function OpsPanel(props: {
           <Field label="Priority">
             <select
               value={jobDraft.priority}
-              onChange={(e) =>
-                setJobDraft({ ...jobDraft, priority: e.target.value })
-              }
+              onChange={(e) => setJobDraft({ ...jobDraft, priority: e.target.value })}
               className={inputCls}
             >
               {["critical", "high", "normal", "low"].map((p) => (
@@ -2552,11 +2327,7 @@ function OpsPanel(props: {
           skeleton={<SkeletonList rows={2} />}
           emptyState={
             <EmptyState
-              title={
-                jobStatus
-                  ? `No jobs with status "${jobStatus}"`
-                  : "No background jobs"
-              }
+              title={jobStatus ? `No jobs with status "${jobStatus}"` : "No background jobs"}
               hint={
                 jobStatus
                   ? "Clear the filter to see everything in the queue."
@@ -2569,44 +2340,28 @@ function OpsPanel(props: {
             {jobs.map((j) => {
               const log = logs[j.job_id];
               return (
-                <div
-                  key={j.job_id}
-                  className="rounded-lg border border-border/50 p-3 space-y-1.5"
-                >
+                <div key={j.job_id} className="rounded-lg border border-border/50 p-3 space-y-1.5">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-xs font-semibold flex-1 min-w-40">
-                      {j.title ?? j.job_id}
-                    </p>
+                    <p className="text-xs font-semibold flex-1 min-w-40">{j.title ?? j.job_id}</p>
                     <Badge tone={statusTone(j.status)}>{j.status}</Badge>
                     {j.exit_code !== null && (
-                      <Badge tone={j.exit_code === 0 ? "green" : "red"}>
-                        exit {j.exit_code}
-                      </Badge>
+                      <Badge tone={j.exit_code === 0 ? "green" : "red"}>exit {j.exit_code}</Badge>
                     )}
                     {j.execution_seconds !== null && (
-                      <Badge tone="gray">
-                        {j.execution_seconds.toFixed(1)}s
-                      </Badge>
+                      <Badge tone="gray">{j.execution_seconds.toFixed(1)}s</Badge>
                     )}
                   </div>
                   <p className="text-xs font-mono text-muted-foreground break-all">
                     {j.job_id} · started {epochSecondsStamp(j.started_at)} · finished{" "}
                     {epochSecondsStamp(j.completed_at)}
                   </p>
-                  {j.error && (
-                    <p className="text-xs text-destructive break-all">
-                      {j.error}
-                    </p>
-                  )}
+                  {j.error && <p className="text-xs text-destructive break-all">{j.error}</p>}
                   <div className="flex gap-2 flex-wrap">
                     <Btn variant="ghost" onClick={() => void onLogs(j.job_id)}>
                       <ScrollText className="size-3.5" /> Logs
                     </Btn>
                     {(j.status === "queued" || j.status === "running") && (
-                      <Btn
-                        variant="danger"
-                        onClick={() => void onCancelJob(j.job_id)}
-                      >
+                      <Btn variant="danger" onClick={() => void onCancelJob(j.job_id)}>
                         Cancel job
                       </Btn>
                     )}
@@ -2615,9 +2370,7 @@ function OpsPanel(props: {
                     <div className="rounded border border-border/40 bg-muted/20 p-2 space-y-1">
                       <p className="text-xs font-semibold">
                         logs · {log.status}
-                        {log.exit_code !== null
-                          ? ` · exit ${log.exit_code}`
-                          : ""}
+                        {log.exit_code !== null ? ` · exit ${log.exit_code}` : ""}
                       </p>
                       <pre className="text-xs font-mono whitespace-pre-wrap break-all max-h-52 overflow-y-auto">
                         {log.stdout || "(no stdout)"}

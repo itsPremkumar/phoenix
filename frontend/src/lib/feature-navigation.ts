@@ -15,46 +15,38 @@ import {
   roomViewUrl,
   workspaceViewUrl,
   workspaceViewUrlFor,
-} from "./workspace-view"
+} from "./workspace-view";
 
 type EntityKind =
-  | "project"
-  | "board"
-  | "room"
-  | "company"
-  | "bot"
-  | "run"
-  | "thread"
-  | "skills"
-  | "messages"
+  "project" | "board" | "room" | "company" | "bot" | "run" | "thread" | "skills" | "messages";
 
 export interface EntityRef {
-  kind: EntityKind
-  id: string
-  panel?: string
+  kind: EntityKind;
+  id: string;
+  panel?: string;
 }
 
 /** Build the canonical URL for any entity. No call site writes a URL itself. */
 export function entityUrl(ref: EntityRef): string {
   switch (ref.kind) {
     case "project":
-      return projectViewUrl(ref.id)
+      return projectViewUrl(ref.id);
     case "board":
-      return boardViewUrl(ref.id)
+      return boardViewUrl(ref.id);
     case "room":
-      return roomViewUrl(ref.id)
+      return roomViewUrl(ref.id);
     case "company":
-      return companyViewUrl(ref.id, ref.panel)
+      return companyViewUrl(ref.id, ref.panel);
     case "bot":
-      return botDetailUrl(ref.id)
+      return botDetailUrl(ref.id);
     case "messages":
-      return workspaceViewUrl("messages")
+      return workspaceViewUrl("messages");
     case "skills":
-      return workspaceViewUrl("skills")
+      return workspaceViewUrl("skills");
     case "run":
-      return workspaceViewUrlFor("run-inspector", "/", { run: ref.id })
+      return workspaceViewUrlFor("run-inspector", "/", { run: ref.id });
     case "thread":
-      return workspaceViewUrlFor("chat", "/", { thread: ref.id })
+      return workspaceViewUrlFor("chat", "/", { thread: ref.id });
   }
 }
 

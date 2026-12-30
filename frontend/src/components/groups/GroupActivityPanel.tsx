@@ -24,16 +24,16 @@
 import { AlertTriangle, FileCode2, Hand, RefreshCw } from "lucide-react";
 
 import {
+  type AgentActivity,
   activityHeadline,
   activityTone,
   availableSubjects,
   conflictRows,
   isKnownActivity,
   membershipHeadline,
-  sortByUrgency,
-  type AgentActivity,
   type RoomActivity,
   type SoftConflict,
+  sortByUrgency,
 } from "@/lib/group-activity";
 
 /**
@@ -77,7 +77,10 @@ function ConflictRow({ conflict }: { conflict: SoftConflict }) {
       />
       <span className="min-w-0">
         <span className="font-mono">{conflict.subject}</span>
-        <span className="text-muted-foreground"> — {conflict.holders.map((h) => `@${h}`).join(", ")}</span>
+        <span className="text-muted-foreground">
+          {" "}
+          — {conflict.holders.map((h) => `@${h}`).join(", ")}
+        </span>
         {conflict.reclaimable ? (
           <span className="text-amber-600 dark:text-amber-400">
             {" "}
@@ -110,7 +113,8 @@ export function GroupActivityPanel({
         <FileCode2 className="size-3" aria-hidden="true" />
         Live activity
         <span className="font-normal text-muted-foreground">
-          · {snapshot ? membershipHeadline(snapshot) : error ? "membership not reported" : "reading…"}
+          ·{" "}
+          {snapshot ? membershipHeadline(snapshot) : error ? "membership not reported" : "reading…"}
         </span>
         <button
           type="button"
@@ -148,7 +152,10 @@ export function GroupActivityPanel({
               </p>
               <ul className="space-y-1">
                 {conflictRows(snapshot).map((conflict) => (
-                  <ConflictRow key={`${conflict.subject}:${conflict.holders.join(",")}`} conflict={conflict} />
+                  <ConflictRow
+                    key={`${conflict.subject}:${conflict.holders.join(",")}`}
+                    conflict={conflict}
+                  />
                 ))}
               </ul>
             </>
@@ -157,8 +164,9 @@ export function GroupActivityPanel({
             <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1.5 flex items-start gap-1.5">
               <Hand className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
               <span>
-                Unclaimed after a stop: <span className="font-mono">{availableSubjects(snapshot).join(", ")}</span>. Check the
-                unfinished work before assuming it is intact.
+                Unclaimed after a stop:{" "}
+                <span className="font-mono">{availableSubjects(snapshot).join(", ")}</span>. Check
+                the unfinished work before assuming it is intact.
               </span>
             </p>
           ) : null}
@@ -177,8 +185,12 @@ function ActivityRow({ agent }: { agent: AgentActivity }) {
       <span className={`${dot(tone)} mt-1`} aria-hidden="true" />
       <span className="min-w-0 flex-1">
         <span className="font-medium">{agent.bot_name}</span>
-        <span className={`ml-1.5 ${TEXT[tone] ?? TEXT["unknown"]}`}>{stateText(agent.activity)}</span>
-        {agent.health ? <span className="text-muted-foreground"> · health {agent.health}</span> : null}
+        <span className={`ml-1.5 ${TEXT[tone] ?? TEXT["unknown"]}`}>
+          {stateText(agent.activity)}
+        </span>
+        {agent.health ? (
+          <span className="text-muted-foreground"> · health {agent.health}</span>
+        ) : null}
         {held ? (
           <>
             <span className="text-muted-foreground"> · </span>

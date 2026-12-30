@@ -1,64 +1,64 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  Plus,
-  MessageSquare,
-  Search,
-  PanelLeftClose,
-  PanelLeft,
-  MoreHorizontal,
-  Pencil,
-  GitBranch,
-  FolderInput,
-  Trash2,
-  Download,
-  Upload,
-  FileText,
-  Settings,
-  Folder,
-  FolderSearch,
-  ChevronRight,
   ChevronDown,
+  ChevronRight,
+  Download,
+  FileText,
+  Folder,
+  FolderInput,
+  FolderSearch,
+  GitBranch,
+  MessageSquare,
+  MoreHorizontal,
+  PanelLeft,
+  PanelLeftClose,
+  Pencil,
+  Plus,
+  Search,
+  Settings,
+  Trash2,
+  Upload,
 } from "lucide-react";
-import type { Thread } from "@/types/chat";
-import type { BotProfile } from "@/types/bots";
-import type { WorkspaceView } from "@/lib/workspace-view";
-import {
-  searchThreads,
-  deleteThread,
-  renameThread,
-  branchThread,
-  moveThread,
-  threadTitle,
-} from "@/lib/threads-ext";
-import {
-  searchLocalMessages,
-  removeLocalThread,
-  upsertLocalThread,
-  historyArchiveStats,
-  clearLocalStore,
-  type SearchHit,
-} from "@/lib/history-store";
+import type { ReactNode } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { BrandMark } from "@/components/BrandLogo";
+import { ChatRoster } from "@/components/chat/ChatRoster";
+import { ThreadRowActionsContext } from "@/components/chat-shell/BotWorkspaceRail";
+import { ChatShell } from "@/components/chat-shell/ChatShell";
+import { useScrollParent } from "@/components/hooks/use-scroll-parent";
+import { useFocusTrap, useScrollLock } from "@/lib/a11y";
+import { text } from "@/lib/api-envelope";
+import { branding } from "@/lib/branding";
 import {
   browserStorage,
   readPinnedThreads,
   togglePinnedThread,
   writePinnedThreads,
 } from "@/lib/chat-experience";
-import { listProjects, type Project } from "@/lib/projects";
-import { errMsg } from "@/lib/http";
-import { text } from "@/lib/api-envelope";
-import { branding } from "@/lib/branding";
-import { BrandMark } from "@/components/BrandLogo";
-import { ChatShell } from "@/components/chat-shell/ChatShell";
-import { ThreadRowActionsContext } from "@/components/chat-shell/BotWorkspaceRail";
-import { ChatRoster } from "@/components/chat/ChatRoster";
 import dynamic from "@/lib/dynamic";
-import { useFocusTrap, useScrollLock } from "@/lib/a11y";
-import { useScrollParent } from "@/components/hooks/use-scroll-parent";
+import {
+  clearLocalStore,
+  historyArchiveStats,
+  removeLocalThread,
+  type SearchHit,
+  searchLocalMessages,
+  upsertLocalThread,
+} from "@/lib/history-store";
+import { errMsg } from "@/lib/http";
+import { listProjects, type Project } from "@/lib/projects";
+import {
+  branchThread,
+  deleteThread,
+  moveThread,
+  renameThread,
+  searchThreads,
+  threadTitle,
+} from "@/lib/threads-ext";
+import type { WorkspaceView } from "@/lib/workspace-view";
+import type { BotProfile } from "@/types/bots";
+import type { Thread } from "@/types/chat";
 // One source for the build's version: `frontend/package.json` is one of the
 // three files `scripts/verify_versions.sh` pins, so the chip cannot drift from
 // the release the way the hardcoded `v3.0` it replaced had (the app shipped
@@ -229,9 +229,7 @@ export function ThreadSidebar({
     return () => query.removeEventListener("change", apply);
   }, []);
   const [search, setSearch] = useState("");
-  const [serverHits, setServerHits] = useState<Array<
-    Record<string, unknown>
-  > | null>(null);
+  const [serverHits, setServerHits] = useState<Array<Record<string, unknown>> | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{
     id: string;
@@ -242,12 +240,17 @@ export function ThreadSidebar({
   const [error, setError] = useState<string | null>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
-  const [storage, setStorage] = useState<Awaited<ReturnType<typeof historyArchiveStats>> | null>(null);
+  const [storage, setStorage] = useState<Awaited<ReturnType<typeof historyArchiveStats>> | null>(
+    null,
+  );
   const [storageError, setStorageError] = useState<string | null>(null);
   const importMsgTimerRef = React.useRef<number | null>(null);
-  useEffect(() => () => {
-    if (importMsgTimerRef.current !== null) window.clearTimeout(importMsgTimerRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (importMsgTimerRef.current !== null) window.clearTimeout(importMsgTimerRef.current);
+    },
+    [],
+  );
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
 
   // Every search write goes through here: a query shorter than two characters
@@ -347,15 +350,11 @@ export function ThreadSidebar({
       ]);
       if (searchGenerationRef.current !== generation) return;
       if (localResult.status === "fulfilled") setMessageHits(localResult.value);
-      else
-        setError(`Local message search failed. ${errMsg(localResult.reason)}`);
-      if (serverResult.status === "fulfilled")
-        setServerHits(serverResult.value);
+      else setError(`Local message search failed. ${errMsg(localResult.reason)}`);
+      if (serverResult.status === "fulfilled") setServerHits(serverResult.value);
       else {
         setServerHits(null);
-        setError(
-          `Server conversation search failed. ${errMsg(serverResult.reason)}`,
-        );
+        setError(`Server conversation search failed. ${errMsg(serverResult.reason)}`);
       }
     };
     const t = window.setTimeout(() => {
@@ -374,9 +373,7 @@ export function ThreadSidebar({
   // implicit index signature), so the row is widened by spreading it into a
   // fresh literal rather than bridged with `as unknown as`.
   const titleOf = (t: Thread): string => threadTitle({ ...t });
-  const local = threads.filter((t) =>
-    titleOf(t).toLowerCase().includes(search.toLowerCase()),
-  );
+  const local = threads.filter((t) => titleOf(t).toLowerCase().includes(search.toLowerCase()));
 
   /**
    * Conversations grouped by the project the server assigned them to.
@@ -402,9 +399,7 @@ export function ThreadSidebar({
     }
     return order.map((key) => ({
       key,
-      name: key
-        ? projects.find((p) => p.id === key)?.name || key
-        : "No project",
+      name: key ? projects.find((p) => p.id === key)?.name || key : "No project",
       isUngrouped: key === "",
       items: buckets.get(key) ?? [],
     }));
@@ -431,9 +426,7 @@ export function ThreadSidebar({
             {renaming?.id === t.thread_id ? (
               <input
                 value={renaming.title}
-                onChange={(e) =>
-                  setRenaming({ id: t.thread_id, title: e.target.value })
-                }
+                onChange={(e) => setRenaming({ id: t.thread_id, title: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void doRename();
                   if (e.key === "Escape") setRenaming(null);
@@ -444,9 +437,7 @@ export function ThreadSidebar({
               />
             ) : (
               <span className="flex-1 min-w-0">
-                <span className="block truncate">
-                  {titleOf(t)}
-                </span>
+                <span className="block truncate">{titleOf(t)}</span>
                 {!scopeLabel && ownerLabel(t) && (
                   <span className="block text-xs text-primary/80 font-medium truncate">
                     {ownerLabel(t)}
@@ -499,9 +490,7 @@ export function ThreadSidebar({
             />
             {moving === t.thread_id ? (
               <div className="p-1.5 space-y-1">
-                <p className="text-xs font-semibold text-muted-foreground px-1">
-                  Move to project…
-                </p>
+                <p className="text-xs font-semibold text-muted-foreground px-1">Move to project…</p>
                 <select
                   defaultValue=""
                   onChange={(e) => {
@@ -711,7 +700,10 @@ export function ThreadSidebar({
         {/* Top Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-border/70 px-4 py-3">
           <div className="flex items-center gap-2 min-w-0">
-            <span id="thread-sidebar-title" className="text-xs font-semibold text-foreground truncate">
+            <span
+              id="thread-sidebar-title"
+              className="text-xs font-semibold text-foreground truncate"
+            >
               {scopeLabel ? `${scopeLabel}'s Space` : "Agent Workspace"}
             </span>
           </div>
@@ -746,9 +738,7 @@ export function ThreadSidebar({
               pinnedThreadIds={pinnedThreadIds}
             >
               {(visibleThreads) => (
-                <ThreadRowActionsContext.Provider
-                  value={threadRowActions}
-                >
+                <ThreadRowActionsContext.Provider value={threadRowActions}>
                   <ChatShell
                     bots={bots}
                     activeBot={activeBot}
@@ -778,11 +768,7 @@ export function ThreadSidebar({
                   type="button"
                   onClick={() => onNewChat()}
                   className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95 shadow-xs motion-safe:transition-opacity motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
-                  title={
-                    scopeLabel
-                      ? `Start a new chat with ${scopeLabel}`
-                      : "Start a new chat"
-                  }
+                  title={scopeLabel ? `Start a new chat with ${scopeLabel}` : "Start a new chat"}
                 >
                   <Plus className="size-4" />
                   <span className="truncate">
@@ -829,9 +815,7 @@ export function ThreadSidebar({
                     className="w-full bg-muted/50 border border-border/60 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
                   />
                 </div>
-                {error && (
-                  <p className="text-xs text-destructive mt-1.5">{error}</p>
-                )}
+                {error && <p className="text-xs text-destructive mt-1.5">{error}</p>}
               </div>
 
               <div className="p-2 space-y-1">
@@ -844,8 +828,7 @@ export function ThreadSidebar({
                   <div className="text-center py-8 text-xs text-muted-foreground">
                     Loading conversations…
                   </div>
-                ) : (serverHits !== null ? [] : local).length === 0 &&
-                  serverHits === null ? (
+                ) : (serverHits !== null ? [] : local).length === 0 && serverHits === null ? (
                   <div className="text-center py-8 text-xs text-muted-foreground">
                     {threadsError ? (
                       <div role="alert" className="space-y-1.5 text-destructive">
@@ -864,89 +847,80 @@ export function ThreadSidebar({
                       "No conversations yet — send a message to start one."
                     )}
                   </div>
+                ) : serverHits !== null ? (
+                  serverHits.slice(0, 15).map((h, i) => {
+                    const id = text(h["thread_id"]) || text(h["id"]) || String(i);
+                    const title = text(h["title"]) || text(h["display_name"]) || "Untitled";
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        data-hit-row=""
+                        onClick={() => selectThread(id)}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
+                      >
+                        <MessageSquare className="size-3.5 shrink-0 opacity-60" />
+                        <span className="truncate flex-1">{title}</span>
+                      </button>
+                    );
+                  })
                 ) : (
-                  serverHits !== null
-                      ? serverHits.slice(0, 15).map((h, i) => {
-                          const id =
-                            text(h["thread_id"]) || text(h["id"]) || String(i);
-                          const title =
-                            text(h["title"]) ||
-                            text(h["display_name"]) ||
-                            "Untitled";
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              data-hit-row=""
-                              onClick={() => selectThread(id)}
-                              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
-                            >
-                              <MessageSquare className="size-3.5 shrink-0 opacity-60" />
-                              <span className="truncate flex-1">{title}</span>
-                            </button>
-                          );
-                        })
-                      : groups.map((group) => {
-                          const isCollapsed = collapsed[group.key] === true;
-                          return (
-                            <div key={group.key} className="space-y-0.5">
-                              {/* Two controls, so they sit in one row rather than
+                  groups.map((group) => {
+                    const isCollapsed = collapsed[group.key] === true;
+                    return (
+                      <div key={group.key} className="space-y-0.5">
+                        {/* Two controls, so they sit in one row rather than
                                   one inside the other: the expander owns the whole
                                   line, and the drill-down is a separate 26px
                                   target beside it (above the 24px floor, so it
                                   needs no grown hit area on a 2px stack). */}
-                              <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                data-hit-row=""
-                                onClick={() => toggleGroup(group.key)}
-                                aria-expanded={!isCollapsed}
-                                className="w-full flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-left flex-1 min-w-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
-                                title={
-                                  group.isUngrouped
-                                    ? "Conversations not in any project"
-                                    : `Conversations in ${group.name}`
-                                }
-                              >
-                                {isCollapsed ? (
-                                  <ChevronRight className="size-3 shrink-0" />
-                                ) : (
-                                  <ChevronDown className="size-3 shrink-0" />
-                                )}
-                                {group.isUngrouped ? (
-                                  <MessageSquare className="size-3 shrink-0" />
-                                ) : (
-                                  <Folder className="size-3 shrink-0" />
-                                )}
-                                <span className="truncate flex-1 normal-case tracking-normal">
-                                  {group.name}
-                                </span>
-                                <span className="font-bold">
-                                  {group.items.length}
-                                </span>
-                              </button>
-                              {!group.isUngrouped && onOpenProjectDetails && (
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenProjectDetails(group.key)}
-                                  className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-muted shrink-0 motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
-                                  aria-label={`Open full project details for ${group.name}`}
-                                >
-                                  <FolderSearch className="size-3.5" />
-                                </button>
-                              )}
-                              </div>
-                              {!isCollapsed && (
-                                <div className="space-y-1">
-                                  <VirtualThreadRows
-                                    rows={group.items}
-                                    renderRow={renderThread}
-                                  />
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            data-hit-row=""
+                            onClick={() => toggleGroup(group.key)}
+                            aria-expanded={!isCollapsed}
+                            className="w-full flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-left flex-1 min-w-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
+                            title={
+                              group.isUngrouped
+                                ? "Conversations not in any project"
+                                : `Conversations in ${group.name}`
+                            }
+                          >
+                            {isCollapsed ? (
+                              <ChevronRight className="size-3 shrink-0" />
+                            ) : (
+                              <ChevronDown className="size-3 shrink-0" />
+                            )}
+                            {group.isUngrouped ? (
+                              <MessageSquare className="size-3 shrink-0" />
+                            ) : (
+                              <Folder className="size-3 shrink-0" />
+                            )}
+                            <span className="truncate flex-1 normal-case tracking-normal">
+                              {group.name}
+                            </span>
+                            <span className="font-bold">{group.items.length}</span>
+                          </button>
+                          {!group.isUngrouped && onOpenProjectDetails && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenProjectDetails(group.key)}
+                              className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-muted shrink-0 motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+                              aria-label={`Open full project details for ${group.name}`}
+                            >
+                              <FolderSearch className="size-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        {!isCollapsed && (
+                          <div className="space-y-1">
+                            <VirtualThreadRows rows={group.items} renderRow={renderThread} />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
                 )}
                 {messageHits.length > 0 && (
                   <>
@@ -962,12 +936,8 @@ export function ThreadSidebar({
                       >
                         <FileText className="size-3.5 shrink-0 opacity-60 mt-0.5" />
                         <span className="flex-1 min-w-0">
-                          <span className="block truncate text-xs font-medium">
-                            {h.title}
-                          </span>
-                          <span className="block truncate text-xs opacity-80">
-                            {h.snippet}
-                          </span>
+                          <span className="block truncate text-xs font-medium">{h.title}</span>
+                          <span className="block truncate text-xs opacity-80">{h.snippet}</span>
                         </span>
                       </button>
                     ))}
@@ -981,10 +951,7 @@ export function ThreadSidebar({
             hit area is `pointer-events: auto`, and a live hit-test found it sitting
             on top of both Backup and Restore — the two controls that move the user's
             whole conversation archive in or out. */}
-          <div
-            data-lion-pet-keepout=""
-            className="p-3 border-t border-border/60 space-y-2"
-          >
+          <div data-lion-pet-keepout="" className="p-3 border-t border-border/60 space-y-2">
             <p
               className={`text-xs ${storageError ? "text-destructive" : "text-muted-foreground"}`}
               title={
@@ -1008,9 +975,7 @@ export function ThreadSidebar({
                   ? "server history available"
                   : "local only"}
             </p>
-            {importMsg && (
-              <p className="text-xs text-agent-status-online">{importMsg}</p>
-            )}
+            {importMsg && <p className="text-xs text-agent-status-online">{importMsg}</p>}
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -1041,11 +1006,10 @@ export function ThreadSidebar({
                     try {
                       setImportMsg(await onImportHistory(f));
                     } catch (err) {
-                      setError(
-                        err instanceof Error ? err.message : "Import failed.",
-                      );
+                      setError(err instanceof Error ? err.message : "Import failed.");
                     }
-                    if (importMsgTimerRef.current !== null) window.clearTimeout(importMsgTimerRef.current);
+                    if (importMsgTimerRef.current !== null)
+                      window.clearTimeout(importMsgTimerRef.current);
                     importMsgTimerRef.current = window.setTimeout(() => {
                       importMsgTimerRef.current = null;
                       setImportMsg(null);
@@ -1192,9 +1156,7 @@ function VirtualThreadRows({
       list.getBoundingClientRect().top -
       scrollElement.getBoundingClientRect().top +
       scrollElement.scrollTop;
-    setScrollMargin((previous) =>
-      Math.abs(previous - margin) < 0.5 ? previous : margin,
-    );
+    setScrollMargin((previous) => (Math.abs(previous - margin) < 0.5 ? previous : margin));
   }, [scrollElement, renderRow]);
 
   // Not resolved yet: one layout pass, nothing painted.

@@ -1,5 +1,12 @@
-import { assertReason as sharedAssertReason, clampLimit, failureText, get, REASON_MAX_LENGTH, send } from "./http";
-import { optStr, optNum, optBool } from "./api-envelope";
+import { optBool, optNum, optStr } from "./api-envelope";
+import {
+  clampLimit,
+  failureText,
+  get,
+  REASON_MAX_LENGTH,
+  send,
+  assertReason as sharedAssertReason,
+} from "./http";
 import { setNonEmptyQueryParam } from "./query-params";
 
 export { failureText };
@@ -589,8 +596,25 @@ function mapRunCounts(v: unknown): HarnessRunCounts | null {
   const probes = optNum(counts["probes"]);
   const contrasts = optNum(counts["contrasts"]);
   const experiences = optNum(counts["experiences"]);
-  if (checkpoints === null || proposals === null || validations === null || acceptedValidations === null || probes === null || contrasts === null || experiences === null) return null;
-  return { checkpoints, proposals, validations, accepted_validations: acceptedValidations, probes, contrasts, experiences };
+  if (
+    checkpoints === null ||
+    proposals === null ||
+    validations === null ||
+    acceptedValidations === null ||
+    probes === null ||
+    contrasts === null ||
+    experiences === null
+  )
+    return null;
+  return {
+    checkpoints,
+    proposals,
+    validations,
+    accepted_validations: acceptedValidations,
+    probes,
+    contrasts,
+    experiences,
+  };
 }
 
 /** Map one run timeline row. Pure; exported for tests. */
@@ -643,7 +667,12 @@ export function mapRunRecord(raw: unknown): HarnessRunRecord {
   const history = Array.isArray(r["history"])
     ? r["history"].map((row) => {
         const h = rec(row);
-        return { event: optStr(h["event"]), stage: optStr(h["stage"]), at: optStr(h["at"]), reason: optStr(h["reason"]) };
+        return {
+          event: optStr(h["event"]),
+          stage: optStr(h["stage"]),
+          at: optStr(h["at"]),
+          reason: optStr(h["reason"]),
+        };
       })
     : null;
   return {
@@ -782,25 +811,29 @@ export function mapStatus(raw: unknown): HarnessStatus {
     config_hash: optStr(s["config_hash"]),
     capability: null,
     durability: optStr(s["durability"]),
-    store: s["counts"] === undefined
-      ? null
-      : {
-          // The route reports the backend and the counts, not a filesystem root.
-          root: null,
-          readable: counts === null ? null : true,
-          counts,
-          unreadable: null,
-          reason: null,
-        },
-    active_bundle: activeId === null ? null : {
-      bundle_id: activeId,
-      previous_bundle_id: null,
-      activated_at: null,
-      actor: null,
-      reason: null,
-      manifest: null,
-      manifest_error: null,
-    },
+    store:
+      s["counts"] === undefined
+        ? null
+        : {
+            // The route reports the backend and the counts, not a filesystem root.
+            root: null,
+            readable: counts === null ? null : true,
+            counts,
+            unreadable: null,
+            reason: null,
+          },
+    active_bundle:
+      activeId === null
+        ? null
+        : {
+            bundle_id: activeId,
+            previous_bundle_id: null,
+            activated_at: null,
+            actor: null,
+            reason: null,
+            manifest: null,
+            manifest_error: null,
+          },
   };
 }
 
@@ -904,7 +937,10 @@ function mapRollbackReceipt(raw: unknown): HarnessRollbackReceipt {
     rolled_back: active === null ? null : true,
     restored_bundle_id: active,
     from_bundle_id: from,
-    note: active === null ? null : `The active pointer was restored to ${active}${from === null ? "" : ` from ${from}`}.`,
+    note:
+      active === null
+        ? null
+        : `The active pointer was restored to ${active}${from === null ? "" : ` from ${from}`}.`,
   };
 }
 
@@ -973,7 +1009,9 @@ function assertText(value: string, label: string, max: number): void {
 export function assertApprovalKinds(kinds: readonly string[]): void {
   for (const kind of kinds) {
     if (!(HARNESS_APPROVAL_KINDS as readonly string[]).includes(kind)) {
-      throw new Error(`unknown approval kind ${JSON.stringify(kind)}; expected one of ${JSON.stringify([...HARNESS_APPROVAL_KINDS])}`);
+      throw new Error(
+        `unknown approval kind ${JSON.stringify(kind)}; expected one of ${JSON.stringify([...HARNESS_APPROVAL_KINDS])}`,
+      );
     }
   }
 }
@@ -1075,7 +1113,10 @@ export async function fetchHarnessRun(runId: string): Promise<HarnessRunDetail> 
 }
 
 /** `GET /harness/runs/{id}/events` — the append-only journal, newest last. */
-export async function fetchHarnessRunEvents(runId: string, limit?: number): Promise<HarnessRunEvents> {
+export async function fetchHarnessRunEvents(
+  runId: string,
+  limit?: number,
+): Promise<HarnessRunEvents> {
   const raw = rec(await get<unknown>(buildEventsPath(runId, limit)));
   return {
     run_id: optStr(raw["run_id"]),
@@ -1089,18 +1130,25 @@ export async function fetchHarnessRunEvents(runId: string, limit?: number): Prom
 
 /** `POST /harness/runs/{id}/resume` — re-enter the stage a parked run stopped at. */
 export async function resumeHarnessRun(runId: string): Promise<HarnessRunReceipt> {
-  return mapRunReceipt(await send<unknown>(`/harness/runs/${encodeURIComponent(runId)}/resume`, "POST", {}));
+  return mapRunReceipt(
+    await send<unknown>(`/harness/runs/${encodeURIComponent(runId)}/resume`, "POST", {}),
+  );
 }
 
 /**
  * `POST /harness/runs/{id}/cancel` — request cancellation, applied at the next
  * stage boundary. Deliberately reachable while the feature is disabled.
  */
-export async function cancelHarnessRun(runId: string, reason?: string): Promise<HarnessCancelReceipt> {
+export async function cancelHarnessRun(
+  runId: string,
+  reason?: string,
+): Promise<HarnessCancelReceipt> {
   if (reason !== undefined) assertReason(reason);
   const payload: Rec = {};
   if (reason !== undefined && reason !== "") payload["reason"] = reason;
-  return mapCancelReceipt(await send<unknown>(`/harness/runs/${encodeURIComponent(runId)}/cancel`, "POST", payload));
+  return mapCancelReceipt(
+    await send<unknown>(`/harness/runs/${encodeURIComponent(runId)}/cancel`, "POST", payload),
+  );
 }
 
 /**
@@ -1125,7 +1173,11 @@ function componentsFromContents(contents: unknown): HarnessComponentBody[] | nul
   if (Array.isArray(contents)) {
     return contents.map((row) => {
       const c = rec(row);
-      return { ...mapComponentRef(c), content: optStr(c["content"]), missing: optBool(c["missing"]) };
+      return {
+        ...mapComponentRef(c),
+        content: optStr(c["content"]),
+        missing: optBool(c["missing"]),
+      };
     });
   }
   if (!contents || typeof contents !== "object") return null;
@@ -1134,7 +1186,7 @@ function componentsFromContents(contents: unknown): HarnessComponentBody[] | nul
     kind: "",
     sha256: null,
     size_bytes: null,
-    content: typeof value === "string" ? value : JSON.stringify(value) ?? null,
+    content: typeof value === "string" ? value : (JSON.stringify(value) ?? null),
     missing: null,
   }));
 }
@@ -1165,29 +1217,36 @@ export async function fetchHarnessBundle(bundleId: string): Promise<HarnessBundl
  * `note` when there is no active baseline. The view renders key lists, so the
  * keys are projected and the rest (kinds, digests, sizes) stays not-reported.
  */
-export async function fetchHarnessBundleDiff(bundleId: string, options: HarnessDiffOptions = {}): Promise<HarnessDiffDetail> {
+export async function fetchHarnessBundleDiff(
+  bundleId: string,
+  options: HarnessDiffOptions = {},
+): Promise<HarnessDiffDetail> {
   const raw = rec(await get<unknown>(buildBundleDiffPath(bundleId, options)));
   const diff = optRec(raw["diff"]);
-  const keys = (v: unknown): string[] | null => Array.isArray(v)
-    ? v.map((row) => optStr(rec(row)["key"])).filter((key): key is string => key !== null)
-    : null;
+  const keys = (v: unknown): string[] | null =>
+    Array.isArray(v)
+      ? v.map((row) => optStr(rec(row)["key"])).filter((key): key is string => key !== null)
+      : null;
   return {
-    diff: diff === null ? null : {
-      base_bundle_id: optStr(raw["against"]),
-      candidate_bundle_id: optStr(raw["bundle_id"]),
-      added: keys(diff["added"]),
-      removed: keys(diff["removed"]),
-      modified: Array.isArray(diff["changed"])
-        ? diff["changed"].map((row) => ({
-            component_id: optStr(rec(row)["key"]) ?? "",
-            kind: null,
-            before_sha256: null,
-            after_sha256: null,
-            size_delta: null,
-          }))
-        : null,
-      unchanged: null,
-    },
+    diff:
+      diff === null
+        ? null
+        : {
+            base_bundle_id: optStr(raw["against"]),
+            candidate_bundle_id: optStr(raw["bundle_id"]),
+            added: keys(diff["added"]),
+            removed: keys(diff["removed"]),
+            modified: Array.isArray(diff["changed"])
+              ? diff["changed"].map((row) => ({
+                  component_id: optStr(rec(row)["key"]) ?? "",
+                  kind: null,
+                  before_sha256: null,
+                  after_sha256: null,
+                  size_delta: null,
+                }))
+              : null,
+            unchanged: null,
+          },
     contents: null,
     redactions: null,
     note: optStr(raw["note"]),
@@ -1220,7 +1279,9 @@ export function mapExperience(raw: unknown): HarnessExperienceRow {
 }
 
 /** `GET /harness/experiences` — the lesson library, newest first. */
-export async function fetchHarnessExperiences(query: HarnessExperienceQuery = {}): Promise<HarnessExperienceList> {
+export async function fetchHarnessExperiences(
+  query: HarnessExperienceQuery = {},
+): Promise<HarnessExperienceList> {
   const raw = rec(await get<unknown>(buildExperiencesPath(query)));
   return {
     experiences: Array.isArray(raw["experiences"]) ? raw["experiences"].map(mapExperience) : null,
@@ -1232,9 +1293,14 @@ export async function fetchHarnessExperiences(query: HarnessExperienceQuery = {}
 }
 
 /** `GET /harness/experiences/{id}` — one lesson plus its Markdown body. */
-export async function fetchHarnessExperience(experienceId: string): Promise<HarnessExperienceDetail> {
+export async function fetchHarnessExperience(
+  experienceId: string,
+): Promise<HarnessExperienceDetail> {
   const raw = rec(await get<unknown>(`/harness/experiences/${encodeURIComponent(experienceId)}`));
-  const metadata = raw["metadata"] === undefined || raw["metadata"] === null ? null : mapExperience(raw["metadata"]);
+  const metadata =
+    raw["metadata"] === undefined || raw["metadata"] === null
+      ? null
+      : mapExperience(raw["metadata"]);
   return {
     experience: metadata,
     markdown: optStr(raw["markdown"]),
@@ -1257,41 +1323,52 @@ export async function fetchHarnessPromotions(): Promise<HarnessPromotionHistory>
   const promotions = Array.isArray(raw["promotions"]) ? raw["promotions"] : null;
   const history = Array.isArray(raw["history"]) ? raw["history"] : [];
   const active = optStr(raw["active"]);
-  const events: HarnessPromotionEvent[] | null = promotions === null ? null : [
-    ...promotions.map((row) => {
-      const r = rec(row);
-      return {
-        event: "promoted",
-        bundle_id: optStr(r["id"]),
-        previous_bundle_id: null,
-        actor: null,
-        reason: null,
-        at: optStr(r["updated_at"]) ?? optStr(r["created_at"]),
-        granted: null,
-      };
-    }),
-    ...history.map((row) => {
-      const h = rec(row);
-      return {
-        event: "activated",
-        bundle_id: optStr(h["replaced_by"]),
-        previous_bundle_id: optStr(h["bundle_id"]),
-        actor: null,
-        reason: null,
-        at: optStr(h["at"]),
-        granted: null,
-      };
-    }),
-  ].sort((left, right) => (right.at ?? "").localeCompare(left.at ?? ""));
-  const lastActivation = [...history].reverse().map(rec).find((h) => optStr(h["replaced_by"]) === active) ?? null;
+  const events: HarnessPromotionEvent[] | null =
+    promotions === null
+      ? null
+      : [
+          ...promotions.map((row) => {
+            const r = rec(row);
+            return {
+              event: "promoted",
+              bundle_id: optStr(r["id"]),
+              previous_bundle_id: null,
+              actor: null,
+              reason: null,
+              at: optStr(r["updated_at"]) ?? optStr(r["created_at"]),
+              granted: null,
+            };
+          }),
+          ...history.map((row) => {
+            const h = rec(row);
+            return {
+              event: "activated",
+              bundle_id: optStr(h["replaced_by"]),
+              previous_bundle_id: optStr(h["bundle_id"]),
+              actor: null,
+              reason: null,
+              at: optStr(h["at"]),
+              granted: null,
+            };
+          }),
+        ].sort((left, right) => (right.at ?? "").localeCompare(left.at ?? ""));
+  const lastActivation =
+    [...history]
+      .reverse()
+      .map(rec)
+      .find((h) => optStr(h["replaced_by"]) === active) ?? null;
   return {
     events,
     unreadable: null,
-    pointer: active === null ? null : {
-      ...pointerFromId(active),
-      previous_bundle_id: lastActivation === null ? null : optStr(lastActivation["bundle_id"]),
-      activated_at: lastActivation === null ? null : optStr(lastActivation["at"]),
-    },
+    pointer:
+      active === null
+        ? null
+        : {
+            ...pointerFromId(active),
+            previous_bundle_id:
+              lastActivation === null ? null : optStr(lastActivation["bundle_id"]),
+            activated_at: lastActivation === null ? null : optStr(lastActivation["at"]),
+          },
     pointer_error: null,
     ladder: null,
     durability: null,
@@ -1313,14 +1390,23 @@ export async function fetchHarnessPromotions(): Promise<HarnessPromotionHistory>
  * privileged-kind checkboxes; the activation route records no approvals, so
  * they are validated locally and the note discloses they were not applied.
  */
-export async function approveHarnessCandidate(bundleId: string, options: { reason?: string; approvals?: string[] } = {}): Promise<HarnessApprovalReceipt> {
+export async function approveHarnessCandidate(
+  bundleId: string,
+  options: { reason?: string; approvals?: string[] } = {},
+): Promise<HarnessApprovalReceipt> {
   const reason = options.reason ?? "";
   assertReason(reason);
   const approvals = options.approvals ?? [];
   assertApprovalKinds(approvals);
   const payload: Rec = {};
   if (reason !== "") payload["reason"] = reason;
-  const raw = rec(await send<unknown>(`/harness/active/${encodeURIComponent(bundleId)}/activate`, "POST", payload));
+  const raw = rec(
+    await send<unknown>(
+      `/harness/active/${encodeURIComponent(bundleId)}/activate`,
+      "POST",
+      payload,
+    ),
+  );
   const activation = mapActivationReceipt(raw);
   const applied =
     activation.bundle_id === null
@@ -1346,11 +1432,18 @@ export async function approveHarnessCandidate(bundleId: string, options: { reaso
 }
 
 /** `POST /harness/candidates/{id}/reject` - record a rejection; pointer untouched. */
-export async function rejectHarnessCandidate(bundleId: string, reason?: string): Promise<HarnessRejectionReceipt> {
+export async function rejectHarnessCandidate(
+  bundleId: string,
+  reason?: string,
+): Promise<HarnessRejectionReceipt> {
   if (reason !== undefined) assertReason(reason);
   const payload: Rec = { reason: reason ?? "" };
   return mapRejectionReceipt(
-    await send<unknown>(`/harness/candidates/${encodeURIComponent(bundleId)}/reject`, "POST", payload),
+    await send<unknown>(
+      `/harness/candidates/${encodeURIComponent(bundleId)}/reject`,
+      "POST",
+      payload,
+    ),
   );
 }
 
@@ -1358,12 +1451,19 @@ export async function rejectHarnessCandidate(bundleId: string, reason?: string):
  * `POST /harness/active/{id}/activate` - atomic pointer swap. Every unmet gate
  * refuses with its own words; this client never decides that a gate passes.
  */
-export async function activateHarnessBundle(bundleId: string, reason?: string): Promise<HarnessActivationReceipt> {
+export async function activateHarnessBundle(
+  bundleId: string,
+  reason?: string,
+): Promise<HarnessActivationReceipt> {
   if (reason !== undefined) assertReason(reason);
   const payload: Rec = {};
   if (reason !== undefined && reason !== "") payload["reason"] = reason;
   return mapActivationReceipt(
-    await send<unknown>(`/harness/active/${encodeURIComponent(bundleId)}/activate`, "POST", payload),
+    await send<unknown>(
+      `/harness/active/${encodeURIComponent(bundleId)}/activate`,
+      "POST",
+      payload,
+    ),
   );
 }
 
@@ -1372,12 +1472,19 @@ export async function activateHarnessBundle(bundleId: string, reason?: string): 
  * known-good bundle. `bundleId` must be the pointer's *current* bundle; any
  * other id refuses with the server's own sentence.
  */
-export async function rollbackHarnessBundle(bundleId: string, reason?: string): Promise<HarnessRollbackReceipt> {
+export async function rollbackHarnessBundle(
+  bundleId: string,
+  reason?: string,
+): Promise<HarnessRollbackReceipt> {
   if (reason !== undefined) assertReason(reason);
   const payload: Rec = {};
   if (reason !== undefined && reason !== "") payload["reason"] = reason;
   return mapRollbackReceipt(
-    await send<unknown>(`/harness/active/${encodeURIComponent(bundleId)}/rollback`, "POST", payload),
+    await send<unknown>(
+      `/harness/active/${encodeURIComponent(bundleId)}/rollback`,
+      "POST",
+      payload,
+    ),
   );
 }
 

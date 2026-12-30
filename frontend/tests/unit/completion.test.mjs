@@ -26,19 +26,11 @@ import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
  */
 
 const { read, dataUrl: toDataUrl, transpile } = createInlineTestModuleTools(import.meta.url);
-const {
-  calls,
-  httpStub,
-  record,
-  lastCall,
-  resetCalls,
-  apiFailure,
-} = createResponseMapTools(toDataUrl);
+const { calls, httpStub, record, lastCall, resetCalls, apiFailure } =
+  createResponseMapTools(toDataUrl);
 
 const source = read("../../src/lib/completion.ts");
-const completionUrl = toDataUrl(
-  rewriteLibImports(transpile(source), { "./http": httpStub }),
-);
+const completionUrl = toDataUrl(rewriteLibImports(transpile(source), { "./http": httpStub }));
 
 const completion = await import(completionUrl);
 
@@ -163,8 +155,7 @@ const REFUSAL_BODY = {
 };
 
 const CONTRACT_INVALID_BODY = {
-  detail:
-    "contract for scope 'sc-abc123' has 2 blocking findings; work may not start",
+  detail: "contract for scope 'sc-abc123' has 2 blocking findings; work may not start",
   code: "contract_invalid",
   subject: "sc-abc123",
   findings: [
@@ -413,10 +404,7 @@ test("fetchEvents carries the default event limit and an optional kind", async (
     body: { events: [] },
   });
   await completion.fetchEvents("sc-1", { limit: 50, kind: "gate.failed" });
-  assert.equal(
-    lastCall().path,
-    "/completion/scopes/sc-1/events?limit=50&kind=gate.failed",
-  );
+  assert.equal(lastCall().path, "/completion/scopes/sc-1/events?limit=50&kind=gate.failed");
 });
 
 test("fetchApprovalBrief hits the nested gate path", async () => {
@@ -425,10 +413,7 @@ test("fetchApprovalBrief hits the nested gate path", async () => {
     body: { gate_id: "gate-1" },
   });
   await completion.fetchApprovalBrief("sc-1", "gate-1");
-  assert.equal(
-    lastCall().path,
-    "/completion/scopes/sc-1/gates/gate-1/approval",
-  );
+  assert.equal(lastCall().path, "/completion/scopes/sc-1/gates/gate-1/approval");
 });
 
 /* ── Mutations: verbs, bodies, and the paths they must not take ─────────── */
@@ -440,14 +425,9 @@ test("workerReturned posts to the return route and can never be a verify", async
   const real = "POST /completion/scopes/sc-1/dispatches/dp-1/return";
   record(real, { body: { task_id: "task-1", state: "returned" } });
 
-  const result = await completion.workerReturned("sc-1", "dp-1", "done", [
-    "out/a.txt",
-  ]);
+  const result = await completion.workerReturned("sc-1", "dp-1", "done", ["out/a.txt"]);
   assert.equal(lastCall().method, "POST");
-  assert.equal(
-    lastCall().path,
-    "/completion/scopes/sc-1/dispatches/dp-1/return",
-  );
+  assert.equal(lastCall().path, "/completion/scopes/sc-1/dispatches/dp-1/return");
   assert.deepEqual(lastCall().body, {
     reason: "done",
     artifacts: ["out/a.txt"],
@@ -461,12 +441,7 @@ test("verifyTask posts the mode and worker verbatim", async () => {
   record("POST /completion/scopes/sc-1/tasks/task-1/verify", {
     body: { task_id: "task-1", state: "verified", passed: true, ran: 2 },
   });
-  const result = await completion.verifyTask(
-    "sc-1",
-    "task-1",
-    "reverify",
-    "ci",
-  );
+  const result = await completion.verifyTask("sc-1", "task-1", "reverify", "ci");
   assert.deepEqual(lastCall().body, { mode: "reverify", worker: "ci" });
   assert.equal(result.passed, true);
 });
@@ -597,11 +572,7 @@ test("confirmLaunch and launchFailed report what the host said, not an inference
   });
 
   const confirmed = await completion.confirmLaunch("sc-1", "dp-1", "sess-9");
-  const failed = await completion.launchFailed(
-    "sc-1",
-    "dp-1",
-    "the host refused the job",
-  );
+  const failed = await completion.launchFailed("sc-1", "dp-1", "the host refused the job");
 
   assert.equal(confirmed.state, "started");
   assert.equal(confirmed.handle, "sess-9");
@@ -614,10 +585,7 @@ test("confirmLaunch and launchFailed report what the host said, not an inference
 
 test("an unknown scope status is refused locally with the allowed set named", async () => {
   resetCalls();
-  await assert.rejects(
-    () => completion.fetchScopes({ status: "dunno" }),
-    /unknown status "dunno"/,
-  );
+  await assert.rejects(() => completion.fetchScopes({ status: "dunno" }), /unknown status "dunno"/);
   assert.equal(calls.length, 0);
 });
 
@@ -664,18 +632,9 @@ test("an unknown review verdict is refused locally with the allowed set named", 
 /* ── Bounds are mirrored, not tightened ─────────────────────────────────── */
 
 test("clampScopeLimit copies the server's ge=1, le=500 window", () => {
-  assert.equal(
-    completion.clampScopeLimit(undefined),
-    completion.SCOPE_LIMIT_DEFAULT,
-  );
-  assert.equal(
-    completion.clampScopeLimit(null),
-    completion.SCOPE_LIMIT_DEFAULT,
-  );
-  assert.equal(
-    completion.clampScopeLimit(Number.NaN),
-    completion.SCOPE_LIMIT_DEFAULT,
-  );
+  assert.equal(completion.clampScopeLimit(undefined), completion.SCOPE_LIMIT_DEFAULT);
+  assert.equal(completion.clampScopeLimit(null), completion.SCOPE_LIMIT_DEFAULT);
+  assert.equal(completion.clampScopeLimit(Number.NaN), completion.SCOPE_LIMIT_DEFAULT);
   assert.equal(completion.clampScopeLimit(0), 1);
   assert.equal(completion.clampScopeLimit(-9), 1);
   assert.equal(completion.clampScopeLimit(500), 500);
@@ -684,10 +643,7 @@ test("clampScopeLimit copies the server's ge=1, le=500 window", () => {
 });
 
 test("clampEventLimit copies the server's ge=1, le=2000 window", () => {
-  assert.equal(
-    completion.clampEventLimit(undefined),
-    completion.EVENT_LIMIT_DEFAULT,
-  );
+  assert.equal(completion.clampEventLimit(undefined), completion.EVENT_LIMIT_DEFAULT);
   assert.equal(completion.clampEventLimit(0), 1);
   assert.equal(completion.clampEventLimit(2000), 2000);
   assert.equal(completion.clampEventLimit(99999), completion.EVENT_LIMIT_MAX);
@@ -788,21 +744,13 @@ test("freshnessText: an unreported freshness is a third state, not a pass", () =
 });
 
 test("freshnessText: a current pass says only what it is", () => {
-  assert.equal(
-    completion.freshnessText(completion.mapGate(GATE_PASSED)),
-    "freshness: current",
-  );
+  assert.equal(completion.freshnessText(completion.mapGate(GATE_PASSED)), "freshness: current");
 });
 
 test("gatesPassedText keeps a missing count distinct from a measured zero", () => {
+  assert.equal(completion.gatesPassedText(completion.mapScopeSummary(SCOPE_A)), "2");
   assert.equal(
-    completion.gatesPassedText(completion.mapScopeSummary(SCOPE_A)),
-    "2",
-  );
-  assert.equal(
-    completion.gatesPassedText(
-      completion.mapScopeSummary({ scope_id: "sc", status: "planning" }),
-    ),
+    completion.gatesPassedText(completion.mapScopeSummary({ scope_id: "sc", status: "planning" })),
     "not reported",
   );
   assert.equal(
@@ -838,9 +786,7 @@ test("mapScopeDetail keeps every section and its own absence", () => {
         verified: false,
       },
     ],
-    ownership: [
-      { task_id: "task-1", owner: "agent-1", paths: ["src/parser.py"] },
-    ],
+    ownership: [{ task_id: "task-1", owner: "agent-1", paths: ["src/parser.py"] }],
     budget: { max_tasks: 40, gate_runs_used: 6, exhausted: false },
     final_report: null,
     scheduling: { dispatchable: ["task-2"] },

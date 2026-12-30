@@ -13,8 +13,9 @@
 //   * Report and signal rows are ledger records: the real fields live under
 //     `body`. Counts keep a reported 0; an absent count is null, never 0.
 //   * `last_run` is null when no pass was recorded, never a zero-signal run.
-import { get, send, pick } from "./http";
+
 import { numOrNull as countOrNull, strOrNull } from "./coerce";
+import { get, pick, send } from "./http";
 import { sentinelSignalBodyFields } from "./sentinel-signal";
 
 /** The newest Sentinel pass, as `/autonomy/status` summarises it. */
@@ -84,8 +85,6 @@ export interface SentinelSignals {
   signals: SentinelSignal[];
   count: number;
 }
-
-
 
 function record(v: unknown): Record<string, unknown> {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};

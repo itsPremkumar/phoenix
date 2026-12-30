@@ -21,8 +21,8 @@
  *     omitted from the PUT body rather than written as an empty selection.
  */
 
-import { get, send } from "./http";
 import { asRecord, first, optNum, optStr } from "./api-envelope";
+import { get, send } from "./http";
 
 /* -------------------------------------------------------------------------- */
 /* Types                                                                      */
@@ -163,10 +163,15 @@ export function pluginsSettingsPayload(value: PluginsSettingsValue): Record<stri
   return value.enabled === null ? {} : { enabled: value.enabled };
 }
 
-function writeBody(value: Record<string, unknown>, version: number | null | undefined): Record<string, unknown> {
+function writeBody(
+  value: Record<string, unknown>,
+  version: number | null | undefined,
+): Record<string, unknown> {
   // `expected_version` is only sent when known: a fabricated version would
   // either be refused or, worse, win a lost update.
-  return version === undefined || version === null ? { value } : { value, expected_version: version };
+  return version === undefined || version === null
+    ? { value }
+    : { value, expected_version: version };
 }
 
 export async function fetchToolsSettings(name: string): Promise<ToolsSettings> {
@@ -178,7 +183,11 @@ export async function saveToolsSettings(
   value: ToolsSettingsValue,
   version?: number | null,
 ): Promise<ToolsSettings> {
-  const raw = await send(botPath(name, "tools"), "PUT", writeBody(toolsSettingsPayload(value), version));
+  const raw = await send(
+    botPath(name, "tools"),
+    "PUT",
+    writeBody(toolsSettingsPayload(value), version),
+  );
   return normalizeToolsSettings(raw);
 }
 
@@ -191,7 +200,11 @@ export async function savePluginsSettings(
   value: PluginsSettingsValue,
   version?: number | null,
 ): Promise<PluginsSettings> {
-  const raw = await send(botPath(name, "plugins"), "PUT", writeBody(pluginsSettingsPayload(value), version));
+  const raw = await send(
+    botPath(name, "plugins"),
+    "PUT",
+    writeBody(pluginsSettingsPayload(value), version),
+  );
   return normalizePluginsSettings(raw);
 }
 
@@ -260,7 +273,10 @@ export function reportedState(enabled: readonly string[] | null, item: string): 
  * The catalogue plus every stored name the catalogue omitted, in that order.
  * A stored selection is never hidden just because the available list shrank.
  */
-export function mergeNames(available: readonly string[], selected: readonly string[] | null): string[] {
+export function mergeNames(
+  available: readonly string[],
+  selected: readonly string[] | null,
+): string[] {
   const merged = [...available];
   for (const name of selected ?? []) if (!merged.includes(name)) merged.push(name);
   return merged;
@@ -288,7 +304,6 @@ export function installAvailability(installer: unknown): InstallAvailability {
   if (typeof installer === "function") return { available: true, reason: null };
   return {
     available: false,
-    reason:
-      "No skill install route is wired in this build, so nothing can be installed from here.",
+    reason: "No skill install route is wired in this build, so nothing can be installed from here.",
   };
 }

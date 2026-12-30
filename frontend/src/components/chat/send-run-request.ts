@@ -5,8 +5,9 @@
  * transport or how the answer is folded, so it stays a pure function of the
  * composer's selection and the optional replay.
  */
-import { DEFAULT_EFFORT, type EffortChoice } from "@/lib/reasoning-effort";
+
 import type { SendReplayOptions } from "@/components/chat/send-message-types";
+import { DEFAULT_EFFORT, type EffortChoice } from "@/lib/reasoning-effort";
 
 export interface RunStreamBodyInput {
   /** The trimmed prompt text. */
@@ -64,9 +65,7 @@ export function buildRunStreamBody({
         // `default` is omitted rather than sent as a level: it means "no
         // explicit request", and sending the literal string would be
         // rejected by the run boundary.
-        ...(reasoningEffort !== DEFAULT_EFFORT
-          ? { reasoning_effort: reasoningEffort }
-          : {}),
+        ...(reasoningEffort !== DEFAULT_EFFORT ? { reasoning_effort: reasoningEffort } : {}),
         ...(delegationMode.startsWith("type:")
           ? { preferred_subagent_type: delegationMode.slice("type:".length) }
           : {}),

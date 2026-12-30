@@ -45,7 +45,18 @@ function rgbFromHsl([h, s, l]) {
   const c = (1 - Math.abs(2 * l - 1)) * s;
   const hp = (((h % 360) + 360) % 360) / 60;
   const x = c * (1 - Math.abs((hp % 2) - 1));
-  const [r1, g1, b1] = hp < 1 ? [c, x, 0] : hp < 2 ? [x, c, 0] : hp < 3 ? [0, c, x] : hp < 4 ? [0, x, c] : hp < 5 ? [x, 0, c] : [c, 0, x];
+  const [r1, g1, b1] =
+    hp < 1
+      ? [c, x, 0]
+      : hp < 2
+        ? [x, c, 0]
+        : hp < 3
+          ? [0, c, x]
+          : hp < 4
+            ? [0, x, c]
+            : hp < 5
+              ? [x, 0, c]
+              : [c, 0, x];
   const m = l - c / 2;
   return [r1 + m, g1 + m, b1 + m];
 }
@@ -90,7 +101,12 @@ test("the reply palette is theme-derived, not a painted dark surface", () => {
 
   // Every text-bearing selector has to read a token, not inherit a literal
   // from somewhere further up the sheet.
-  for (const selector of [".response-prose h1,", ".response-prose strong {", ".response-prose a {", ".response-prose li::marker {"]) {
+  for (const selector of [
+    ".response-prose h1,",
+    ".response-prose strong {",
+    ".response-prose a {",
+    ".response-prose li::marker {",
+  ]) {
     const at = CSS.indexOf(selector);
     assert.notEqual(at, -1, `expected \`${selector.trim()}\` to still exist`);
     const body = CSS.slice(at, CSS.indexOf("}", at));

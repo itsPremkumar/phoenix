@@ -8,22 +8,14 @@
  * hook owns only the effects that read the URL, so a target link and the
  * section it names can never disagree.
  */
-import { useEffect, useEffectEvent } from "react";
+
 import type { Dispatch, SetStateAction } from "react";
-import {
-  workspaceViewFromSearch,
-  type WorkspaceView,
-} from "@/lib/workspace-view";
-import type { InspectorTab } from "@/lib/project-hub";
-import {
-  CHAT_INSPECTOR_TABS,
-  type ChatInspectorTab,
-} from "@/components/chat/ChatInspector";
+import { useEffect, useEffectEvent } from "react";
+import { CHAT_INSPECTOR_TABS, type ChatInspectorTab } from "@/components/chat/ChatInspector";
 import { inspectorTabFromSearch } from "@/components/chat/inspector-url";
-import {
-  isCompanyPanel,
-  type CompanyPanel,
-} from "@/components/chat/WorkspaceSections";
+import { type CompanyPanel, isCompanyPanel } from "@/components/chat/WorkspaceSections";
+import type { InspectorTab } from "@/lib/project-hub";
+import { type WorkspaceView, workspaceViewFromSearch } from "@/lib/workspace-view";
 
 export interface NavigationWiringOptions {
   /** The section `app/page.tsx` resolved from the URL on the server, if any. */
@@ -123,7 +115,11 @@ export function useNavigationWiring({
       return;
     }
     if (projectId) openProjectDetails(projectId);
-    else if (companyId) openCompany(companyId, isCompanyPanel(params.get("panel")) ? params.get("panel") as CompanyPanel : undefined);
+    else if (companyId)
+      openCompany(
+        companyId,
+        isCompanyPanel(params.get("panel")) ? (params.get("panel") as CompanyPanel) : undefined,
+      );
     else if (room) openRoomDetail(room);
   });
   // It runs once, after hydration, for the same reason the view seed above
@@ -146,10 +142,7 @@ export function useNavigationWiring({
       applyUrlTargets();
       // The inspector tab rides in the same URL, so Back/Forward restores the
       // panel too - not just the section around it.
-      const tab = inspectorTabFromSearch(
-        window.location.search,
-        CHAT_INSPECTOR_TABS,
-      );
+      const tab = inspectorTabFromSearch(window.location.search, CHAT_INSPECTOR_TABS);
       if (tab) setActiveContextTab(tab);
     };
     window.addEventListener("popstate", onPopState);

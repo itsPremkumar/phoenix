@@ -144,11 +144,7 @@ test("a standards-compliant rendered code round-trips through the production dec
   const matrix = enc.encodeQr(text);
   const image = dec.matrixToImageData(matrix, 6);
   const decoded = await dec.decodeQrFromImageData(image);
-  assert.equal(
-    decoded,
-    text,
-    "encoder and decoder must agree on the complete invite payload",
-  );
+  assert.equal(decoded, text, "encoder and decoder must agree on the complete invite payload");
 });
 
 test("the bundled decoder advertises the scanner capability", () => {

@@ -31,8 +31,18 @@ export function assertPollPausesAndCatchesUp(t, { followVisibility, assert }) {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const host = fakeVisibilityHost(assert);
   let refreshes = 0;
-  const start = () => globalThis.setInterval(() => { refreshes += 1; }, 3_000);
-  const stop = followVisibility(start, () => { refreshes += 1; }, host, globalThis);
+  const start = () =>
+    globalThis.setInterval(() => {
+      refreshes += 1;
+    }, 3_000);
+  const stop = followVisibility(
+    start,
+    () => {
+      refreshes += 1;
+    },
+    host,
+    globalThis,
+  );
 
   // Visible: exactly one refresh per 3 s period.
   assert.equal(refreshes, 0);
@@ -74,8 +84,18 @@ export function assertNoPollWhileHiddenAtMount(t, { followVisibility, assert, hi
   const host = fakeVisibilityHost(assert);
   host.hidden = true;
   let refreshes = 0;
-  const start = () => globalThis.setInterval(() => { refreshes += 1; }, 3_000);
-  const stop = followVisibility(start, () => { refreshes += 1; }, host, globalThis);
+  const start = () =>
+    globalThis.setInterval(() => {
+      refreshes += 1;
+    }, 3_000);
+  const stop = followVisibility(
+    start,
+    () => {
+      refreshes += 1;
+    },
+    host,
+    globalThis,
+  );
 
   t.mock.timers.tick(9_000);
   assert.equal(refreshes, 0, hiddenLabel);

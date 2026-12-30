@@ -11,15 +11,10 @@
  * the content the run reported, in a bounded scroll region.
  */
 
+import { BookOpen, FileCode2, FileText, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import {
-  BookOpen,
-  FileCode2,
-  FileText,
-  type LucideIcon,
-} from "lucide-react";
-import type { ToolCall } from "@/types/chat";
 import { extractFilePath, textCounts } from "@/lib/agent-ui";
+import type { ToolCall } from "@/types/chat";
 import { FileHeaderRow, renderLucideIcon } from "./shared";
 
 interface ReadBlockProps {
@@ -56,18 +51,12 @@ function fileIconFor(path: string): LucideIcon {
   return FileText;
 }
 
-
-
 function languageOf(path: string): string | null {
   const ext = path.split(".").pop()?.toLowerCase() ?? "";
   return ext && path.includes(".") ? ext : null;
 }
 
-export function ReadBlock({
-  toolCall,
-  inFlight = false,
-  duration,
-}: ReadBlockProps) {
+export function ReadBlock({ toolCall, inFlight = false, duration }: ReadBlockProps) {
   const [open, setOpen] = useState(false);
   const path = extractFilePath(toolCall.args);
   const output = typeof toolCall.output === "string" ? toolCall.output : "";

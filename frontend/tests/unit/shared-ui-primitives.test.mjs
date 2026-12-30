@@ -65,9 +65,17 @@ test("ProtocolsSection navigates with the shared PageTabs pattern", () => {
   );
   assert.match(src, /<PageTabs\b/, "ProtocolsSection renders PageTabs");
   assert.match(src, /import\s+\{\s*SectionTabPanel\s*\}\s+from\s+"\.\/SectionTabPanel"/);
-  assert.equal((src.match(/<SectionTabPanel\b/g) ?? []).length, 5, "every domain uses the shared panel");
+  assert.equal(
+    (src.match(/<SectionTabPanel\b/g) ?? []).length,
+    5,
+    "every domain uses the shared panel",
+  );
   assert.match(source("components/sections/SectionTabPanel.tsx"), /role="tabpanel"/);
-  assert.equal(/\bSubTabs\b/.test(src), false, "ProtocolsSection no longer uses the legacy SubTabs strip");
+  assert.equal(
+    /\bSubTabs\b/.test(src),
+    false,
+    "ProtocolsSection no longer uses the legacy SubTabs strip",
+  );
 });
 
 test("divergent same-name locals stay local until their contracts are reconciled", () => {
@@ -98,8 +106,16 @@ test("lib/api-client.ts owns the error-body capture both bot clients use", () =>
     const src = source(file);
     const apiImport = src.match(/import\s*\{([^}]*)\}\s*from\s*"\.\/api-client"/);
     assert.ok(apiImport, `${file} imports from ./api-client`);
-    assert.match(apiImport[1], /\bcreateCapturedApiClient\b/, `${file} imports the shared capture client`);
-    assert.match(src, /createCapturedApiClient\(options\)/, `${file} uses the shared capture client`);
+    assert.match(
+      apiImport[1],
+      /\bcreateCapturedApiClient\b/,
+      `${file} imports the shared capture client`,
+    );
+    assert.match(
+      src,
+      /createCapturedApiClient\(options\)/,
+      `${file} uses the shared capture client`,
+    );
     assert.equal(
       /(function|const)\s+(capturingFetch|netFetch)\b/.test(src),
       false,
@@ -171,7 +187,9 @@ test("one shared hook derives the mention palette for both chat surfaces", () =>
     ["components/Composer.tsx", source("components/Composer.tsx")],
     ["components/messages/use-room-list.ts", source("components/messages/use-room-list.ts")],
   ]) {
-    const importLine = src.match(/import\s*\{([^}]*)\}\s*from\s*"@\/components\/chat\/use-mention-palette"/);
+    const importLine = src.match(
+      /import\s*\{([^}]*)\}\s*from\s*"@\/components\/chat\/use-mention-palette"/,
+    );
     assert.ok(importLine, `${file} imports from @/components/chat/use-mention-palette`);
     assert.match(importLine[1], /\buseMentionPalette\b/, `${file} imports the shared derivation`);
     assert.match(src, /useMentionPalette\(/, `${file} uses the shared derivation`);

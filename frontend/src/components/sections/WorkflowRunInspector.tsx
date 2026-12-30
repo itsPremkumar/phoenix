@@ -15,40 +15,36 @@
 //   completed run is not a verified run.
 // - A dry run is drawn as a dry run. The simulation panel always shows the
 //   server's `execution_label`, so a projection can never be mistaken for work.
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useCallback, useState } from "react";
-import {
-  Activity,
-  GitBranch,
-  PauseCircle,
-  PlayCircle,
-  Radio,
-  Scissors,
-  Timer,
-} from "lucide-react";
 
-import { Badge, Btn, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
+import { Activity, GitBranch, PauseCircle, PlayCircle, Radio, Scissors, Timer } from "lucide-react";
+import { useCallback, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+
+import { Badge, Btn, ErrorBox, Field, inputCls, Notice } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import {
+  type ExecutorListing,
   forkWorkflowRun,
   getExecutorReadiness,
   getRunHistory,
   getRunReport,
   getWorkflowRun,
   listWorkflowExecutors,
+  type RunHistory,
+  type RunReport,
   resumeWorkflowRun,
+  type SimulationResult,
   signalWorkflowRun,
   simulateWorkflow,
   suspendWorkflowRun,
   sweepWorkflowWaits,
-  type ExecutorListing,
-  type RunHistory,
-  type RunReport,
-  type SimulationResult,
   type WorkflowRun,
 } from "@/lib/workflows";
 
-const NODE_TONES: Record<string, "green" | "amber" | "gray" | "blue" | "purple" | "cyan" | "red" | "indigo"> = {
+const NODE_TONES: Record<
+  string,
+  "green" | "amber" | "gray" | "blue" | "purple" | "cyan" | "red" | "indigo"
+> = {
   succeeded: "green",
   running: "blue",
   ready: "blue",
@@ -85,7 +81,11 @@ export function WorkflowRunInspector(props: {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [r, h, e] = await Promise.all([getRunReport(runId), getRunHistory(runId), listWorkflowExecutors()]);
+      const [r, h, e] = await Promise.all([
+        getRunReport(runId),
+        getRunHistory(runId),
+        listWorkflowExecutors(),
+      ]);
       setReport(r);
       setHistory(h);
       setExecutors(e);
@@ -96,20 +96,17 @@ export function WorkflowRunInspector(props: {
 
   useInitialLoad(load);
 
-  const act = useCallback(
-    async (key: string, fn: () => Promise<void>) => {
-      setBusy(key);
-      setError(null);
-      try {
-        await fn();
-      } catch (err) {
-        setError(errMsg(err));
-      } finally {
-        setBusy(null);
-      }
-    },
-    [],
-  );
+  const act = useCallback(async (key: string, fn: () => Promise<void>) => {
+    setBusy(key);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setBusy(null);
+    }
+  }, []);
 
   const isSuspended = run?.status === "suspended";
   const canSignal = run?.status === "waiting_event";
@@ -124,7 +121,9 @@ export function WorkflowRunInspector(props: {
         <div className="flex items-center gap-2 flex-wrap">
           <Activity className="h-4 w-4 text-muted-foreground" />
           <span className="text-[11px] font-semibold uppercase tracking-wide">Run report</span>
-          {report && <Badge tone={tone(report.state)}>{report.state || "state not reported"}</Badge>}
+          {report && (
+            <Badge tone={tone(report.state)}>{report.state || "state not reported"}</Badge>
+          )}
           {report && <Badge tone="gray">{report.nodes_completed} node result(s)</Badge>}
         </div>
         {!report ? (
@@ -136,7 +135,9 @@ export function WorkflowRunInspector(props: {
             </p>
             {report.error && <Notice message={`Server error: ${report.error}`} />}
             {Object.keys(report.results).length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">No node results recorded for this run yet.</p>
+              <p className="text-[11px] text-muted-foreground">
+                No node results recorded for this run yet.
+              </p>
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {Object.entries(report.results).map(([node, result]) => (
@@ -158,8 +159,9 @@ export function WorkflowRunInspector(props: {
           <Badge tone="amber">not supported by this route</Badge>
         </div>
         <p className="text-[11px] text-muted-foreground">
-          The run report route returns only the run&apos;s state, completed-node count, results and error. It sends
-          no timing, wave, critical-path, durability or provenance data, so none is drawn here.
+          The run report route returns only the run&apos;s state, completed-node count, results and
+          error. It sends no timing, wave, critical-path, durability or provenance data, so none is
+          drawn here.
         </p>
       </div>
 
@@ -169,7 +171,13 @@ export function WorkflowRunInspector(props: {
         <div className="flex flex-wrap gap-2">
           <Btn
             variant="ghost"
-            disabled={busy !== null || isSuspended || !run || run.status === "completed" || run.status === "failed"}
+            disabled={
+              busy !== null ||
+              isSuspended ||
+              !run ||
+              run.status === "completed" ||
+              run.status === "failed"
+            }
             onClick={() =>
               void act("suspend", async () => {
                 await suspendWorkflowRun(runId, "suspended from the Workflows inspector");
@@ -177,7 +185,9 @@ export function WorkflowRunInspector(props: {
                 // envelope into the runs map would blank the run's nodes and
                 // states. Re-read the run instead.
                 onRunChange(await getWorkflowRun(runId));
-                onNotice(`Run ${runId} suspended. Stepping it now returns the real status without doing work.`);
+                onNotice(
+                  `Run ${runId} suspended. Stepping it now returns the real status without doing work.`,
+                );
                 await load();
               })
             }
@@ -229,8 +239,16 @@ export function WorkflowRunInspector(props: {
           <div className="space-y-2 border-t border-border/50 pt-2">
             <Notice message="This run is parked in waiting_event. Only a matching signal will release it." />
             <div className="grid gap-2 sm:grid-cols-2">
-              <Field label="Event name" hint="Must match the event_wait node's config.event exactly.">
-                <input className={inputCls} value={signalEvent} onChange={(e) => setSignalEvent(e.target.value)} placeholder="deploy.approved" />
+              <Field
+                label="Event name"
+                hint="Must match the event_wait node's config.event exactly."
+              >
+                <input
+                  className={inputCls}
+                  value={signalEvent}
+                  onChange={(e) => setSignalEvent(e.target.value)}
+                  placeholder="deploy.approved"
+                />
               </Field>
               <Field label="Payload (JSON)" hint="Delivered verbatim to the waiting node.">
                 <input
@@ -277,7 +295,9 @@ export function WorkflowRunInspector(props: {
       <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
         <div className="flex items-center gap-2">
           <GitBranch className="h-4 w-4 text-muted-foreground" />
-          <span className="text-[11px] font-semibold uppercase tracking-wide">Fork &amp; simulate</span>
+          <span className="text-[11px] font-semibold uppercase tracking-wide">
+            Fork &amp; simulate
+          </span>
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -315,8 +335,9 @@ export function WorkflowRunInspector(props: {
         </div>
 
         <p className="text-[11px] text-muted-foreground">
-          The fork route creates a fresh run of the same graph. It reads no fork options and inherits no completed
-          work, results or state, so there is no fork point or reset choice to make here.
+          The fork route creates a fresh run of the same graph. It reads no fork options and
+          inherits no completed work, results or state, so there is no fork point or reset choice to
+          make here.
         </p>
 
         {forked && (
@@ -327,7 +348,8 @@ export function WorkflowRunInspector(props: {
               <span className="font-mono">{forked.status}</span>.
             </div>
             <div className="text-muted-foreground">
-              The new run starts with an empty results map; nothing was inherited from the source run.
+              The new run starts with an empty results map; nothing was inherited from the source
+              run.
             </div>
           </div>
         )}
@@ -341,8 +363,8 @@ export function WorkflowRunInspector(props: {
               </span>
             </div>
             <div className="text-muted-foreground">
-              This is a projection of what the scheduler would reach. No node executed, no token was spent, and no
-              acceptance is claimed.
+              This is a projection of what the scheduler would reach. No node executed, no token was
+              spent, and no acceptance is claimed.
             </div>
             <div className="flex flex-wrap gap-1.5">
               {Object.entries(simulation.node_outcomes).map(([id, status]) => (
@@ -361,13 +383,16 @@ export function WorkflowRunInspector(props: {
       {/* ── Executors ─────────────────────────────────────────────────── */}
       <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-1.5">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-[11px] font-semibold uppercase tracking-wide">Executor readiness</span>
+          <span className="text-[11px] font-semibold uppercase tracking-wide">
+            Executor readiness
+          </span>
           {executors && domainExecutorStatus !== "legacy" && (
             <Badge tone={domainExecutorStatus === "all_host_bound" ? "amber" : "gray"}>
               {domainExecutorStatus === "unknown" && "Readiness unknown"}
               {domainExecutorStatus === "projection" && "Digest projection only"}
               {domainExecutorStatus === "unbound" && "No executor bound"}
-              {domainExecutorStatus === "partially_host_bound" && "Some domain executors host-bound"}
+              {domainExecutorStatus === "partially_host_bound" &&
+                "Some domain executors host-bound"}
               {domainExecutorStatus === "all_host_bound" && "All domain executors host-bound"}
             </Badge>
           )}
@@ -378,7 +403,8 @@ export function WorkflowRunInspector(props: {
           <>
             {domainExecutorStatus === "legacy" && (
               <p className="text-[11px] text-muted-foreground">
-                This Gateway does not report domain-executor readiness; execution capability is unknown.
+                This Gateway does not report domain-executor readiness; execution capability is
+                unknown.
               </p>
             )}
             <div className="flex flex-wrap gap-1.5">
@@ -395,19 +421,22 @@ export function WorkflowRunInspector(props: {
             </div>
             {domainExecutorStatus === "projection" && (
               <p className="text-[11px] text-muted-foreground">
-                The public dynamic workflow uses {executors.public_dynamic_default_executor}; it exercises graph
-                mechanics only and does not perform domain work or establish acceptance.
+                The public dynamic workflow uses {executors.public_dynamic_default_executor}; it
+                exercises graph mechanics only and does not perform domain work or establish
+                acceptance.
               </p>
             )}
             {domainExecutorStatus === "unbound" && (
               <p className="text-[11px] text-muted-foreground">
-                No executor is bound. Nodes requiring one fail honestly; no domain task is performed.
+                No executor is bound. Nodes requiring one fail honestly; no domain task is
+                performed.
               </p>
             )}
-            {(domainExecutorStatus === "partially_host_bound" || domainExecutorStatus === "all_host_bound") && (
+            {(domainExecutorStatus === "partially_host_bound" ||
+              domainExecutorStatus === "all_host_bound") && (
               <p className="text-[11px] text-muted-foreground">
-                Host-bound executors can resolve matching nodes, but this status does not mean they ran or that work
-                was accepted.
+                Host-bound executors can resolve matching nodes, but this status does not mean they
+                ran or that work was accepted.
               </p>
             )}
             {executors.domain_binding_policy && (
@@ -431,10 +460,17 @@ export function WorkflowRunInspector(props: {
               .slice()
               .reverse()
               .map((e) => (
-                <div key={`${e.index}-${e.event_id}`} className="flex items-baseline gap-2 text-[11px] font-mono">
-                  <span className="w-10 shrink-0 text-muted-foreground tabular-nums">{e.index}</span>
+                <div
+                  key={`${e.index}-${e.event_id}`}
+                  className="flex items-baseline gap-2 text-[11px] font-mono"
+                >
+                  <span className="w-10 shrink-0 text-muted-foreground tabular-nums">
+                    {e.index}
+                  </span>
                   <span className="w-52 shrink-0 truncate">{e.event_type}</span>
-                  <span className="w-32 shrink-0 truncate text-muted-foreground">{e.node_id ?? ""}</span>
+                  <span className="w-32 shrink-0 truncate text-muted-foreground">
+                    {e.node_id ?? ""}
+                  </span>
                   <span className="flex-1 truncate text-muted-foreground">{e.reason ?? ""}</span>
                 </div>
               ))}
@@ -444,4 +480,3 @@ export function WorkflowRunInspector(props: {
     </div>
   );
 }
-

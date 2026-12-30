@@ -26,43 +26,41 @@
  *      never as empty.
  */
 
-import Link from "@/components/Link";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
 import { Building2 } from "lucide-react";
-
-import dynamic from "@/lib/dynamic";
-
-import { botDisplayName, type BotProfile } from "@/types/bots";
-import { archiveBot, deleteBot, runBotSmoke, botSmokeBadge } from "@/lib/bots";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import Link from "@/components/Link";
+import { Btn, Modal } from "@/components/ui";
+import type { CapabilityScope } from "@/lib/bot-capabilities";
 import {
-  fetchBotEvents,
-  fetchKanbanTasks,
-  kanbanTasksFor,
-  workRunsForBot,
   type BotDetailBundle,
   type BotGroupRoom,
   type BotMemory,
   type BotProjectRow,
   type BotRouteExtras,
   type BotSkillsWorkspace,
+  fetchBotEvents,
+  fetchKanbanTasks,
+  kanbanTasksFor,
+  workRunsForBot,
 } from "@/lib/bot-detail";
-import type { CapabilityScope } from "@/lib/bot-capabilities";
+import { type HubRead, pluginCatalogueIds } from "@/lib/bot-hub-reads";
 import { elapsedWords, type FleetHealthSummary } from "@/lib/bot-working-status";
-import { kanbanStatusLabel, type KanbanTask } from "@/lib/kanban";
+import { archiveBot, botSmokeBadge, deleteBot, runBotSmoke } from "@/lib/bots";
+import dynamic from "@/lib/dynamic";
+import { fetchPluginInventory } from "@/lib/integration";
+import { type KanbanTask, kanbanStatusLabel } from "@/lib/kanban";
+import { followVisibility } from "@/lib/visibility";
 import {
   boardAssigneeUrl,
   companyViewUrl,
   projectViewUrl,
   roomViewUrl,
-  workspaceViewUrl,
   type WorkspaceView,
+  workspaceViewUrl,
 } from "@/lib/workspace-view";
+import { type BotProfile, botDisplayName } from "@/types/bots";
 import { loadBotDetail } from "./bot-detail-loader";
-import { Btn, Modal } from "@/components/ui";
-import { followVisibility } from "@/lib/visibility";
-import { pluginCatalogueIds, type HubRead } from "@/lib/bot-hub-reads";
-import { fetchPluginInventory } from "@/lib/integration";
 import {
   CountRow,
   GroupHeading,
@@ -82,15 +80,15 @@ import {
   AgentHubHeader,
   AgentHubSummary,
   AgentHubTabs,
+  buildAgentSummary,
+  type HubTabId,
   OwnershipCard,
+  readableTimestamp,
   SECTION_TITLES,
   SwarmMembershipCard,
   TAB_SOURCES,
-  buildAgentSummary,
-  readableTimestamp,
   tabId,
   tabPanelId,
-  type HubTabId,
 } from "./hub";
 
 // Heavy tab panels load on demand: each is its own chunk instead of riding in
@@ -192,9 +190,7 @@ const REDIRECTS: ReadonlyArray<{ view: WorkspaceView; label: string; why: string
 ];
 
 type KanbanState =
-  | { state: "loading" }
-  | { state: "error"; reason: string }
-  | { state: "ok"; tasks: KanbanTask[] };
+  { state: "loading" } | { state: "error"; reason: string } | { state: "ok"; tasks: KanbanTask[] };
 
 /**
  * Why the page cannot address one bot.
@@ -205,8 +201,7 @@ type KanbanState =
  * the header must not borrow the 404's "bot not found" word for it.
  */
 type ProfileFailure =
-  | { kind: "not-found"; reason: string }
-  | { kind: "unreadable"; reason: string };
+  { kind: "not-found"; reason: string } | { kind: "unreadable"; reason: string };
 
 /**
  * The fleet-summary keys this build renders, typed as `keyof FleetHealthSummary`
@@ -266,7 +261,15 @@ function TimestampText({ value }: { value: string | number | null | undefined })
 }
 
 /** A locked field: the value the server reports and why it is not editable here. */
-function LockedField({ field, value, reason }: { field: string; value: string | null; reason: string }) {
+function LockedField({
+  field,
+  value,
+  reason,
+}: {
+  field: string;
+  value: string | null;
+  reason: string;
+}) {
   return <OwnedResource resource={field} value={value} source={reason} />;
 }
 
@@ -276,7 +279,9 @@ function joinedParts(parts: Array<string | null | undefined>): string | null {
   return kept.length ? kept.join(" · ") : null;
 }
 
-/** Memory ownership: variant and key together, or nothing (never half a claim). */function memoryOwnership(memory: BotMemory | null): string | null {
+/** Memory ownership: variant and key together, or nothing (never half a claim). */ function memoryOwnership(
+  memory: BotMemory | null,
+): string | null {
   if (!memory?.declared || !memory.key) return null;
   return `${memory.declared} → ${memory.key}${memory.source ? ` (${memory.source})` : ""}`;
 }
@@ -284,9 +289,11 @@ function joinedParts(parts: Array<string | null | undefined>): string | null {
 /** Skills ownership: the selection mode, or the measured row counts. */
 function skillsOwnership(skills: BotSkillsWorkspace | null): string | null {
   if (!skills) return null;
-  if (skills.unrestricted === true) return "unrestricted - no stored selection, every catalog skill is loadable";
+  if (skills.unrestricted === true)
+    return "unrestricted - no stored selection, every catalog skill is loadable";
   if (skills.selected === null) return null;
-  const authored = skills.authored === null ? "authored not reported" : `${skills.authored.length} authored`;
+  const authored =
+    skills.authored === null ? "authored not reported" : `${skills.authored.length} authored`;
   return `${skills.selected.length} selected · ${authored}`;
 }
 
@@ -423,43 +430,46 @@ function BotDetailContent({ name }: { name: string }) {
   // `alive` guard so a torn-down effect cannot write either.
   const generation = useRef(0);
 
-  const load = useCallback(async (alive: () => boolean = () => true) => {
-    const token = ++generation.current;
-    // A re-read starts a new generation: the previous poll failure belonged to
-    // the superseded read and must not be attributed to this one.
-    setEventPollError(null);
-    const fresh = () => alive() && generation.current === token;
-    void fetchKanbanTasks()
-      .then((tasks) => {
-        if (!fresh()) return;
-        setKanban({ state: "ok", tasks });
-      })
-      .catch((err: unknown) => {
-        if (!fresh()) return;
-        setKanban({ state: "error", reason: errText(err) });
+  const load = useCallback(
+    async (alive: () => boolean = () => true) => {
+      const token = ++generation.current;
+      // A re-read starts a new generation: the previous poll failure belonged to
+      // the superseded read and must not be attributed to this one.
+      setEventPollError(null);
+      const fresh = () => alive() && generation.current === token;
+      void fetchKanbanTasks()
+        .then((tasks) => {
+          if (!fresh()) return;
+          setKanban({ state: "ok", tasks });
+        })
+        .catch((err: unknown) => {
+          if (!fresh()) return;
+          setKanban({ state: "error", reason: errText(err) });
+        });
+      // A malformed profile answer rejects from the loader: land it in the same
+      // honest failure state a 404 uses, and mount no section panel over a bot
+      // whose profile could not be read.
+      const result = await loadBotDetail(name, fresh).catch((err: unknown) => {
+        if (!fresh()) return null;
+        setMissing({ kind: "unreadable", reason: errText(err) });
+        setBundle(null);
+        setLoading(false);
+        return null;
       });
-    // A malformed profile answer rejects from the loader: land it in the same
-    // honest failure state a 404 uses, and mount no section panel over a bot
-    // whose profile could not be read.
-    const result = await loadBotDetail(name, fresh).catch((err: unknown) => {
-      if (!fresh()) return null;
-      setMissing({ kind: "unreadable", reason: errText(err) });
-      setBundle(null);
+      if (result === null) return;
+      if (result.state === "unknown") {
+        // The handle names no bot: keep the honest unknown state and mount no
+        // section panel, so nothing probes the missing bot.
+        setMissing({ kind: "not-found", reason: result.reason });
+        setBundle(null);
+      } else {
+        setMissing(null);
+        setBundle(result.bundle);
+      }
       setLoading(false);
-      return null;
-    });
-    if (result === null) return;
-    if (result.state === "unknown") {
-      // The handle names no bot: keep the honest unknown state and mount no
-      // section panel, so nothing probes the missing bot.
-      setMissing({ kind: "not-found", reason: result.reason });
-      setBundle(null);
-    } else {
-      setMissing(null);
-      setBundle(result.bundle);
-    }
-    setLoading(false);
-  }, [name]);
+    },
+    [name],
+  );
 
   // Actions re-read through this: resetting the loading state is an
   // event-caused update, not something the mount effect needs - its initial
@@ -590,18 +600,11 @@ function BotDetailContent({ name }: { name: string }) {
     };
     // The event log is only useful on screen: the poll is cleared in a hidden
     // window and catches up when it is shown again.
-    return followVisibility(
-      () => window.setInterval(tick, 10_000),
-      tick,
-    );
+    return followVisibility(() => window.setInterval(tick, 10_000), tick);
   }, [name, missing]);
 
   if (loading && !bundle && missing === null) {
-    return (
-      <output className="block p-8 text-sm text-muted-foreground">
-        Loading {name}…
-      </output>
-    );
+    return <output className="block p-8 text-sm text-muted-foreground">Loading {name}…</output>;
   }
 
   const profile = bundle?.profile;
@@ -641,7 +644,8 @@ function BotDetailContent({ name }: { name: string }) {
   const assignedTasks = kanban.state === "ok" ? kanbanTasksFor(kanban.tasks, name) : null;
   const boardTotal = kanban.state === "ok" ? kanban.tasks.length : null;
   const performance = bundle?.performance;
-  const successRatePercent = performance?.state === "ok" ? performance.value.success_rate_percent : null;
+  const successRatePercent =
+    performance?.state === "ok" ? performance.value.success_rate_percent : null;
   const performanceBasis = performance?.state === "ok" ? performance.value.basis : null;
 
   // Unread comes from the first read that actually reported it. Each read
@@ -732,11 +736,15 @@ function BotDetailContent({ name }: { name: string }) {
             that does not exist or cannot be read, which is noise dressed as a
             measurement. */}
         <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
-          <p className="text-sm font-medium text-destructive">The bot profile could not be loaded.</p>
+          <p className="text-sm font-medium text-destructive">
+            The bot profile could not be loaded.
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            {missing.kind === "not-found" ? "The bot was not found" : "The profile answer was unreadable"}.
-            Gateway said: <span className="font-mono">{missing.reason}</span>. The identity rows below are
-            unknown, not empty.
+            {missing.kind === "not-found"
+              ? "The bot was not found"
+              : "The profile answer was unreadable"}
+            . Gateway said: <span className="font-mono">{missing.reason}</span>. The identity rows
+            below are unknown, not empty.
           </p>
         </div>
       </main>
@@ -748,21 +756,30 @@ function BotDetailContent({ name }: { name: string }) {
       {header}
 
       {smokeError && (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
-          The smoke probe could not be started: <span className="font-mono">{smokeError}</span>. Nothing was recorded —
-          the badge above still shows the last smoke the Gateway observed.
+        <p
+          className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          role="alert"
+        >
+          The smoke probe could not be started: <span className="font-mono">{smokeError}</span>.
+          Nothing was recorded — the badge above still shows the last smoke the Gateway observed.
         </p>
       )}
 
       {deleteError && (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+        <p
+          className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          role="alert"
+        >
           The delete was refused: <span className="font-mono">{deleteError}</span>. The profile is
           unchanged, and nothing was removed.
         </p>
       )}
 
       {archiveError && (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+        <p
+          className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          role="alert"
+        >
           The archive was refused: <span className="font-mono">{archiveError}</span>. The profile is
           unchanged, and nothing was removed.
         </p>
@@ -773,7 +790,10 @@ function BotDetailContent({ name }: { name: string }) {
       <AgentHubSummary items={summary} />
 
       {/* ---- Where the rest of the record lives: one compact row ---- */}
-      <nav aria-label="Related views" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+      <nav
+        aria-label="Related views"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs"
+      >
         <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           Related views
         </span>
@@ -793,10 +813,12 @@ function BotDetailContent({ name }: { name: string }) {
           Say so once, loudly, rather than rendering a page of "not reported". */}
       {profile?.state === "error" && (
         <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
-          <p className="text-sm font-medium text-destructive">The bot profile could not be loaded.</p>
+          <p className="text-sm font-medium text-destructive">
+            The bot profile could not be loaded.
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Gateway said: <span className="font-mono">{profile.reason}</span>. The identity rows below are unknown,
-            not empty.
+            Gateway said: <span className="font-mono">{profile.reason}</span>. The identity rows
+            below are unknown, not empty.
           </p>
         </div>
       )}
@@ -808,7 +830,10 @@ function BotDetailContent({ name }: { name: string }) {
         <div className="grid gap-6 lg:grid-cols-2">
           <GroupHeading>At a glance</GroupHeading>
           {/* Working now */}
-          <Section title={SECTION_TITLES.workingNow} state={bundle?.working ?? { state: "loading" }}>
+          <Section
+            title={SECTION_TITLES.workingNow}
+            state={bundle?.working ?? { state: "loading" }}
+          >
             {(report) => {
               const runs = workRunsForBot(report, name);
               const pause = bundle?.pause;
@@ -827,50 +852,59 @@ function BotDetailContent({ name }: { name: string }) {
                   )}
                   {killSwitch === true && (
                     <Notice tone="bad">
-                      <span className="font-medium">The fleet kill switch is engaged.</span> The Gateway reported it
-                      active, so no bot is accepting new work.
+                      <span className="font-medium">The fleet kill switch is engaged.</span> The
+                      Gateway reported it active, so no bot is accepting new work.
                     </Notice>
                   )}
                   {killSwitch === null && pause?.state === "ok" && (
                     <Notice>
-                      The kill-switch flag was not reported, so this page cannot say whether the fleet is stopped.
+                      The kill-switch flag was not reported, so this page cannot say whether the
+                      fleet is stopped.
                     </Notice>
                   )}
                   {pause?.state === "error" && (
                     <Notice tone="warn">
-                      Pause state could not be read: <span className="font-mono">{pause.reason}</span>. Working state
-                      below is from the run store alone.
+                      Pause state could not be read:{" "}
+                      <span className="font-mono">{pause.reason}</span>. Working state below is from
+                      the run store alone.
                     </Notice>
                   )}
 
                   {!report.reported && (
                     <p className="text-sm text-muted-foreground">
-                      The run store could not be read{report.reason ? (
+                      The run store could not be read
+                      {report.reason ? (
                         <>
                           : <span className="font-mono">{report.reason}</span>
                         </>
                       ) : null}
-                      . This is not a claim that the bot is idle — the store that would answer is unavailable.
+                      . This is not a claim that the bot is idle — the store that would answer is
+                      unavailable.
                     </p>
                   )}
 
                   {report.reported && runs.length === 0 && (
                     <p className="text-sm text-muted-foreground">
-                      No run is currently attributed to this bot. Attribution is by the run&apos;s assistant id, so a
-                      run started from elsewhere is not counted here.
+                      No run is currently attributed to this bot. Attribution is by the run&apos;s
+                      assistant id, so a run started from elsewhere is not counted here.
                     </p>
                   )}
 
                   {runs.length > 0 && (
                     <ul className="space-y-1.5">
                       {runs.map((run) => (
-                        <li key={run.run_id} className="rounded-lg border border-border/60 p-2 text-xs">
+                        <li
+                          key={run.run_id}
+                          className="rounded-lg border border-border/60 p-2 text-xs"
+                        >
                           <div className="flex flex-wrap items-center gap-1.5">
                             <VerbatimBadge value={run.status} empty="status not reported" />
                             <span className="font-mono">{run.run_id}</span>
                           </div>
                           <p className="mt-1 text-foreground/90">
-                            {run.thread_title ? `on "${run.thread_title}"` : "on an untitled thread"}
+                            {run.thread_title
+                              ? `on "${run.thread_title}"`
+                              : "on an untitled thread"}
                           </p>
                           <p className="mt-0.5 text-muted-foreground">
                             for {elapsedWords(run.elapsed_seconds)}
@@ -901,8 +935,9 @@ function BotDetailContent({ name }: { name: string }) {
                 {b.last_message_withheld ? (
                   <div className="mt-2">
                     <Notice tone="warn">
-                      The newest message body was withheld by the gateway because it looked credential-shaped. A
-                      message exists; its content was deliberately not projected.
+                      The newest message body was withheld by the gateway because it looked
+                      credential-shaped. A message exists; its content was deliberately not
+                      projected.
                     </Notice>
                   </div>
                 ) : (
@@ -919,7 +954,10 @@ function BotDetailContent({ name }: { name: string }) {
           </Section>
 
           {/* Performance */}
-          <Section title={SECTION_TITLES.performance} state={bundle?.performance ?? { state: "loading" }}>
+          <Section
+            title={SECTION_TITLES.performance}
+            state={bundle?.performance ?? { state: "loading" }}
+          >
             {(p) => (
               <div>
                 {/* `basis` travels with the numbers: the route reports 0 runs and
@@ -968,7 +1006,10 @@ function BotDetailContent({ name }: { name: string }) {
                       <HubField label="Role" value={b.role} />
                       <HubField label="Department" value={b.department} />
                       <HubField label="Reports to" value={b.reports_to} />
-                      <HubField label="Version" value={b.version != null ? String(b.version) : null} />
+                      <HubField
+                        label="Version"
+                        value={b.version != null ? String(b.version) : null}
+                      />
                       <HubField label="Epoch" value={b.epoch} />
                       <HubField label="Avatar" value={b.avatar} />
                     </dl>
@@ -1006,10 +1047,13 @@ function BotDetailContent({ name }: { name: string }) {
             <Section title={SECTION_TITLES.soul} state={profile ?? { state: "loading" }}>
               {(b) =>
                 b.soul ? (
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{b.soul}</p>
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">
+                    {b.soul}
+                  </p>
                 ) : (
                   <p className="text-sm text-muted-foreground">
-                    No SOUL recorded for this bot. That is the server&apos;s answer, not a failed read.
+                    No SOUL recorded for this bot. That is the server&apos;s answer, not a failed
+                    read.
                   </p>
                 )
               }
@@ -1029,7 +1073,11 @@ function BotDetailContent({ name }: { name: string }) {
               <div className="flex items-start justify-between gap-4 border-b border-border/40 pb-2">
                 <dt className="text-xs text-muted-foreground">Model</dt>
                 <dd className="break-words text-right text-sm">
-                  {bot?.model ? bot.model : <span className="italic text-muted-foreground">not reported</span>}
+                  {bot?.model ? (
+                    bot.model
+                  ) : (
+                    <span className="italic text-muted-foreground">not reported</span>
+                  )}
                 </dd>
               </div>
               <div className="flex items-start justify-between gap-4">
@@ -1067,7 +1115,9 @@ function BotDetailContent({ name }: { name: string }) {
             profileId={bundle?.bot_limits?.id ?? null}
             memory={memoryOwnership(memoryRead?.state === "ok" ? memoryRead.value : null)}
             skills={skillsOwnership(skillsRead?.state === "ok" ? skillsRead.value : null)}
-            mcpServers={mcpOwnership(bundle?.capabilities?.state === "ok" ? bundle.capabilities.value : null)}
+            mcpServers={mcpOwnership(
+              bundle?.capabilities?.state === "ok" ? bundle.capabilities.value : null,
+            )}
             delegation={budgetOwnership(bundle?.bot_limits ?? null)}
           />
         </div>
@@ -1098,7 +1148,10 @@ function BotDetailContent({ name }: { name: string }) {
                 <div className="space-y-3">
                   <div>
                     <Row label="Canonical thread id" value={c.canonical_thread_id} />
-                    <Row label="Unread" value={c.unread_count != null ? String(c.unread_count) : null} />
+                    <Row
+                      label="Unread"
+                      value={c.unread_count != null ? String(c.unread_count) : null}
+                    />
                   </div>
 
                   <ListState
@@ -1109,13 +1162,20 @@ function BotDetailContent({ name }: { name: string }) {
                     {(msgs) => (
                       <ul className="space-y-1.5">
                         {msgs.slice(0, 10).map((m, i) => (
-                          <li key={String(m.id ?? i)} className="rounded-lg border border-border/60 p-2 text-xs">
-                            <span className="font-medium">{String(m.sender ?? "unknown sender")}</span>
+                          <li
+                            key={String(m.id ?? i)}
+                            className="rounded-lg border border-border/60 p-2 text-xs"
+                          >
+                            <span className="font-medium">
+                              {String(m.sender ?? "unknown sender")}
+                            </span>
                             <span className="text-muted-foreground">
                               {" · "}
                               <TimestampText value={m.created_at} />
                             </span>
-                            <p className="mt-1 text-foreground/90">{String(m.body ?? "(no body)")}</p>
+                            <p className="mt-1 text-foreground/90">
+                              {String(m.body ?? "(no body)")}
+                            </p>
                           </li>
                         ))}
                         {msgs.length > 10 && (
@@ -1138,18 +1198,29 @@ function BotDetailContent({ name }: { name: string }) {
         <div className="grid gap-6 lg:grid-cols-2">
           {/* Routines */}
           <div className="lg:col-span-2">
-            <Section title={SECTION_TITLES.routines} state={bundle?.routines ?? { state: "loading" }}>
-              {(routines) => <BotRoutinesPanel name={name} routines={routines} onChanged={reload} />}
+            <Section
+              title={SECTION_TITLES.routines}
+              state={bundle?.routines ?? { state: "loading" }}
+            >
+              {(routines) => (
+                <BotRoutinesPanel name={name} routines={routines} onChanged={reload} />
+              )}
             </Section>
           </div>
 
           {/* Direct messages - the bot's inbox, read unread_only=false */}
-          <Section title={SECTION_TITLES.directMessages} state={bundle?.inbox ?? { state: "loading" }}>
+          <Section
+            title={SECTION_TITLES.directMessages}
+            state={bundle?.inbox ?? { state: "loading" }}
+          >
             {(box) => {
               const msgs = box.messages;
               return (
                 <div className="space-y-2">
-                  <Row label="Unread" value={box.unread_count != null ? String(box.unread_count) : null} />
+                  <Row
+                    label="Unread"
+                    value={box.unread_count != null ? String(box.unread_count) : null}
+                  />
                   {msgs.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
                       Inbox is empty — the server reported no direct messages, read or unread.
@@ -1157,8 +1228,13 @@ function BotDetailContent({ name }: { name: string }) {
                   ) : (
                     <ul className="space-y-1.5">
                       {msgs.slice(0, 20).map((m, i) => (
-                        <li key={String(m.id ?? i)} className="rounded-lg border border-border/60 p-2 text-xs">
-                          <span className="font-medium">{String(m.sender ?? "unknown sender")}</span>
+                        <li
+                          key={String(m.id ?? i)}
+                          className="rounded-lg border border-border/60 p-2 text-xs"
+                        >
+                          <span className="font-medium">
+                            {String(m.sender ?? "unknown sender")}
+                          </span>
                           <span className="text-muted-foreground">
                             {" · "}
                             <TimestampText value={m.created_at} />
@@ -1208,22 +1284,28 @@ function BotDetailContent({ name }: { name: string }) {
               return (
                 <div className="space-y-3">
                   <p className="text-xs text-muted-foreground">
-                    {tasks.length} task{tasks.length === 1 ? "" : "s"} on the board; {mine.length} assigned to this
-                    bot by exact assignee match.
+                    {tasks.length} task{tasks.length === 1 ? "" : "s"} on the board; {mine.length}{" "}
+                    assigned to this bot by exact assignee match.
                   </p>
                   <p className="text-xs text-muted-foreground">
                     Delegation caps:{" "}
-                    {budgetOwnership(bundle?.bot_limits ?? null) ?? "not reported by the profile route"}
-                    {" · "}children a delegated run may start are enforced by the delegation policy, not this page.
+                    {budgetOwnership(bundle?.bot_limits ?? null) ??
+                      "not reported by the profile route"}
+                    {" · "}children a delegated run may start are enforced by the delegation policy,
+                    not this page.
                   </p>
                   {mine.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                      No board task is assigned to this bot. Unassigned tasks are not counted as this bot&apos;s.
+                      No board task is assigned to this bot. Unassigned tasks are not counted as
+                      this bot&apos;s.
                     </p>
                   ) : (
                     <ul className="space-y-1.5">
                       {mine.map((task) => (
-                        <li key={task.id} className="rounded-lg border border-border/60 p-2 text-xs">
+                        <li
+                          key={task.id}
+                          className="rounded-lg border border-border/60 p-2 text-xs"
+                        >
                           <div className="flex flex-wrap items-center gap-1.5">
                             {/* The server's status, verbatim — never coerced into a
                                 board column this build happens to know. */}
@@ -1238,7 +1320,9 @@ function BotDetailContent({ name }: { name: string }) {
                             )}
                           </div>
                           <p className="mt-1 font-medium">{task.title || "(untitled task)"}</p>
-                          {task.description && <p className="mt-0.5 text-muted-foreground">{task.description}</p>}
+                          {task.description && (
+                            <p className="mt-0.5 text-muted-foreground">{task.description}</p>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -1272,7 +1356,10 @@ function BotDetailContent({ name }: { name: string }) {
                         <li key={row.id} className="rounded-lg border border-border/60 p-2 text-xs">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-medium">{row.name || row.id}</span>
-                            <VerbatimBadge value={row.status || null} empty="project status not reported" />
+                            <VerbatimBadge
+                              value={row.status || null}
+                              empty="project status not reported"
+                            />
                           </div>
                           <p className="mt-1 text-muted-foreground">
                             {row.role ? `role: ${row.role}` : "role not reported"}
@@ -1294,8 +1381,9 @@ function BotDetailContent({ name }: { name: string }) {
 
                 {p.unreadable && p.unreadable.length > 0 && (
                   <Notice tone="warn">
-                    {p.unreadable.length} project{p.unreadable.length === 1 ? " was" : "s were"} excluded because their
-                    crew could not be read. Absence from the list above is not proof of non-membership for those.
+                    {p.unreadable.length} project{p.unreadable.length === 1 ? " was" : "s were"}{" "}
+                    excluded because their crew could not be read. Absence from the list above is
+                    not proof of non-membership for those.
                   </Notice>
                 )}
 
@@ -1320,7 +1408,9 @@ function BotDetailContent({ name }: { name: string }) {
           >
             {(c) => (
               <div className="space-y-3">
-                {c.note && <InfoDisclosure summary="How employment is read">{c.note}</InfoDisclosure>}
+                {c.note && (
+                  <InfoDisclosure summary="How employment is read">{c.note}</InfoDisclosure>
+                )}
 
                 <ListState
                   list={c.companies}
@@ -1331,9 +1421,13 @@ function BotDetailContent({ name }: { name: string }) {
                     <ul className="space-y-1.5">
                       {rows.map((row) => {
                         const employment = row.employment;
-                        const status = typeof employment["status"] === "string" ? employment["status"] : null;
+                        const status =
+                          typeof employment["status"] === "string" ? employment["status"] : null;
                         return (
-                          <li key={row.company_id} className="rounded-lg border border-border/60 p-2 text-xs">
+                          <li
+                            key={row.company_id}
+                            className="rounded-lg border border-border/60 p-2 text-xs"
+                          >
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Link
                                 href={companyViewUrl(row.company_id, "workforce")}
@@ -1341,17 +1435,25 @@ function BotDetailContent({ name }: { name: string }) {
                               >
                                 {row.name || row.company_id}
                               </Link>
-                              <VerbatimBadge value={row.archetype || null} empty="archetype not reported" />
+                              <VerbatimBadge
+                                value={row.archetype || null}
+                                empty="archetype not reported"
+                              />
                               {/* A terminated employment keeps its own status: "no
                                   longer works here" is not "never worked here". */}
-                              <VerbatimBadge value={status} empty="employment status not reported" />
+                              <VerbatimBadge
+                                value={status}
+                                empty="employment status not reported"
+                              />
                             </div>
                             <p className="mt-1 text-muted-foreground">
                               company state: {row.state || "not reported"}
                               {row.role && typeof row.role["name"] === "string"
                                 ? ` · role: ${row.role["name"]}`
                                 : " · role not reported"}
-                              {row.unit && typeof row.unit["name"] === "string" ? ` · unit: ${row.unit["name"]}` : ""}
+                              {row.unit && typeof row.unit["name"] === "string"
+                                ? ` · unit: ${row.unit["name"]}`
+                                : ""}
                             </p>
                           </li>
                         );
@@ -1362,7 +1464,8 @@ function BotDetailContent({ name }: { name: string }) {
 
                 {c.companies_checked !== null && (
                   <p className="text-xs text-muted-foreground">
-                    {c.companies_checked} organization{c.companies_checked === 1 ? "" : "s"} checked.
+                    {c.companies_checked} organization{c.companies_checked === 1 ? "" : "s"}{" "}
+                    checked.
                   </p>
                 )}
               </div>
@@ -1388,8 +1491,8 @@ function BotDetailContent({ name }: { name: string }) {
                       sentence rather than a row of blanks. */}
                   {o.node === null ? (
                     <p className="text-sm text-muted-foreground">
-                      The organization chart carries no node for this bot. Retired bots are excluded from it, so this
-                      is the chart&apos;s answer, not a failed read.
+                      The organization chart carries no node for this bot. Retired bots are excluded
+                      from it, so this is the chart&apos;s answer, not a failed read.
                     </p>
                   ) : (
                     <>
@@ -1406,7 +1509,9 @@ function BotDetailContent({ name }: { name: string }) {
                   )}
 
                   <div>
-                    <p className="mb-1.5 text-xs text-muted-foreground">Reports directly to this bot</p>
+                    <p className="mb-1.5 text-xs text-muted-foreground">
+                      Reports directly to this bot
+                    </p>
                     {/* `reports_to` is on the profile; *its subordinates* appear
                         nowhere else, which is what this block is for. */}
                     {reports === null ? (
@@ -1450,7 +1555,10 @@ function BotDetailContent({ name }: { name: string }) {
                     {(rooms) => (
                       <ul className="space-y-1.5">
                         {rooms.map((room: BotGroupRoom) => (
-                          <li key={room.room_id || room.name} className="rounded-lg border border-border/60 p-2 text-xs">
+                          <li
+                            key={room.room_id || room.name}
+                            className="rounded-lg border border-border/60 p-2 text-xs"
+                          >
                             <div className="flex flex-wrap items-center gap-1.5">
                               {/* The room name is the deep link: the Messages view owns
                                   the conversation, so a click lands on THIS room. */}
@@ -1462,7 +1570,10 @@ function BotDetailContent({ name }: { name: string }) {
                                 {room.name}
                               </Link>
                               <VerbatimBadge value={room.mode || null} empty="mode not reported" />
-                              <VerbatimBadge value={room.lifecycle || null} empty="lifecycle not reported" />
+                              <VerbatimBadge
+                                value={room.lifecycle || null}
+                                empty="lifecycle not reported"
+                              />
                             </div>
                             {room.path.length > 1 && (
                               <p
@@ -1494,7 +1605,8 @@ function BotDetailContent({ name }: { name: string }) {
                             <p className="mt-1 text-muted-foreground">
                               {/* Both counts always travel together: "3 direct" over
                                   six visible members would be a fabricated count. */}
-                              {room.direct_count ?? "—"} direct · {room.effective_count ?? "—"} effective
+                              {room.direct_count ?? "—"} direct · {room.effective_count ?? "—"}{" "}
+                              effective
                               {room.parent_count !== null
                                 ? ` · ${room.parent_count} parent${room.parent_count === 1 ? "" : "s"}`
                                 : ""}
@@ -1507,8 +1619,8 @@ function BotDetailContent({ name }: { name: string }) {
 
                   {g.unreadable && g.unreadable.length > 0 && (
                     <Notice tone="warn">
-                      {g.unreadable.length} room{g.unreadable.length === 1 ? "" : "s"} could not be rostered. The bot
-                      may be a member of those; this read does not know.
+                      {g.unreadable.length} room{g.unreadable.length === 1 ? "" : "s"} could not be
+                      rostered. The bot may be a member of those; this read does not know.
                     </Notice>
                   )}
                 </div>
@@ -1535,11 +1647,13 @@ function BotDetailContent({ name }: { name: string }) {
                 </div>
                 <Row
                   label="Fleet health score"
-                  value={health.fleet_health_score === null ? null : String(health.fleet_health_score)}
+                  value={
+                    health.fleet_health_score === null ? null : String(health.fleet_health_score)
+                  }
                 />
                 <p className="mt-2 text-xs text-muted-foreground">
-                  The fleet-wide heartbeat summary. It is context for this bot, not a per-bot verdict — this bot&apos;s
-                  own row is in the Liveness section.
+                  The fleet-wide heartbeat summary. It is context for this bot, not a per-bot
+                  verdict — this bot&apos;s own row is in the Liveness section.
                 </p>
               </div>
             )}
@@ -1562,14 +1676,19 @@ function BotDetailContent({ name }: { name: string }) {
                 </Notice>
               </div>
             )}
-            <Section title={SECTION_TITLES.organizationEvents} state={bundle?.events ?? { state: "loading" }}>
+            <Section
+              title={SECTION_TITLES.organizationEvents}
+              state={bundle?.events ?? { state: "loading" }}
+            >
               {(e) => (
                 <div className="space-y-3">
                   <p className="text-xs text-muted-foreground">
                     {e.count !== null
                       ? `${e.count} event${e.count === 1 ? "" : "s"} recorded with this bot as actor.`
                       : "The Gateway sent no event count."}
-                    {e.complete === false ? " The list below is shorter than the reported count." : ""}
+                    {e.complete === false
+                      ? " The list below is shorter than the reported count."
+                      : ""}
                   </p>
                   <ListState
                     list={e.events}
@@ -1654,12 +1773,20 @@ function BotDetailContent({ name }: { name: string }) {
 
       {/* ---- Memory ---- */}
       <TabPanel tab="memory" active={activeTab}>
-        <BotMemoryTab name={name} state={bundle?.memory ?? { state: "loading" }} onChanged={reload} />
+        <BotMemoryTab
+          name={name}
+          state={bundle?.memory ?? { state: "loading" }}
+          onChanged={reload}
+        />
       </TabPanel>
 
       {/* ---- Skills ---- */}
       <TabPanel tab="skills" active={activeTab}>
-        <BotSkillsTab profile={profile ?? { state: "loading" }} state={bundle?.skills ?? { state: "loading" }} onRetry={reloadSafely} />
+        <BotSkillsTab
+          profile={profile ?? { state: "loading" }}
+          state={bundle?.skills ?? { state: "loading" }}
+          onRetry={reloadSafely}
+        />
       </TabPanel>
 
       {/* ---- Learning ---- */}
@@ -1677,14 +1804,18 @@ function BotDetailContent({ name }: { name: string }) {
         <div className="space-y-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <p className="text-xs text-muted-foreground">
-              Every per-bot settings surface lives here. Each panel reads and saves its own section, so one failed
-              read never blanks the others.
+              Every per-bot settings surface lives here. Each panel reads and saves its own section,
+              so one failed read never blanks the others.
             </p>
             <Btn
               variant="ghost"
               onClick={() => setEditing(true)}
               disabled={!bot}
-              title={bot ? "Open the profile editor" : "The profile could not be read, so there is nothing to edit"}
+              title={
+                bot
+                  ? "Open the profile editor"
+                  : "The profile could not be read, so there is nothing to edit"
+              }
             >
               Edit profile…
             </Btn>
@@ -1727,9 +1858,15 @@ function BotDetailContent({ name }: { name: string }) {
               <LockedField
                 field="Created / updated / last active"
                 value={joinedParts([
-                  bot?.created_at ? `created ${readableTimestamp(bot.created_at) ?? bot.created_at}` : null,
-                  bot?.updated_at ? `updated ${readableTimestamp(bot.updated_at) ?? bot.updated_at}` : null,
-                  bot?.last_active ? `active ${readableTimestamp(bot.last_active) ?? bot.last_active}` : null,
+                  bot?.created_at
+                    ? `created ${readableTimestamp(bot.created_at) ?? bot.created_at}`
+                    : null,
+                  bot?.updated_at
+                    ? `updated ${readableTimestamp(bot.updated_at) ?? bot.updated_at}`
+                    : null,
+                  bot?.last_active
+                    ? `active ${readableTimestamp(bot.last_active) ?? bot.last_active}`
+                    : null,
                 ])}
                 reason="Server clock values; nothing on this page may set them."
               />
@@ -1764,8 +1901,8 @@ function BotDetailContent({ name }: { name: string }) {
 
       <p className="flex items-center gap-1.5 pt-2 text-xs text-muted-foreground">
         <Building2 className="size-3" />
-        Every value above is read from the Gateway. Anything it did not report is shown as &ldquo;not
-        reported&rdquo; rather than as a default, and each section fails on its own.
+        Every value above is read from the Gateway. Anything it did not report is shown as
+        &ldquo;not reported&rdquo; rather than as a default, and each section fails on its own.
       </p>
 
       {/* The editor exists exactly once (`chat-shell/BotDetailPanel`, which

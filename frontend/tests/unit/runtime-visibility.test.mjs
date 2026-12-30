@@ -56,15 +56,16 @@
 // local `typescript`, rewrites specifiers to file:/data: URLs, no server and no
 // browser (every component here is rendered by the server renderer).
 import assert from "node:assert/strict";
-import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import { commonJsModule } from "../support/test-modules.mjs";
 import { requireStub, rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 import { createRenderHarness } from "./_render-harness.mjs";
 
-const { read, toDataUrl, transpile, loadUrl, resolveUrl, reactRewrites } = createRenderHarness(import.meta.url);
-
+const { read, toDataUrl, transpile, loadUrl, resolveUrl, reactRewrites } = createRenderHarness(
+  import.meta.url,
+);
 
 const { createElement } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
@@ -85,7 +86,16 @@ const _NEUTRAL = /bg-muted text-muted-foreground/;
 
 /* ── Fixtures: the exact payloads the live Gateway returned ────────────────── */
 
-const LOOPS = ["sentinel", "perpetual", "review_queue", "skill_curator", "enterprise_heartbeat", "swarm_status", "free_models_sync", "self_update"];
+const LOOPS = [
+  "sentinel",
+  "perpetual",
+  "review_queue",
+  "skill_curator",
+  "enterprise_heartbeat",
+  "swarm_status",
+  "free_models_sync",
+  "self_update",
+];
 
 /** One real loop row, verbatim from `GET /api/ops/integration-health`. */
 const liveLoop = (id, over = {}) => ({
@@ -122,7 +132,14 @@ const LIVE_HEALTH = {
   event_bus: { enabled: true, published: 3, dropped_total: 0, subscribers: [] },
   peer_network: { enabled: false },
   capabilities: {
-    moa_engine: { enabled: false, module: "alpha.deliberation.moa_engine", target: "MoAEngine", kind: "engine", description: "Mixture-of-Agents.", loadable: false },
+    moa_engine: {
+      enabled: false,
+      module: "alpha.deliberation.moa_engine",
+      target: "MoAEngine",
+      kind: "engine",
+      description: "Mixture-of-Agents.",
+      loadable: false,
+    },
   },
   unwired: [],
   generated_at: "2026-09-29T01:00:16Z",
@@ -136,7 +153,12 @@ function loadIntegration(getImpl) {
   // the recording `./http` remains the only transport the client can use.
   const integration = commonJsModule("integration", {
     require: requireStub({
-      "./http": { get: (path) => { calls.push({ path, method: "GET" }); return getImpl(path); } },
+      "./http": {
+        get: (path) => {
+          calls.push({ path, method: "GET" });
+          return getImpl(path);
+        },
+      },
     }),
   });
   return { integration, calls };
@@ -145,9 +167,15 @@ function loadIntegration(getImpl) {
 /* ── The real components ──────────────────────────────────────────────────── */
 
 const apiUrl = toDataUrl(transpile(read("../../src/lib/api-client.ts")));
-const httpUrl = toDataUrl(transpile(read("../../src/lib/http.ts")).replace(/from "\.\/api-client"/g, `from "${apiUrl}"`));
-const integrationUrl = toDataUrl(rewriteLibImports(transpile(read("../../src/lib/integration.ts")), { "./http": httpUrl }));
-const uiUrl = toDataUrl(reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })));
+const httpUrl = toDataUrl(
+  transpile(read("../../src/lib/http.ts")).replace(/from "\.\/api-client"/g, `from "${apiUrl}"`),
+);
+const integrationUrl = toDataUrl(
+  rewriteLibImports(transpile(read("../../src/lib/integration.ts")), { "./http": httpUrl }),
+);
+const uiUrl = toDataUrl(
+  reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })),
+);
 // The page now opens with the shared patterns (PageHeader/PageTabs/SettingsCard/
 // StateBoundary). Their own behaviour suite is page-patterns.test.mjs; this
 // harness renders only the exported runtime panels, so the slots are inert.
@@ -159,7 +187,11 @@ export function SettingsRow(props) { return props.children ?? null; }
 export function StateBoundary(props) { return props.children ?? null; }
 `);
 const sectionUrl = toDataUrl(
-  reactRewrites(transpile(read("../../src/components/sections/IntegrationSection.tsx"), { jsx: ts.JsxEmit.ReactJSX }))
+  reactRewrites(
+    transpile(read("../../src/components/sections/IntegrationSection.tsx"), {
+      jsx: ts.JsxEmit.ReactJSX,
+    }),
+  )
     .replace(/from "@\/components\/ui"/g, `from "${uiUrl}"`)
     .replace(/from "@\/components\/patterns"/g, `from "${PATTERNS_URL}"`)
     .replace(/from "@\/lib\/integration"/g, `from "${integrationUrl}"`)
@@ -187,7 +219,10 @@ test("every autonomy loop the Gateway reports reaches the client as a row", asyn
   assert.deepEqual(calls, [{ path: "/ops/integration-health", method: "GET" }]);
   assert.equal(health.autonomy.reported, true);
   assert.equal(health.autonomy.enabled, true);
-  assert.deepEqual(health.autonomy.loops.map((l) => l.id), [...LOOPS].sort());
+  assert.deepEqual(
+    health.autonomy.loops.map((l) => l.id),
+    [...LOOPS].sort(),
+  );
   for (const loop of health.autonomy.loops) {
     // The per-loop fields an operator actually needs, none of them dropped.
     assert.equal(typeof loop.enabled, "boolean", `${loop.id}.enabled`);
@@ -204,7 +239,11 @@ test("the event bus and the peer-network flag are no longer dropped on the floor
   const { integration } = loadIntegration(async () => LIVE_HEALTH);
   const health = await integration.fetchIntegrationHealth();
   assert.deepEqual(health.event_bus, {
-    reported: true, enabled: true, published: 3, dropped_total: 0, subscribers: 0,
+    reported: true,
+    enabled: true,
+    published: 3,
+    dropped_total: 0,
+    subscribers: 0,
   });
   assert.deepEqual(health.peer_network, { reported: true, enabled: false });
 });
@@ -212,7 +251,11 @@ test("the event bus and the peer-network flag are no longer dropped on the floor
 test("an unreported counter is null, never a fabricated zero", async () => {
   const { integration } = loadIntegration(async () => ({
     ...LIVE_HEALTH,
-    autonomy: { enabled: true, started_at: 1, loops: { sentinel: liveLoop("sentinel", { runs: undefined, failures: "many" }) } },
+    autonomy: {
+      enabled: true,
+      started_at: 1,
+      loops: { sentinel: liveLoop("sentinel", { runs: undefined, failures: "many" }) },
+    },
     event_bus: { enabled: true },
   }));
   const health = await integration.fetchIntegrationHealth();
@@ -220,7 +263,9 @@ test("an unreported counter is null, never a fabricated zero", async () => {
   assert.equal(loop.runs, null, "a missing run count is unknown, not 0");
   assert.equal(loop.failures, null, "a non-numeric failure count is unknown, not 0");
   // A measured zero is still a zero: the two must stay distinguishable.
-  const measured = await loadIntegration(async () => LIVE_HEALTH).integration.fetchIntegrationHealth();
+  const measured = await loadIntegration(
+    async () => LIVE_HEALTH,
+  ).integration.fetchIntegrationHealth();
   assert.equal(measured.autonomy.loops[0].runs, 0);
 });
 
@@ -233,8 +278,10 @@ test("a payload with no autonomy block is reported as unmeasured, not as empty",
   assert.equal(health.event_bus.reported, false);
   assert.equal(health.peer_network.reported, false);
   assert.equal(health.autonomy.enabled, null);
-  const measured = await loadIntegration(async () => ({ ...LIVE_HEALTH, autonomy: { enabled: true, loops: {} } }))
-    .integration.fetchIntegrationHealth();
+  const measured = await loadIntegration(async () => ({
+    ...LIVE_HEALTH,
+    autonomy: { enabled: true, loops: {} },
+  })).integration.fetchIntegrationHealth();
   assert.equal(measured.autonomy.reported, true, "an answered-but-empty block is a measurement");
   assert.deepEqual(measured.autonomy.loops, []);
 });
@@ -247,7 +294,11 @@ test("every loop is named, and its off state is stated rather than implied", asy
     assert.ok(markup.includes(`data-autonomy-loop="${id}"`), `loop ${id} is not rendered at all`);
   }
   const text = visibleText(markup);
-  assert.match(text, /0\/8 loops enabled/, `the panel must say how many loops are on, got: ${text}`);
+  assert.match(
+    text,
+    /0\/8 loops enabled/,
+    `the panel must say how many loops are on, got: ${text}`,
+  );
   // Every loop must carry its own off-state, not one summary line for the set.
   assert.equal(
     (text.match(/disabled in config/g) || []).length,
@@ -261,7 +312,9 @@ test("every loop is named, and its off state is stated rather than implied", asy
 });
 
 test("the event bus reports its measured counters instead of being absent", async () => {
-  const text = visibleText(render(integrationSection.AutonomyPanel, { health: await mapHealth(LIVE_HEALTH) }));
+  const text = visibleText(
+    render(integrationSection.AutonomyPanel, { health: await mapHealth(LIVE_HEALTH) }),
+  );
   assert.match(text, /Event bus/);
   assert.match(text, /3 events published/);
   assert.match(text, /0 dropped/);
@@ -278,10 +331,17 @@ test("an unreported autonomy block is disclosed, never drawn as an idle supervis
 });
 
 test("an answered-but-empty loop set is stated as an answer, not as a failure", async () => {
-  const health = await mapHealth({ ...LIVE_HEALTH, autonomy: { enabled: true, started_at: 1, loops: {} } });
+  const health = await mapHealth({
+    ...LIVE_HEALTH,
+    autonomy: { enabled: true, started_at: 1, loops: {} },
+  });
   const text = visibleText(render(integrationSection.AutonomyPanel, { health }));
   assert.match(text, /No autonomy loops reported/i);
-  assert.doesNotMatch(text, /was not reported/i, "the server did answer, so this is not the unmeasured branch");
+  assert.doesNotMatch(
+    text,
+    /was not reported/i,
+    "the server did answer, so this is not the unmeasured branch",
+  );
 });
 
 test("a parked loop says why it is parked, and does not read as healthy", async () => {
@@ -290,7 +350,15 @@ test("a parked loop says why it is parked, and does not read as healthy", async 
     autonomy: {
       enabled: true,
       started_at: 1,
-      loops: { perpetual: liveLoop("perpetual", { enabled: true, parked: true, park_reason: "restart budget exhausted", runs: 12, failures: 12 }) },
+      loops: {
+        perpetual: liveLoop("perpetual", {
+          enabled: true,
+          parked: true,
+          park_reason: "restart budget exhausted",
+          runs: 12,
+          failures: 12,
+        }),
+      },
     },
   });
   const markup = render(integrationSection.AutonomyLoopRow, { loop: health.autonomy.loops[0] });
@@ -303,7 +371,18 @@ test("a parked loop says why it is parked, and does not read as healthy", async 
 test("a running loop is the only loop that earns the success colour", async () => {
   const enabled = await mapHealth({
     ...LIVE_HEALTH,
-    autonomy: { enabled: true, started_at: 1, loops: { sentinel: liveLoop("sentinel", { enabled: true, running: true, runs: 4, last_run_at: Math.floor(Date.now() / 1000) - 30 }) } },
+    autonomy: {
+      enabled: true,
+      started_at: 1,
+      loops: {
+        sentinel: liveLoop("sentinel", {
+          enabled: true,
+          running: true,
+          runs: 4,
+          last_run_at: Math.floor(Date.now() / 1000) - 30,
+        }),
+      },
+    },
   });
   const running = render(integrationSection.AutonomyLoopRow, { loop: enabled.autonomy.loops[0] });
   assert.match(visibleText(running), /running now/);
@@ -312,7 +391,9 @@ test("a running loop is the only loop that earns the success colour", async () =
   assert.match(visibleText(running), /last run (29|30|31)s ago/);
   assert.match(running, GREEN);
   const off = await mapHealth(LIVE_HEALTH);
-  const disabled = render(integrationSection.AutonomyLoopRow, { loop: off.autonomy.loops.find((l) => l.id === "sentinel") });
+  const disabled = render(integrationSection.AutonomyLoopRow, {
+    loop: off.autonomy.loops.find((l) => l.id === "sentinel"),
+  });
   assert.doesNotMatch(disabled, GREEN, "a loop that is off is not a success");
   assert.match(visibleText(disabled), /disabled in config/);
 });
@@ -320,9 +401,22 @@ test("a running loop is the only loop that earns the success colour", async () =
 test("a loop's own last error is shown, not swallowed by the summary", async () => {
   const health = await mapHealth({
     ...LIVE_HEALTH,
-    autonomy: { enabled: true, started_at: 1, loops: { skill_curator: liveLoop("skill_curator", { enabled: true, last_error: "prune pass raised KeyError", runs: 3, failures: 1 }) } },
+    autonomy: {
+      enabled: true,
+      started_at: 1,
+      loops: {
+        skill_curator: liveLoop("skill_curator", {
+          enabled: true,
+          last_error: "prune pass raised KeyError",
+          runs: 3,
+          failures: 1,
+        }),
+      },
+    },
   });
-  const text = visibleText(render(integrationSection.AutonomyLoopRow, { loop: health.autonomy.loops[0] }));
+  const text = visibleText(
+    render(integrationSection.AutonomyLoopRow, { loop: health.autonomy.loops[0] }),
+  );
   assert.match(text, /last error: prune pass raised KeyError/);
   assert.match(text, /3 runs · 1 failures/);
 });
@@ -333,7 +427,10 @@ test("the loops coverage card cross-references wiring against the runtime", asyn
   const health = await mapHealth(LIVE_HEALTH);
   // 8 of 8 declared-and-wired, 0 of 8 enabled. Both numbers must be visible,
   // because only the second one says whether anything is scheduled.
-  assert.match(visibleText(render(integrationSection.AutonomyPanel, { health })), /0\/8 loops enabled/);
+  assert.match(
+    visibleText(render(integrationSection.AutonomyPanel, { health })),
+    /0\/8 loops enabled/,
+  );
   assert.equal(health.coverage.loops.wired, 8);
   assert.equal(health.coverage.loops.total, 8);
   assert.equal(health.autonomy.loops.filter((l) => l.enabled).length, 0);
@@ -349,30 +446,52 @@ test("the coverage badge says 'fully wired', which is the only claim it supports
 
 /* ══ 4. The watchdog probe summarized its value with a constant ════════════ */
 
-const supervisionUrl = toDataUrl(transpile(read("../../src/lib/supervision.ts")).replace(/from "\.\/http"/g, `from "${httpUrl}"`));
+const supervisionUrl = toDataUrl(
+  transpile(read("../../src/lib/supervision.ts")).replace(/from "\.\/http"/g, `from "${httpUrl}"`),
+);
 const { watchdogDetail, parseFleetWorkers } = await loadUrl(supervisionUrl);
 
 test("an empty fleet is reported as an unobserved watchdog, not as 'watching'", () => {
   // `GET /api/supervision/fleet` answers HTTP 200 with `{}` on the measured
   // deployment: no worker has ever posted a heartbeat. The old probe rendered
   // the constant "watching" here and for every other fleet size.
-  assert.equal(watchdogDetail([]), "no workers reporting — no heartbeat received, nothing is being watched");
+  assert.equal(
+    watchdogDetail([]),
+    "no workers reporting — no heartbeat received, nothing is being watched",
+  );
   assert.doesNotMatch(watchdogDetail([]), /watching/);
 });
 
 test("the detail follows the fleet instead of a hardcoded word", () => {
   const workers = (n, anomalousIndices = []) =>
     Array.from({ length: n }, (_, i) => ({
-      worker_id: `w${i}`, status: "running", last_heartbeat_elapsed_seconds: 1,
-      progress_percent: 10, current_action: "step", active_task_id: `t${i}`,
+      worker_id: `w${i}`,
+      status: "running",
+      last_heartbeat_elapsed_seconds: 1,
+      progress_percent: 10,
+      current_action: "step",
+      active_task_id: `t${i}`,
       unresolved_anomalies_count: anomalousIndices.includes(i) ? 1 : 0,
     }));
   assert.equal(watchdogDetail(workers(1)), "1 worker reporting");
   assert.match(watchdogDetail(workers(7)), /^7 workers reporting$/);
-  assert.match(watchdogDetail(workers(3, [0, 2])), /3 workers reporting · 2 with unresolved anomalies/);
+  assert.match(
+    watchdogDetail(workers(3, [0, 2])),
+    /3 workers reporting · 2 with unresolved anomalies/,
+  );
   // An unreported anomaly count must not be counted as a passing worker.
   assert.match(
-    watchdogDetail([{ worker_id: "w0", status: "running", last_heartbeat_elapsed_seconds: 1, progress_percent: 1, current_action: "", active_task_id: null, unresolved_anomalies_count: null }]),
+    watchdogDetail([
+      {
+        worker_id: "w0",
+        status: "running",
+        last_heartbeat_elapsed_seconds: 1,
+        progress_percent: 1,
+        current_action: "",
+        active_task_id: null,
+        unresolved_anomalies_count: null,
+      },
+    ]),
     /^1 worker reporting$/,
   );
   // Every distinct fleet size must produce distinct wording, or the probe is a
@@ -396,13 +515,19 @@ test("a failed watchdog read reaches the UI as the server's reason", async () =>
     export async function send() { throw new Error("unused"); }
     export function asList() { return []; }
   `);
-  const strict = await loadUrl(toDataUrl(transpile(read("../../src/lib/supervision.ts")).replace(/from "\.\/http"/g, `from "${stub}"`)));
+  const strict = await loadUrl(
+    toDataUrl(
+      transpile(read("../../src/lib/supervision.ts")).replace(/from "\.\/http"/g, `from "${stub}"`),
+    ),
+  );
   await assert.rejects(() => strict.supervisionFleet(), /HTTP 503\)\. watchdog unavailable/);
 });
 
 /* ══ 5. A zero-denominator progress bar is not a reading ══════════════════ */
 
-const { swarmProgressView } = await loadUrl(toDataUrl(transpile(read("../../src/lib/teamops-progress.ts"))));
+const { swarmProgressView } = await loadUrl(
+  toDataUrl(transpile(read("../../src/lib/teamops-progress.ts"))),
+);
 
 test("a swarm plan that reports neither counter says so instead of '0 of 0'", () => {
   // The exact old rendering: `${completed ?? 0} of ${total ?? 0} tasks complete`.
@@ -415,10 +540,22 @@ test("a swarm plan that reports neither counter says so instead of '0 of 0'", ()
 });
 
 test("a measured zero stays a measured zero, and a real ratio still computes", () => {
-  assert.deepEqual(swarmProgressView({ total: 0, completed: 0 }), { label: "plan has no tasks", fraction: 100 });
-  assert.deepEqual(swarmProgressView({ total: 4, completed: 0 }), { label: "0 of 4 tasks complete", fraction: 0 });
-  assert.deepEqual(swarmProgressView({ total: 4, completed: 2 }), { label: "2 of 4 tasks complete", fraction: 50 });
-  assert.deepEqual(swarmProgressView({ total: 4, completed: 9 }), { label: "9 of 4 tasks complete", fraction: 100 });
+  assert.deepEqual(swarmProgressView({ total: 0, completed: 0 }), {
+    label: "plan has no tasks",
+    fraction: 100,
+  });
+  assert.deepEqual(swarmProgressView({ total: 4, completed: 0 }), {
+    label: "0 of 4 tasks complete",
+    fraction: 0,
+  });
+  assert.deepEqual(swarmProgressView({ total: 4, completed: 2 }), {
+    label: "2 of 4 tasks complete",
+    fraction: 50,
+  });
+  assert.deepEqual(swarmProgressView({ total: 4, completed: 9 }), {
+    label: "9 of 4 tasks complete",
+    fraction: 100,
+  });
   // A non-finite or absent counter is unknown, not 0.
   assert.equal(swarmProgressView({ total: 4, completed: Number.NaN }).fraction, null);
   assert.equal(swarmProgressView({ total: 4 }).fraction, null);

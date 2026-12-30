@@ -24,23 +24,23 @@
  *   - **unknown enum strings survive verbatim**.
  */
 
+import type { BotProfile } from "@/types/bots";
 import { apiFetch } from "./api-client";
 import { asRecord, optBool, optNum, optStr } from "./api-envelope";
-import { normalizeBot } from "./bots";
+import { type CapabilityScope, normalizeCapabilityScope } from "./bot-capabilities";
+import { type BotRoutines, normalizeBotRoutines } from "./bot-routines";
 import {
+  type BotWorkReport,
+  type BotWorkRun,
+  type FleetHealthOverview,
   fetchPauseState,
   normalizeHealthOverview,
   normalizeWorkReport,
-  workRunsFor,
-  type FleetHealthOverview,
-  type BotWorkReport,
-  type BotWorkRun,
   type PauseState,
+  workRunsFor,
 } from "./bot-working-status";
-import { listKanbanTasks, type KanbanTask } from "./kanban";
-import { normalizeCapabilityScope, type CapabilityScope } from "./bot-capabilities";
-import { normalizeBotRoutines, type BotRoutines } from "./bot-routines";
-import type { BotProfile } from "@/types/bots";
+import { normalizeBot } from "./bots";
+import { type KanbanTask, listKanbanTasks } from "./kanban";
 
 export type DetailState<T> =
   | { state: "ok"; value: T }
@@ -365,47 +365,67 @@ export async function fetchBotDetail(name: string): Promise<BotDetailBundle> {
   // `apiFetch` resolves a `Response`, so each body is parsed here. A non-2xx
   // already rejected inside the client with the server's reason, so `.json()`
   // here only runs on a real success envelope.
-  const json = (path: string) => apiFetch(path).then((res) => res.json() as Promise<Record<string, unknown>>);
+  const json = (path: string) =>
+    apiFetch(path).then((res) => res.json() as Promise<Record<string, unknown>>);
 
-  const [profile, performance, inbox, chat, fleetHealth, organization, projects, groups, companies, working, events, capabilities, routines, pause, memory, skills] =
-    await Promise.allSettled([
-      // The profile route carries more than the `BotProfile` projection
-      // (`normalizeBot` drops the record id, the concurrency cap and the
-      // budget). Those extras are kept from the same answer rather than
-      // re-read.
-      json(`/bots/${key}`).then((raw) => ({ profile: normalizeBot(raw), extras: normalizeRouteExtras(raw) })),
-      json(`/bots/${key}/performance`).then(normalizePerformance),
-      // The inbox route defaults `unread_only` to true, so a bare read lists
-      // ONLY unread mail and the section can never show read history. Ask for
-      // the full inbox; `unread_count` in the answer still reports unread.
-      json(`/bots/${key}/inbox?unread_only=false`).then(normalizeInbox),
-      json(`/bots/${key}/chat`).then(normalizeChat),
-      json("/bots/health/overview").then(normalizeHealthOverview),
-      json("/bots/organization-chart").then((raw) => normalizeOrgPosition(raw, name)),
-      json(`/bots/${key}/projects`).then(normalizeProjects),
-      json(`/bots/${key}/groups`).then(normalizeGroups),
-      json(`/bots/${key}/companies`).then(normalizeCompanies),
-      json("/bots/working").then(normalizeWorkReport),
-      json(`/bots/events?actor=${key}&limit=50`).then(normalizeEvents),
-      json(`/bots/${key}/capabilities`).then(normalizeCapabilityScope),
-      json(`/bots/${key}/routines`).then(normalizeBotRoutines),
-      fetchPauseState().then((result) => {
-        // `ReadResult` and `DetailState` carry the same two states under
-        // different names; converting here keeps one vocabulary on this page
-        // and lets `fetchPauseState`'s *resolve-with-a-refusal* contract
-        // (`ok: false`) reach the same error branch a rejection would.
-        if (!result.ok) throw new Error(result.error);
-        return result.value;
-      }),
-      // The bot's own memory scope: items (every tier) and live semantic
-      // facts, with the scope declaration and its storage key.
-      json(`/bots/${key}/memory`).then(normalizeBotMemory),
-      // The skills workspace: catalog selections and skills authored in the
-      // bot's own workspace, each with an honest state.
-      json(`/bots/${key}/skills`).then(normalizeBotSkills),
-    ]);
+  const [
+    profile,
+    performance,
+    inbox,
+    chat,
+    fleetHealth,
+    organization,
+    projects,
+    groups,
+    companies,
+    working,
+    events,
+    capabilities,
+    routines,
+    pause,
+    memory,
+    skills,
+  ] = await Promise.allSettled([
+    // The profile route carries more than the `BotProfile` projection
+    // (`normalizeBot` drops the record id, the concurrency cap and the
+    // budget). Those extras are kept from the same answer rather than
+    // re-read.
+    json(`/bots/${key}`).then((raw) => ({
+      profile: normalizeBot(raw),
+      extras: normalizeRouteExtras(raw),
+    })),
+    json(`/bots/${key}/performance`).then(normalizePerformance),
+    // The inbox route defaults `unread_only` to true, so a bare read lists
+    // ONLY unread mail and the section can never show read history. Ask for
+    // the full inbox; `unread_count` in the answer still reports unread.
+    json(`/bots/${key}/inbox?unread_only=false`).then(normalizeInbox),
+    json(`/bots/${key}/chat`).then(normalizeChat),
+    json("/bots/health/overview").then(normalizeHealthOverview),
+    json("/bots/organization-chart").then((raw) => normalizeOrgPosition(raw, name)),
+    json(`/bots/${key}/projects`).then(normalizeProjects),
+    json(`/bots/${key}/groups`).then(normalizeGroups),
+    json(`/bots/${key}/companies`).then(normalizeCompanies),
+    json("/bots/working").then(normalizeWorkReport),
+    json(`/bots/events?actor=${key}&limit=50`).then(normalizeEvents),
+    json(`/bots/${key}/capabilities`).then(normalizeCapabilityScope),
+    json(`/bots/${key}/routines`).then(normalizeBotRoutines),
+    fetchPauseState().then((result) => {
+      // `ReadResult` and `DetailState` carry the same two states under
+      // different names; converting here keeps one vocabulary on this page
+      // and lets `fetchPauseState`'s *resolve-with-a-refusal* contract
+      // (`ok: false`) reach the same error branch a rejection would.
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    }),
+    // The bot's own memory scope: items (every tier) and live semantic
+    // facts, with the scope declaration and its storage key.
+    json(`/bots/${key}/memory`).then(normalizeBotMemory),
+    // The skills workspace: catalog selections and skills authored in the
+    // bot's own workspace, each with an honest state.
+    json(`/bots/${key}/skills`).then(normalizeBotSkills),
+  ]);
 
-  const settle = <T,>(result: PromiseSettledResult<T>): DetailState<T> =>
+  const settle = <T>(result: PromiseSettledResult<T>): DetailState<T> =>
     result.status === "fulfilled"
       ? { state: "ok", value: result.value }
       : { state: "error", reason: reasonOf(result.reason) };
@@ -512,8 +532,7 @@ export function normalizeGroups(raw: Record<string, unknown>): BotGroups {
   // wins, and only when both are empty (or absent) is the answer empty/unread.
   const rooms = asList<unknown>(raw["rooms"]);
   const data = asList<unknown>(raw["data"]);
-  const list =
-    data && data.length > 0 ? data : rooms && rooms.length > 0 ? rooms : (rooms ?? data);
+  const list = data && data.length > 0 ? data : rooms && rooms.length > 0 ? rooms : (rooms ?? data);
   // The Rust route answers a literal `rooms_checked: 0` while filling `data`.
   // A checked count below the memberships it just listed cannot describe the
   // check that produced them, so it is not rendered as a measurement: the
@@ -783,7 +802,11 @@ export function normalizeRecall(raw: Record<string, unknown>, query: string): Bo
  * `project:<id>`, …): the same scope a bot-mode turn writes to, so this search
  * can never surface another scope's rows as this bot's.
  */
-export async function recallBotMemory(scope: string, query: string, limit = 10): Promise<BotRecallResult> {
+export async function recallBotMemory(
+  scope: string,
+  query: string,
+  limit = 10,
+): Promise<BotRecallResult> {
   const res = await apiFetch("/memory/cognitive/recall", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1099,13 +1122,19 @@ export function normalizeLearningLedger(raw: Record<string, unknown>): BotLearni
 const learningPath = (botId: string): string => `/bots/${encodeURIComponent(botId)}/learning`;
 
 /** Read this bot's proposals (`GET .../learning/proposals`). */
-export async function fetchBotLearningProposals(botId: string, limit = LEARNING_READ_LIMIT): Promise<BotLearningProposals> {
+export async function fetchBotLearningProposals(
+  botId: string,
+  limit = LEARNING_READ_LIMIT,
+): Promise<BotLearningProposals> {
   const res = await apiFetch(`${learningPath(botId)}/proposals?limit=${limit}`);
   return normalizeLearningProposals((await res.json()) as Record<string, unknown>);
 }
 
 /** Read this bot's timeline (`GET .../learning/timeline`). */
-export async function fetchBotLearningTimeline(botId: string, limit = LEARNING_READ_LIMIT): Promise<BotLearningTimeline> {
+export async function fetchBotLearningTimeline(
+  botId: string,
+  limit = LEARNING_READ_LIMIT,
+): Promise<BotLearningTimeline> {
   const res = await apiFetch(`${learningPath(botId)}/timeline?limit=${limit}`);
   return normalizeLearningTimeline((await res.json()) as Record<string, unknown>);
 }
@@ -1232,7 +1261,8 @@ export function normalizeBotProviderKey(raw: Record<string, unknown>): BotProvid
   };
 }
 
-const providerKeyPath = (botId: string): string => `/admin/bots/${encodeURIComponent(botId)}/provider-key`;
+const providerKeyPath = (botId: string): string =>
+  `/admin/bots/${encodeURIComponent(botId)}/provider-key`;
 
 /** Read the bot's stored provider-key reference. */
 export async function fetchBotProviderKey(botId: string): Promise<BotProviderKey> {
@@ -1246,7 +1276,11 @@ export async function fetchBotProviderKey(botId: string): Promise<BotProviderKey
  * An unknown provider is a 422 whose body names the configured providers; the
  * caller renders that refusal (with its status) instead of claiming a save.
  */
-export async function setBotProviderKey(botId: string, provider: string, keyRef: string): Promise<BotProviderKey> {
+export async function setBotProviderKey(
+  botId: string,
+  provider: string,
+  keyRef: string,
+): Promise<BotProviderKey> {
   const res = await apiFetch(providerKeyPath(botId), {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -1293,7 +1327,13 @@ export function channelRoster(raw: Record<string, unknown>): ChannelRosterRow[] 
       const row = asRecord(entry);
       const name = optStr(row?.["id"]) ?? optStr(row?.["name"]) ?? optStr(row?.["channel"]);
       if (!row || !name) return [];
-      return [{ name, enabled: optBool(row["enabled"]), status: optStr(row["state"]) ?? optStr(row["status"]) }];
+      return [
+        {
+          name,
+          enabled: optBool(row["enabled"]),
+          status: optStr(row["state"]) ?? optStr(row["status"]),
+        },
+      ];
     });
   }
   const record = asRecord(source);
@@ -1301,7 +1341,13 @@ export function channelRoster(raw: Record<string, unknown>): ChannelRosterRow[] 
   return Object.entries(record).flatMap(([key, entry]) => {
     const row = asRecord(entry);
     if (row === null) return [];
-    return [{ name: optStr(row["id"]) ?? key, enabled: optBool(row["enabled"]), status: optStr(row["state"]) ?? optStr(row["status"]) }];
+    return [
+      {
+        name: optStr(row["id"]) ?? key,
+        enabled: optBool(row["enabled"]),
+        status: optStr(row["state"]) ?? optStr(row["status"]),
+      },
+    ];
   });
 }
 
@@ -1434,22 +1480,26 @@ export function normalizeOrgPosition(raw: Record<string, unknown>, name: string)
   const graphNode =
     nodes === null
       ? null
-      : nodes.map(asRecord).find((n) => n !== null && optStr(n?.["id"])?.trim().toLowerCase() === key) ?? null;
+      : (nodes
+          .map(asRecord)
+          .find((n) => n !== null && optStr(n?.["id"])?.trim().toLowerCase() === key) ?? null);
 
   // `tree` is root-first, so reaching the top-level array at all is what makes
   // the bot a root; finding it only after descending says the opposite.
   const top = asList<unknown>(raw["tree"]);
   const topNode =
-    top === null ? null : top.map(asRecord).find((n) => n !== null && optStr(n?.["name"])?.trim().toLowerCase() === key) ?? null;
+    top === null
+      ? null
+      : (top
+          .map(asRecord)
+          .find((n) => n !== null && optStr(n?.["name"])?.trim().toLowerCase() === key) ?? null);
   const treeEntry = topNode ?? findTreeEntry(raw["tree"], key);
 
   const subs = treeEntry === null ? null : asList<unknown>(treeEntry["subordinates"]);
   const directReports =
     subs === null
       ? null
-      : subs
-          .map((row) => optStr(asRecord(row)?.["name"]))
-          .filter((n): n is string => n !== null);
+      : subs.map((row) => optStr(asRecord(row)?.["name"])).filter((n): n is string => n !== null);
 
   return {
     node:
@@ -1481,7 +1531,12 @@ export function normalizeOrgPosition(raw: Record<string, unknown>, name: string)
 export function kanbanTasksFor(tasks: KanbanTask[], botName: string): KanbanTask[] {
   const key = botName.trim().toLowerCase();
   if (!key) return [];
-  return tasks.filter((task) => String(task.assignee ?? "").trim().toLowerCase() === key);
+  return tasks.filter(
+    (task) =>
+      String(task.assignee ?? "")
+        .trim()
+        .toLowerCase() === key,
+  );
 }
 
 /**
@@ -1510,7 +1565,10 @@ export async function fetchKanbanTasks(): Promise<KanbanTask[]> {
  * value — `frontend/AGENTS.md` requires unknown enum values to be displayed
  * rather than silently snapped.
  */
-export function enumOrUnknown(value: unknown, known: readonly string[]): { value: string; known: boolean } {
+export function enumOrUnknown(
+  value: unknown,
+  known: readonly string[],
+): { value: string; known: boolean } {
   const text = typeof value === "string" ? value : null;
   if (text === null) return { value: "not reported", known: false };
   return { value: text, known: known.includes(text) };

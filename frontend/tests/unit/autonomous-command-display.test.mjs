@@ -12,8 +12,5 @@ test("autonomous command receipt displays the measured execution result", () => 
   assert.match(messageItem, /Command result:/);
   assert.match(messageItem, /autonomousExecution\?\.status/);
   assert.match(messageItem, /shownAutonomousOutput/);
-  assert.match(
-    messageItem,
-    /command detection alone does not confirm an action/,
-  );
+  assert.match(messageItem, /command detection alone does not confirm an action/);
 });

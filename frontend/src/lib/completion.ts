@@ -1,5 +1,20 @@
-import { assertReason as sharedAssertReason, clampLimit, failureText, get, REASON_MAX_LENGTH, REASON_MIN_LENGTH, send } from "./http";
-import { asRecord as optRec, asRecordOrEmpty as rec, optStrList as optList, optStr, optNum, optBool } from "./api-envelope";
+import {
+  optBool,
+  optStrList as optList,
+  optNum,
+  asRecord as optRec,
+  optStr,
+  asRecordOrEmpty as rec,
+} from "./api-envelope";
+import {
+  clampLimit,
+  failureText,
+  get,
+  REASON_MAX_LENGTH,
+  REASON_MIN_LENGTH,
+  send,
+  assertReason as sharedAssertReason,
+} from "./http";
 import { assertAllowedFilter, setNonEmptyQueryParam } from "./query-params";
 
 export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
@@ -124,12 +139,7 @@ export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
  * `stale` pass, a `waived` gate, a check that `not_run` — is a decision to be
  * *shown*, not a green tick to be softened.
  */
-export const PASSED_TONES: readonly string[] = [
-  "passed",
-  "current",
-  "met",
-  "complete",
-];
+export const PASSED_TONES: readonly string[] = ["passed", "current", "met", "complete"];
 export const VERIFIED_TONES: readonly string[] = ["verified"];
 
 /** The server's list bounds (`Query(ge=1, le=500)`, default 100). */
@@ -539,8 +549,7 @@ export function mapHealth(raw: unknown): CompletionHealth {
     policy_id: optStr(h["policy_id"]),
     workspace_root: optStr(h["workspace_root"]),
     checks: optList(h["checks"]),
-    limits:
-      h["limits"] === undefined || h["limits"] === null ? null : mapLimits(h["limits"]),
+    limits: h["limits"] === undefined || h["limits"] === null ? null : mapLimits(h["limits"]),
     generated_at: optStr(h["generated_at"]),
   };
 }
@@ -555,7 +564,9 @@ function mapLimits(raw: unknown): CompletionLimits {
   };
 }
 
-function mapCommonLimits(limits: Record<string, unknown>): Pick<
+function mapCommonLimits(
+  limits: Record<string, unknown>,
+): Pick<
   CompletionLimits,
   "max_tasks" | "max_depth" | "max_concurrency" | "max_gate_runs" | "wall_clock_seconds"
 > {
@@ -579,8 +590,7 @@ function mapChecks(raw: unknown): CompletionChecks {
     gate_statuses: optList(c["gate_statuses"]),
     event_kinds: optList(c["event_kinds"]),
     policy: optRec(c["policy"]),
-    limits:
-      c["limits"] === undefined || c["limits"] === null ? null : mapLimits(c["limits"]),
+    limits: c["limits"] === undefined || c["limits"] === null ? null : mapLimits(c["limits"]),
   };
 }
 
@@ -862,20 +872,14 @@ export function mapScopeDetail(raw: unknown): ScopeDetail {
   const dispatches = Array.isArray(d["dispatches"]) ? d["dispatches"] : null;
   const ownership = Array.isArray(d["ownership"]) ? d["ownership"] : null;
   return {
-    scope:
-      d["scope"] === undefined || d["scope"] === null
-        ? null
-        : mapScopeSummary(d["scope"]),
+    scope: d["scope"] === undefined || d["scope"] === null ? null : mapScopeSummary(d["scope"]),
     contract:
-      d["contract"] === undefined || d["contract"] === null
-        ? null
-        : mapContract(d["contract"]),
+      d["contract"] === undefined || d["contract"] === null ? null : mapContract(d["contract"]),
     tasks: tasks ? tasks.map(mapTask) : null,
     gates: gates ? gates.map(mapGate) : null,
     dispatches: dispatches ? dispatches.map(mapDispatch) : null,
     ownership: ownership ? ownership.map(mapOwnership) : null,
-    budget:
-      d["budget"] === undefined || d["budget"] === null ? null : mapBudget(d["budget"]),
+    budget: d["budget"] === undefined || d["budget"] === null ? null : mapBudget(d["budget"]),
     final_report:
       d["final_report"] === undefined || d["final_report"] === null
         ? null
@@ -976,10 +980,7 @@ export function buildScopeListPath(query: ScopeListQuery = {}): string {
 }
 
 /** Build `GET /completion/scopes/{id}/events?…`. */
-function buildEventPath(
-  scopeId: string,
-  query: EventQuery = {},
-): string {
+function buildEventPath(scopeId: string, query: EventQuery = {}): string {
   assertAllowedFilter("kind", query.kind, EVENT_KINDS);
   const params = new URLSearchParams();
   params.set("limit", String(clampEventLimit(query.limit)));
@@ -1063,44 +1064,31 @@ export async function fetchChecks(): Promise<CompletionChecks> {
 }
 
 /** `GET /completion/scopes` — a newest-first page of summaries. */
-export async function fetchScopes(
-  query: ScopeListQuery = {},
-): Promise<ScopeList> {
+export async function fetchScopes(query: ScopeListQuery = {}): Promise<ScopeList> {
   return mapScopeList(await get<unknown>(buildScopeListPath(query)));
 }
 
 /** `GET /completion/scopes/{id}` — the full live projection. */
 export async function fetchScope(scopeId: string): Promise<ScopeDetail> {
-  return mapScopeDetail(
-    await get<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}`),
-  );
+  return mapScopeDetail(await get<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}`));
 }
 
 /** `GET /completion/scopes/{id}/contract` — obligations and their findings. */
 export async function fetchContract(scopeId: string): Promise<ContractView> {
   return mapContract(
-    await get<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/contract`,
-    ),
+    await get<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}/contract`),
   );
 }
 
 /** `GET /completion/scopes/{id}/events` — the bounded journal. */
-export async function fetchEvents(
-  scopeId: string,
-  query: EventQuery = {},
-): Promise<EventList> {
+export async function fetchEvents(scopeId: string, query: EventQuery = {}): Promise<EventList> {
   return mapEventList(await get<unknown>(buildEventPath(scopeId, query)));
 }
 
 /** `GET /completion/scopes/{id}/reconciliation` — the read-only request audit. */
-export async function fetchReconciliation(
-  scopeId: string,
-): Promise<ReconciliationView> {
+export async function fetchReconciliation(scopeId: string): Promise<ReconciliationView> {
   return mapReconciliation(
-    await get<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/reconciliation`,
-    ),
+    await get<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}/reconciliation`),
   );
 }
 
@@ -1110,21 +1098,14 @@ export async function fetchReconciliation(
  * Deliberately a read: this route never moves a scope, and the report it
  * returns is labelled `enforced: false`.
  */
-export async function fetchFinalizationPreview(
-  scopeId: string,
-): Promise<FinalReport> {
+export async function fetchFinalizationPreview(scopeId: string): Promise<FinalReport> {
   return mapFinalReport(
-    await get<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/finalization/preview`,
-    ),
+    await get<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}/finalization/preview`),
   );
 }
 
 /** `GET /completion/scopes/{id}/gates/{gid}/approval` — what a grant covers. */
-export async function fetchApprovalBrief(
-  scopeId: string,
-  gateId: string,
-): Promise<ApprovalBrief> {
+export async function fetchApprovalBrief(scopeId: string, gateId: string): Promise<ApprovalBrief> {
   return mapApprovalBrief(
     await get<unknown>(
       `/completion/scopes/${encodeURIComponent(scopeId)}/gates/${encodeURIComponent(gateId)}/approval`,
@@ -1150,10 +1131,7 @@ async function postScopeAction(
   action: "start" | "schedule",
 ): Promise<Record<string, unknown>> {
   return rec(
-    await send<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/${action}`,
-      "POST",
-    ),
+    await send<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}/${action}`, "POST"),
   );
 }
 
@@ -1169,11 +1147,9 @@ export async function cancelScope(
 ): Promise<Record<string, unknown>> {
   assertReason(reason);
   return rec(
-    await send<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/cancel`,
-      "POST",
-      { reason },
-    ),
+    await send<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}/cancel`, "POST", {
+      reason,
+    }),
   );
 }
 
@@ -1203,11 +1179,10 @@ export async function addTasks(
   gates: Array<Record<string, unknown>> = [],
 ): Promise<Record<string, unknown>> {
   return rec(
-    await send<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/tasks`,
-      "POST",
-      { tasks, gates },
-    ),
+    await send<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}/tasks`, "POST", {
+      tasks,
+      gates,
+    }),
   );
 }
 
@@ -1223,11 +1198,10 @@ export async function dispatchTask(
   agent = "",
 ): Promise<DispatchView> {
   return mapDispatch(
-    await send<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/dispatch`,
-      "POST",
-      { task_id: taskId, agent },
-    ),
+    await send<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}/dispatch`, "POST", {
+      task_id: taskId,
+      agent,
+    }),
   );
 }
 
@@ -1329,11 +1303,7 @@ export async function verifyTask(
 }
 
 /** `POST .../gates/{gid}/run` — execute one gate and record its evidence. */
-export async function runGate(
-  scopeId: string,
-  gateId: string,
-  worker = "",
-): Promise<EvidenceRow> {
+export async function runGate(scopeId: string, gateId: string, worker = ""): Promise<EvidenceRow> {
   return mapEvidence(
     await send<unknown>(
       `/completion/scopes/${encodeURIComponent(scopeId)}/gates/${encodeURIComponent(gateId)}/run`,
@@ -1404,11 +1374,9 @@ export async function recoverScope(
   hostStates: Record<string, string>,
 ): Promise<Record<string, unknown>> {
   return rec(
-    await send<unknown>(
-      `/completion/scopes/${encodeURIComponent(scopeId)}/recover`,
-      "POST",
-      { host_states: hostStates },
-    ),
+    await send<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}/recover`, "POST", {
+      host_states: hostStates,
+    }),
   );
 }
 
@@ -1447,9 +1415,7 @@ export async function finalizeScope(
  * the work.
  */
 export function gatesPassedText(summary: ScopeSummary): string {
-  return summary.gates_passed === null
-    ? "not reported"
-    : String(summary.gates_passed);
+  return summary.gates_passed === null ? "not reported" : String(summary.gates_passed);
 }
 
 /**
@@ -1460,8 +1426,7 @@ export function gatesPassedText(summary: ScopeSummary): string {
  * no longer speaks for the current world. Neither is a pass.
  */
 export function freshnessText(gate: GateView): string {
-  if (!gate.latest_evidence)
-    return "no evidence recorded — this gate has never been checked";
+  if (!gate.latest_evidence) return "no evidence recorded — this gate has never been checked";
   const freshness = gate.latest_evidence.freshness;
   if (freshness === null || freshness === "") return "freshness not reported";
   if (freshness === "stale")

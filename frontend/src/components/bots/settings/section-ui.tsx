@@ -9,14 +9,14 @@
 
 "use client";
 
-import { useState } from "react";
-import type { ChangeEvent, ReactNode } from "react";
 import { AlertTriangle, Check, RefreshCw } from "lucide-react";
+import type { ChangeEvent, ReactNode } from "react";
+import { useState } from "react";
 
 import { Btn, Field, inputCls } from "@/components/ui";
-import type { AsyncRead } from "@/lib/use-async-read";
 import type { BotSettingSection } from "@/lib/bot-settings";
-import { useBotSettingSection, type SectionEditor } from "./section-editor";
+import type { AsyncRead } from "@/lib/use-async-read";
+import { type SectionEditor, useBotSettingSection } from "./section-editor";
 
 /** The section card: title, hint, and the loading/error/ok gate. */
 export function SettingsCard<T>(props: {
@@ -34,13 +34,14 @@ export function SettingsCard<T>(props: {
       </div>
 
       {props.read.state === "loading" && (
-        <output className="block text-sm text-muted-foreground">
-          Loading this section…
-        </output>
+        <output className="block text-sm text-muted-foreground">Loading this section…</output>
       )}
 
       {props.read.state === "error" && (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive" role="alert">
+        <div
+          className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive"
+          role="alert"
+        >
           <p className="flex items-start gap-2">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
             <span>
@@ -79,7 +80,8 @@ function textControlProps(props: TextSettingFieldProps & { emptyPlaceholder?: st
   return {
     value: props.value ?? "",
     placeholder: textPlaceholder(props.value, props.placeholder, props.emptyPlaceholder),
-    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => props.onChange(event.target.value),
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      props.onChange(event.target.value),
   };
 }
 
@@ -94,7 +96,11 @@ export function TextField(props: TextSettingFieldProps & { emptyPlaceholder?: st
 export function TextAreaField(props: TextSettingFieldProps & { rows?: number }) {
   return (
     <Field label={props.label} hint={props.hint}>
-      <textarea className={`${inputCls} min-h-24 resize-y`} rows={props.rows ?? 5} {...textControlProps(props)} />
+      <textarea
+        className={`${inputCls} min-h-24 resize-y`}
+        rows={props.rows ?? 5}
+        {...textControlProps(props)}
+      />
     </Field>
   );
 }
@@ -202,7 +208,9 @@ export function SaveBar(props: {
           disabled={!props.dirty || props.saving}
           title={props.dirty ? undefined : "No changes to save."}
         >
-          {props.saving ? "Saving…" : (
+          {props.saving ? (
+            "Saving…"
+          ) : (
             <>
               <Check className="size-3" /> Save
             </>
@@ -217,7 +225,10 @@ export function SaveBar(props: {
         </span>
       </div>
       {props.error && (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 p-2 text-xs text-destructive" role="alert">
+        <p
+          className="rounded-lg border border-destructive/40 bg-destructive/5 p-2 text-xs text-destructive"
+          role="alert"
+        >
           The save was refused: <span className="font-mono">{props.error}</span>
         </p>
       )}
@@ -226,7 +237,11 @@ export function SaveBar(props: {
 }
 
 /** SaveBar wired to a section editor's state. */
-export function EditorSaveBar<S extends BotSettingSection>({ editor }: { editor: SectionEditor<S> }) {
+export function EditorSaveBar<S extends BotSettingSection>({
+  editor,
+}: {
+  editor: SectionEditor<S>;
+}) {
   return (
     <SaveBar
       dirty={editor.dirty}

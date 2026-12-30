@@ -1,16 +1,9 @@
 "use client";
 
-import { useId, useMemo, useState, type ReactNode } from "react";
 import { Compass, RefreshCw, Search } from "lucide-react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 
-import {
-  PageHeader,
-  SettingsCard,
-  SettingsRow,
-  StateBoundary,
-} from "@/components/patterns";
-import { SectionPageTabs, SectionTabPanel } from "./section-tabs";
-import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
+import { PageHeader, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { Badge, Btn, ErrorBox, SkeletonList, StatCard } from "@/components/ui";
 import {
   fetchOverview,
@@ -20,12 +13,14 @@ import {
 } from "@/lib/overview";
 import { useAsyncRead } from "@/lib/use-async-read";
 import {
+  type RailGroup,
   railGroups,
   VIEW_REGISTRY,
-  workspaceViewUrl,
-  type RailGroup,
   type WorkspaceView,
+  workspaceViewUrl,
 } from "@/lib/workspace-view";
+import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
+import { SectionPageTabs, SectionTabPanel } from "./section-tabs";
 
 /**
  * The Overview is a map of the workspace, not a second catalogue of it.
@@ -139,7 +134,11 @@ export function overviewCountBadge(
   configuredOff: boolean,
 ): OverviewCountBadge {
   const tone = error ? (configuredOff ? "gray" : "amber") : count === null ? "gray" : "blue";
-  const text = configuredOff ? "off by config" : count === null ? "— not reported" : `${count} live`;
+  const text = configuredOff
+    ? "off by config"
+    : count === null
+      ? "— not reported"
+      : `${count} live`;
   return { text, tone };
 }
 
@@ -200,7 +199,9 @@ function ViewCard(props: {
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold leading-tight text-agent-ink-primary">{card.label}</h3>
+            <h3 className="text-sm font-semibold leading-tight text-agent-ink-primary">
+              {card.label}
+            </h3>
             {card.domain ? (
               <Badge tone={badge.tone} title={error ?? detail ?? "Live count"}>
                 {badge.text}
@@ -222,7 +223,9 @@ function ViewCard(props: {
         )
       ) : (
         <>
-          {detail ? <span className="font-mono text-[11px] text-agent-ink-tertiary">{detail}</span> : null}
+          {detail ? (
+            <span className="font-mono text-[11px] text-agent-ink-tertiary">{detail}</span>
+          ) : null}
           {preview.length > 0 ? (
             <span className="block space-y-0.5 text-[11px] text-agent-ink-tertiary">
               {preview.map((item) => (
@@ -253,7 +256,6 @@ const OVERVIEW_TABS: ReadonlyArray<{ id: OverviewTab; label: string }> = [
   { id: "attention", label: "Attention" },
 ];
 
-
 /** The domains a snapshot measures, in the order the loading sentence names them. */
 const OVERVIEW_DOMAINS: readonly OverviewDomainId[] = [
   "bots",
@@ -280,7 +282,7 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
     snapshotRead.state === "ok"
       ? snapshotRead.value
       : snapshotRead.state === "error"
-        ? snapshotRead.previous ?? null
+        ? (snapshotRead.previous ?? null)
         : null;
   const loading =
     snapshotRead.state === "loading" ||
@@ -305,9 +307,9 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
   const totalCards = groups.reduce((sum, group) => sum + group.cards.length, 0);
   const shownCards = filtered.reduce((sum, group) => sum + group.cards.length, 0);
 
-  const measured = OVERVIEW_DOMAINS
-    .map((id) => byDomain.get(id)?.count ?? null)
-    .filter((count): count is number => count !== null);
+  const measured = OVERVIEW_DOMAINS.map((id) => byDomain.get(id)?.count ?? null).filter(
+    (count): count is number => count !== null,
+  );
   const failedNames = snapshot?.failed ?? [];
   const hasSnapshot = snapshot !== null;
 
@@ -380,7 +382,10 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
 
         {/* ── Atlas: the map of every workspace view ───────────────────── */}
         <SectionTabPanel id="atlas" active={tab === "atlas"} baseId={tabsBaseId}>
-          <SettingsCard title="Find a view" description="Filter by a view's name, its blurb or its group.">
+          <SettingsCard
+            title="Find a view"
+            description="Filter by a view's name, its blurb or its group."
+          >
             <div className="flex flex-wrap items-center gap-2 py-3">
               <Search className="size-3.5 shrink-0 text-agent-ink-tertiary" aria-hidden="true" />
               <input
@@ -400,7 +405,9 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
 
           {filtered.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-agent-line-subtle bg-agent-surface-card px-6 py-10 text-center">
-              <p className="text-sm font-medium text-agent-ink-primary">No view matches “{query}”</p>
+              <p className="text-sm font-medium text-agent-ink-primary">
+                No view matches “{query}”
+              </p>
               <p className="mt-1 text-xs text-agent-ink-secondary">
                 Try “bot”, “project”, “memory”, “run” or clear the filter.
               </p>
@@ -443,15 +450,22 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
           <section className="space-y-3 rounded-2xl border border-agent-line-subtle bg-agent-surface-card p-4">
             <div className="flex flex-wrap items-center gap-2">
               <Compass className="size-4 text-agent-ink-primary" aria-hidden="true" />
-              <h2 className="min-w-40 flex-1 text-xs font-semibold text-agent-ink-primary">Workspace at a glance</h2>
+              <h2 className="min-w-40 flex-1 text-xs font-semibold text-agent-ink-primary">
+                Workspace at a glance
+              </h2>
               <span className="text-xs text-agent-ink-tertiary">
-                {loading ? "reading live state…" : snapshot ? `read ${new Date(snapshot.fetchedAt).toLocaleTimeString()}` : "not read yet"}
+                {loading
+                  ? "reading live state…"
+                  : snapshot
+                    ? `read ${new Date(snapshot.fetchedAt).toLocaleTimeString()}`
+                    : "not read yet"}
               </span>
             </div>
             {readBoundary({
               skeleton: (
                 <p className="text-[11px] text-agent-ink-secondary">
-                  Reading bots, projects, workflows, skills, memory, schedules, channels, agents and runs — each on its own request…
+                  Reading bots, projects, workflows, skills, memory, schedules, channels, agents and
+                  runs — each on its own request…
                 </p>
               ),
               children: (
@@ -467,15 +481,22 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
                       key={stat.label}
                       label={stat.label}
                       value={stat.value === null ? "—" : stat.value.toLocaleString()}
-                      sub={stat.value === null ? "not reported" : measured.length > 0 ? "live" : undefined}
+                      sub={
+                        stat.value === null
+                          ? "not reported"
+                          : measured.length > 0
+                            ? "live"
+                            : undefined
+                      }
                     />
                   ))}
                 </div>
               ),
             })}
             <p className="text-xs text-agent-ink-secondary">
-              Legend: <strong>—</strong> = server did not report (not zero) · <strong>0</strong> = server measured zero ·{" "}
-              <strong>attention border</strong> = that subsystem did not answer, reason shown.
+              Legend: <strong>—</strong> = server did not report (not zero) · <strong>0</strong> =
+              server measured zero · <strong>attention border</strong> = that subsystem did not
+              answer, reason shown.
             </p>
           </section>
         </SectionTabPanel>
@@ -490,7 +511,9 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
               {readBoundary({
                 empty: failedNames.length === 0,
                 emptyState: (
-                  <p className="text-xs text-agent-ink-secondary">Every subsystem answered on the last read.</p>
+                  <p className="text-xs text-agent-ink-secondary">
+                    Every subsystem answered on the last read.
+                  </p>
                 ),
                 skeleton: <SkeletonList rows={2} />,
                 children:
@@ -498,13 +521,17 @@ export function OverviewSection(props: { onOpenView: (v: WorkspaceView) => void 
                     <>
                       <div className="rounded-xl border border-agent-status-attention bg-agent-surface-raised px-3 py-2.5 text-xs text-agent-ink-secondary">
                         <span className="font-medium text-agent-ink-primary">
-                          {failedNames.length} subsystem{failedNames.length === 1 ? "" : "s"} did not answer:
+                          {failedNames.length} subsystem{failedNames.length === 1 ? "" : "s"} did
+                          not answer:
                         </span>{" "}
-                        {failedNames.join(", ")}. Those cards show the server&apos;s reason — the rest is live.
+                        {failedNames.join(", ")}. Those cards show the server&apos;s reason — the
+                        rest is live.
                       </div>
                       <div className="mt-3 divide-y divide-agent-line-subtle">
                         {failedNames.map((name) => {
-                          const domain = snapshot?.domains.find((candidate) => candidate.id === name);
+                          const domain = snapshot?.domains.find(
+                            (candidate) => candidate.id === name,
+                          );
                           return (
                             <SettingsRow
                               key={name}

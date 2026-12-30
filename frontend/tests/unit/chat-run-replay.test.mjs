@@ -22,7 +22,14 @@ const capture = JSON.parse(
 );
 
 const reducer = await import(moduleUrl("sse-reducer"));
-const { createSseState, createSseDecoder, reduceSse, streamMessages, runIdFromLocation, isNestedSubgraphFrame } = reducer;
+const {
+  createSseState,
+  createSseDecoder,
+  reduceSse,
+  streamMessages,
+  runIdFromLocation,
+  isNestedSubgraphFrame,
+} = reducer;
 
 /** Replay exactly as ChatView does: seed the run id from Content-Location. */
 function replay() {
@@ -50,7 +57,10 @@ test("a real captured run renders its assistant answer", () => {
     messages.length > 0,
     "streamMessages() was empty for a real successful run -> the composer shows no answer",
   );
-  const answer = messages.map((m) => String(m.content ?? "")).join("").trim();
+  const answer = messages
+    .map((m) => String(m.content ?? ""))
+    .join("")
+    .trim();
   assert.ok(answer.length > 0, "the assistant message is empty -> the composer shows no answer");
   assert.match(answer, /pong/, `expected the captured answer, got ${JSON.stringify(answer)}`);
   for (const message of messages) {
@@ -61,19 +71,33 @@ test("a real captured run renders its assistant answer", () => {
 
 test("a real captured run is not reported as a protocol/transport failure", () => {
   const state = replay();
-  assert.equal(state.failure ?? null, null, `reducer recorded a failure: ${JSON.stringify(state.failure)}`);
+  assert.equal(
+    state.failure ?? null,
+    null,
+    `reducer recorded a failure: ${JSON.stringify(state.failure)}`,
+  );
   assert.equal(state.ended, true, "the run reached `end`");
 });
 
 test("the root agent node is on the primary channel, a nested subgraph is not", () => {
   // Namespaces measured on the live Gateway for this very run.
-  assert.equal(isNestedSubgraphFrame({ langgraph_checkpoint_ns: "model:42db5631-a124-3bed-115d-f483820460ba" }), false);
+  assert.equal(
+    isNestedSubgraphFrame({
+      langgraph_checkpoint_ns: "model:42db5631-a124-3bed-115d-f483820460ba",
+    }),
+    false,
+  );
   assert.equal(isNestedSubgraphFrame({ langgraph_checkpoint_ns: "child:123" }), true);
   // A nested path is `|`-joined, whatever the node is called.
   assert.equal(isNestedSubgraphFrame({ langgraph_checkpoint_ns: "model:abc|worker:def" }), true);
   assert.equal(isNestedSubgraphFrame({ checkpoint_ns: "other:1" }), true);
   // Middleware injections are not the assistant's answer either.
-  assert.equal(isNestedSubgraphFrame({ langgraph_checkpoint_ns: "DynamicContextMiddleware.before_agent:872c4a95" }), true);
+  assert.equal(
+    isNestedSubgraphFrame({
+      langgraph_checkpoint_ns: "DynamicContextMiddleware.before_agent:872c4a95",
+    }),
+    true,
+  );
   // No namespace at all is the plain root channel.
   assert.equal(isNestedSubgraphFrame({}), false);
   assert.equal(isNestedSubgraphFrame({ langgraph_checkpoint_ns: "" }), false);

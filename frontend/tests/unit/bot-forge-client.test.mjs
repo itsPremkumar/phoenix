@@ -127,8 +127,13 @@ test("alive is true only when the server reported the smoke test passed", async 
 });
 
 test("a non-admin create rejects with the Gateway's own refusal text, not a forge result", async () => {
-  const { bots } = makeBotsClient([{ status: 403, detail: "Admin privileges are required to manage bots." }]);
-  await assert.rejects(() => bots.forgeBot({ name: "quill", role: "posts" }), /Admin privileges are required/);
+  const { bots } = makeBotsClient([
+    { status: 403, detail: "Admin privileges are required to manage bots." },
+  ]);
+  await assert.rejects(
+    () => bots.forgeBot({ name: "quill", role: "posts" }),
+    /Admin privileges are required/,
+  );
 });
 
 test("fetchBotTemplates reads the catalog's slug handle instead of leaving name undefined", async () => {
@@ -174,7 +179,9 @@ test("a failed template read rejects — [] must mean the server listed none", a
 
 test("an object-keyed catalog (older shape) still yields named templates", async () => {
   const { bots } = makeBotsClient([
-    response({ templates: { reviewer: { display: "Reviewer", role: "Code Reviewer", avatar: "🔍" } } }),
+    response({
+      templates: { reviewer: { display: "Reviewer", role: "Code Reviewer", avatar: "🔍" } },
+    }),
   ]);
   const [t] = await bots.fetchBotTemplates();
   assert.equal(t.name, "reviewer");

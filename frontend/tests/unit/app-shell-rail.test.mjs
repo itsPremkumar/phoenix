@@ -12,9 +12,9 @@
 // node --test tests/unit/app-shell-rail.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
-import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
-import { assertShellSourcePolicy } from "../support/source-policy.mjs";
 import { loadShellSourceFiles } from "../support/shell-test-support.mjs";
+import { assertShellSourcePolicy } from "../support/source-policy.mjs";
+import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
 const { files, read } = loadShellSourceFiles(import.meta.url, {
   "lib/workspace-view.ts": "../../src/lib/workspace-view.ts",

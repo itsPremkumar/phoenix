@@ -39,11 +39,15 @@ const HERE = fileURLToPath(new URL("../../src/lib", import.meta.url));
 const FRONTEND = join(HERE, "..", "..");
 
 const stubUrl = controllableHttpStubUrl();
-const teamops = await import(moduleUrl("teamops", { stubs: {
-  "./http": stubUrl,
-  "./api-envelope": moduleUrl("api-envelope"),
-  "./group-rooms": moduleUrl("group-rooms", { stubs: { "./http": stubUrl } }),
-} }));
+const teamops = await import(
+  moduleUrl("teamops", {
+    stubs: {
+      "./http": stubUrl,
+      "./api-envelope": moduleUrl("api-envelope"),
+      "./group-rooms": moduleUrl("group-rooms", { stubs: { "./http": stubUrl } }),
+    },
+  })
+);
 const { setHttpHandler } = await import(stubUrl);
 
 const GATEWAY_DOWN = () => {
@@ -96,7 +100,8 @@ test("a genuinely empty response is still an empty list, and a real one still ma
   assert.deepEqual(await teamops.listJobs(), [], "a server-sent empty job list must stay empty");
 
   setHttpHandler((path) => {
-    if (path === "/groups") return { rooms: [{ name: "alpha", members: ["a", "b"], status: "active" }] };
+    if (path === "/groups")
+      return { rooms: [{ name: "alpha", members: ["a", "b"], status: "active" }] };
     if (path === "/jobs") return { jobs: [{ id: "j-1", kind: "reindex", status: "running" }] };
     throw new Error(`unexpected path ${path}`);
   });
@@ -113,13 +118,22 @@ test("every TeamOps read inside load() sits in a try whose catch discloses the r
   // The client fix is only half of it: if the section did not surface the
   // rejection, the failure would move from a silent empty list to an unhandled
   // rejection instead.
-  const src = readFileSync(join(FRONTEND, "src", "components", "sections", "TeamOpsSection.tsx"), "utf8");
+  const src = readFileSync(
+    join(FRONTEND, "src", "components", "sections", "TeamOpsSection.tsx"),
+    "utf8",
+  );
 
   const load = src.match(/const load = useCallback\(async \(\) => \{[\s\S]*?\n {2}\}, \[/);
   assert.ok(load, "TeamOpsSection must still have its load() function");
   const body = load[0];
 
-  for (const call of ["listGroups()", "listSwarms()", "listJobs()", "listMcpTasks(", "companyKpis()"]) {
+  for (const call of [
+    "listGroups()",
+    "listSwarms()",
+    "listJobs()",
+    "listMcpTasks(",
+    "companyKpis()",
+  ]) {
     assert.ok(body.includes(call), `load() must still read ${call}`);
   }
   assert.match(

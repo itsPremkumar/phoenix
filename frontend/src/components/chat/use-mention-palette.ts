@@ -7,9 +7,9 @@ import {
   type MentionTrigger,
 } from "@/lib/agent-mentions";
 import {
-  mentionSections,
   type MentionRosterState,
   type MentionSection,
+  mentionSections,
 } from "@/lib/mention-palette";
 
 export interface MentionPaletteInput {
@@ -44,9 +44,6 @@ export function useMentionPalette({
     [rosterRows, trigger],
   );
   const rows = useMemo(() => (filter ? filter.visible : []), [filter]);
-  const sections = useMemo(
-    () => mentionSections(rows, rosterState),
-    [rows, rosterState],
-  );
+  const sections = useMemo(() => mentionSections(rows, rosterState), [rows, rosterState]);
   return { trigger, filter, rows, sections };
 }

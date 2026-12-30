@@ -23,7 +23,11 @@ const { createSseState, reduceSse } = await import(moduleUrl("sse-reducer"));
 /** Metadata first, so the frames that follow are not held as pending. */
 const OPEN = { event: "metadata", data: { run_id: "run-1" } };
 let seq = 0;
-const taskFrame = (data) => ({ event: "custom", id: String(++seq), data: { run_id: "run-1", ...data } });
+const taskFrame = (data) => ({
+  event: "custom",
+  id: String(++seq),
+  data: { run_id: "run-1", ...data },
+});
 const run = (frames) => frames.reduce((state, frame) => reduceSse(state, frame), createSseState());
 
 const ALL_FIELDS = {
@@ -37,7 +41,10 @@ const ALL_FIELDS = {
 /* ── Reducer: adoption of the delegation fields ─────────────────────────── */
 
 test("task_started folds every validated delegation field into the task", () => {
-  const state = run([OPEN, taskFrame({ type: "task_started", task_id: "c1", description: "child", ...ALL_FIELDS })]);
+  const state = run([
+    OPEN,
+    taskFrame({ type: "task_started", task_id: "c1", description: "child", ...ALL_FIELDS }),
+  ]);
   assert.deepEqual(state.tasks, [
     {
       id: "c1",
@@ -93,7 +100,13 @@ test("a task's delegation identity is set once — a later frame never rewrites 
   const state = run([
     OPEN,
     taskFrame({ type: "task_started", task_id: "c1", ...ALL_FIELDS }),
-    taskFrame({ type: "task_running", task_id: "c1", parent_id: "other", depth: 9, agent_name: "someone-else" }),
+    taskFrame({
+      type: "task_running",
+      task_id: "c1",
+      parent_id: "other",
+      depth: 9,
+      agent_name: "someone-else",
+    }),
   ]);
   assert.equal(state.tasks[0].parentId, "p1");
   assert.equal(state.tasks[0].depth, 2);
@@ -114,28 +127,44 @@ test("a reported parent nests its child one level down, siblings in stream order
   const root = graph.roots[0];
   assert.equal(root.task.id, "a");
   assert.equal(root.depth, 1);
-  assert.deepEqual(root.children.map((n) => n.task.id), ["b", "c"]);
+  assert.deepEqual(
+    root.children.map((n) => n.task.id),
+    ["b", "c"],
+  );
   assert.equal(root.children[0].depth, 2);
   assert.equal(graph.unseenParents, 0);
   assert.equal(graph.cycleDetached, 0);
 });
 
 test("a missing parent_id is a real root — never a guessed edge", () => {
-  const graph = buildDelegationGraph([task("a"), task("b"), task("c", { parentId: "b", depth: 2 })]);
-  assert.deepEqual(graph.roots.map((n) => n.task.id), ["a", "b"]);
+  const graph = buildDelegationGraph([
+    task("a"),
+    task("b"),
+    task("c", { parentId: "b", depth: 2 }),
+  ]);
+  assert.deepEqual(
+    graph.roots.map((n) => n.task.id),
+    ["a", "b"],
+  );
   assert.equal(graph.unseenParents, 0, "an unreported parent is not an unseen parent");
 });
 
 test("a parent_id naming an id this stream never saw renders as a root and is counted", () => {
   const graph = buildDelegationGraph([task("c1", { parentId: "vanished-parent", depth: 3 })]);
-  assert.deepEqual(graph.roots.map((n) => n.task.id), ["c1"]);
+  assert.deepEqual(
+    graph.roots.map((n) => n.task.id),
+    ["c1"],
+  );
   assert.equal(graph.roots[0].children.length, 0);
   assert.equal(graph.unseenParents, 1);
 });
 
 test("a self-edge renders as a root", () => {
   const graph = buildDelegationGraph([task("a", { parentId: "a", depth: 2 })]);
-  assert.deepEqual(graph.roots.map((n) => n.task.id), ["a"]);
+  assert.deepEqual(
+    graph.roots.map((n) => n.task.id),
+    ["a"],
+  );
   assert.equal(graph.cycleDetached, 0);
 });
 
@@ -149,13 +178,24 @@ test("a corrupt cycle detaches to roots instead of hanging the render", () => {
   assert.deepEqual(graph.roots.map((n) => n.task.id).sort(), ["a", "b", "c"]);
   assert.equal(graph.cycleDetached, 3);
   const cycleRoot = graph.roots.find((n) => n.task.id === "c");
-  assert.deepEqual(cycleRoot.children.map((n) => n.task.id), ["leaf"], "a chain leading into the cycle keeps its edge");
-  assert.equal(graph.roots.find((n) => n.task.id === "leaf"), undefined);
+  assert.deepEqual(
+    cycleRoot.children.map((n) => n.task.id),
+    ["leaf"],
+    "a chain leading into the cycle keeps its edge",
+  );
+  assert.equal(
+    graph.roots.find((n) => n.task.id === "leaf"),
+    undefined,
+  );
 });
 
 test("layout depth is derived from edges and never overwrites the reported depth", () => {
   const reported = task("grandchild", { parentId: "child", depth: 99 });
-  const graph = buildDelegationGraph([task("root"), task("child", { parentId: "root", depth: 50 }), reported]);
+  const graph = buildDelegationGraph([
+    task("root"),
+    task("child", { parentId: "root", depth: 50 }),
+    reported,
+  ]);
   const root = graph.roots[0];
   assert.equal(root.depth, 1);
   assert.equal(root.children[0].depth, 2, "layout depth, not the reported one");
@@ -174,19 +214,28 @@ test("hasDelegationNesting is true only when a real edge exists", () => {
 /* ── Wiring pins: the tree mounts, and nothing invents a parent ─────────── */
 
 test("the tree component imports the projection and never writes a parent itself", () => {
-  const component = readFileSync(new URL("../../src/components/agent-ui/DelegationGraph.tsx", import.meta.url), "utf8");
+  const component = readFileSync(
+    new URL("../../src/components/agent-ui/DelegationGraph.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(component, /buildDelegationGraph/);
   assert.doesNotMatch(component, /parentId:/, "the component must not construct delegation fields");
 });
 
 test("ChatView mounts the tree and keeps the flat list only as the fallback", () => {
-  const chatView = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+  const chatView = readFileSync(
+    new URL("../../src/components/ChatView.tsx", import.meta.url),
+    "utf8",
+  );
   // The tree is an event-driven surface now declared lazily by name; the
   // declaration must still resolve the named export, not just any module.
   assert.match(
     chatView,
-    /const DelegationGraph = dynamic\(\s*\(\) => import\("@\/components\/agent-ui\/DelegationGraph"\)\.then\(\(m\) => \(\{ default: m\.DelegationGraph \}\)\)/,
+    /const DelegationGraph = dynamic\(\s*\(\)\s*=>\s*import\("@\/components\/agent-ui\/DelegationGraph"\)\s*\.then\(\(m\) => \(\{\s*default:\s*m\.DelegationGraph\s*\}\)\)/,
   );
-  assert.match(chatView, /subagentTasks\.length > 0 && hasDelegationNesting\(subagentTasks\) \? \(/);
+  assert.match(
+    chatView,
+    /subagentTasks\.length > 0 && hasDelegationNesting\(subagentTasks\) \? \(/,
+  );
   assert.match(chatView, /<DelegationGraph tasks=\{subagentTasks\} \/>/);
 });

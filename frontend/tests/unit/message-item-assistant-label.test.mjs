@@ -17,25 +17,15 @@ const source = readFileSync(
   new URL("../../src/components/MessageItem.tsx", import.meta.url),
   "utf8",
 );
-const branding = readFileSync(
-  new URL("../../src/lib/branding.ts", import.meta.url),
-  "utf8",
-);
+const branding = readFileSync(new URL("../../src/lib/branding.ts", import.meta.url), "utf8");
 
 test("the assistant label is an optional prop, not a required one", () => {
   assert.match(source, /assistantLabel\?: string;/);
-  assert.match(
-    source,
-    /^\s*assistantLabel,$/m,
-    "destructured without a fabricated default",
-  );
+  assert.match(source, /^\s*assistantLabel,$/m, "destructured without a fabricated default");
 });
 
 test("an assistant row prefers the caller's label and falls back to branding", () => {
-  assert.match(
-    source,
-    /assistantLabel\?\.trim\(\) \|\| branding\.assistantLabel/,
-  );
+  assert.match(source, /assistantLabel\?\.trim\(\) \|\| branding\.assistantLabel/);
   assert.match(source, /import \{ branding \} from "@\/lib\/branding";/);
   assert.match(branding, /assistantLabel:/);
 });

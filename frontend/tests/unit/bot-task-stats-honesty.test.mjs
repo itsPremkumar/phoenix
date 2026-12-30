@@ -19,12 +19,17 @@
 // These tests import the real modules (and render the real components through
 // react-dom/server) so they fail if the mapping regresses.
 import assert from "node:assert/strict";
-import { lucideReactUrl } from "../support/lucide-entry.mjs";
-import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { lucideReactUrl } from "../support/lucide-entry.mjs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 
-const { resolveUrl, read, transpile, importCode: load } = createInlineTestModuleTools(import.meta.url);
+const {
+  resolveUrl,
+  read,
+  transpile,
+  importCode: load,
+} = createInlineTestModuleTools(import.meta.url);
 
 /* ── the real client, with only the transport stubbed ─────────────────────── */
 
@@ -38,13 +43,24 @@ export async function apiFetch() { return { ok: true, status: 200, json: async (
 const envelopeUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(transpile(read("../../src/lib/api-envelope.ts")))}`;
 let botsCode = transpile(read("../../src/lib/bots.ts"));
 botsCode = botsCode
-  .replace(/from\s+"\.\/api-client"/, `from "${await (async () => `data:text/javascript;charset=utf-8,${encodeURIComponent(apiClientStub)}`)()}"`)
+  .replace(
+    /from\s+"\.\/api-client"/,
+    `from "${await (async () => `data:text/javascript;charset=utf-8,${encodeURIComponent(apiClientStub)}`)()}"`,
+  )
   .replace(/from\s+"\.\/api-envelope"/, `from "${envelopeUrl}"`)
-  .replace(/from\s+"@\/types\/bots"/, `from "${await (async () => `data:text/javascript;charset=utf-8,${encodeURIComponent(read("../../src/types/bots.ts").split("export function")[0])}`)()}"`);
+  .replace(
+    /from\s+"@\/types\/bots"/,
+    `from "${await (async () => `data:text/javascript;charset=utf-8,${encodeURIComponent(read("../../src/types/bots.ts").split("export function")[0])}`)()}"`,
+  );
 const { computeFleetHealth, totalRuns, completedRuns, failedRuns } = await load(botsCode);
 
 /** A bot row shaped exactly like the live `GET /api/bots` response. */
-const liveBot = (taskStats) => ({ name: "architect", status: "active", reputation_score: null, task_stats: taskStats });
+const liveBot = (taskStats) => ({
+  name: "architect",
+  status: "active",
+  reputation_score: null,
+  task_stats: taskStats,
+});
 
 // Verbatim task_stats from the live Gateway.
 const LIVE_TASK_STATS = { completed: 0, failed: 0, total_runs: 0, avg_duration_sec: 0.0 };
@@ -90,7 +106,11 @@ test("the fleet total sums MEASURED runs, so real work is no longer reported as 
 
 test("the fleet total is null — never 0 — when no bot reported a counter", () => {
   const health = computeFleetHealth([liveBot({}), liveBot({}), liveBot({ total_runs: null })]);
-  assert.equal(health.total_tasks, null, "claiming 0 tasks done would state the server measured no work");
+  assert.equal(
+    health.total_tasks,
+    null,
+    "claiming 0 tasks done would state the server measured no work",
+  );
 });
 
 test("a partially-measured fleet is null rather than a misleading partial sum", () => {
@@ -132,7 +152,9 @@ const statTileUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(
 )}`;
 
 const renderBar = async (health) => {
-  const code = transpile(read("../../src/components/bots/FleetHealthBar.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+  const code = transpile(read("../../src/components/bots/FleetHealthBar.tsx"), {
+    jsx: ts.JsxEmit.ReactJSX,
+  })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
     .replace(/from\s+"lucide-react"/, `from "${lucideReactUrl}"`)
@@ -152,7 +174,11 @@ test("the fleet bar shows the measured total, not a hard-coded 0", async () => {
 test("the fleet bar discloses an unreported counter instead of printing 0", async () => {
   const markup = await renderBar(computeFleetHealth([liveBot({})]));
   assert.match(markup, /not measured/);
-  assert.doesNotMatch(markup, />0\s*Tasks done/, "0 Tasks done would claim the server measured no work");
+  assert.doesNotMatch(
+    markup,
+    />0\s*Tasks done/,
+    "0 Tasks done would claim the server measured no work",
+  );
 });
 
 test("the active cell is never painted green over a zero", async () => {
@@ -189,8 +215,16 @@ test("no component or client coerces a task counter to zero with ||", () => {
     "../../src/components/bots/BotDetailPanel.tsx",
   ]) {
     const src = read(file);
-    assert.doesNotMatch(src, /task_stats\?\.(total|succeeded)\b/, `${file} still reads a field the Gateway never sends`);
-    assert.doesNotMatch(src, /task_stats\.[a-z_]+\s*\|\|\s*0/, `${file} still coerces a counter to 0`);
+    assert.doesNotMatch(
+      src,
+      /task_stats\?\.(total|succeeded)\b/,
+      `${file} still reads a field the Gateway never sends`,
+    );
+    assert.doesNotMatch(
+      src,
+      /task_stats\.[a-z_]+\s*\|\|\s*0/,
+      `${file} still coerces a counter to 0`,
+    );
   }
 });
 
@@ -198,6 +232,14 @@ test("the declared type matches the Gateway's field names", () => {
   const src = read("../../src/types/bots.ts");
   assert.match(src, /total_runs\?/);
   assert.match(src, /completed\?/);
-  assert.doesNotMatch(src, /^\s*total\?:/m, "BotTaskStats must not declare the non-existent `total`");
-  assert.doesNotMatch(src, /^\s*succeeded\?:/m, "BotTaskStats must not declare the non-existent `succeeded`");
+  assert.doesNotMatch(
+    src,
+    /^\s*total\?:/m,
+    "BotTaskStats must not declare the non-existent `total`",
+  );
+  assert.doesNotMatch(
+    src,
+    /^\s*succeeded\?:/m,
+    "BotTaskStats must not declare the non-existent `succeeded`",
+  );
 });

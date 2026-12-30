@@ -57,10 +57,8 @@ export function deriveActivity(messages: ActivitySource[]): ActivityState {
   // A tool still in flight outranks everything: work is happening, and the
   // answer cannot be final. Existing content outranks thinking, because text
   // already on screen means generation has begun.
-  const phase: ActivityPhase = toolRunning > 0 ? "tools"
-    : hasContent ? "writing"
-      : hasThinking ? "thinking"
-        : "waiting";
+  const phase: ActivityPhase =
+    toolRunning > 0 ? "tools" : hasContent ? "writing" : hasThinking ? "thinking" : "waiting";
 
   return { phase, toolTotal, toolRunning, toolSettled, hasThinking, hasContent };
 }
@@ -174,7 +172,7 @@ export const SILENCE_NOTICE_MS = HEARTBEAT_IDLE_SECONDS * 2 * 1000;
 export function streamSilence(lastByteAt: number | null, now: number): number | null {
   if (lastByteAt === null || !Number.isFinite(lastByteAt) || !Number.isFinite(now)) return null;
   const delta = now - lastByteAt;
-  return Math.max(delta , 0);
+  return Math.max(delta, 0);
 }
 
 /**

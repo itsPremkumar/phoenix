@@ -27,7 +27,9 @@ const registryBlock = views.slice(
   views.indexOf("] as const"),
 );
 const entryChunk = (id) => {
-  const m = registryBlock.match(new RegExp(`\\bid: "${id}",([\\s\\S]*?)(?=\\bid: "[a-z][a-z-]*",|\\s*$)`));
+  const m = registryBlock.match(
+    new RegExp(`\\bid: "${id}",([\\s\\S]*?)(?=\\bid: "[a-z][a-z-]*",|\\s*$)`),
+  );
   return m?.[1] ?? "";
 };
 
@@ -46,21 +48,14 @@ test("the tab is registered exactly once in WORKSPACE_TABS", () => {
   // Both the primary row and the "More Views" dropdown derive from the one
   // registry, so a second entry would render the tab twice.
   const entries = registryBlock.match(/\bid: "external-alpha",/g) ?? [];
-  assert.equal(
-    entries.length,
-    1,
-    `expected exactly one registry entry, found ${entries.length}`,
-  );
+  assert.equal(entries.length, 1, `expected exactly one registry entry, found ${entries.length}`);
 });
 
 test("the tab declares a collaboration category that has a dropdown heading", () => {
   // The historical `deliberation` bug: a tab whose category had no heading in
   // SECONDARY_GROUPS was unreachable from the dropdown.
   assert.match(entryChunk("external-alpha"), /category: "collaboration"/);
-  assert.match(
-    nav,
-    /\{ category: "collaboration", heading: "Collaboration & Team" \}/,
-  );
+  assert.match(nav, /\{ category: "collaboration", heading: "Collaboration & Team" \}/);
 });
 
 test("the section is loaded on demand", () => {
@@ -71,7 +66,7 @@ test("the section is loaded on demand", () => {
   // lives in the section registry.
   assert.match(
     sectionLoaders,
-    /import\("@\/components\/sections\/ExternalAlphaSection"\)\.then\(\(m\) => \(\{ default: m\.ExternalAlphaSection \}\)\)/,
+    /import\("@\/components\/sections\/ExternalAlphaSection"\)\s*\.then\(\(m\) => \(\{\s*default:\s*m\.ExternalAlphaSection\s*,?\s*\}\)\)/,
   );
   assert.match(chatView, /SECTION_LOADERS\[entry\.id\]/);
   assert.match(chatView, /dynamic\(load/);
@@ -93,13 +88,7 @@ test("the section is exported as the named binding the registry loader uses", ()
 });
 
 test("the section has every sub-tab", () => {
-  for (const tab of [
-    "overview",
-    "conversations",
-    "search",
-    "timeline",
-    "forensics",
-  ]) {
+  for (const tab of ["overview", "conversations", "search", "timeline", "forensics"]) {
     assert.match(section, new RegExp(`id: "${tab}"`));
   }
 });
@@ -107,14 +96,8 @@ test("the section has every sub-tab", () => {
 // ── the page structure: one header, explicit tabs, labelled panels ─────────
 
 test("the page opens with the shared PageHeader and PageTabs patterns", () => {
-  assert.match(
-    section,
-    /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/,
-  );
-  assert.match(
-    section,
-    /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/,
-  );
+  assert.match(section, /import\s*\{[^}]*PageHeader[^}]*\}\s*from\s*"@\/components\/patterns"/);
+  assert.match(section, /import\s*\{[^}]*PageTabs[^}]*\}\s*from\s*"@\/components\/patterns"/);
   assert.match(section, /<PageHeader\b/);
   assert.match(section, /title="External Phoenix"/);
   assert.match(section, /<PageTabs\b/);
@@ -127,16 +110,13 @@ test("the page opens with the shared PageHeader and PageTabs patterns", () => {
 test("every domain renders a tabpanel labelled by the same tab table", () => {
   // PageTabs emits no DOM ids, so the panel is named by its tab's label and
   // both sides read the one SUB_TABS table.
-  assert.match(section, /import \{ SectionTabPanel \} from "@\/components\/sections\/SectionTabPanel"/);
+  assert.match(
+    section,
+    /import \{ SectionTabPanel \} from "@\/components\/sections\/SectionTabPanel"/,
+  );
   assert.match(sharedPanel, /role="tabpanel"/);
   assert.match(sharedPanel, /aria-label=\{props\.label\}/);
-  for (const tab of [
-    "overview",
-    "conversations",
-    "search",
-    "timeline",
-    "forensics",
-  ]) {
+  for (const tab of ["overview", "conversations", "search", "timeline", "forensics"]) {
     assert.ok(section.includes(`<SectionTabPanel label={tabLabel("${tab}")}`));
   }
 });
@@ -202,10 +182,7 @@ test("peer text is never injected as HTML", () => {
   // another installation script execution in this operator's browser. Built
   // dynamically so the guard's own comment naming the risk cannot satisfy it.
   const sink = ["dangerously", "SetInnerHTML"].join("");
-  assert.ok(
-    !section.includes(sink),
-    `ExternalAlphaSection must not use ${sink}`,
-  );
+  assert.ok(!section.includes(sink), `ExternalAlphaSection must not use ${sink}`);
   assert.ok(
     !section.includes("<iframe"),
     "ExternalAlphaSection must not embed peer content in a frame",
@@ -230,14 +207,8 @@ test("truncation is rendered rather than silently trimmed", () => {
 
 test("empty states state what they are not proof of", () => {
   const empties = section.match(/<EmptyState[^>]*hint="([^"]*)"/g) ?? [];
-  assert.ok(
-    empties.length >= 3,
-    `expected several empty states, found ${empties.length}`,
-  );
-  assert.ok(
-    section.includes("not proof"),
-    "an empty state must say what it does not prove",
-  );
+  assert.ok(empties.length >= 3, `expected several empty states, found ${empties.length}`);
+  assert.ok(section.includes("not proof"), "an empty state must say what it does not prove");
 });
 
 test("the events poll is torn down on unmount", () => {

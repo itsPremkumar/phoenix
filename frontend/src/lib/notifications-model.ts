@@ -90,7 +90,10 @@ export function priorityRank(priority: string | null | undefined): number {
  * priority gate, then type gate, then the global switch — is what keeps an
  * *absent* key from reading as a muted one.
  */
-export function allows(preferences: NotificationPreferences | null | undefined, notification: NotificationRecord): boolean {
+export function allows(
+  preferences: NotificationPreferences | null | undefined,
+  notification: NotificationRecord,
+): boolean {
   if (!preferences) return true; // no preference read yet: default posture, not silence
   if (preferences.enabled === false) return false;
 
@@ -104,7 +107,12 @@ export function allows(preferences: NotificationPreferences | null | undefined, 
   return true;
 }
 
-const PRIORITY_DEFAULTS: Record<string, boolean> = { low: false, normal: true, high: true, urgent: true };
+const PRIORITY_DEFAULTS: Record<string, boolean> = {
+  low: false,
+  normal: true,
+  high: true,
+  urgent: true,
+};
 
 /**
  * The toast stack, and the rules that decide what the operator is shown.
@@ -147,7 +155,10 @@ export function shouldSound(
  * hours", because refusing to play over an unparsable schedule would invent a
  * restriction the operator never set.
  */
-export function inQuietHours(preferences: NotificationPreferences | null | undefined, now: Date = new Date()): boolean {
+export function inQuietHours(
+  preferences: NotificationPreferences | null | undefined,
+  now: Date = new Date(),
+): boolean {
   const start = parseClock(preferences?.quiet_hours_start);
   const end = parseClock(preferences?.quiet_hours_end);
   if (start === null || end === null || start === end) return false;
@@ -178,9 +189,16 @@ export interface ToastState {
  * The queue count is reported rather than silently dropped: an operator who
  * asked for five toasts and got five should still learn that six arrived.
  */
-export function enqueueToast(state: ToastState, notification: NotificationRecord, max = 3): ToastState {
+export function enqueueToast(
+  state: ToastState,
+  notification: NotificationRecord,
+  max = 3,
+): ToastState {
   const bound = Math.max(1, Math.floor(max));
-  const visible = [notification, ...state.visible.filter((n) => n.notification_id !== notification.notification_id)];
+  const visible = [
+    notification,
+    ...state.visible.filter((n) => n.notification_id !== notification.notification_id),
+  ];
   if (visible.length <= bound) return { visible, queued: state.queued };
   return {
     visible: visible.slice(0, bound),

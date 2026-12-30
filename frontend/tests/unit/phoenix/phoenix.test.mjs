@@ -23,7 +23,10 @@ import ts from "@typescript/typescript6";
 const urls = new Map();
 function moduleUrl(name) {
   if (urls.has(name)) return urls.get(name);
-  let source = readFileSync(new URL(`../../../src/lib/phoenix/${name}.ts`, import.meta.url), "utf8");
+  let source = readFileSync(
+    new URL(`../../../src/lib/phoenix/${name}.ts`, import.meta.url),
+    "utf8",
+  );
   source = source.replace(
     /from "\.\/([a-z-]+)"/g,
     (_, dependency) => `from "${moduleUrl(dependency)}"`,
@@ -36,7 +39,9 @@ function moduleUrl(name) {
   return url;
 }
 
-const { RULES, matchRule, phoenixPath, extractPrompt, threadRunRequest } = await import(moduleUrl("rules"));
+const { RULES, matchRule, phoenixPath, extractPrompt, threadRunRequest } = await import(
+  moduleUrl("rules")
+);
 const transform = await import(moduleUrl("transform"));
 const { translateRunStream } = await import(moduleUrl("sse"));
 const { relay } = await import(moduleUrl("proxy"));
@@ -198,9 +203,15 @@ test("the searched conversations forward database pagination and avoid paging tw
   const beyond = transform.searchThreadsResponse(body, { body: { limit: 2, offset: 99 } });
   assert.equal(beyond.threads.length, 0);
 
-  const alreadyPaged = transform.searchThreadsResponse({
-    data: [{ id: "thread-2", title: "T2" }], offset: 2, limit: 2, has_more: true,
-  }, { body: { limit: 2, offset: 2 } });
+  const alreadyPaged = transform.searchThreadsResponse(
+    {
+      data: [{ id: "thread-2", title: "T2" }],
+      offset: 2,
+      limit: 2,
+      has_more: true,
+    },
+    { body: { limit: 2, offset: 2 } },
+  );
   assert.equal(alreadyPaged.threads.length, 1);
   assert.equal(alreadyPaged.threads[0].thread_id, "thread-2");
   assert.equal(alreadyPaged.has_more, true);
@@ -333,14 +344,19 @@ test("an interval draft stays an interval with its seconds through the runtime's
 
   // What the runtime stores and answers back: the same cadence plus its anchor.
   const list = transform.scheduledTaskList({
-    data: [{
-      id: "auto-1",
-      name: "Scheduler probe",
-      enabled: true,
-      schedule: { kind: "every", every_seconds: 60, anchor: "2026-12-17T04:00:00Z" },
-      payload: { kind: "agent_message", message: "Reply with exactly SCHED-FIRED and nothing else." },
-      state: { next_run_at: "2026-12-17T04:01:00Z" },
-    }],
+    data: [
+      {
+        id: "auto-1",
+        name: "Scheduler probe",
+        enabled: true,
+        schedule: { kind: "every", every_seconds: 60, anchor: "2026-12-17T04:00:00Z" },
+        payload: {
+          kind: "agent_message",
+          message: "Reply with exactly SCHED-FIRED and nothing else.",
+        },
+        state: { next_run_at: "2026-12-17T04:01:00Z" },
+      },
+    ],
   });
   assert.equal(list.tasks[0].schedule_type, "every");
   assert.equal(list.tasks[0].schedule_spec.every_seconds, 60);
@@ -357,14 +373,16 @@ test("a cron draft still round-trips as its own expression", () => {
   assert.deepEqual(body.schedule, { kind: "cron", expr: "*/1 * * * *" });
 
   const list = transform.scheduledTaskList({
-    data: [{
-      id: "auto-2",
-      name: "Every minute",
-      enabled: true,
-      schedule: { kind: "cron", expr: "*/1 * * * *" },
-      payload: { kind: "agent_message", message: "Ping" },
-      state: {},
-    }],
+    data: [
+      {
+        id: "auto-2",
+        name: "Every minute",
+        enabled: true,
+        schedule: { kind: "cron", expr: "*/1 * * * *" },
+        payload: { kind: "agent_message", message: "Ping" },
+        state: {},
+      },
+    ],
   });
   assert.equal(list.tasks[0].schedule_type, "cron");
   assert.equal(list.tasks[0].schedule_spec.expr, "*/1 * * * *");
@@ -396,56 +414,82 @@ test("a body with no text produces an empty prompt, not an invented one", () => 
 });
 
 test("chat admission preserves the selected assistant and configured model", () => {
-  assert.deepEqual(threadRunRequest({
-    assistant_id: "  research-bot  ",
-    input: { messages: [{ role: "user", content: "Find evidence" }] },
-    config: { configurable: { model_name: "provider/model-x" } },
-  }), {
-    content: "Find evidence",
-    assistant_id: "research-bot",
-    model: "provider/model-x",
-  });
+  assert.deepEqual(
+    threadRunRequest({
+      assistant_id: "  research-bot  ",
+      input: { messages: [{ role: "user", content: "Find evidence" }] },
+      config: { configurable: { model_name: "provider/model-x" } },
+    }),
+    {
+      content: "Find evidence",
+      assistant_id: "research-bot",
+      model: "provider/model-x",
+    },
+  );
 });
 
 test("chat admission omits absent assistant and model overrides", () => {
-  assert.deepEqual(threadRunRequest({ input: { messages: [{ role: "user", content: "Hello" }] } }), {
-    content: "Hello",
-  });
+  assert.deepEqual(
+    threadRunRequest({ input: { messages: [{ role: "user", content: "Hello" }] } }),
+    {
+      content: "Hello",
+    },
+  );
 });
 
 test("the auto-routed default control does not invent a configured model override", () => {
-  assert.deepEqual(threadRunRequest({ content: "Hello", config: { configurable: { model_name: " default " } } }), {
-    content: "Hello",
-  });
+  assert.deepEqual(
+    threadRunRequest({ content: "Hello", config: { configurable: { model_name: " default " } } }),
+    {
+      content: "Hello",
+    },
+  );
   assert.deepEqual(threadRunRequest({ content: "Hello", model: "default" }), {
-    content: "Hello", model: "default",
+    content: "Hello",
+    model: "default",
   });
 });
 
 test("the native thread usage report reaches the UI without fabricated zero or context measurements", () => {
   const matched = matchRule("GET", "/threads/thread-1/token-usage");
   assert.ok(matched?.rule.response);
-  const native = { thread_id: "thread-1", runs: 1, tokens_in: 20, tokens_out: 8, cost_micros: 0, steps: 1 };
+  const native = {
+    thread_id: "thread-1",
+    runs: 1,
+    tokens_in: 20,
+    tokens_out: 8,
+    cost_micros: 0,
+    steps: 1,
+  };
   assert.deepEqual(matched.rule.response(native, {}), {
-    ...native, total_input_tokens: 20, total_output_tokens: 8, total_tokens: 28,
+    ...native,
+    total_input_tokens: 20,
+    total_output_tokens: 8,
+    total_tokens: 28,
   });
   assert.deepEqual(matched.rule.response({ tokens_in: null, tokens_out: 8 }, {}), {
-    tokens_in: null, tokens_out: 8, total_input_tokens: null, total_output_tokens: 8,
+    tokens_in: null,
+    tokens_out: 8,
+    total_input_tokens: null,
+    total_output_tokens: 8,
   });
   assert.deepEqual(matched.rule.response({}, {}), {});
 });
 
 test("chat admission preserves explicit invalid controls for backend validation", () => {
-  assert.deepEqual(threadRunRequest({
-    assistant_id: "   ",
-    model: "",
-    config: { configurable: { model_name: "must-not-be-used-as-a-fallback" } },
-    content: "Hello",
-  }), {
-    content: "Hello",
-    assistant_id: "",
-    model: "",
-  });
+  assert.deepEqual(
+    threadRunRequest({
+      assistant_id: "   ",
+      model: "",
+      config: { configurable: { model_name: "must-not-be-used-as-a-fallback" } },
+      content: "Hello",
+    }),
+    {
+      content: "Hello",
+      assistant_id: "",
+      model: "",
+    },
+  );
 });
 
 /* ── The stream bridge ──────────────────────────────────────────────────── */
@@ -491,7 +535,9 @@ test("the relay reads CRLF frames even across individual UTF-8 bytes", async () 
     { type: "started", run_id: "run-1" },
     { type: "text_delta", run_id: "run-1", text: "🌍" },
     { type: "completed", run_id: "run-1", message_id: "msg-1" },
-  ].map((payload) => `data: ${JSON.stringify(payload)}\r\n\r\n`).join("");
+  ]
+    .map((payload) => `data: ${JSON.stringify(payload)}\r\n\r\n`)
+    .join("");
   const stream = new ReadableStream({
     start(controller) {
       for (const byte of new TextEncoder().encode(body)) controller.enqueue(Uint8Array.of(byte));
@@ -499,7 +545,10 @@ test("the relay reads CRLF frames even across individual UTF-8 bytes", async () 
     },
   });
   const frames = await framesOf(translateRunStream(stream, "thread-1"));
-  assert.deepEqual(frames.map((frame) => frame.event), ["metadata", "messages/partial", "end"]);
+  assert.deepEqual(
+    frames.map((frame) => frame.event),
+    ["metadata", "messages/partial", "end"],
+  );
   assert.equal(frames[1].data.content, "🌍");
   assert.equal(frames[2].data.message_id, "msg-1");
 });
@@ -518,20 +567,31 @@ test("oversized runtime frames terminate with a gap without unbounded buffering"
   });
 
   const frames = await framesOf(translateRunStream(stream, "thread-1"));
-  assert.deepEqual(frames.map((frame) => frame.event), ["metadata", "gap", "end"]);
+  assert.deepEqual(
+    frames.map((frame) => frame.event),
+    ["metadata", "gap", "end"],
+  );
   assert.match(frames[1].data.reason, /exceeded the 1 MiB limit/);
   assert.equal(cancelled, true, "the malformed upstream stream is cancelled after the gap");
 });
 
 test("late deltas and duplicate outcomes cannot reopen a terminal run", async () => {
   for (const type of ["completed", "error"]) {
-    const frames = await framesOf(translateRunStream(upstreamOf([
-      { type: "started", run_id: "run-1" },
-      { type, run_id: "run-1" },
-      { type: "text_delta", run_id: "run-1", text: "late" },
-      { type: "completed", run_id: "run-1" },
-    ]), "thread-1"));
-    assert.deepEqual(frames.map((frame) => frame.event), ["metadata", type === "error" ? "error" : "end"]);
+    const frames = await framesOf(
+      translateRunStream(
+        upstreamOf([
+          { type: "started", run_id: "run-1" },
+          { type, run_id: "run-1" },
+          { type: "text_delta", run_id: "run-1", text: "late" },
+          { type: "completed", run_id: "run-1" },
+        ]),
+        "thread-1",
+      ),
+    );
+    assert.deepEqual(
+      frames.map((frame) => frame.event),
+      ["metadata", type === "error" ? "error" : "end"],
+    );
   }
 });
 
@@ -592,16 +652,28 @@ test("a completed call is filed against the call it answers", async () => {
     translateRunStream(
       upstreamOf([
         { type: "started", run_id: "run-1" },
-        { type: "tool_call_started", run_id: "run-1", call_id: "call-1", tool: "fs_read", arguments: { path: "a" } },
-        { type: "tool_call_completed", run_id: "run-1", call_id: "call-1", tool: "fs_read", is_error: false, status: "completed", output: "contents" },
+        {
+          type: "tool_call_started",
+          run_id: "run-1",
+          call_id: "call-1",
+          tool: "fs_read",
+          arguments: { path: "a" },
+        },
+        {
+          type: "tool_call_completed",
+          run_id: "run-1",
+          call_id: "call-1",
+          tool: "fs_read",
+          is_error: false,
+          status: "completed",
+          output: "contents",
+        },
         { type: "completed", run_id: "run-1", message_id: "msg-1" },
       ]),
       "thread-1",
     ),
   );
-  const call = frames.find(
-    (frame) => frame.event === "messages/partial" && frame.data.tool_calls,
-  );
+  const call = frames.find((frame) => frame.event === "messages/partial" && frame.data.tool_calls);
   assert.ok(call, "the call is announced");
   assert.equal(call.data.tool_calls[0].id, "call-1");
   assert.equal(call.data.tool_calls[0].name, "fs_read");
@@ -620,7 +692,14 @@ test("a failed call is reported as a failure, not as a success", async () => {
     translateRunStream(
       upstreamOf([
         { type: "started", run_id: "run-1" },
-        { type: "tool_call_completed", run_id: "run-1", call_id: "call-1", is_error: true, status: "failed", output: "denied" },
+        {
+          type: "tool_call_completed",
+          run_id: "run-1",
+          call_id: "call-1",
+          is_error: true,
+          status: "failed",
+          output: "denied",
+        },
         { type: "completed", run_id: "run-1", message_id: "msg-1" },
       ]),
       "thread-1",
@@ -634,11 +713,25 @@ test("a failed call is reported as a failure, not as a success", async () => {
 
 test("an unknown or missing tool receipt status never becomes a fabricated success", async () => {
   for (const status of [undefined, null, "future_status", "pending"]) {
-    const frames = await framesOf(translateRunStream(upstreamOf([
-      { type: "started", run_id: "run-1" },
-      { type: "tool_call_completed", run_id: "run-1", call_id: "call-1", is_error: false, status, output: "not measured" },
-    ]), "thread-1"));
-    const result = frames.find((frame) => frame.event === "messages/partial" && Array.isArray(frame.data));
+    const frames = await framesOf(
+      translateRunStream(
+        upstreamOf([
+          { type: "started", run_id: "run-1" },
+          {
+            type: "tool_call_completed",
+            run_id: "run-1",
+            call_id: "call-1",
+            is_error: false,
+            status,
+            output: "not measured",
+          },
+        ]),
+        "thread-1",
+      ),
+    );
+    const result = frames.find(
+      (frame) => frame.event === "messages/partial" && Array.isArray(frame.data),
+    );
     assert.equal(result.data[0].status, "unknown");
   }
 });
@@ -648,7 +741,12 @@ test("a failed run ends the stream with the runtime's reason", async () => {
     translateRunStream(
       upstreamOf([
         { type: "started", run_id: "run-1" },
-        { type: "error", run_id: "run-1", message: "the provider refused the request", cancelled: false },
+        {
+          type: "error",
+          run_id: "run-1",
+          message: "the provider refused the request",
+          cancelled: false,
+        },
       ]),
       "thread-1",
     ),
@@ -724,7 +822,8 @@ test("a frame that arrives before the run announces itself is not shown", async 
 
 test("a frame split across two byte chunks is still read", async () => {
   const first = 'data: {"type":"started","run_id":"run-1"}\n\ndata: {"type":"text_del';
-  const second = 'ta","run_id":"run-1","text":"split"}\n\ndata: {"type":"completed","run_id":"run-1","message_id":"m"}\n\n';
+  const second =
+    'ta","run_id":"run-1","text":"split"}\n\ndata: {"type":"completed","run_id":"run-1","message_id":"m"}\n\n';
   const stream = new ReadableStream({
     start(controller) {
       controller.enqueue(new TextEncoder().encode(first));
@@ -748,7 +847,12 @@ function stubFetch(handler) {
     calls.push({ url: String(url), init });
     return handler(String(url), init);
   };
-  return { calls, restore: () => { globalThis.fetch = original; } };
+  return {
+    calls,
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
 }
 
 /** A request the relay can serve. */
@@ -811,7 +915,8 @@ test("a large resource 404 is returned before its body is fully read", async () 
               controller.close();
               return;
             }
-            const content = pulls === 0 ? '{"detail":"resource unavailable"}' : "x".repeat(chunkBytes);
+            const content =
+              pulls === 0 ? '{"detail":"resource unavailable"}' : "x".repeat(chunkBytes);
             controller.enqueue(encoder.encode(content));
             pulls += 1;
           },
@@ -871,7 +976,11 @@ test("a whitespace-only 404 stops looking ahead at the configured byte limit", a
     clearTimeout(timeoutId);
     releaseStalledPull?.();
     assert.ok(result.response, "classification must not wait for data beyond the byte limit");
-    assert.equal(result.response.status, 404, "a capped non-empty body is kept as a resource response");
+    assert.equal(
+      result.response.status,
+      404,
+      "a capped non-empty body is kept as a resource response",
+    );
     await result.response.body?.cancel();
   } finally {
     releaseStalledPull?.();
@@ -932,9 +1041,7 @@ test("a failed transformed route returns before draining the runtime error strea
 });
 
 test("the `/api` prefix is added once, never twice", async () => {
-  const stub = stubFetch(
-    async () => new Response(JSON.stringify({ data: [] }), { status: 200 }),
-  );
+  const stub = stubFetch(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
   try {
     await relay(relayRequest("/tools"), "/tools");
     assert.match(stub.calls[0].url, /\/api\/tools$/);
@@ -960,9 +1067,7 @@ test("a body that is not JSON is forwarded verbatim", async () => {
 });
 
 test("a rule that renames the path forwards the runtime's own path", async () => {
-  const stub = stubFetch(
-    async () => new Response(JSON.stringify({ data: [] }), { status: 200 }),
-  );
+  const stub = stubFetch(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
   try {
     await relay(relayRequest("/scheduled-tasks"), "/scheduled-tasks");
     assert.match(stub.calls[0].url, /\/api\/automations$/);
@@ -974,17 +1079,25 @@ test("a rule that renames the path forwards the runtime's own path", async () =>
 test("a re-joined run replays the answer the run produced", async () => {
   const stub = stubFetch(async (url) => {
     if (url.includes("/api/runs/run-1")) {
-      return new Response(JSON.stringify({ id: "run-1", thread_id: "thread-1", state: "completed" }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({ id: "run-1", thread_id: "thread-1", state: "completed" }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
     }
     if (url.includes("/api/threads/thread-1/messages")) {
       return new Response(
         JSON.stringify({
           data: [
             { id: "m1", role: "user", parts: [{ type: "text", text: "hi" }], run_id: "run-1" },
-            { id: "m2", role: "assistant", parts: [{ type: "text", text: "the answer" }], run_id: "run-1" },
+            {
+              id: "m2",
+              role: "assistant",
+              parts: [{ type: "text", text: "the answer" }],
+              run_id: "run-1",
+            },
           ],
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
@@ -1051,10 +1164,10 @@ function runStub(options) {
     if (url.includes("/api/runs/run-1")) {
       const state = options.state();
       if (state === null) return new Response("", { status: 500 });
-      return new Response(
-        JSON.stringify({ id: "run-1", thread_id: "thread-1", state }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
+      return new Response(JSON.stringify({ id: "run-1", thread_id: "thread-1", state }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
     }
     if (url.includes("/api/threads/thread-1/messages")) {
       return new Response(
@@ -1113,24 +1226,25 @@ test("successive re-joins never reuse an event id", async () => {
   const stub = runStub({ state: () => "completed", answer: "the answer" });
   try {
     const first = eventIds(
-      await (await relay(
-        relayRequest("/threads/thread-1/runs/run-1/join"),
-        "/threads/thread-1/runs/run-1/join",
-      )).text(),
+      await (
+        await relay(
+          relayRequest("/threads/thread-1/runs/run-1/join"),
+          "/threads/thread-1/runs/run-1/join",
+        )
+      ).text(),
     );
     const second = eventIds(
-      await (await relay(
-        relayRequest("/threads/thread-1/runs/run-1/join"),
-        "/threads/thread-1/runs/run-1/join",
-      )).text(),
+      await (
+        await relay(
+          relayRequest("/threads/thread-1/runs/run-1/join"),
+          "/threads/thread-1/runs/run-1/join",
+        )
+      ).text(),
     );
     assert.ok(first.length > 0 && second.length > 0, "both re-joins carried frames");
     const highest = first.at(-1);
     for (const id of second) {
-      assert.ok(
-        id > highest,
-        `re-join id ${id} must sort after the earlier re-join's ${highest}`,
-      );
+      assert.ok(id > highest, `re-join id ${id} must sort after the earlier re-join's ${highest}`);
     }
   } finally {
     stub.restore();
@@ -1163,9 +1277,7 @@ test("a run that has not been confirmed finished is never declared ended", async
 });
 
 test("the runtime's address never reaches the browser", async () => {
-  const stub = stubFetch(
-    async () => new Response(JSON.stringify({ data: [] }), { status: 200 }),
-  );
+  const stub = stubFetch(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
   try {
     await relay(relayRequest("/tools"), "/tools");
     assert.ok(stub.calls[0].url.startsWith("http"), "the runtime is addressed by the relay");

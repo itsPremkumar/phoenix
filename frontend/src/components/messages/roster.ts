@@ -55,8 +55,7 @@ const PRESENCE_RULES: Record<PresenceKind, PresenceRule> = {
  * this list is `unknown`, never `offline`.
  */
 function presenceKind(raw: string | null | undefined): PresenceKind {
-  const state =
-    typeof raw === "string" && raw.trim() ? raw.trim().toLowerCase() : "";
+  const state = typeof raw === "string" && raw.trim() ? raw.trim().toLowerCase() : "";
   if (state === "online") return "online";
   if (state === "busy") return "busy";
   if (state === "idle") return "paused";
@@ -99,13 +98,8 @@ const PRESENCE_STATES: Readonly<Record<string, PresenceState>> = {
  * answers with the five-word vocabulary above. An absent or unrecognised word
  * is `unknown` - never `offline`.
  */
-export function resolvePresence(
-  state: string | null | undefined,
-): PresenceFact {
-  const reported =
-    typeof state === "string" && state.trim()
-      ? state.trim().toLowerCase()
-      : null;
+export function resolvePresence(state: string | null | undefined): PresenceFact {
+  const reported = typeof state === "string" && state.trim() ? state.trim().toLowerCase() : null;
   const kind = presenceKind(state);
   const rule = PRESENCE_RULES[kind];
   return {

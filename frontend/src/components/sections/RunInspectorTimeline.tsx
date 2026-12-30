@@ -1,23 +1,23 @@
 "use client";
 
+import { AlertTriangle, Flag, Waypoints } from "lucide-react";
 import type React from "react";
 import { useMemo, useState } from "react";
-import { AlertTriangle, Flag, Waypoints } from "lucide-react";
 import { Badge, ErrorBox, Panel } from "@/components/ui";
-import { absoluteStamp, clockTime } from "@/lib/time";
 import { stringifyPayload } from "@/lib/json-preview";
 import type { Timeline, TimelineEvent } from "@/lib/runs-inspector";
 import {
-  TIMELINE_FILTERS,
   filterCount,
   filterTimelineEvents,
-  timelineFilterLabel,
-  timelineNoMatchMessage,
-  timelineSummary,
+  TIMELINE_FILTERS,
   type TimelineFilter,
   type TimelineFilterOption,
   type TimelineSummary,
+  timelineFilterLabel,
+  timelineNoMatchMessage,
+  timelineSummary,
 } from "@/lib/runs-inspector-timeline";
+import { absoluteStamp, clockTime } from "@/lib/time";
 
 /**
  * One run's event timeline: the summary, the three filters, and the list.
@@ -77,7 +77,9 @@ function Payload(props: { value: unknown; label: string; maxChars?: number }) {
   const limit = props.maxChars ?? 1800;
   const body = stringifyPayload(props.value);
   if (body === null) {
-    return <p className="text-[11px] italic text-muted-foreground">{props.label} could not be read.</p>;
+    return (
+      <p className="text-[11px] italic text-muted-foreground">{props.label} could not be read.</p>
+    );
   }
   if (body.length > limit) {
     // A bounded preview that says how much it dropped; truncating silently would
@@ -91,7 +93,8 @@ function Payload(props: { value: unknown; label: string; maxChars?: number }) {
           {body.slice(0, limit)}
         </pre>
         <p className="text-[11px] text-agent-status-attention">
-          {body.length - limit} more characters are not shown; this preview is bounded, not the whole {props.label}.
+          {body.length - limit} more characters are not shown; this preview is bounded, not the
+          whole {props.label}.
         </p>
       </div>
     );
@@ -179,22 +182,35 @@ function EventRow(props: { event: TimelineEvent }) {
           <Badge tone={severityTone(event.severity)}>{event.severity}</Badge>
         </span>
         <span className="font-mono font-semibold">{event.eventType}</span>
-        <span className="font-mono text-muted-foreground" title="the Gateway's own category for this event">
+        <span
+          className="font-mono text-muted-foreground"
+          title="the Gateway's own category for this event"
+        >
           {event.category}
         </span>
         {event.seq !== null && (
-          <span className="font-mono text-muted-foreground" title="the thread-global sequence the store assigned">
+          <span
+            className="font-mono text-muted-foreground"
+            title="the thread-global sequence the store assigned"
+          >
             seq {event.seq}
           </span>
         )}
         {event.taskId !== null && (
-          <span className="font-mono text-muted-foreground" title="metadata.task_id — the delegated subagent this event belongs to">
+          <span
+            className="font-mono text-muted-foreground"
+            title="metadata.task_id — the delegated subagent this event belongs to"
+          >
             task {event.taskId}
           </span>
         )}
         <span
           className="ml-auto font-mono text-muted-foreground"
-          title={event.createdAt === null ? "the Gateway reported no time for this event" : stamp(event.createdAt)}
+          title={
+            event.createdAt === null
+              ? "the Gateway reported no time for this event"
+              : stamp(event.createdAt)
+          }
         >
           {shortTime(event.createdAt)}
         </span>
@@ -211,7 +227,9 @@ function EventRow(props: { event: TimelineEvent }) {
           {Object.keys(event.metadata).length > 0 ? (
             <Payload value={event.metadata} label="metadata" maxChars={1200} />
           ) : (
-            <p className="text-[11px] italic text-muted-foreground">This event carries no metadata.</p>
+            <p className="text-[11px] italic text-muted-foreground">
+              This event carries no metadata.
+            </p>
           )}
         </div>
       </details>
@@ -247,7 +265,10 @@ function SummaryLine(props: { summary: TimelineSummary }) {
 /** A stable empty list, so an unread timeline does not churn the memos below. */
 const NO_EVENTS: TimelineEvent[] = [];
 
-export function RunInspectorTimeline(props: { timeline: Timeline | null; error: string | null }): React.JSX.Element {
+export function RunInspectorTimeline(props: {
+  timeline: Timeline | null;
+  error: string | null;
+}): React.JSX.Element {
   const [filter, setFilter] = useState<TimelineFilter>("all");
   const events = props.timeline === null ? NO_EVENTS : props.timeline.events;
   const summary = useMemo(() => timelineSummary(events), [events]);
@@ -270,21 +291,30 @@ export function RunInspectorTimeline(props: { timeline: Timeline | null; error: 
       }
     >
       {props.error ? (
-        <ErrorBox message={`This run's event stream could not be read, so the timeline is unavailable. (${props.error})`} />
+        <ErrorBox
+          message={`This run's event stream could not be read, so the timeline is unavailable. (${props.error})`}
+        />
       ) : props.timeline === null ? (
-        <p className="text-[11px] text-muted-foreground">Reading the run&rsquo;s event stream&hellip;</p>
+        <p className="text-[11px] text-muted-foreground">
+          Reading the run&rsquo;s event stream&hellip;
+        </p>
       ) : props.timeline.events.length === 0 ? (
         <p className="text-[11px] text-muted-foreground">
-          The Gateway reported no persisted events for this run. That is the server&rsquo;s answer, not a failed read.
+          The Gateway reported no persisted events for this run. That is the server&rsquo;s answer,
+          not a failed read.
         </p>
       ) : (
         <>
           <p className="text-[11px] text-muted-foreground">
-            Every category the run journalled, in store order. The type and category are the server&rsquo;s own strings.
+            Every category the run journalled, in store order. The type and category are the
+            server&rsquo;s own strings.
           </p>
           <SummaryLine summary={summary} />
 
-          <fieldset className="m-0 min-w-0 border-0 p-0 flex items-center gap-1.5 flex-wrap" aria-label="Filter this run's events">
+          <fieldset
+            className="m-0 min-w-0 border-0 p-0 flex items-center gap-1.5 flex-wrap"
+            aria-label="Filter this run's events"
+          >
             {TIMELINE_FILTERS.map((option) => (
               <FilterButton
                 key={option.id}
@@ -297,7 +327,9 @@ export function RunInspectorTimeline(props: { timeline: Timeline | null; error: 
           </fieldset>
 
           {visible.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">{timelineNoMatchMessage(filter, summary)}</p>
+            <p className="text-[11px] text-muted-foreground">
+              {timelineNoMatchMessage(filter, summary)}
+            </p>
           ) : (
             <ol className="panel-scroll-contain space-y-1.5 max-h-[28rem] overflow-y-auto pr-1">
               {visible.map((event) => (
@@ -308,15 +340,16 @@ export function RunInspectorTimeline(props: { timeline: Timeline | null; error: 
 
           {visible.length < summary.total && (
             <p className="text-[11px] text-muted-foreground">
-              Showing {visible.length} of {summary.total} events. The other {summary.total - visible.length} are hidden
-              by the {timelineFilterLabel(filter)} filter, not dropped.
+              Showing {visible.length} of {summary.total} events. The other{" "}
+              {summary.total - visible.length} are hidden by the {timelineFilterLabel(filter)}{" "}
+              filter, not dropped.
             </p>
           )}
 
           {!props.timeline.complete && (
             <p className="text-[11px] text-agent-status-attention">
-              Partial: the bounded read stopped before the end of this run&rsquo;s event stream, so later events are not
-              shown.
+              Partial: the bounded read stopped before the end of this run&rsquo;s event stream, so
+              later events are not shown.
             </p>
           )}
         </>

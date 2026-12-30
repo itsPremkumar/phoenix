@@ -87,10 +87,25 @@ test("an advice row missing its fields keeps honest nulls instead of invented te
 
 test("the Insights panel renders the mapped rows and never maps an absent reasons list", () => {
   const section = read("../../src/components/sections/WorkforceSection.tsx");
-  const insights = section.slice(section.indexOf("function InsightsTab"), section.indexOf("function WarRoomTab"));
-  assert.doesNotMatch(insights, /\.reasons\.map/, "the old reasons list was never sent by the route");
-  assert.doesNotMatch(insights, /max_workers|model_class/, "worker-policy fields the route never sends are not rendered");
-  assert.match(insights, /advice\.data\.map\(/, "the real severity/advice rows are the ones rendered");
+  const insights = section.slice(
+    section.indexOf("function InsightsTab"),
+    section.indexOf("function WarRoomTab"),
+  );
+  assert.doesNotMatch(
+    insights,
+    /\.reasons\.map/,
+    "the old reasons list was never sent by the route",
+  );
+  assert.doesNotMatch(
+    insights,
+    /max_workers|model_class/,
+    "worker-policy fields the route never sends are not rendered",
+  );
+  assert.match(
+    insights,
+    /advice\.data\.map\(/,
+    "the real severity/advice rows are the ones rendered",
+  );
   assert.match(insights, /row\.severity \?\? "severity not reported"/);
   assert.match(insights, /row\.advice \?\? "advice text not reported"/);
 });
@@ -101,17 +116,35 @@ test("fetchCuratorReport reads the {tiers, recent} envelope", async () => {
   http.setResponses([
     {
       tiers: [
-        { skill_name: "research", tier: "loadable", reason: "used 4 times", promoted_at: null, updated_at: "2026-12-17T00:00:00Z" },
+        {
+          skill_name: "research",
+          tier: "loadable",
+          reason: "used 4 times",
+          promoted_at: null,
+          updated_at: "2026-12-17T00:00:00Z",
+        },
       ],
       recent: [
-        { id: "scur_1", action: "run", skill_name: null, detail: { observed: 3, promoted: 1 }, created_at: "2026-12-17T01:00:00Z" },
+        {
+          id: "scur_1",
+          action: "run",
+          skill_name: null,
+          detail: { observed: 3, promoted: 1 },
+          created_at: "2026-12-17T01:00:00Z",
+        },
       ],
     },
   ]);
   const report = await workforce.fetchCuratorReport();
   assert.equal(http.calls[0].path, "/skills/curator");
   assert.deepEqual(report.tiers, [
-    { skill_name: "research", tier: "loadable", reason: "used 4 times", promoted_at: null, updated_at: "2026-12-17T00:00:00Z" },
+    {
+      skill_name: "research",
+      tier: "loadable",
+      reason: "used 4 times",
+      promoted_at: null,
+      updated_at: "2026-12-17T00:00:00Z",
+    },
   ]);
   assert.equal(report.recent.length, 1);
   assert.equal(report.recent[0].action, "run");
@@ -124,8 +157,14 @@ test("a missing curator envelope is an empty report, not a fabricated run", asyn
 });
 
 test("curatorCounts reads {observed, promoted} from a run answer or a log detail", () => {
-  assert.deepEqual(workforce.curatorCounts({ observed: 5, promoted: 2 }), { observed: 5, promoted: 2 });
-  assert.deepEqual(workforce.curatorCounts({ detail: "not an object" }), { observed: null, promoted: null });
+  assert.deepEqual(workforce.curatorCounts({ observed: 5, promoted: 2 }), {
+    observed: 5,
+    promoted: 2,
+  });
+  assert.deepEqual(workforce.curatorCounts({ detail: "not an object" }), {
+    observed: null,
+    promoted: null,
+  });
 });
 
 /* ── POST /api/skills/curator/run ────────────────────────────────────────── */
@@ -144,7 +183,10 @@ test("runCurator sends no ignored dry-run flag and reports the real {observed, p
 
 test("the curator panel labels the pass as a real tier write, not a dry run", () => {
   const section = read("../../src/components/sections/WorkforceSection.tsx");
-  const curator = section.slice(section.indexOf("function CuratorTab"), section.indexOf("function AutomationTab"));
+  const curator = section.slice(
+    section.indexOf("function CuratorTab"),
+    section.indexOf("function AutomationTab"),
+  );
   assert.doesNotMatch(curator, /Dry run/);
   assert.doesNotMatch(curator, /dry-run|dryRun/i, "no dry-run claim survives in the panel");
   assert.match(curator, /Run curator pass/);
@@ -199,7 +241,10 @@ test("fetchSkillUsage reads the {data} envelope and the real row keys", async ()
 
 test("the usage panel renders skill_name/count, not the old name/uses/created_by keys", () => {
   const section = read("../../src/components/sections/WorkforceSection.tsx");
-  const curator = section.slice(section.indexOf("function CuratorTab"), section.indexOf("function AutomationTab"));
+  const curator = section.slice(
+    section.indexOf("function CuratorTab"),
+    section.indexOf("function AutomationTab"),
+  );
   assert.match(curator, /u\.skill_name/);
   assert.match(curator, /u\.count/);
   assert.doesNotMatch(curator, /u\.uses/);

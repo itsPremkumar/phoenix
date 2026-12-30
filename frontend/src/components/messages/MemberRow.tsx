@@ -37,12 +37,7 @@ export function MemberRow(props: {
       className={`flex items-center gap-2.5 text-xs rounded-lg px-1.5 py-1.5 hover:bg-muted/40 transition-colors dur-fast ${props.muted ? "opacity-80" : ""}`}
       title={props.title}
     >
-      <Avatar
-        name={identity.key}
-        avatar={identity.avatar}
-        title={identity.handle}
-        size="sm"
-      >
+      <Avatar name={identity.key} avatar={identity.avatar} title={identity.handle} size="sm">
         <span
           className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background ${props.dotClass}`}
           aria-hidden="true"
@@ -56,15 +51,11 @@ export function MemberRow(props: {
           {mine ? "You (operator)" : identity.displayName}
         </span>
         {props.role && (
-          <span className="text-xs text-muted-foreground truncate block">
-            {props.role}
-          </span>
+          <span className="text-xs text-muted-foreground truncate block">{props.role}</span>
         )}
       </span>
       {props.detail ? (
-        <span className="text-xs text-muted-foreground shrink-0 text-right">
-          {props.detail}
-        </span>
+        <span className="text-xs text-muted-foreground shrink-0 text-right">{props.detail}</span>
       ) : null}
     </div>
   );

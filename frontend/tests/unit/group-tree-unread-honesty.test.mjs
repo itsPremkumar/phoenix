@@ -14,9 +14,9 @@
 //    count renders exactly one.
 // 3. The rendered tree is the real component through react-dom/server.
 import assert from "node:assert/strict";
-import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { createRenderHarness } from "./_render-harness.mjs";
 
 const { resolveUrl, read, transpile, toDataUrl: dataUrl } = createRenderHarness(import.meta.url);

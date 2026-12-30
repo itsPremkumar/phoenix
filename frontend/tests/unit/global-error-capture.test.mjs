@@ -51,7 +51,11 @@ test("error and unhandledrejection each record one bounded, redacted entry", () 
   const serialised = JSON.stringify(log.recent(1000));
   assert.equal(serialised.includes(SECRET_CANARY), false, "secrets never reach the log");
   assert.equal(serialised.includes(PROMPT_CANARY), false, "prompts never reach the log");
-  assert.equal(serialised.includes("?access_token="), false, "a URL with query never reaches the log");
+  assert.equal(
+    serialised.includes("?access_token="),
+    false,
+    "a URL with query never reaches the log",
+  );
   assert.equal(serialised.includes("example.test"), false, "the event URL is never logged at all");
 
   assert.equal(error.level, "error");

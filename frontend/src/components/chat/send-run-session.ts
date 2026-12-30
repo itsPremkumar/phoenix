@@ -10,29 +10,23 @@
  * mutates is owned by the shell and passed in.
  */
 import type { Dispatch, SetStateAction } from "react";
-import type { ChatMessage } from "@/types/chat";
+import type { RequestFailureState, SendReplayOptions } from "@/components/chat/send-message-types";
+import type { LionPetState } from "@/components/lion-pet";
 import { suggestFollowUps } from "@/lib/assist";
-import {
-  chatRequestErrorMessage,
-  type ChatRequestFailure,
-} from "@/lib/chat-request-error";
+import { type ChatRequestFailure, chatRequestErrorMessage } from "@/lib/chat-request-error";
 import { StreamRunFailure } from "@/lib/chat-stream";
 import { appendLocalMessages } from "@/lib/history-store";
 import {
-  SpeechSegmenter,
   enqueueSpeech,
   isSpeechCancellation,
+  SpeechSegmenter,
   waitForSpeechIdle,
 } from "@/lib/speech";
 import type { StreamMessage } from "@/lib/sse-reducer";
 import { fetchTokenUsage, type TokenUsage } from "@/lib/threads-ext";
 import { confirmApprovalPause } from "@/lib/utilities";
-import { readAutoplayEnabled, autoplaySpeak, speak } from "@/lib/voice";
-import type { LionPetState } from "@/components/lion-pet";
-import type {
-  RequestFailureState,
-  SendReplayOptions,
-} from "@/components/chat/send-message-types";
+import { autoplaySpeak, readAutoplayEnabled, speak } from "@/lib/voice";
+import type { ChatMessage } from "@/types/chat";
 
 export interface RunSessionInput {
   /** The server thread this run targets. */
@@ -55,16 +49,9 @@ export interface RunSessionInput {
   setInput: Dispatch<SetStateAction<string>>;
   setSuggestions: Dispatch<SetStateAction<string[]>>;
   setUsage: Dispatch<SetStateAction<TokenUsage | null>>;
-  persistLocalHistory: (
-    operation: () => Promise<void>,
-    failureMessage: string,
-  ) => Promise<boolean>;
+  persistLocalHistory: (operation: () => Promise<void>, failureMessage: string) => Promise<boolean>;
   flash: (message: string) => void;
-  updateLion: (
-    nextState: LionPetState,
-    nextMessage?: string,
-    resetAfterMs?: number,
-  ) => void;
+  updateLion: (nextState: LionPetState, nextMessage?: string, resetAfterMs?: number) => void;
 }
 
 export interface RunSession {
@@ -118,9 +105,7 @@ export function applyReplaySupersede({
       : [];
   if (replay && supersededMessages.length > 0) {
     const superseded = new Set(replay.supersedeIds);
-    setMessages((prev) =>
-      prev.filter((message) => !superseded.has(message.id)),
-    );
+    setMessages((prev) => prev.filter((message) => !superseded.has(message.id)));
   }
   return supersededMessages;
 }
@@ -165,9 +150,7 @@ export function createRunSession({
     }).catch((error: unknown) => {
       if (!isSpeechCancellation(error) && !speechFailureShown) {
         speechFailureShown = true;
-        flash(
-          `Voice speech failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        flash(`Voice speech failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     });
   };
@@ -177,8 +160,7 @@ export function createRunSession({
       responseStarted &&
       (assistantText.trim() !== "" ||
         deliveredMessages.some(
-          (message) =>
-            Array.isArray(message.toolCalls) && message.toolCalls.length > 0,
+          (message) => Array.isArray(message.toolCalls) && message.toolCalls.length > 0,
         ));
     if (hasPartialContent) {
       // The partial transcript is archived even when the user has already
@@ -198,10 +180,7 @@ export function createRunSession({
       // turn back, and drop the replacement row this call appended (its text
       // is in the retry panel, which is where the user can act on it).
       const appendedId = replay?.appendUserMessage ? userMsg.id : null;
-      return [
-        ...kept.filter((message) => message.id !== appendedId),
-        ...supersededMessages,
-      ];
+      return [...kept.filter((message) => message.id !== appendedId), ...supersededMessages];
     });
     setRequestError({
       threadId: tid,
@@ -213,24 +192,16 @@ export function createRunSession({
     });
     setInput((current) => current || text);
     if (failure.kind === "stopped") {
-      updateLion(
-        "idle",
-        "Stopping safely. The workspace is ready whenever you are.",
-      );
+      updateLion("idle", "Stopping safely. The workspace is ready whenever you are.");
     } else {
-      updateLion(
-        "error",
-        "That path needs another look. I kept the draft safe.",
-      );
+      updateLion("error", "That path needs another look. I kept the draft safe.");
     }
   };
   let lastMidStreamRefresh = 0;
   const updateStream = (partial: StreamMessage[], runId?: string) => {
     if (runId) streamedRunId = runId;
     deliveredMessages = partial.map((message) => ({
-      id: message.runId
-        ? JSON.stringify([message.runId, message.id])
-        : assistantMsgId,
+      id: message.runId ? JSON.stringify([message.runId, message.id]) : assistantMsgId,
       role: "assistant",
       content: message.content,
       thinking: message.thinking,
@@ -238,9 +209,7 @@ export function createRunSession({
       createdAt: assistantCreatedAt,
       runId: message.runId || undefined,
     }));
-    assistantText = deliveredMessages
-      .map((message) => message.content)
-      .join("\n\n");
+    assistantText = deliveredMessages.map((message) => message.content).join("\n\n");
     if (speechSegmenter) {
       for (const segment of speechSegmenter.pushSnapshot(assistantText))
         enqueueVoiceSegment(segment);
@@ -271,10 +240,7 @@ export function createRunSession({
    * mismatched review is not evidence of a pause, so a throw falls back to the
    * ordinary incomplete-response failure instead of a half-painted card.
    */
-  const handleApprovalPause = async (
-    error: unknown,
-    signal: AbortSignal,
-  ): Promise<boolean> => {
+  const handleApprovalPause = async (error: unknown, signal: AbortSignal): Promise<boolean> => {
     if (!signal.aborted && error instanceof StreamRunFailure && streamedRunId) {
       try {
         const approval = await confirmApprovalPause(tid, streamedRunId);
@@ -290,12 +256,21 @@ export function createRunSession({
               ...prev.filter((message) => !streamedIds.has(message.id)),
               ...deliveredMessages,
             ]);
-            setRequestError({ threadId: tid, approvalId: approval.id,
-              message: approval.state === "pending"
-                ? "This run is waiting for an operator decision. Review this exact call in Utilities → Approvals."
-                : "The tool decision is recorded. This run is waiting for explicit continuation in Utilities → Approvals.",
-              draft: text, partial: "", partialArchived });
-            updateLion("idle", "This call is waiting for review or continuation. It has not been executed.");
+            setRequestError({
+              threadId: tid,
+              approvalId: approval.id,
+              message:
+                approval.state === "pending"
+                  ? "This run is waiting for an operator decision. Review this exact call in Utilities → Approvals."
+                  : "The tool decision is recorded. This run is waiting for explicit continuation in Utilities → Approvals.",
+              draft: text,
+              partial: "",
+              partialArchived,
+            });
+            updateLion(
+              "idle",
+              "This call is waiting for review or continuation. It has not been executed.",
+            );
           }
           return true;
         }
@@ -308,14 +283,12 @@ export function createRunSession({
   };
   const finish = async () => {
     if (speechSegmenter) {
-      for (const segment of speechSegmenter.flush())
-        enqueueVoiceSegment(segment);
+      for (const segment of speechSegmenter.flush()) enqueueVoiceSegment(segment);
     }
     // The answer is committed before optional speech playback. Stopping
     // playback must not erase a response that already streamed successfully.
     completed = true;
-    if (runIsCurrent())
-      updateLion("success", "Task complete. Nice work, team.", 4200);
+    if (runIsCurrent()) updateLion("success", "Task complete. Nice work, team.", 4200);
     // A run that finished only after its thread was re-opened is still the
     // answer for that thread: paint it now instead of leaving an empty run.
     if (!runIsCurrent() && activeThreadIdRef.current === tid) {

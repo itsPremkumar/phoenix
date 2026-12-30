@@ -19,20 +19,14 @@ export function RoomView({ model }: { model: MessagesModel }) {
   return (
     <div className="relative flex h-full min-h-0">
       {/* ── Chat window ── */}
-      <section
-        className="flex flex-1 flex-col min-w-0 min-h-0 bg-background"
-        aria-label="Messages"
-      >
+      <section className="flex flex-1 flex-col min-w-0 min-h-0 bg-background" aria-label="Messages">
         <RoomHeader model={model} />
         <RoomTranscript model={model} />
         <MessageComposer model={model} />
       </section>
 
       {/* ── Context rail ── */}
-      <ContextRail
-        model={model}
-        onOpenProjectDetails={props.onOpenProjectDetails}
-      />
+      <ContextRail model={model} onOpenProjectDetails={props.onOpenProjectDetails} />
     </div>
   );
 }

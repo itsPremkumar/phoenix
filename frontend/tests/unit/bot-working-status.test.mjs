@@ -88,10 +88,7 @@ test("the two reads are the Gateway's own routes, and nothing else is called", a
   withResponses({});
   await status.fetchBotHealthOverview();
   await status.fetchPauseState();
-  assert.deepEqual(
-    [...globalThis.__botApiCalls],
-    ["/bots/health/overview", "/bots/kill-switch"],
-  );
+  assert.deepEqual([...globalThis.__botApiCalls], ["/bots/health/overview", "/bots/kill-switch"]);
 });
 
 test("a failed liveness read rejects with the server's reason, not an empty fleet", async () => {
@@ -168,14 +165,8 @@ test("no summary at all leaves every counter null", () => {
 });
 
 test("an explicitly empty stalled-worker list stays distinct from an omitted list", () => {
-  assert.deepEqual(
-    status.normalizeHealthOverview({ stalled_workers: [] }).stalled_workers,
-    [],
-  );
-  assert.equal(
-    status.normalizeHealthOverview({}).stalled_workers,
-    null,
-  );
+  assert.deepEqual(status.normalizeHealthOverview({ stalled_workers: [] }).stalled_workers, []);
+  assert.equal(status.normalizeHealthOverview({}).stalled_workers, null);
 });
 
 test("a non-finite or wrongly typed value is not a measurement", () => {
@@ -203,15 +194,9 @@ test("row mapping keeps nulls null and drops non-objects", () => {
       7,
       "x",
     ],
-    stalled_workers: [
-      { bot_name: "coder", liveness: "stalled", active_task_id: "run_1" },
-    ],
+    stalled_workers: [{ bot_name: "coder", liveness: "stalled", active_task_id: "run_1" }],
   });
-  assert.equal(
-    normalized.bots.length,
-    1,
-    "non-object rows are dropped rather than guessed at",
-  );
+  assert.equal(normalized.bots.length, 1, "non-object rows are dropped rather than guessed at");
   assert.equal(normalized.bots[0].bot_name, "QA_Lead");
   assert.equal(normalized.bots[0].liveness, "quarantined");
   assert.equal(normalized.bots[0].seconds_since_heartbeat, null);
@@ -317,11 +302,7 @@ test("a stale heartbeat with a task is still work, with its age stated", () => {
   assert.equal(s.working, true);
   assert.equal(s.tone, "warn", "the age must qualify the claim");
   assert.match(s.detail, /run_7/);
-  assert.match(
-    s.detail,
-    /124s ago|120s ago/,
-    "the measured age is quoted, not a threshold word",
-  );
+  assert.match(s.detail, /124s ago|120s ago/, "the measured age is quoted, not a threshold word");
 });
 
 test("stalled is the state that must never read as working", () => {
@@ -366,37 +347,18 @@ test("an unparseable heartbeat says so instead of a sentinel age", () => {
   );
   assert.equal(s.key, "dead");
   assert.match(s.detail, /heartbeat timestamp unreadable/);
-  assert.doesNotMatch(
-    s.detail,
-    /\d{4,}/,
-    "no 999999-style sentinel may appear",
-  );
+  assert.doesNotMatch(s.detail, /\d{4,}/, "no 999999-style sentinel may appear");
 });
 
 test("sleeping and the out-of-service states are not working, and say why", () => {
   assert.equal(
-    status.workingStatusFor(
-      BOT,
-      row({ liveness: "sleeping", active_task_id: null }),
-    ).key,
+    status.workingStatusFor(BOT, row({ liveness: "sleeping", active_task_id: null })).key,
     "sleeping",
   );
-  assert.equal(
-    status.workingStatusFor(BOT, row({ liveness: "sleeping" })).working,
-    false,
-  );
-  assert.equal(
-    status.workingStatusFor(BOT, row({ liveness: "suspended" })).key,
-    "suspended",
-  );
-  assert.equal(
-    status.workingStatusFor(BOT, row({ liveness: "archived" })).key,
-    "archived",
-  );
-  assert.equal(
-    status.workingStatusFor(BOT, row({ liveness: "sandboxed" })).key,
-    "unclassified",
-  );
+  assert.equal(status.workingStatusFor(BOT, row({ liveness: "sleeping" })).working, false);
+  assert.equal(status.workingStatusFor(BOT, row({ liveness: "suspended" })).key, "suspended");
+  assert.equal(status.workingStatusFor(BOT, row({ liveness: "archived" })).key, "archived");
+  assert.equal(status.workingStatusFor(BOT, row({ liveness: "sandboxed" })).key, "unclassified");
 });
 
 test("the engine's paused word is classified, not left unclassified", () => {
@@ -427,16 +389,8 @@ test("the engine's paused word is classified, not left unclassified", () => {
 test("a liveness word from a newer Gateway is rendered verbatim, never snapped", () => {
   const s = status.workingStatusFor(BOT, row({ liveness: "quarantined" }));
   assert.equal(s.key, "unclassified");
-  assert.equal(
-    s.label,
-    "quarantined",
-    "the badge carries the server's own word",
-  );
-  assert.equal(
-    s.working,
-    null,
-    "an unreadable verdict is not a 'not working' verdict",
-  );
+  assert.equal(s.label, "quarantined", "the badge carries the server's own word");
+  assert.equal(s.working, null, "an unreadable verdict is not a 'not working' verdict");
   assert.match(s.detail, /"quarantined"/);
 });
 
@@ -453,14 +407,9 @@ test("responsiveness the server did not report is a word, not a boolean", () => 
 });
 
 test("the heartbeat words quote the engine's own measurement", () => {
+  assert.equal(status.heartbeatWords(row({ seconds_since_heartbeat: 61.4 })), "heartbeat 61s ago");
   assert.equal(
-    status.heartbeatWords(row({ seconds_since_heartbeat: 61.4 })),
-    "heartbeat 61s ago",
-  );
-  assert.equal(
-    status.heartbeatWords(
-      row({ seconds_since_heartbeat: null, heartbeat_parse_error: true }),
-    ),
+    status.heartbeatWords(row({ seconds_since_heartbeat: null, heartbeat_parse_error: true })),
     "heartbeat timestamp unreadable",
   );
   assert.equal(
@@ -485,11 +434,7 @@ test("with no health row, a recent activity stamp is a labelled presence reading
   assert.equal(s.key, "working");
   assert.equal(s.working, true);
   assert.equal(s.evidence, "presence");
-  assert.match(
-    s.detail,
-    /presence only/,
-    "the fallback must not borrow the monitor's authority",
-  );
+  assert.match(s.detail, /presence only/, "the fallback must not borrow the monitor's authority");
 });
 
 test("an old activity stamp reads idle, still labelled as presence", () => {
@@ -506,10 +451,7 @@ test("an old activity stamp reads idle, still labelled as presence", () => {
 });
 
 test("an unreadable timestamp with no report is unknown, not 'idle since 1970'", () => {
-  const s = status.workingStatusFor(
-    { name: "coder", last_active: "not-a-time" },
-    null,
-  );
+  const s = status.workingStatusFor({ name: "coder", last_active: "not-a-time" }, null);
   assert.equal(s.key, "unknown");
   assert.equal(s.working, null);
   assert.equal(s.evidence, "none");
@@ -525,22 +467,12 @@ test("a paused bot is not working, whatever the monitor says", () => {
   assert.equal(s.key, "paused");
   assert.equal(s.working, false);
   assert.equal(s.evidence, "pause");
-  assert.match(
-    s.detail,
-    /suspicious spend/,
-    "the server's own reason is quoted verbatim",
-  );
+  assert.match(s.detail, /suspicious spend/, "the server's own reason is quoted verbatim");
 });
 
 test("an absent pausedReason leaves the monitor in charge", () => {
-  assert.equal(
-    status.workingStatusFor(BOT, row(), { pausedReason: null }).key,
-    "idle",
-  );
-  assert.equal(
-    status.workingStatusFor(BOT, row({ active_task_id: "r" })).key,
-    "working",
-  );
+  assert.equal(status.workingStatusFor(BOT, row(), { pausedReason: null }).key, "idle");
+  assert.equal(status.workingStatusFor(BOT, row({ active_task_id: "r" })).key, "working");
 });
 
 /* ── 6. Kill-switch projection ───────────────────────────────────────────── */
@@ -549,11 +481,7 @@ test("the pause reader keeps an absent field unreported rather than off", async 
   withResponses({});
   const result = await status.fetchPauseState();
   assert.equal(result.ok, true);
-  assert.equal(
-    result.value.active,
-    null,
-    "no flag means not reported, not 'off'",
-  );
+  assert.equal(result.value.active, null, "no flag means not reported, not 'off'");
   assert.equal(result.value.paused, null);
   assert.equal(result.value.reason, null);
 });
@@ -602,10 +530,7 @@ test("a row with no name is not indexed", () => {
 });
 
 test("a duplicated row cannot flip a verdict: the first one wins", () => {
-  const index = status.healthRowIndex([
-    row({ liveness: "healthy" }),
-    row({ liveness: "dead" }),
-  ]);
+  const index = status.healthRowIndex([row({ liveness: "healthy" }), row({ liveness: "dead" })]);
   assert.equal(index.get("coder").liveness, "healthy");
 });
 
@@ -615,34 +540,15 @@ test("every verdict lands in exactly one facet, and stalled is not 'not working'
   const cases = [
     [status.workingStatusFor(BOT, row({ active_task_id: "r" })), "working"],
     [status.workingStatusFor(BOT, row()), "not-working"],
-    [
-      status.workingStatusFor(BOT, row({ liveness: "sleeping" })),
-      "not-working",
-    ],
-    [
-      status.workingStatusFor(BOT, row({ liveness: "suspended" })),
-      "not-working",
-    ],
-    [
-      status.workingStatusFor(
-        BOT,
-        row({ liveness: "stalled", lease_expired: true }),
-      ),
-      "stalled",
-    ],
+    [status.workingStatusFor(BOT, row({ liveness: "sleeping" })), "not-working"],
+    [status.workingStatusFor(BOT, row({ liveness: "suspended" })), "not-working"],
+    [status.workingStatusFor(BOT, row({ liveness: "stalled", lease_expired: true })), "stalled"],
     [status.workingStatusFor(BOT, row({ liveness: "dead" })), "not-working"],
-    [
-      status.workingStatusFor(BOT, row({ liveness: "unknown_word" })),
-      "unknown",
-    ],
+    [status.workingStatusFor(BOT, row({ liveness: "unknown_word" })), "unknown"],
     [status.workingStatusFor(BOT, row({ liveness: null })), "unknown"],
   ];
   for (const [verdict, expected] of cases) {
-    assert.equal(
-      status.workingFacetOf(verdict),
-      expected,
-      `${verdict.key} must be ${expected}`,
-    );
+    assert.equal(status.workingFacetOf(verdict), expected, `${verdict.key} must be ${expected}`);
   }
 });
 
@@ -762,7 +668,11 @@ test("a paused bot that already has a run says both facts", () => {
     pausedReason: "Bot paused: suspicious spend",
   });
   assert.equal(s.key, "paused");
-  assert.equal(s.working, true, "the run is really running; only the block on new work is the pause");
+  assert.equal(
+    s.working,
+    true,
+    "the run is really running; only the block on new work is the pause",
+  );
   assert.match(s.detail, /run af79cfa3/);
   assert.match(s.detail, /suspicious spend/);
   assert.match(s.label, /run finishing/);
@@ -778,8 +688,11 @@ test("workRunsFor folds the key and returns [] when the read did not land", () =
   assert.equal(status.workRunsFor(report, "coder ").length, 1);
   assert.equal(status.workRunsFor(report, "nobody").length, 0);
   const failed = status.normalizeWorkReport({ reported: false, reason: "boom", counts: {} });
-  assert.equal(status.workRunsFor(failed, "coder").length, 0,
-    "a report the Gateway marked unreported must not read as 'no runs'");
+  assert.equal(
+    status.workRunsFor(failed, "coder").length,
+    0,
+    "a report the Gateway marked unreported must not read as 'no runs'",
+  );
 });
 
 test("elapsedWords never renders an unmeasured age as zero", () => {
@@ -794,7 +707,12 @@ test("the work mapper keeps an unreported read unreported and its counters null"
   const normalized = status.normalizeWorkReport({
     reported: false,
     reason: "the run store could not be read: OperationalError",
-    counts: { active_runs: null, attributed_runs: null, unattributed_runs: null, bots_working: null },
+    counts: {
+      active_runs: null,
+      attributed_runs: null,
+      unattributed_runs: null,
+      bots_working: null,
+    },
   });
   assert.equal(normalized.reported, false);
   assert.match(normalized.reason ?? "", /could not be read/);
@@ -828,10 +746,7 @@ test("the work mapper keeps the counts the server sent and folds the keys", () =
   // A key that folds to nothing is dropped, a value that is not a list keeps an
   // empty array (the server named the bot, it just listed nothing), and the
   // one real entry survives under its folded key.
-  assert.deepEqual(Object.keys(normalized.active_runs_by_bot), [
-    "coder",
-    "not-a-list",
-  ]);
+  assert.deepEqual(Object.keys(normalized.active_runs_by_bot), ["coder", "not-a-list"]);
   assert.equal(normalized.active_runs_by_bot.coder[0].bot_name, "coder");
   assert.deepEqual(normalized.active_runs_by_bot["not-a-list"], []);
   assert.equal(normalized.counts.bots_working, 1);
@@ -842,7 +757,11 @@ test("a work entry with no run id is dropped rather than rendered blank", () => 
     reported: true,
     active_runs_by_bot: { coder: [{ run_id: null }, { run_id: "r1" }, "x"] },
   });
-  assert.equal(normalized.active_runs_by_bot.coder.length, 1, "only the entry the server can identify survives");
+  assert.equal(
+    normalized.active_runs_by_bot.coder.length,
+    1,
+    "only the entry the server can identify survives",
+  );
   assert.equal(normalized.active_runs_by_bot.coder[0].status, "status not reported");
 });
 
@@ -860,11 +779,7 @@ test("BotGallery shares one derived verdict between cards and filters", async ()
     /working=\{workingByBot\.get\(bot\.name\)\}/,
     "the card receives the shared verdict",
   );
-  assert.match(
-    src,
-    /healthRowIndex\(/,
-    "rows are matched by the name key the engine writes",
-  );
+  assert.match(src, /healthRowIndex\(/, "rows are matched by the name key the engine writes");
   assert.match(
     src,
     /healthRowFor\(/,
@@ -881,7 +796,11 @@ test("BotGallery shares one derived verdict between cards and filters", async ()
   );
   // Live work is the primary reading, so a bot with a run in flight never
   // depends on a heartbeat nobody writes.
-  assert.match(src, /workingStatusFor\(bot, row, \{[\s\S]{0,200}work: liveRuns/, "the run rows reach the derivation");
+  assert.match(
+    src,
+    /workingStatusFor\(bot, row, \{[\s\S]{0,200}work: liveRuns/,
+    "the run rows reach the derivation",
+  );
   assert.match(src, /workRunsFor\(workReport, bot\.name\)/);
 });
 
@@ -892,17 +811,9 @@ test("a failed roster read is disclosed instead of reading as an empty fleet", (
     /loadError\?:\s*string \| null/,
     "the gallery can be told why the roster read failed",
   );
-  assert.match(
-    src,
-    /loadError && \(/,
-    "and renders the failure rather than absorbing it",
-  );
+  assert.match(src, /loadError && \(/, "and renders the failure rather than absorbing it");
   const chat = read("../../src/components/chat/WorkspaceSections.tsx");
-  assert.match(
-    chat,
-    /loadError=\{botsError\}/,
-    "ChatView passes the roster read's own reason",
-  );
+  assert.match(chat, /loadError=\{botsError\}/, "ChatView passes the roster read's own reason");
   // In the empty grid the failure sentence has to WIN the ternary: the server
   // reporting no bots is still the right sentence when it genuinely did.
   assert.ok(

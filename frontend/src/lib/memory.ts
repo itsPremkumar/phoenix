@@ -1,6 +1,6 @@
-import { get, send, asList, pick } from "./http";
 import { asRecord, optBool, optNum } from "./api-envelope";
-import { subscribeSseChannel, type SseContract } from "./sse-channel";
+import { asList, get, pick, send } from "./http";
+import { type SseContract, subscribeSseChannel } from "./sse-channel";
 
 /**
  * The memory client for the Phoenix runtime.
@@ -393,7 +393,11 @@ export async function fetchWorkingMemory(): Promise<WorkingMemoryItem[]> {
   return asList(body, ["data"]).map(toWorkingItem);
 }
 
-export async function addWorkingMemory(taskId: string, key: string, value: string): Promise<WorkingMemoryItem> {
+export async function addWorkingMemory(
+  taskId: string,
+  key: string,
+  value: string,
+): Promise<WorkingMemoryItem> {
   const body = await send<Record<string, unknown>>("/memory/cognitive/working", "POST", {
     task_id: taskId,
     key,
@@ -411,7 +415,10 @@ export async function fetchEpisodicMemory(): Promise<EpisodicMemoryItem[]> {
   return asList(body, ["data"]).map(toEpisodicItem);
 }
 
-export async function recordEpisodicTrace(content: string, outcome?: string): Promise<EpisodicMemoryItem> {
+export async function recordEpisodicTrace(
+  content: string,
+  outcome?: string,
+): Promise<EpisodicMemoryItem> {
   const body = await send<Record<string, unknown>>("/memory/cognitive/episodic", "POST", {
     content,
     ...(outcome ? { outcome } : {}),
@@ -521,7 +528,8 @@ export async function triggerBeliefReconciliation(): Promise<ReconciliationResul
     scope: asTrimmedText(body["scope"]),
     reconciled_count: optNum(body["reconciled_count"]),
     conflicts_detected_count: optNum(body["conflicts_detected_count"]),
-    conflicts_truncated: typeof body["conflicts_truncated"] === "boolean" ? body["conflicts_truncated"] : null,
+    conflicts_truncated:
+      typeof body["conflicts_truncated"] === "boolean" ? body["conflicts_truncated"] : null,
     details: asList(body, ["details"]).map((row) => ({
       n1: text(row["n1"]),
       n2: text(row["n2"]),
@@ -685,7 +693,9 @@ function toSubstrateRecord(row: Record<string, unknown>, fallbackId = ""): Subst
 }
 
 /** Browse canonical `memory_item` rows, optionally filtered by pillar/category. */
-export async function fetchSubstrateRecords(filters: SubstrateFilters = {}): Promise<SubstrateRecord[]> {
+export async function fetchSubstrateRecords(
+  filters: SubstrateFilters = {},
+): Promise<SubstrateRecord[]> {
   const params = new URLSearchParams();
   for (const key of ["pillar", "category", "state", "about"] as const) {
     const value = filters[key];
@@ -699,7 +709,9 @@ export async function fetchSubstrateRecords(filters: SubstrateFilters = {}): Pro
 
 /** Provenance, recall traces and association edges for one canonical record. */
 export async function fetchSubstrateDetail(recordId: string): Promise<SubstrateDetail> {
-  const body = await get<Record<string, unknown>>(`/memory/substrate/${encodeURIComponent(recordId)}`);
+  const body = await get<Record<string, unknown>>(
+    `/memory/substrate/${encodeURIComponent(recordId)}`,
+  );
   const raw = body["record"];
   const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   return {
@@ -969,11 +981,7 @@ export async function promoteSensoryFrame(
     about: input.about,
     workspace: input.workspace,
   };
-  return send<SensoryPromoteResponse>(
-    "/memory/substrate/sensory/promote",
-    "POST",
-    payload,
-  );
+  return send<SensoryPromoteResponse>("/memory/substrate/sensory/promote", "POST", payload);
 }
 
 /** The server's own account of a failed blackboard stream, kept as a sentence. */
@@ -1100,10 +1108,9 @@ export interface SubstrateImportReport {
 }
 
 /** Export a SHA-256 signed portable substrate bundle (`GET /api/memory/substrate/export`). */
-export async function exportSubstrateBundle(opts: {
-  workspace?: string;
-  limit?: number;
-} = {}): Promise<SubstrateBundle> {
+export async function exportSubstrateBundle(
+  opts: { workspace?: string; limit?: number } = {},
+): Promise<SubstrateBundle> {
   const params = new URLSearchParams();
   if (opts.workspace) params.set("workspace", opts.workspace);
   if (opts.limit) params.set("limit", String(opts.limit));
@@ -1142,13 +1149,11 @@ export interface StrategyBenchmarkReport {
 }
 
 /** Run the canonical strategy preset benchmark (`POST /api/memory/substrate/benchmark`). */
-export async function runSubstrateBenchmark(opts: {
-  workspace?: string;
-  cleanup?: boolean;
-} = {}): Promise<StrategyBenchmarkReport> {
+export async function runSubstrateBenchmark(
+  opts: { workspace?: string; cleanup?: boolean } = {},
+): Promise<StrategyBenchmarkReport> {
   return send<StrategyBenchmarkReport>("/memory/substrate/benchmark", "POST", {
     workspace: opts.workspace,
     cleanup: opts.cleanup ?? true,
   });
 }
-

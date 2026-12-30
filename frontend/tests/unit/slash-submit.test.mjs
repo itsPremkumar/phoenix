@@ -14,22 +14,22 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { stubUrl } from "../support/test-modules.mjs";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const helperSource = read("../../src/components/chat/composer/slash-submit.ts");
-const { normaliseSlashDraft, parseSlashDraft, hasSlashArguments } =
-  await import(stubUrl(helperSource));
+const { normaliseSlashDraft, parseSlashDraft, hasSlashArguments } = await import(
+  stubUrl(helperSource)
+);
 
 // ---------------------------------------------------------------------------
 // parseSlashDraft: the command token and the untouched argument text
 // ---------------------------------------------------------------------------
 
 test("a full command line parses into command and arguments", () => {
-  assert.deepEqual(
-    parseSlashDraft("/bot:create helper-bot Helps with small tasks"),
-    { command: "/bot:create", args: "helper-bot Helps with small tasks" },
-  );
+  assert.deepEqual(parseSlashDraft("/bot:create helper-bot Helps with small tasks"), {
+    command: "/bot:create",
+    args: "helper-bot Helps with small tasks",
+  });
 });
 
 test("the command token keeps its spelling - the server owns aliases", () => {
@@ -72,10 +72,7 @@ test("a draft that is not a slash command parses to null", () => {
 // ---------------------------------------------------------------------------
 
 test("D-24 regression: the reported line counts as a command line", () => {
-  assert.equal(
-    hasSlashArguments("/bot:create helper-bot Helps with small tasks"),
-    true,
-  );
+  assert.equal(hasSlashArguments("/bot:create helper-bot Helps with small tasks"), true);
 });
 
 test("a draft still inside one command token is a completion, not a line", () => {
@@ -104,7 +101,10 @@ const composer = read("../../src/components/Composer.tsx");
 const chatView = read("../../src/components/ChatView.tsx");
 
 test("the palette submits a command line instead of completing it", () => {
-  assert.match(composer, /import \{ hasSlashArguments \} from "@\/components\/chat\/composer\/slash-submit"/);
+  assert.match(
+    composer,
+    /import \{ hasSlashArguments \} from "@\/components\/chat\/composer\/slash-submit"/,
+  );
   // Enter on a draft with arguments goes to the host; Tab only closes.
   assert.match(
     composer,
@@ -113,7 +113,10 @@ test("the palette submits a command line instead of completing it", () => {
 });
 
 test("completing a row can never rewrite a draft that carries arguments", () => {
-  assert.match(composer, /const next = hasSlashArguments\(input\) \? input : `\$\{cmd\.command\} `/);
+  assert.match(
+    composer,
+    /const next = hasSlashArguments\(input\) \? input : `\$\{cmd\.command\} `/,
+  );
 });
 
 test("slash Enter still reaches the host while a run is in flight", () => {

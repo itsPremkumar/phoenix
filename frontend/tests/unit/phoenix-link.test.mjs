@@ -10,8 +10,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const routes = read("../../../crates/hosts/phoenix-api-integrations/src/phoenix_link.rs");
 const client = read("../../src/lib/phoenix-link.ts");

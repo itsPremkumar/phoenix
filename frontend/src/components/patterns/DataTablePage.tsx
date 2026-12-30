@@ -51,7 +51,10 @@ export function DataTablePage<T>({
       className="overflow-hidden rounded-2xl border border-agent-line-subtle bg-agent-surface-panel"
     >
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-left text-sm" aria-busy={loading || undefined}>
+        <table
+          className="w-full border-collapse text-left text-sm"
+          aria-busy={loading || undefined}
+        >
           <caption
             data-slot="data-table-caption"
             className="border-b border-agent-line-subtle px-4 py-3 text-left text-sm font-semibold text-agent-ink-primary"

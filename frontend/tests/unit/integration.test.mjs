@@ -26,23 +26,33 @@
 // graph is five modules with `api-client.ts` as the leaf, so every dependency
 // is enumerated explicitly rather than resolved lazily.
 import assert from "node:assert/strict";
-import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import { commonJsModule } from "../support/test-modules.mjs";
-import { relativeLibImports, requireStub, rewriteLibImports } from "../support/transitive-import-stubs.mjs";
+import {
+  relativeLibImports,
+  requireStub,
+  rewriteLibImports,
+} from "../support/transitive-import-stubs.mjs";
 import { createRenderHarness } from "./_render-harness.mjs";
 
-const { read, toDataUrl, transpile, loadUrl, resolveUrl, reactRewrites } = createRenderHarness(import.meta.url);
+const { read, toDataUrl, transpile, loadUrl, resolveUrl, reactRewrites } = createRenderHarness(
+  import.meta.url,
+);
 
 /* ── The render graph, leaf first ─────────────────────────────────────────── */
 
 const apiUrl = toDataUrl(transpile(read("../../src/lib/api-client.ts")));
-const httpUrl = toDataUrl(transpile(read("../../src/lib/http.ts")).replace(/from "\.\/api-client"/g, `from "${apiUrl}"`));
+const httpUrl = toDataUrl(
+  transpile(read("../../src/lib/http.ts")).replace(/from "\.\/api-client"/g, `from "${apiUrl}"`),
+);
 const integrationUrl = toDataUrl(
   rewriteLibImports(transpile(read("../../src/lib/integration.ts")), { "./http": httpUrl }),
 );
-const uiUrl = toDataUrl(reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })));
+const uiUrl = toDataUrl(
+  reactRewrites(transpile(read("../../src/components/ui.tsx"), { jsx: ts.JsxEmit.ReactJSX })),
+);
 // The page now opens with the shared patterns. Their own behaviour suite is
 // page-patterns.test.mjs; this harness stubs the slots the page uses and keeps
 // StateBoundary's real state ordering so a rendered panel still shows
@@ -76,13 +86,16 @@ export function StateBoundary(props) {
 }
 `);
 const sectionUrl = toDataUrl(
-  reactRewrites(transpile(read("../../src/components/sections/IntegrationSection.tsx"), { jsx: ts.JsxEmit.ReactJSX }))
+  reactRewrites(
+    transpile(read("../../src/components/sections/IntegrationSection.tsx"), {
+      jsx: ts.JsxEmit.ReactJSX,
+    }),
+  )
     .replace(/from "@\/components\/ui"/g, `from "${uiUrl}"`)
     .replace(/from "@\/components\/patterns"/g, `from "${patternsUrl}"`)
     .replace(/from "@\/lib\/integration"/g, `from "${integrationUrl}"`)
     .replace(/from "@\/lib\/http"/g, `from "${httpUrl}"`)
-    .replace(/from "lucide-react"/g,
-      `from "${lucideReactUrl}"`),
+    .replace(/from "lucide-react"/g, `from "${lucideReactUrl}"`),
 );
 
 const { UnwiredBadge, PluginInventoryRows, IntegrationSection } = await loadUrl(sectionUrl);
@@ -106,18 +119,34 @@ const NEUTRAL = /bg-muted text-muted-foreground/;
 test("an unreadable manifest does not claim there are no unwired entries", () => {
   const markup = render({ manifestFound: false, count: 0 });
   // The exact regression: green "no unwired entries" from `unwired: []`.
-  assert.doesNotMatch(markup, />no unwired entries</, "fabricated an all-clear from a manifest that was never read");
-  assert.doesNotMatch(markup, /no unwired entries/, "the claim is present at all when nothing was diffed");
+  assert.doesNotMatch(
+    markup,
+    />no unwired entries</,
+    "fabricated an all-clear from a manifest that was never read",
+  );
+  assert.doesNotMatch(
+    markup,
+    /no unwired entries/,
+    "the claim is present at all when nothing was diffed",
+  );
   assert.doesNotMatch(markup, GREEN, "an unmeasured state is painted as success");
   assert.match(markup, />unwired unknown</, "expected the honest unknown label");
   assert.match(markup, NEUTRAL, "unknown should read as neutral, not as success");
-  assert.doesNotMatch(markup, AMBER, "unknown is not a warning either — nothing went wrong, it was never measured");
+  assert.doesNotMatch(
+    markup,
+    AMBER,
+    "unknown is not a warning either — nothing went wrong, it was never measured",
+  );
 });
 
 test("an unreadable manifest never reports a count it does not have", () => {
   const markup = render({ manifestFound: false, count: 0 });
   assert.doesNotMatch(markup, /\b0 unwired\b/, "a count of zero is a measurement; none was taken");
-  assert.doesNotMatch(markup, />0</, "no numeric reading should appear when the manifest is absent");
+  assert.doesNotMatch(
+    markup,
+    />0</,
+    "no numeric reading should appear when the manifest is absent",
+  );
 });
 
 /* ══ 2. The green badge still means what it says when it IS measured ════════ */
@@ -134,7 +163,11 @@ test("a read manifest with unwired entries reports the real count in amber", () 
   assert.match(markup, />7 unwired</);
   assert.match(markup, AMBER);
   assert.doesNotMatch(markup, GREEN, "a non-zero unwired count must not look like success");
-  assert.doesNotMatch(markup, />unwired unknown</, "a measured count must not be downgraded to unknown");
+  assert.doesNotMatch(
+    markup,
+    />unwired unknown</,
+    "a measured count must not be downgraded to unknown",
+  );
 });
 
 /* ══ 3. The client contract: route, verb, envelope ══════════════════════════ */
@@ -146,7 +179,9 @@ function loadIntegration(getImpl) {
   // import set so the network can still only be reached through the stubbed
   // `./http`, while the real envelope helpers run unchanged.
   assert.deepEqual(relativeLibImports(read("../../src/lib/integration.ts")).sort(), [
-    "./api-envelope", "./coerce", "./http",
+    "./api-envelope",
+    "./coerce",
+    "./http",
   ]);
   const integration = commonJsModule("integration", {
     require: requireStub({
@@ -184,10 +219,21 @@ test("the envelope is normalised, not passed through: capabilities sort and unwi
 
   assert.equal(health.manifest_found, true);
   assert.deepEqual(health.coverage.tools, {
-    total: 100, wired: 90, intentionally_unwired: 8, excluded: 2,
+    total: 100,
+    wired: 90,
+    intentionally_unwired: 8,
+    excluded: 2,
   });
-  assert.deepEqual(health.unwired, ["war_room_tool"], "the unwired list must reach the UI verbatim");
-  assert.deepEqual(health.capabilities.map((c) => c.id), ["alpha", "zulu"], "capabilities are sorted by id");
+  assert.deepEqual(
+    health.unwired,
+    ["war_room_tool"],
+    "the unwired list must reach the UI verbatim",
+  );
+  assert.deepEqual(
+    health.capabilities.map((c) => c.id),
+    ["alpha", "zulu"],
+    "capabilities are sorted by id",
+  );
   assert.equal(health.capabilities_reported, true);
   assert.equal(health.coverage_reported, true, "a coverage block was sent");
   // absent optional `error` stays absent, never coerced to a string
@@ -200,7 +246,11 @@ test("degraded reads keep manifest_found=false rather than defaulting to a clean
   const { integration } = loadIntegration(async () => ({}));
   const health = await integration.fetchIntegrationHealth();
   assert.equal(health.manifest_found, false, "a missing manifest_found must not default to true");
-  assert.deepEqual(health.unwired, [], "an absent unwired list is [] — it is the badge layer's job to refuse the green");
+  assert.deepEqual(
+    health.unwired,
+    [],
+    "an absent unwired list is [] — it is the badge layer's job to refuse the green",
+  );
   assert.deepEqual(health.coverage, {}, "coverage stays empty; it must not be invented");
 });
 
@@ -263,13 +313,23 @@ test("the Rust host's plugin rows are mapped, and an unreported manifest is null
   assert.equal(health.event_bus.reported, false);
   assert.equal(health.peer_network.reported, false);
   assert.deepEqual(health.capabilities, []);
-  assert.equal(health.capabilities_reported, false, "no catalog was sent, so the panel must not claim an empty one");
-  assert.equal(health.coverage_reported, false, "no coverage block was sent, so the tab must not count zero classes");
+  assert.equal(
+    health.capabilities_reported,
+    false,
+    "no catalog was sent, so the panel must not claim an empty one",
+  );
+  assert.equal(
+    health.coverage_reported,
+    false,
+    "no coverage block was sent, so the tab must not count zero classes",
+  );
   assert.deepEqual(health.unwired, []);
 });
 
 test("an empty plugin row list is a measured answer; an absent one is not", async () => {
-  const answered = await loadIntegration(async () => ({ data: [] })).integration.fetchIntegrationHealth();
+  const answered = await loadIntegration(async () => ({
+    data: [],
+  })).integration.fetchIntegrationHealth();
   assert.deepEqual(answered.plugins, []);
   const absent = await loadIntegration(async () => ({})).integration.fetchIntegrationHealth();
   assert.equal(absent.plugins, null);
@@ -313,17 +373,19 @@ test("a capability ratio and a coverage count appear only when their block was s
 
 test("plugin inventory reads the Rust host route and preserves lifecycle and health", async () => {
   const body = {
-    data: [{
-      id: "phoenix.memory.retrieval",
-      version: "1.2.3",
-      state: "active",
-      category: { category: "memory", subcategory: "retrieval" },
-      dependencies: ["phoenix.memory.core"],
-      capabilities: ["memory.hybrid_retrieval"],
-      requested_permissions: ["services.register"],
-      granted_permissions: ["services.register"],
-      failure_reason: null,
-    }],
+    data: [
+      {
+        id: "phoenix.memory.retrieval",
+        version: "1.2.3",
+        state: "active",
+        category: { category: "memory", subcategory: "retrieval" },
+        dependencies: ["phoenix.memory.core"],
+        capabilities: ["memory.hybrid_retrieval"],
+        requested_permissions: ["services.register"],
+        granted_permissions: ["services.register"],
+        failure_reason: null,
+      },
+    ],
     health: [{ id: "phoenix.memory.retrieval", healthy: false, message: "index unavailable" }],
   };
   const { integration, calls } = loadIntegration(async (path) => {
@@ -345,29 +407,37 @@ test("plugin inventory rejects a malformed success instead of presenting it as e
 });
 
 test("an empty health list remains unavailable when the API says no checker is configured", async () => {
-  const { integration } = loadIntegration(async () => ({ data: [], health: [], health_available: false }));
+  const { integration } = loadIntegration(async () => ({
+    data: [],
+    health: [],
+    health_available: false,
+  }));
   const inventory = await integration.fetchPluginInventory();
   assert.equal(inventory.health_reported, false);
 });
 
 test("plugin rows display failed activation and dependency cause without a green health claim", () => {
-  const markup = renderToStaticMarkup(createElement(PluginInventoryRows, {
-    inventory: {
-      health_reported: true,
-      plugins: [{
-        id: "phoenix.memory.retrieval",
-        version: "1.2.3",
-        state: "failed",
-        category: { category: "memory", subcategory: "retrieval" },
-        dependencies: ["phoenix.memory.core"],
-        capabilities: ["memory.hybrid_retrieval"],
-        requested_permissions: ["services.register"],
-        granted_permissions: [],
-        failure_reason: "required service was not registered",
-        health: null,
-      }],
-    },
-  }));
+  const markup = renderToStaticMarkup(
+    createElement(PluginInventoryRows, {
+      inventory: {
+        health_reported: true,
+        plugins: [
+          {
+            id: "phoenix.memory.retrieval",
+            version: "1.2.3",
+            state: "failed",
+            category: { category: "memory", subcategory: "retrieval" },
+            dependencies: ["phoenix.memory.core"],
+            capabilities: ["memory.hybrid_retrieval"],
+            requested_permissions: ["services.register"],
+            granted_permissions: [],
+            failure_reason: "required service was not registered",
+            health: null,
+          },
+        ],
+      },
+    }),
+  );
   assert.match(markup, /phoenix\.memory\.retrieval/);
   assert.match(markup, />failed</);
   assert.match(markup, /phoenix\.memory\.core/);
@@ -379,33 +449,39 @@ test("plugin rows display failed activation and dependency cause without a green
 function activePluginInventory(healthReported) {
   return {
     health_reported: healthReported,
-    plugins: [{
-      id: "phoenix.example.active",
-      version: "1.0.0",
-      state: "active",
-      category: null,
-      dependencies: [],
-      capabilities: [],
-      requested_permissions: [],
-      granted_permissions: [],
-      failure_reason: null,
-      health: null,
-    }],
+    plugins: [
+      {
+        id: "phoenix.example.active",
+        version: "1.0.0",
+        state: "active",
+        category: null,
+        dependencies: [],
+        capabilities: [],
+        requested_permissions: [],
+        granted_permissions: [],
+        failure_reason: null,
+        health: null,
+      },
+    ],
   };
 }
 
 test("an active plugin without a health row is distinguished from an inactive plugin", () => {
-  const markup = renderToStaticMarkup(createElement(PluginInventoryRows, {
-    inventory: activePluginInventory(true),
-  }));
+  const markup = renderToStaticMarkup(
+    createElement(PluginInventoryRows, {
+      inventory: activePluginInventory(true),
+    }),
+  );
   assert.match(markup, /health not reported/);
   assert.doesNotMatch(markup, /health not applicable/);
 });
 
 test("an unavailable health checker is not presented as a measured empty health result", () => {
-  const markup = renderToStaticMarkup(createElement(PluginInventoryRows, {
-    inventory: activePluginInventory(false),
-  }));
+  const markup = renderToStaticMarkup(
+    createElement(PluginInventoryRows, {
+      inventory: activePluginInventory(false),
+    }),
+  );
   assert.match(markup, /health unavailable/);
   assert.doesNotMatch(markup, /health not reported/);
 });
@@ -424,10 +500,22 @@ test("the section opens with PageHeader and four mounted PageTabs domains", () =
   // The selected domain is the first one; PageTabs emits no DOM ids, so every
   // panel names itself with the same label its tab carries.
   assert.match(markup, /data-value="coverage"/);
-  for (const label of ["Manifest coverage", "Autonomy &amp; event bus", "Opt-in capabilities", "Plugins"]) {
-    assert.ok(markup.includes(`role="tabpanel" aria-label="${label}"`), `missing tabpanel ${label}`);
+  for (const label of [
+    "Manifest coverage",
+    "Autonomy &amp; event bus",
+    "Opt-in capabilities",
+    "Plugins",
+  ]) {
+    assert.ok(
+      markup.includes(`role="tabpanel" aria-label="${label}"`),
+      `missing tabpanel ${label}`,
+    );
   }
-  assert.equal((markup.match(/role="tabpanel"/g) ?? []).length, 4, "every domain is mounted, hidden or not");
+  assert.equal(
+    (markup.match(/role="tabpanel"/g) ?? []).length,
+    4,
+    "every domain is mounted, hidden or not",
+  );
   // Only the first domain is visible; the other three are hidden, not unmounted.
   assert.equal((markup.match(/hidden=""/g) ?? []).length, 3);
 });

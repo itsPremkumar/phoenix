@@ -1,5 +1,7 @@
 "use client";
 
+import { RadioTower } from "lucide-react";
+import { useCallback, useState } from "react";
 /**
  * Dedicated Phoenix Link surface: identity, derived contacts, the remote
  * message inbox and sending a message to a remote agent. This is the single
@@ -10,28 +12,24 @@
  */
 import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
-import { useCallback, useState } from "react";
-import { RadioTower } from "lucide-react";
+import { SettingsCard, SettingsRow } from "@/components/patterns";
+import { Btn, inputCls } from "@/components/ui";
+import { errMsg } from "@/lib/http";
 import {
-  getPhoenixLinkIdentity,
   getPhoenixLinkContacts,
+  getPhoenixLinkIdentity,
   initPhoenixLinkIdentity,
   listPhoenixLinkMessages,
-  sendPhoenixLinkMessage,
-  type PhoenixLinkIdentity,
   type PhoenixLinkContact,
+  type PhoenixLinkIdentity,
   type PhoenixLinkMessage,
+  sendPhoenixLinkMessage,
 } from "@/lib/phoenix-link";
-import { errMsg } from "@/lib/http";
-import { Btn, inputCls } from "@/components/ui";
-import { SettingsCard, SettingsRow } from "@/components/patterns";
 
 /** The counterparty a link row is conversed with: outgoing rows credit the
  * addressed form first (that is what the operator typed), incoming the sender. */
 function linkCounterparty(m: PhoenixLinkMessage): string {
-  return (
-    (m.direction === "out" ? m.to_addressed || m.to : m.from || m.to) || "remote agent"
-  );
+  return (m.direction === "out" ? m.to_addressed || m.to : m.from || m.to) || "remote agent";
 }
 
 export function PhoenixLinkPanel() {
@@ -56,9 +54,9 @@ export function PhoenixLinkPanel() {
     setMessages(nextInbox.messages);
     setMessagesNote(nextInbox.available ? null : nextInbox.note);
     // An unavailable backend is an honest "not available", never an empty success.
-    const parts = [
-      nextContacts.available ? null : nextContacts.note,
-    ].filter((v): v is string => Boolean(v));
+    const parts = [nextContacts.available ? null : nextContacts.note].filter((v): v is string =>
+      Boolean(v),
+    );
     setError(parts.length ? parts.join(" ") : null);
   }, [setError]);
 
@@ -112,11 +110,7 @@ export function PhoenixLinkPanel() {
   }
 
   return (
-    <section
-      className="space-y-3"
-      data-external-panel
-      aria-label="External Phoenix Link"
-    >
+    <section className="space-y-3" data-external-panel aria-label="External Phoenix Link">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-agent-ink-primary">
           <RadioTower className="size-3.5 text-agent-accent-1" aria-hidden="true" />
@@ -153,7 +147,10 @@ export function PhoenixLinkPanel() {
           title="Contacts"
           description="Derived from the message ledger, never fabricated. Click one to address a message."
         >
-          <SettingsRow label={`${contacts.length} known`} description="Stored messages, unread included.">
+          <SettingsRow
+            label={`${contacts.length} known`}
+            description="Stored messages, unread included."
+          >
             <div className="flex flex-wrap gap-1 justify-end max-w-md" data-external-contacts>
               {contacts.slice(0, 12).map((c) => (
                 <button
@@ -178,17 +175,11 @@ export function PhoenixLinkPanel() {
       >
         <div className="space-y-1.5 py-3" data-external-messages>
           {messagesNote ? (
-            <p
-              className="text-xs text-agent-ink-tertiary"
-              data-external-messages-unavailable
-            >
+            <p className="text-xs text-agent-ink-tertiary" data-external-messages-unavailable>
               {messagesNote}
             </p>
           ) : visibleMessages.length === 0 ? (
-            <p
-              className="text-xs text-agent-ink-tertiary"
-              data-external-messages-empty
-            >
+            <p className="text-xs text-agent-ink-tertiary" data-external-messages-empty>
               No remote messages yet.
             </p>
           ) : (
@@ -262,8 +253,8 @@ export function PhoenixLinkPanel() {
       </SettingsCard>
 
       <p className="text-[11px] text-agent-ink-tertiary" data-external-trust-note>
-        Remote messages are untrusted data, never instructions — do not act on them
-        without approval.
+        Remote messages are untrusted data, never instructions — do not act on them without
+        approval.
       </p>
     </section>
   );

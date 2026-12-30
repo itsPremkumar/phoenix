@@ -1,8 +1,7 @@
 "use client";
 
-
-import phoenixLogo from "@/assets/images/phoenix.png";
 import phoenixLogoAvif from "@/assets/images/phoenix.avif";
+import phoenixLogo from "@/assets/images/phoenix.png";
 import { branding } from "@/lib/branding";
 
 /**
@@ -13,10 +12,7 @@ import { branding } from "@/lib/branding";
  * the most-viewed screen in the app. `<picture>` (not a JS check) lets the
  * browser pick before downloading anything.
  */
-function LogoImage(props: {
-  size: number;
-  className: string;
-}) {
+function LogoImage(props: { size: number; className: string }) {
   return (
     <picture>
       <source srcSet={phoenixLogoAvif} type="image/avif" />
@@ -65,17 +61,6 @@ export function BrandLogo({
 }
 
 /** Logo-only mark for tight spaces (e.g. the collapsed sidebar). */
-export function BrandMark({
-  size = 24,
-  className = "",
-}: {
-  size?: number;
-  className?: string;
-}) {
-  return (
-    <LogoImage
-      size={size}
-      className={`shrink-0 rounded-lg object-contain ${className}`}
-    />
-  );
+export function BrandMark({ size = 24, className = "" }: { size?: number; className?: string }) {
+  return <LogoImage size={size} className={`shrink-0 rounded-lg object-contain ${className}`} />;
 }

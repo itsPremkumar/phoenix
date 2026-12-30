@@ -69,7 +69,10 @@ test("a profile that was never read is reported as unread, not as empty", () => 
   assert.equal(profileHeadline(null), "Profile not read yet");
   assert.equal(profileHeadline(undefined), "Profile not read yet");
   assert.equal(profileHeadline({}), "No profile yet");
-  assert.equal(profileHeadline({ description: "hi" }), `Profile 1/${PROFILE_FIELDS.length} fields (${Math.round((1 / PROFILE_FIELDS.length) * 100)}%)`);
+  assert.equal(
+    profileHeadline({ description: "hi" }),
+    `Profile 1/${PROFILE_FIELDS.length} fields (${Math.round((1 / PROFILE_FIELDS.length) * 100)}%)`,
+  );
 });
 
 test("completion never throws on a partial or hostile record", () => {
@@ -77,7 +80,11 @@ test("completion never throws on a partial or hostile record", () => {
   // value of another type is *present* (not silently coerced to empty),
   // and neither shape is allowed to throw.
   assert.equal(profileCompletion({ tags: 42 }).total, PROFILE_FIELDS.length);
-  assert.equal(profileCompletion({ tags: 42 }).filled, 1, "42 is a value, however nonsensical — not a blank list");
+  assert.equal(
+    profileCompletion({ tags: 42 }).filled,
+    1,
+    "42 is a value, however nonsensical — not a blank list",
+  );
   assert.equal(profileCompletion({ banner_url: 0 }).filled, 1);
   assert.equal(profileCompletion({ description: false }).filled, 1);
 });
@@ -86,7 +93,11 @@ test("completion never throws on a partial or hostile record", () => {
 
 test("only http(s) links are renderable", () => {
   assert.equal(safeHref("https://example.test/board"), "https://example.test/board");
-  assert.equal(safeHref("http://example.test"), "http://example.test/", "URL normalises an empty path to /");
+  assert.equal(
+    safeHref("http://example.test"),
+    "http://example.test/",
+    "URL normalises an empty path to /",
+  );
   assert.equal(safeHref("  https://example.test  "), "https://example.test/");
 });
 
@@ -113,7 +124,11 @@ test("links group by declared type in declaration order", () => {
     ["docs", "repository", "project", "custom"],
   );
   assert.deepEqual(Object.keys(grouped), ["docs", "repository", "project", "custom"]);
-  assert.deepEqual(grouped.repository.map((link) => link.link_id), ["c", "a"], "position orders inside a type");
+  assert.deepEqual(
+    grouped.repository.map((link) => link.link_id),
+    ["c", "a"],
+    "position orders inside a type",
+  );
   assert.deepEqual(grouped.project, []);
 });
 
@@ -143,7 +158,11 @@ test("progress is the mean of each goal's own progress", () => {
   ]);
   assert.equal(summary.total, 3);
   assert.equal(summary.completed, 1);
-  assert.equal(summary.percent, 50, "closing one of three thirds is half-finished work, not 0% or 33%");
+  assert.equal(
+    summary.percent,
+    50,
+    "closing one of three thirds is half-finished work, not 0% or 33%",
+  );
   assert.equal(summary.next, "Half", "the next goal is the first unfinished one, in order");
 });
 
@@ -170,7 +189,11 @@ test("receipts report read and total together", () => {
 
 test("without a roster the read list is the only honest denominator", () => {
   const summary = readersSummary(["architect"], null);
-  assert.equal(summary.total, 1, "inventing a larger denominator would report readers who never will read");
+  assert.equal(
+    summary.total,
+    1,
+    "inventing a larger denominator would report readers who never will read",
+  );
   assert.equal(summary.percent, 100);
 });
 
@@ -218,9 +241,18 @@ test("deleted messages never keep a badge lit", () => {
 });
 
 test("an absent message list is zero, and the receipt callback is honoured", () => {
-  assert.equal(unreadCount(null, () => false), 0);
-  assert.equal(unreadCount([], () => false), 0);
-  assert.equal(unreadCount([{ id: "a" }, { id: "b" }], (message) => message.id === "a"), 1);
+  assert.equal(
+    unreadCount(null, () => false),
+    0,
+  );
+  assert.equal(
+    unreadCount([], () => false),
+    0,
+  );
+  assert.equal(
+    unreadCount([{ id: "a" }, { id: "b" }], (message) => message.id === "a"),
+    1,
+  );
 });
 
 // ── Bounded buffers ────────────────────────────────────────────────────────
@@ -258,13 +290,19 @@ export function firstString(row, keys, fallback = "") { for (const k of keys) if
 const toStubUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
 const httpStubUrl = toStubUrl(httpStub);
 const profileSource = ts
-  .transpileModule(readFileSync(new URL("../../src/lib/groups-profile.ts", import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  })
+  .transpileModule(
+    readFileSync(new URL("../../src/lib/groups-profile.ts", import.meta.url), "utf8"),
+    {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+    },
+  )
   .outputText.replace(/from\s+"(\.\/http|@\/lib\/http)"/, `from "${httpStubUrl}"`)
   .replace(/from\s+"@\/lib\/api-client"/, `from "${toStubUrl(apiClientStub)}"`)
   .replace(/from\s+"@\/lib\/api-envelope"/, `from "${toStubUrl(envelopeStub)}"`)
-  .replace(/from\s+"\.\/sse-channel"/, `from "${toStubUrl("export function subscribeSseChannel() { return () => {}; }")}"`)
+  .replace(
+    /from\s+"\.\/sse-channel"/,
+    `from "${toStubUrl("export function subscribeSseChannel() { return () => {}; }")}"`,
+  )
   // The model re-export is not under test here and cannot resolve through the
   // data-URL loader; nothing in previewMentions touches it.
   .replace(/export \* from "\.\/groups-profile-model";/, "");
@@ -279,6 +317,10 @@ test("previewMentions asks the server's own route and aliases the handle list", 
     return { resolved_handles: ["coder"], ok: true };
   });
   const preview = await groupsProfile.previewMentions("alpha", "@coder", "user");
-  assert.deepEqual(preview.resolvedHandles, ["coder"], "the camel-case alias is populated from the wire key");
+  assert.deepEqual(
+    preview.resolvedHandles,
+    ["coder"],
+    "the camel-case alias is populated from the wire key",
+  );
   assert.equal(preview.ok, true);
 });

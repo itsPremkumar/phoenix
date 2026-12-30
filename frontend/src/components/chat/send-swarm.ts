@@ -7,11 +7,11 @@
  * nothing else would clear the run lock or the in-flight flag.
  */
 import type { Dispatch, SetStateAction } from "react";
+import type { LionPetState } from "@/components/lion-pet";
 import type { ChatRequestFailure } from "@/lib/chat-request-error";
 import type { StreamReconnectStatus } from "@/lib/chat-stream";
 import { pick, send } from "@/lib/http";
 import { buildSwarmSendRequest, SWARM_RUN_ASYNC_BODY } from "@/lib/swarm-send";
-import type { LionPetState } from "@/components/lion-pet";
 
 export interface SwarmDispatchInput {
   swarmModeEnabled: boolean;
@@ -23,11 +23,7 @@ export interface SwarmDispatchInput {
   modelName: string;
   showRequestFailure: (failure: ChatRequestFailure) => Promise<void>;
   setPinnedSwarmId: Dispatch<SetStateAction<string | null>>;
-  updateLion: (
-    nextState: LionPetState,
-    nextMessage?: string,
-    resetAfterMs?: number,
-  ) => void;
+  updateLion: (nextState: LionPetState, nextMessage?: string, resetAfterMs?: number) => void;
   setIsLoading: Dispatch<SetStateAction<boolean>>;
   setStreamReconnect: (next: StreamReconnectStatus | null) => void;
   abortRef: { current: AbortController | null };

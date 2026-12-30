@@ -7,28 +7,18 @@
 // activity read never blanks the runs list, and a failed runs read never reads
 // as "no runs".
 
-import { useEffect, useState } from "react";
 import { AlertTriangle, Ban, Check, Play, Scale } from "lucide-react";
-import {
-  cancelRoomRun,
-  listRoomRuns,
-  senderColor,
-  startRoomRun,
-} from "@/lib/comm";
+import { useEffect, useState } from "react";
+import { GroupActivityPanel } from "@/components/groups/GroupActivityPanel";
+import { Badge, Btn, ErrorBox, Field, inputCls, SkeletonList } from "@/components/ui";
 import { text } from "@/lib/api-envelope";
+import { cancelRoomRun, listRoomRuns, senderColor, startRoomRun } from "@/lib/comm";
 import type { CouncilStrategy } from "@/lib/deliberation";
 import { errMsg } from "@/lib/http";
-import { GroupActivityPanel } from "@/components/groups/GroupActivityPanel";
-import { Badge, Btn, ErrorBox, Field, SkeletonList, inputCls } from "@/components/ui";
 import { railReadState } from "./context-rail";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
-const COUNCIL_STRATEGIES: CouncilStrategy[] = [
-  "debate",
-  "council",
-  "ensemble",
-  "single",
-];
+const COUNCIL_STRATEGIES: CouncilStrategy[] = ["debate", "council", "ensemble", "single"];
 
 export function ActivityPanel({ model }: { model: MessagesModel }) {
   const {
@@ -163,15 +153,15 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
     <div className="space-y-3">
       {isGroup ? (
         <GroupActivityPanel
-          snapshot={room ? activityByRoom[room] ?? null : null}
-          error={room ? activityError[room] ?? null : null}
+          snapshot={room ? (activityByRoom[room] ?? null) : null}
+          error={room ? (activityError[room] ?? null) : null}
           busy={activityBusy}
           onRefresh={refreshActivity}
         />
       ) : (
         <p className="text-xs text-muted-foreground rounded-xl border border-border/60 bg-card/50 p-3">
-          Live activity is a group-room read. This direct thread shows its
-          decisions and attention items instead.
+          Live activity is a group-room read. This direct thread shows its decisions and attention
+          items instead.
         </p>
       )}
 
@@ -187,10 +177,7 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
                 key={d.id || `${d.sender}-${d.at ?? d.content}`}
                 className="rounded-lg border-l-2 border-agent-status-online bg-muted/40 px-2.5 py-1.5"
               >
-                <p
-                  className="text-xs font-semibold"
-                  style={{ color: senderColor(d.sender) }}
-                >
+                <p className="text-xs font-semibold" style={{ color: senderColor(d.sender) }}>
                   {d.sender}
                 </p>
                 <p className="text-xs line-clamp-3">{d.content}</p>
@@ -203,10 +190,7 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
       {blockers.length > 0 && (
         <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
           <p className="text-xs font-bold flex items-center gap-1.5">
-            <AlertTriangle
-              className="size-3.5 text-agent-status-attention"
-              aria-hidden="true"
-            />
+            <AlertTriangle className="size-3.5 text-agent-status-attention" aria-hidden="true" />
             Needs attention ({blockers.length})
           </p>
           <div className="space-y-1.5">
@@ -259,11 +243,7 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
                 >
                   <Play className="size-3.5" aria-hidden="true" />
                 </Btn>
-                <Btn
-                  variant="ghost"
-                  onClick={() => setSupervising(false)}
-                  disabled={startingRun}
-                >
+                <Btn variant="ghost" onClick={() => setSupervising(false)} disabled={startingRun}>
                   Cancel
                 </Btn>
               </div>
@@ -276,9 +256,7 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
             ) : runsState === "loading" ? (
               <SkeletonList rows={2} />
             ) : runsState === "empty" ? (
-              <p className="text-xs text-muted-foreground">
-                No runs recorded for this room yet.
-              </p>
+              <p className="text-xs text-muted-foreground">No runs recorded for this room yet.</p>
             ) : (
               <div className="space-y-1">
                 <p className="text-xs text-muted-foreground">
@@ -294,9 +272,7 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
                       key={rid}
                       className="flex items-center gap-2 text-xs rounded-lg bg-muted/40 px-2 py-1.5"
                     >
-                      <Badge tone={live ? "blue" : "gray"}>
-                        {st || "status not reported"}
-                      </Badge>
+                      <Badge tone={live ? "blue" : "gray"}>{st || "status not reported"}</Badge>
                       <span className="font-mono flex-1 truncate" title={rid}>
                         {rid.slice(0, 16)}
                       </span>
@@ -306,11 +282,7 @@ export function ActivityPanel({ model }: { model: MessagesModel }) {
                           onClick={() => void cancelRun(rid)}
                           disabled={cancellingRun}
                           className="p-1 rounded hover:bg-muted disabled:opacity-30"
-                          title={
-                            cancellingRun
-                              ? "A cancel is still in flight"
-                              : `Stop run ${rid}`
-                          }
+                          title={cancellingRun ? "A cancel is still in flight" : `Stop run ${rid}`}
                           aria-label={`Stop run ${rid}`}
                         >
                           <Ban className="size-3.5" aria-hidden="true" />
@@ -371,9 +343,7 @@ function CouncilPanel(props: {
           <Field label="What's disputed?">
             <input
               value={props.council.topic}
-              onChange={(e) =>
-                props.setCouncil((c) => ({ ...c, topic: e.target.value }))
-              }
+              onChange={(e) => props.setCouncil((c) => ({ ...c, topic: e.target.value }))}
               placeholder="REST vs GraphQL for the API…"
               className={inputCls}
             />
@@ -382,9 +352,7 @@ function CouncilPanel(props: {
             <select
               value={props.council.strategy}
               onChange={(e) => {
-                const strategy = COUNCIL_STRATEGIES.find(
-                  (s) => s === e.target.value,
-                );
+                const strategy = COUNCIL_STRATEGIES.find((s) => s === e.target.value);
                 if (strategy) props.setCouncil((c) => ({ ...c, strategy }));
               }}
               className={`${inputCls} !w-auto`}
@@ -401,11 +369,7 @@ function CouncilPanel(props: {
             >
               {props.council.busy ? "Deliberating…" : "Ask council"}
             </Btn>
-            <Btn
-              variant="ghost"
-              onClick={() => props.setOpen(false)}
-              disabled={props.council.busy}
-            >
+            <Btn variant="ghost" onClick={() => props.setOpen(false)} disabled={props.council.busy}>
               Cancel
             </Btn>
           </div>
@@ -413,12 +377,8 @@ function CouncilPanel(props: {
       )}
       {props.council.result && (
         <div className="space-y-1.5">
-          <p className="text-xs font-semibold text-muted-foreground">
-            Council verdict
-          </p>
-          <div
-            className="text-xs whitespace-pre-wrap rounded-lg bg-muted/40 p-2 max-h-48 overflow-y-auto"
-          >
+          <p className="text-xs font-semibold text-muted-foreground">Council verdict</p>
+          <div className="text-xs whitespace-pre-wrap rounded-lg bg-muted/40 p-2 max-h-48 overflow-y-auto">
             {props.council.result.slice(0, 2000)}
           </div>
           <Btn onClick={props.onPostVerdict} disabled={props.postingVerdict}>

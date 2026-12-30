@@ -21,11 +21,7 @@ const MarkdownMessage = lazy(() => import("./MarkdownMessage"));
 
 export function LazyMarkdownMessage(props: MarkdownMessageProps) {
   return (
-    <Suspense
-      fallback={
-        <div className="whitespace-pre-wrap break-words">{props.children}</div>
-      }
-    >
+    <Suspense fallback={<div className="whitespace-pre-wrap break-words">{props.children}</div>}>
       <MarkdownMessage {...props} />
     </Suspense>
   );

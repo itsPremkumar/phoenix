@@ -108,8 +108,7 @@ export const POLL_MIN_OPTIONS = 2;
 export const POLL_MAX_OPTIONS = 10;
 
 export type PollDraftResult =
-  | { ok: true; question: string; options: string[] }
-  | { ok: false; reason: string };
+  { ok: true; question: string; options: string[] } | { ok: false; reason: string };
 
 /**
  * Validate and normalize a draft before any client is called.
@@ -120,10 +119,7 @@ export type PollDraftResult =
  * and duplicates are refused because two identical choices make a vote
  * ambiguous.
  */
-export function validatePollDraft(
-  question: string,
-  options: readonly string[],
-): PollDraftResult {
+export function validatePollDraft(question: string, options: readonly string[]): PollDraftResult {
   const trimmedQuestion = question.trim();
   if (!trimmedQuestion) {
     return { ok: false, reason: "Ask a question before creating the poll." };
@@ -144,9 +140,7 @@ export function validatePollDraft(
   return { ok: true, question: trimmedQuestion, options: cleaned };
 }
 
-export type PollSubmitResult<P> =
-  | { ok: true; poll: P }
-  | { ok: false; reason: string };
+export type PollSubmitResult<P> = { ok: true; poll: P } | { ok: false; reason: string };
 
 /**
  * Validate, then create exactly once.
@@ -175,8 +169,7 @@ export interface PollTime {
 
 /** One transcript row: a grouped run of messages, or a poll card. */
 export type PollTimelineItem<R, P> =
-  | { kind: "run"; key: string; run: R }
-  | { kind: "poll"; key: string; poll: P };
+  { kind: "run"; key: string; run: R } | { kind: "poll"; key: string; poll: P };
 
 function timeOf(value: string | null | undefined): number | null {
   if (!value) return null;
@@ -194,11 +187,7 @@ function timeOf(value: string | null | undefined): number | null {
  * loaded message leads, one newer than all of them trails, and a poll with no
  * readable stamp is placed at the end rather than guessed into the history.
  */
-export function interleavePollRuns<
-  T extends { at: string | null },
-  R,
-  P extends PollTime,
->(
+export function interleavePollRuns<T extends { at: string | null }, R, P extends PollTime>(
   messages: readonly T[],
   polls: readonly P[],
   group: (messages: readonly T[]) => R[],

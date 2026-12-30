@@ -27,7 +27,7 @@ test("icon-only controls in the project panel carry an accessible name", () => {
   // there and classified the refresh controls as text buttons.
   const iconOnly = [
     ...PANEL.matchAll(
-      /<button\b(?:(?!<\/button>)[\s\S])*?>\s*<([A-Z][A-Za-z0-9]*)\b[^>]*\/>\s*<\/button>/g
+      /<button\b(?:(?!<\/button>)[\s\S])*?>\s*<([A-Z][A-Za-z0-9]*)\b[^>]*\/>\s*<\/button>/g,
     ),
   ].map((match) => match[0]);
   assert.ok(iconOnly.length >= 2, `expected the two refresh controls, found ${iconOnly.length}`);
@@ -35,12 +35,12 @@ test("icon-only controls in the project panel carry an accessible name", () => {
     assert.match(
       block,
       /aria-label=/,
-      `an icon-only button needs an accessible name: ${block.slice(0, 90)}`
+      `an icon-only button needs an accessible name: ${block.slice(0, 90)}`,
     );
     assert.match(
       block,
       /title=/,
-      `an icon-only button also needs a tooltip for sighted users: ${block.slice(0, 90)}`
+      `an icon-only button also needs a tooltip for sighted users: ${block.slice(0, 90)}`,
     );
   }
 });
@@ -53,19 +53,23 @@ test("the project detail tabs are a keyboard tablist with one tabpanel", () => {
   assert.match(
     PANEL,
     /nextInspectorTabIndex\(index, event\.key, tabs\.length\)/,
-    "arrow/Home/End must go through the same tested reducer as the chat inspector"
+    "arrow/Home/End must go through the same tested reducer as the chat inspector",
   );
-  assert.match(PANEL, /tabIndex=\{isSelected \? 0 : -1\}/, "roving tabindex: one tab in the tab order");
+  assert.match(
+    PANEL,
+    /tabIndex=\{isSelected \? 0 : -1\}/,
+    "roving tabindex: one tab in the tab order",
+  );
   assert.match(
     PANEL,
     /aria-controls=\{isSelected \?/,
-    "only the selected tab may point at the rendered panel"
+    "only the selected tab may point at the rendered panel",
   );
   assert.match(PANEL, /role="tabpanel"/, "the content must be the tab's panel");
   assert.match(
     PANEL,
     /aria-labelledby=\{`\$\{tabIdBase\}-tab-\$\{tab\}`\}/,
-    "the panel must be named by the selected tab"
+    "the panel must be named by the selected tab",
   );
 });
 
@@ -80,24 +84,24 @@ test("the operator menu reports its state and is dismissible from the keyboard",
   assert.match(
     trigger,
     /aria-controls=\{profileOpen \? "operator-profile-menu" : undefined\}/,
-    "the trigger points at its panel only while the panel exists"
+    "the trigger points at its panel only while the panel exists",
   );
   assert.match(trigger, /focus-visible:ring-2/, "the focus ring must not be suppressed");
 
   assert.notEqual(
     TOP_BAR.indexOf('id="operator-profile-menu"'),
     -1,
-    "the panel carries the id the trigger names"
+    "the panel carries the id the trigger names",
   );
   assert.match(
     TOP_BAR,
     /useFloatingMenu\(profileRef, profileRef, \{/,
-    "dismissal is the shared floating-menu behaviour, not a private copy"
+    "dismissal is the shared floating-menu behaviour, not a private copy",
   );
   assert.match(TOP_BAR, /focusTriggerOnEscape: true/, "Escape returns focus to the trigger");
   assert.doesNotMatch(
     TOP_BAR,
     /document\.addEventListener\("mousedown"/,
-    "the hand-rolled listener that never handled Escape must stay gone"
+    "the hand-rolled listener that never handled Escape must stay gone",
   );
 });

@@ -6,8 +6,8 @@
  * this client never maintains a second catalog or profile store.
  */
 
-import { get, send } from "./http";
 import { asRecord } from "./api-envelope";
+import { get, send } from "./http";
 
 export interface SubagentPresetOption {
   id: string;
@@ -25,14 +25,15 @@ export interface BotSubagentPresetSelection {
 function presetFrom(value: unknown): SubagentPresetOption {
   const row = asRecord(value);
   if (
-    !row
-    || typeof row["id"] !== "string" || !row["id"].trim()
-    || typeof row["name"] !== "string"
-    || typeof row["description"] !== "string"
-    || typeof row["role"] !== "string"
-    || typeof row["max_steps"] !== "number"
-    || !Number.isSafeInteger(row["max_steps"])
-    || row["max_steps"] < 1
+    !row ||
+    typeof row["id"] !== "string" ||
+    !row["id"].trim() ||
+    typeof row["name"] !== "string" ||
+    typeof row["description"] !== "string" ||
+    typeof row["role"] !== "string" ||
+    typeof row["max_steps"] !== "number" ||
+    !Number.isSafeInteger(row["max_steps"]) ||
+    row["max_steps"] < 1
   ) {
     throw new Error("The API returned a malformed subagent preset contribution.");
   }

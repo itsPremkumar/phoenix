@@ -77,7 +77,10 @@ const apiClientUrl = toDataUrl(apiClientStub);
 let apiCode = transpile(read("../../src/lib/api.ts"));
 apiCode = apiCode.replace(/from\s+"\.\/api-client"/g, `from "${apiClientUrl}"`);
 apiCode = apiCode.replace(/from\s+"\.\/sse-reducer"/g, `from "${moduleUrl("sse-reducer")}"`);
-apiCode = apiCode.replace(/from\s+"\.\/reasoning-effort"/g, `from "${moduleUrl("reasoning-effort")}"`);
+apiCode = apiCode.replace(
+  /from\s+"\.\/reasoning-effort"/g,
+  `from "${moduleUrl("reasoning-effort")}"`,
+);
 apiCode = apiCode.replace(/from\s+"\.\/api-envelope"/g, `from "${moduleUrl("api-envelope")}"`);
 assert.equal(apiCode.includes('"./api-client"'), false, "api.ts api-client specifier survived");
 
@@ -108,8 +111,16 @@ test("a 500 from the registry reaches the caller with the server's reason attach
     (err) => {
       assert.ok(err instanceof ApiClientError, `expected ApiClientError, got ${err}`);
       assert.equal(err.status, 500);
-      assert.equal(err.detail, "command registry is not loaded", "the gateway's own detail must survive");
-      assert.match(err.message, /command registry is not loaded/, `reason missing from "${err.message}"`);
+      assert.equal(
+        err.detail,
+        "command registry is not loaded",
+        "the gateway's own detail must survive",
+      );
+      assert.match(
+        err.message,
+        /command registry is not loaded/,
+        `reason missing from "${err.message}"`,
+      );
       return true;
     },
     "fetchCommands swallowed the 500 and returned an empty list",
@@ -131,13 +142,21 @@ test("searchCommands rejects on failure for the same reason fetchCommands does",
 
 test("a genuinely empty registry is still an empty list, and a real one is still returned", async () => {
   setResponses([{ body: { commands: [] } }]);
-  assert.deepEqual(await fetchCommands(), [], "a server-sent empty registry must stay an empty list");
+  assert.deepEqual(
+    await fetchCommands(),
+    [],
+    "a server-sent empty registry must stay an empty list",
+  );
 
   setResponses([
     {
       body: {
         commands: [
-          { command: "/goal", category: "mission", description: "Define and orchestrate autonomous goals" },
+          {
+            command: "/goal",
+            category: "mission",
+            description: "Define and orchestrate autonomous goals",
+          },
         ],
       },
     },
@@ -189,7 +208,11 @@ test("a disabled catalog is reported as false, not dropped", async () => {
   const catalog = await fetchCommandCatalog();
   assert.equal(catalog.enabled, false, "the catalog switch must survive the read");
   assert.equal(catalog.commands[0].has_handler, true);
-  assert.equal(catalog.commands[0].executable, false, "a handled row is still not executable while disabled");
+  assert.equal(
+    catalog.commands[0].executable,
+    false,
+    "a handled row is still not executable while disabled",
+  );
 });
 
 test("a response that omits the switch stays unreported, never assumed enabled", async () => {
@@ -225,7 +248,9 @@ test("a rejected registry read cannot escape the Composer effect as an unhandled
   // promise rejection in the browser console — still a lie, just a louder one.
   const src = readFileSync(join(FRONTEND, "src", "components", "Composer.tsx"), "utf8");
 
-  const effect = src.match(/useEffect\(\(\) => \{[\s\S]*?fetchCommandCatalog\(\)[\s\S]*?\}, \[\]\);/);
+  const effect = src.match(
+    /useEffect\(\(\) => \{[\s\S]*?fetchCommandCatalog\(\)[\s\S]*?\}, \[\]\);/,
+  );
   assert.ok(effect, "the Composer effect that loads the registry must still exist");
   assert.match(
     effect[0],

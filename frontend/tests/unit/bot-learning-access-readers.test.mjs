@@ -310,7 +310,7 @@ test("the Learning tab renders the ledger panel beside the evolution panel", () 
 
 test("the access tab shows the provider-key reference with set and clear controls", () => {
   assert.match(accessTab, /SECTION_TITLES\.providerKey/);
-  assert.match(accessTab, /useBotDetailRead\(botId, fetchBotProviderKey\)/);
+  assert.match(accessTab, /useBotDetailRead\(\s*botId,\s*fetchBotProviderKey\s*,?\s*\)/);
   assert.match(accessTab, /await setBotProviderKey\(botId, provider, ref\)/);
   assert.match(accessTab, /await clearBotProviderKey\(botId\)/);
   assert.match(accessTab, /Key reference/);
@@ -331,5 +331,5 @@ test("the sandbox policy row stays an honest not-reported row", () => {
   // repainted by the primitive as an empty policy.
   assert.match(accessTab, /not available yet/);
   assert.doesNotMatch(accessTab, /label="Per-bot sandbox policy" value=\{null\}/);
-  assert.match(accessTab, /no per-bot sandbox-policy read/i);
+  assert.match(accessTab, /no per-bot\s+sandbox-policy\s+read/i);
 });

@@ -15,16 +15,23 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 
-const source = ts.transpileModule(readFileSync(new URL("../../src/lib/groups-tree.ts", import.meta.url), "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
+const source = ts.transpileModule(
+  readFileSync(new URL("../../src/lib/groups-tree.ts", import.meta.url), "utf8"),
+  {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  },
+).outputText;
 
 const tree = {};
 new Function("exports", "require", source)(tree, (d) => {
   throw new Error(`groups-tree must have no imports, found ${d}`);
 });
 
-function node(id, name, { parents = [], state = "active", path, depth, childCount = 0, direct = 0, effective = 0 } = {}) {
+function node(
+  id,
+  name,
+  { parents = [], state = "active", path, depth, childCount = 0, direct = 0, effective = 0 } = {},
+) {
   return {
     room_id: id,
     name,
@@ -57,7 +64,10 @@ function node(id, name, { parents = [], state = "active", path, depth, childCoun
 /* ---------------- Structure ---------------- */
 
 test("a parent with children nests them", () => {
-  const entries = tree.buildTree([node("r1", "community"), node("r2", "backend", { parents: ["r1"] })]);
+  const entries = tree.buildTree([
+    node("r1", "community"),
+    node("r2", "backend", { parents: ["r1"] }),
+  ]);
   assert.equal(entries.length, 1);
   assert.equal(entries[0].children.length, 1);
   assert.equal(entries[0].children[0].node.name, "backend");
@@ -256,17 +266,29 @@ test("an unread roster says so instead of claiming nobody is present", () => {
 
 test("roster members split into direct, inherited and rule-matched", () => {
   const buckets = tree.rosterBuckets(roster(), () => "community");
-  assert.deepEqual(buckets.direct.map((b) => b.name), ["architect"]);
-  assert.deepEqual(buckets.inherited.map((b) => b.name), ["reviewer"]);
+  assert.deepEqual(
+    buckets.direct.map((b) => b.name),
+    ["architect"],
+  );
+  assert.deepEqual(
+    buckets.inherited.map((b) => b.name),
+    ["reviewer"],
+  );
   assert.equal(buckets.inherited[0].via, "community", "inheritance names its source room");
-  assert.deepEqual(buckets.ruleMatched.map((b) => b.name), ["tester"]);
+  assert.deepEqual(
+    buckets.ruleMatched.map((b) => b.name),
+    ["tester"],
+  );
   assert.equal(buckets.ruleMatched[0].rule, "rule_1");
 });
 
 test("an excluded member leaves the live buckets and is named separately", () => {
   const r = roster({ direct: ["architect", "coder"], excluded: ["coder"] });
   const buckets = tree.rosterBuckets(r, () => "community");
-  assert.deepEqual(buckets.direct.map((b) => b.name), ["architect"]);
+  assert.deepEqual(
+    buckets.direct.map((b) => b.name),
+    ["architect"],
+  );
   assert.deepEqual(buckets.excluded, ["coder"]);
 });
 
@@ -325,7 +347,10 @@ test("visibleTreeNodes hides exactly the rooms the flat list hid", () => {
   // …and the surviving child is promoted to a ROOT by `buildTree` rather than
   // vanishing inside the parent the filter hid.
   const entries = tree.buildTree(shown, {});
-  assert.deepEqual(entries.map((e) => e.node.name), ["backend"]);
+  assert.deepEqual(
+    entries.map((e) => e.node.name),
+    ["backend"],
+  );
   assert.equal(entries[0].children[0].node.name, "api");
 });
 
@@ -334,5 +359,8 @@ test("a room the flat list never reported stays visible", () => {
   // because only one of them knew it existed.
   const nodes = [node("r1", "community"), node("r9", "only-in-tree")];
   const shown = tree.visibleTreeNodes(nodes, new Set(), new Set(["community"]));
-  assert.deepEqual(shown.map((n) => n.name), ["only-in-tree"]);
+  assert.deepEqual(
+    shown.map((n) => n.name),
+    ["only-in-tree"],
+  );
 });

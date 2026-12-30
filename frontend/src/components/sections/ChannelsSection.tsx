@@ -1,18 +1,29 @@
 "use client";
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useNoticeTimer } from "@/lib/use-notice";
-
+import { PlugZap, RefreshCw, Unplug } from "lucide-react";
 import type React from "react";
 import { useCallback, useRef, useState } from "react";
-import { channelStatus, restartChannel, listProviders, listConnections, connectProvider, disconnectConnection, activateChannel, saveChannelRuntimeConfig, larkStatus, type ChannelProviderCatalog, type ChannelProvider } from "@/lib/channels";
-import { EmptyState, ErrorBox, Notice, Btn, Badge } from "@/components/ui";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { PageHeader, PageTabs, SettingsCard, SettingsRow } from "@/components/patterns";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { Badge, Btn, EmptyState, ErrorBox, Notice } from "@/components/ui";
+import {
+  activateChannel,
+  type ChannelProvider,
+  type ChannelProviderCatalog,
+  channelStatus,
+  connectProvider,
+  disconnectConnection,
+  larkStatus,
+  listConnections,
+  listProviders,
+  restartChannel,
+  saveChannelRuntimeConfig,
+} from "@/lib/channels";
+import { errMsg } from "@/lib/http";
+import { useNoticeTimer } from "@/lib/use-notice";
 import { SectionReadBoundary } from "./SectionReadBoundary";
 import { SectionTabPanel } from "./SectionTabPanel";
-import { errMsg } from "@/lib/http";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { buildSectionTabItems, sectionTabLabel, selectSectionTab } from "./section-helpers";
-import { RefreshCw, PlugZap, Unplug } from "lucide-react";
 
 /** The page's real domains: the roster, the connectable apps, the live links, the Lark status. */
 type ChannelsTab = "roster" | "apps" | "links" | "lark";
@@ -24,15 +35,18 @@ const CHANNELS_TABS: ReadonlyArray<{ id: ChannelsTab; label: string }> = [
   { id: "lark", label: "Feishu / Lark" },
 ];
 
-
-
-
-
 export function ChannelsSection() {
-  const [channels, setChannels] = useState<Array<{ name: string; enabled: boolean; connected: boolean; status: string }>>([]);
-  const [providerCatalog, setProviderCatalog] = useState<ChannelProviderCatalog>({ enabled: null, providers: [] });
+  const [channels, setChannels] = useState<
+    Array<{ name: string; enabled: boolean; connected: boolean; status: string }>
+  >([]);
+  const [providerCatalog, setProviderCatalog] = useState<ChannelProviderCatalog>({
+    enabled: null,
+    providers: [],
+  });
   const providers = providerCatalog.providers;
-  const [connections, setConnections] = useState<Array<{ id: string; provider: string; label: string; status: string }>>([]);
+  const [connections, setConnections] = useState<
+    Array<{ id: string; provider: string; label: string; status: string }>
+  >([]);
   const [lark, setLark] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   /** One entry per domain whose last read failed; each tab renders its own. */
@@ -53,7 +67,12 @@ export function ChannelsSection() {
     // Four independent domains, so each settles on its own: one rejected
     // route records its reason on its own tab instead of blanking the other
     // three. `allSettled` never rejects, which is the point.
-    const [c, p, con, l] = await Promise.allSettled([channelStatus(), listProviders(), listConnections(), larkStatus()]);
+    const [c, p, con, l] = await Promise.allSettled([
+      channelStatus(),
+      listProviders(),
+      listConnections(),
+      larkStatus(),
+    ]);
     const failed: Partial<Record<ChannelsTab, string>> = {};
     if (c.status === "fulfilled") setChannels(c.value);
     else failed.roster = errMsg(c.reason);
@@ -113,15 +132,35 @@ export function ChannelsSection() {
     runAction(busyKey("activate", providerId), async () => {
       const res = await activateChannel(providerId);
       const health = typeof res["health"] === "string" ? res["health"] : "unknown";
-      flash(res["health"] === "unavailable" ? "Adapter registered but unhealthy — check the credentials." : `Adapter live (health: ${health}). Delivery starts immediately.`);
+      flash(
+        res["health"] === "unavailable"
+          ? "Adapter registered but unhealthy — check the credentials."
+          : `Adapter live (health: ${health}). Delivery starts immediately.`,
+      );
     });
 
   const onConnect = async (providerId: string) =>
     runAction(busyKey("connect", providerId), async () => {
       const res = await connectProvider(providerId);
-      const url = typeof res["url"] === "string" ? res["url"] : typeof res["auth_url"] === "string" ? res["auth_url"] : null;
-      const code = typeof res["code"] === "string" ? res["code"] : typeof res["pairing_code"] === "string" ? res["pairing_code"] : null;
-      setConnectInfo(url ? `Open this link to finish connecting: ${url}` : code ? `Enter this code in the app: ${code}` : "Follow the provider's instructions, then refresh this page.");
+      const url =
+        typeof res["url"] === "string"
+          ? res["url"]
+          : typeof res["auth_url"] === "string"
+            ? res["auth_url"]
+            : null;
+      const code =
+        typeof res["code"] === "string"
+          ? res["code"]
+          : typeof res["pairing_code"] === "string"
+            ? res["pairing_code"]
+            : null;
+      setConnectInfo(
+        url
+          ? `Open this link to finish connecting: ${url}`
+          : code
+            ? `Enter this code in the app: ${code}`
+            : "Follow the provider's instructions, then refresh this page.",
+      );
     });
 
   const onRestart = async (name: string) =>
@@ -226,7 +265,15 @@ export function ChannelsSection() {
               <RefreshCw className="size-3.5" /> Refresh
             </Btn>
           }
-          tabs={<PageTabs aria-label="Channel domains" items={tabItems} value={tab} onChange={selectTab} variant="underline" />}
+          tabs={
+            <PageTabs
+              aria-label="Channel domains"
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+              variant="underline"
+            />
+          }
         />
 
         {failedDomains.length > 0 && (
@@ -241,7 +288,10 @@ export function ChannelsSection() {
 
         {/* ── Channel roster ──────────────────────────────────────────── */}
         <SectionTabPanel label="Channel roster" active={tab === "roster"} className="space-y-4">
-          <SettingsCard title="Channel roster" description="What the Gateway knows about each chat channel and whether it is running.">
+          <SettingsCard
+            title="Channel roster"
+            description="What the Gateway knows about each chat channel and whether it is running."
+          >
             <div className="py-3 space-y-2">
               {readBoundary({
                 domain: "roster",
@@ -262,7 +312,8 @@ export function ChannelsSection() {
                       </p>
                     ) : runningChannels === 0 ? (
                       <p className="text-xs text-agent-ink-secondary">
-                        None of these {channels.length} channels is running. Enable one in <code>config.yaml</code> to receive messages there.
+                        None of these {channels.length} channels is running. Enable one in{" "}
+                        <code>config.yaml</code> to receive messages there.
                       </p>
                     ) : null}
                     {channels.length > 0 && (
@@ -271,7 +322,11 @@ export function ChannelsSection() {
                           <SettingsRow key={c.name} label={c.name}>
                             <div className="flex items-center gap-2">
                               <Badge tone={c.connected ? "green" : c.enabled ? "amber" : "gray"}>
-                                {c.connected ? "connected" : c.enabled ? c.status || "enabled" : "off"}
+                                {c.connected
+                                  ? "connected"
+                                  : c.enabled
+                                    ? c.status || "enabled"
+                                    : "off"}
                               </Badge>
                               <Btn
                                 variant="ghost"
@@ -294,7 +349,10 @@ export function ChannelsSection() {
 
         {/* ── Chat apps ───────────────────────────────────────────────── */}
         <SectionTabPanel label="Chat apps" active={tab === "apps"} className="space-y-4">
-          <SettingsCard title="Chat apps" description="Connect an app below — some need a code or a browser confirmation.">
+          <SettingsCard
+            title="Chat apps"
+            description="Connect an app below — some need a code or a browser confirmation."
+          >
             <div className="py-3 space-y-3">
               <p className="text-xs font-semibold">Connect a chat app ({providers.length})</p>
               {readBoundary({
@@ -325,24 +383,46 @@ export function ChannelsSection() {
                 children: (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {providers.map((p) => (
-                      <div key={p.id} className="rounded-xl border border-agent-line-subtle bg-agent-surface-raised/40 p-3">
+                      <div
+                        key={p.id}
+                        className="rounded-xl border border-agent-line-subtle bg-agent-surface-raised/40 p-3"
+                      >
                         <div className="flex items-center gap-2">
                           <p className="text-xs font-semibold flex-1">{p.name || p.id}</p>
-                          <Badge tone={p.configured ? "green" : "gray"}>{p.configured ? "linked" : "not linked"}</Badge>
+                          <Badge tone={p.configured ? "green" : "gray"}>
+                            {p.configured ? "linked" : "not linked"}
+                          </Badge>
                         </div>
-                        {p.description && <p className="text-xs text-agent-ink-secondary mt-1 line-clamp-2">{p.description}</p>}
+                        {p.description && (
+                          <p className="text-xs text-agent-ink-secondary mt-1 line-clamp-2">
+                            {p.description}
+                          </p>
+                        )}
                         <div className="mt-2 flex flex-wrap items-center gap-2">
                           <Btn
                             variant="ghost"
                             onClick={() => void onConnect(p.id)}
                             disabled={p.connectable === false || isBusy(busyKey("connect", p.id))}
-                            title={p.connectable === false ? (p.unavailableReason ?? "The server reports this provider cannot connect.") : undefined}
+                            title={
+                              p.connectable === false
+                                ? (p.unavailableReason ??
+                                  "The server reports this provider cannot connect.")
+                                : undefined
+                            }
                           >
                             <PlugZap className="size-3.5" />{" "}
-                            {isBusy(busyKey("connect", p.id)) ? "Connecting…" : p.configured ? "Reconnect" : "Connect"}
+                            {isBusy(busyKey("connect", p.id))
+                              ? "Connecting…"
+                              : p.configured
+                                ? "Reconnect"
+                                : "Connect"}
                           </Btn>
                           {p.configured ? (
-                            <Btn variant="ghost" onClick={() => void onActivate(p.id)} disabled={isBusy(busyKey("activate", p.id))}>
+                            <Btn
+                              variant="ghost"
+                              onClick={() => void onActivate(p.id)}
+                              disabled={isBusy(busyKey("activate", p.id))}
+                            >
                               {isBusy(busyKey("activate", p.id)) ? "Activating…" : "Activate now"}
                             </Btn>
                           ) : null}
@@ -352,7 +432,11 @@ export function ChannelsSection() {
                               className="text-xs underline decoration-agent-line-default underline-offset-2 hover:text-agent-ink-primary text-agent-ink-secondary"
                               onClick={() => openConfigure(p)}
                             >
-                              {configuringId === p.id ? "Hide credentials" : p.configured ? "Edit credentials" : "Add credentials"}
+                              {configuringId === p.id
+                                ? "Hide credentials"
+                                : p.configured
+                                  ? "Edit credentials"
+                                  : "Add credentials"}
                             </button>
                           )}
                         </div>
@@ -380,13 +464,21 @@ export function ChannelsSection() {
                                   className="mt-0.5 w-full rounded-lg border border-agent-line-default bg-agent-surface-canvas px-2 py-1 text-xs text-agent-ink-primary"
                                   value={configValues[f.name] ?? ""}
                                   autoComplete="off"
-                                  onChange={(e) => setConfigValues((cur) => ({ ...cur, [f.name]: e.target.value }))}
+                                  onChange={(e) =>
+                                    setConfigValues((cur) => ({ ...cur, [f.name]: e.target.value }))
+                                  }
                                 />
                               </label>
                             ))}
                             <div className="flex flex-wrap items-center gap-2">
-                              <Btn type="submit" variant="primary" disabled={isBusy(busyKey("configure", p.id))}>
-                                {isBusy(busyKey("configure", p.id)) ? "Saving…" : "Save credentials"}
+                              <Btn
+                                type="submit"
+                                variant="primary"
+                                disabled={isBusy(busyKey("configure", p.id))}
+                              >
+                                {isBusy(busyKey("configure", p.id))
+                                  ? "Saving…"
+                                  : "Save credentials"}
                               </Btn>
                               <span className="text-xs text-agent-ink-secondary">
                                 Stored on the Gateway. A field left as shown keeps its saved value.
@@ -405,7 +497,10 @@ export function ChannelsSection() {
 
         {/* ── Active links ────────────────────────────────────────────── */}
         <SectionTabPanel label="Active links" active={tab === "links"} className="space-y-4">
-          <SettingsCard title="Active links" description="Connections the Gateway currently holds open for this install.">
+          <SettingsCard
+            title="Active links"
+            description="Connections the Gateway currently holds open for this install."
+          >
             <div className="py-3">
               {readBoundary({
                 domain: "links",
@@ -447,7 +542,10 @@ export function ChannelsSection() {
 
         {/* ── Feishu / Lark ───────────────────────────────────────────── */}
         <SectionTabPanel label="Feishu / Lark" active={tab === "lark"} className="space-y-4">
-          <SettingsCard title="Feishu / Lark" description="The status the Gateway reported for the Feishu / Lark channel.">
+          <SettingsCard
+            title="Feishu / Lark"
+            description="The status the Gateway reported for the Feishu / Lark channel."
+          >
             <div className="py-3">
               {readBoundary({
                 domain: "lark",

@@ -10,21 +10,21 @@
  * backend/tests/test_studio_routes.py.
  */
 
-import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { test } from "node:test";
 
 import {
-  TAB_SECTION,
-  WAR_ROOM_SECTION_KEYS,
-  WAR_ROOM_TABS,
-  WAR_ROOM_TAB_IDS,
   provenanceTone,
   sectionEmptyTitle,
   sectionErrorTitle,
   sectionHasData,
+  TAB_SECTION,
   tabBadge,
   telemetryStripProvenance,
+  WAR_ROOM_SECTION_KEYS,
+  WAR_ROOM_TAB_IDS,
+  WAR_ROOM_TABS,
 } from "../../src/lib/war-room-view.ts";
 
 const IDS = ["coordination", "org_chart", "rfcs", "treasury", "missions", "council"];
@@ -82,7 +82,8 @@ test("every declared section key is one of the six independent reads", () => {
   const declared = new Set(WAR_ROOM_SECTION_KEYS);
   for (const id of IDS) {
     const section = TAB_SECTION[id];
-    if (section !== null) assert.ok(declared.has(section), `${id} maps to unknown section ${section}`);
+    if (section !== null)
+      assert.ok(declared.has(section), `${id} maps to unknown section ${section}`);
   }
   // The five preview tabs cover five distinct reads: two tabs sharing one
   // section would mean one failure blanks both, which is what this isolates.
@@ -183,8 +184,14 @@ test("empty arrays are nothing to show, for every list-backed section", () => {
 
 test("a hierarchy the server sent with nobody in it is nothing published", () => {
   assert.equal(sectionHasData("hierarchy", { hierarchy: { csuite: [], departments: [] } }), false);
-  assert.equal(sectionHasData("hierarchy", { hierarchy: { csuite: [{ node_id: "a" }], departments: [] } }), true);
-  assert.equal(sectionHasData("hierarchy", { hierarchy: { csuite: [], departments: [{ dept_id: "d" }] } }), true);
+  assert.equal(
+    sectionHasData("hierarchy", { hierarchy: { csuite: [{ node_id: "a" }], departments: [] } }),
+    true,
+  );
+  assert.equal(
+    sectionHasData("hierarchy", { hierarchy: { csuite: [], departments: [{ dept_id: "d" }] } }),
+    true,
+  );
   assert.equal(sectionHasData("hierarchy", { hierarchy: null }), false);
 });
 
@@ -197,10 +204,7 @@ test("a failed hierarchy read is not also drawn as an empty org chart", () => {
     "utf8",
   );
   assert.doesNotMatch(section, /subTab === "org_chart" && !hierarchy &&\s*\(/);
-  assert.match(
-    section,
-    /subTab === "org_chart" && !hierarchy && sectionErrors\.hierarchy == null/,
-  );
+  assert.match(section, /subTab === "org_chart" && !hierarchy && sectionErrors\.hierarchy == null/);
 });
 
 test("a failed preview action retries that action, not the page's reads", () => {
@@ -217,7 +221,10 @@ test("a failed preview action retries that action, not the page's reads", () => 
     /\{error && <ErrorBox message=\{error\} onRetry=\{loadAll\} \/>\}/,
     "the action error must not offer a read retry",
   );
-  assert.match(section, /const \[actionError, setActionError\] = useState<\{ message: string; retry: \(\) => void \} \| null>\(null\)/);
+  assert.match(
+    section,
+    /const \[actionError, setActionError\] = useState<\{\s*message: string;\s*retry: \(\) => void\s*\} \| null>\(\s*null,?\s*\)/,
+  );
   assert.match(section, /onRetry=\{actionError\.retry\}/);
 });
 
@@ -226,8 +233,11 @@ test("enterprise actions share one loading, error, and retry lifecycle", () => {
     new URL("../../src/components/sections/WarRoomSection.tsx", import.meta.url),
     "utf8",
   );
-  assert.equal((section.match(/runAction\(async \(\) =>/g) ?? []).length, 6);
-  assert.match(section, /const runAction = async \(action: \(\) => Promise<void>, retry: \(\) => void\)/);
+  assert.equal((section.match(/runAction\(\s*async \(\) =>/g) ?? []).length, 6);
+  assert.match(
+    section,
+    /const runAction = async \(action: \(\) => Promise<void>, retry: \(\) => void\)/,
+  );
   assert.match(section, /setActionError\(\{ message: errMsg\(error\), retry \}\)/);
 });
 
@@ -259,7 +269,11 @@ test("neither strip sentence asserts measured execution", () => {
   for (const present of [true, false]) {
     const sentence = telemetryStripProvenance(present);
     // Strip the one denial and nothing measured may remain.
-    const denials = ["not measured execution", "not security verification", "not release authorization"];
+    const denials = [
+      "not measured execution",
+      "not security verification",
+      "not release authorization",
+    ];
     const remainder = denials.reduce((acc, phrase) => acc.split(phrase).join(""), sentence);
     assert.doesNotMatch(
       remainder,

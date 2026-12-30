@@ -12,7 +12,7 @@
 // The forbidden-construct scan parses the real files rather than grepping for
 // `!`, because a non-null assertion is a type escape and a `!==` is not.
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 
@@ -86,12 +86,12 @@ test("every read, mutation and destination from the old surface is still referen
   }
   assert.match(
     section,
-    /refreshProjectRead\(projectId,\s*projectThreads,\s*setThreads,\s*setThreadsErrors,\s*setThreadsLoading\)/,
+    /refreshProjectRead\(\s*projectId,\s*projectThreads,\s*setThreads,\s*setThreadsErrors,\s*setThreadsLoading,?\s*\)/,
     "project thread reads still pass through the shared read-state handler",
   );
   assert.match(
     section,
-    /refreshProjectRead\(projectId,\s*projectRooms,\s*setRoomsByProject,\s*setRoomsErrors,\s*setRoomsLoading\)/,
+    /refreshProjectRead\(\s*projectId,\s*projectRooms,\s*setRoomsByProject,\s*setRoomsErrors,\s*setRoomsLoading,?\s*\)/,
     "project room reads still pass through the shared read-state handler",
   );
 });
@@ -114,7 +114,11 @@ test("the page is a command center: header, summary strip, master-detail", () =>
   assert.match(section, /<ProjectSummaryStrip/);
   assert.match(summary.source, /grid-cols-2/, "2-up on mobile");
   assert.match(summary.source, /lg:grid-cols-4/, "4 wide on desktop");
-  assert.match(combined, /focus-visible:ring-agent-line-focus/, "interactive elements carry a focus ring");
+  assert.match(
+    combined,
+    /focus-visible:ring-agent-line-focus/,
+    "interactive elements carry a focus ring",
+  );
 });
 
 // ------------------------------------------------------------- project page
@@ -125,14 +129,22 @@ test("a project row opens the project page", () => {
   assert.match(section, /\{!open && \(/, "the list is the no-selection page");
   assert.match(section, /\{open && \(/, "a selection renders the project page");
   assert.match(section, /data-slot="project-page"/);
-  assert.match(section, /aria-current=\{selected \? "true" : undefined\}/, "the selected row is announced");
+  assert.match(
+    section,
+    /aria-current=\{selected \? "true" : undefined\}/,
+    "the selected row is announced",
+  );
   assert.match(section, /onClick=\{\(\) => void toggle\(p\)\}/, "the row opens the project");
   assert.match(
     section,
     /const selectedProject = projects\.find\(\(project\) => project\.id === open\)/,
     "the page follows the selection",
   );
-  assert.match(section, /projects\s*\.filter\(\(p\) => p\.id === open\)/, "only the selected project renders");
+  assert.match(
+    section,
+    /projects\s*\.filter\(\(p\) => p\.id === open\)/,
+    "only the selected project renders",
+  );
   assert.match(section, /\{open === p\.id && \(/, "the detail body is guarded by the selection");
   assert.match(section, /View more/, "the card says how to reach the page");
   assert.doesNotMatch(section, /<MasterDetail/, "no side-by-side pane remains");
@@ -177,7 +189,11 @@ test("a null count renders 'not reported', never 0", () => {
   const summary = projectFiles.find((file) => file.name.endsWith("ProjectSummaryStrip.tsx"));
   assert.ok(summary, "the summary strip exists");
   assert.match(summary.source, /formatCount\(tile\.value\)/);
-  assert.doesNotMatch(summary.source, /tile\.value \?\? 0/, "an absent count is never defaulted to zero");
+  assert.doesNotMatch(
+    summary.source,
+    /tile\.value \?\? 0/,
+    "an absent count is never defaulted to zero",
+  );
   assert.match(summary.source, /Board tasks/);
 });
 
@@ -209,12 +225,20 @@ test("delete goes through the shared pending-action dialog", () => {
 test("no forbidden construct in the redesigned surface", () => {
   const files = [{ name: "ProjectsSection.tsx", source: section }, ...projectFiles];
   for (const file of files) {
-    assert.doesNotMatch(file.source, /@ts-ignore|@ts-expect-error/, `${file.name} suppresses a type error`);
+    assert.doesNotMatch(
+      file.source,
+      /@ts-ignore|@ts-expect-error/,
+      `${file.name} suppresses a type error`,
+    );
     assert.doesNotMatch(file.source, /\bas any\b/, `${file.name} erases its type with 'as any'`);
     assert.doesNotMatch(file.source, /as unknown as/, `${file.name} double-casts`);
     assert.doesNotMatch(file.source, /eslint-disable/, `${file.name} suppresses a lint`);
     assert.doesNotMatch(file.source, /\bdebugger\b/, `${file.name} commits a debugger`);
-    assert.doesNotMatch(file.source, /text-\[\d+px\]/, `${file.name} invents a type size below the scale`);
+    assert.doesNotMatch(
+      file.source,
+      /text-\[\d+px\]/,
+      `${file.name} invents a type size below the scale`,
+    );
     assert.doesNotMatch(
       file.source,
       /\b(?:bg|text|border|ring|from|to)-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\d{2,3}\b/,
@@ -267,7 +291,7 @@ test("a failed or unread roster is never painted as an empty crew", () => {
   );
   assert.match(
     staffingPanel,
-    /membersKnown \? `\(\$\{members\.length\}\)` : "\(not reported\)"/,
+    /membersKnown\s*\?\s*`\(\$\{members\.length\}\)`\s*:\s*"\(not reported\)"/,
     "the heading reports a count only when it was read",
   );
   assert.match(
@@ -294,7 +318,10 @@ test("files are held per project and never shown across a switch", () => {
     /const \[filesByProject, setFilesByProject\] = useState<\s*Record<string, Array<\{ name: string; kind: string \}>>\s*>\(\{\}\)/,
     "entries are keyed by the project they were read for",
   );
-  assert.match(section, /const \[filesLoading, setFilesLoading\] = useState<Record<string, boolean>>\(\{\}\)/);
+  assert.match(
+    section,
+    /const \[filesLoading, setFilesLoading\] = useState<Record<string, boolean>>\(\{\}\)/,
+  );
   assert.match(section, /const fileEntries = filesByProject\[p\.id\] \?\? \[\]/);
   assert.match(section, /const fileError = filesErrors\[p\.id\]/);
   assert.match(section, /const fileLoading = Boolean\(filesLoading\[p\.id\]\)/);
@@ -318,7 +345,19 @@ test("every indexed company is a destination, not only the first", () => {
   assert.match(section, /const indexedCompanies = companiesByProject\?\.get\(p\.id\) \?\? \[\]/);
   assert.match(section, /const companyTargets = Array\.from\(\s*new Map\(\[/);
   assert.match(section, /\.\.\.indexedCompanies\.map\(/, "the whole index is carried");
-  assert.match(section, /\.\.\.\(p\.company_id \?/, "and the project's own company id is not dropped");
-  assert.match(section, /\.\.\.companyTargets\.map\(\(company\) => \(\{/, "one relation per company");
-  assert.match(section, /href: companyViewUrl\(company\.company_id\)/, "each one is a real company link");
+  assert.match(
+    section,
+    /\.\.\.\(p\.company_id \?/,
+    "and the project's own company id is not dropped",
+  );
+  assert.match(
+    section,
+    /\.\.\.companyTargets\.map\(\(company\) => \(\{/,
+    "one relation per company",
+  );
+  assert.match(
+    section,
+    /href: companyViewUrl\(company\.company_id\)/,
+    "each one is a real company link",
+  );
 });

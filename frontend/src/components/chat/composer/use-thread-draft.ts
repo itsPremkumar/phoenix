@@ -11,13 +11,10 @@
  * the save effect in the same commit and must put the visible draft back after
  * dispatching a queued message.
  */
-import { useEffect, useRef, useState } from "react";
+
 import type { Dispatch, SetStateAction } from "react";
-import {
-  browserStorage,
-  readThreadDraft,
-  writeThreadDraft,
-} from "@/lib/chat-experience";
+import { useEffect, useRef, useState } from "react";
+import { browserStorage, readThreadDraft, writeThreadDraft } from "@/lib/chat-experience";
 
 export interface ThreadDraft {
   /** The composer draft for the active conversation. */

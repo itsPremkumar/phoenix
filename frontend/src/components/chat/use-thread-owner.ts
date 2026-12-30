@@ -9,11 +9,12 @@
  * write. The restore effect keeps the just-committed draft's bot selected
  * through its first turn.
  */
-import { useEffect } from "react";
+
 import type { Dispatch, SetStateAction } from "react";
+import { useEffect } from "react";
+import type { ThreadMeta } from "@/lib/history-store";
 import type { BotProfile } from "@/types/bots";
 import type { Thread } from "@/types/chat";
-import type { ThreadMeta } from "@/lib/history-store";
 
 export interface ThreadOwnerOptions {
   /** The open conversation, or null for an unsent draft. */

@@ -33,10 +33,9 @@
  *   fastest possible round-trip; `null` means nothing was measured.
  */
 
-import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CalendarClock, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
-import { MenuActionButton } from "@/components/MenuActionButton";
 import {
   MENU_EMPTY_CLASS,
   MENU_PANEL_BASE_CLASS,
@@ -45,23 +44,24 @@ import {
   menuWrapperClassName,
   useFloatingMenuShell,
 } from "@/components/floatingMenuShared";
-import { relTime } from "@/lib/time";
-import type { FreeProviderHealth } from "@/lib/freeModels";
-import { fetchFreeRouter, syncFreeCatalog, type FreeRouterView } from "@/lib/free-router";
+import { MenuActionButton } from "@/components/MenuActionButton";
+import { type FreeRouterView, fetchFreeRouter, syncFreeCatalog } from "@/lib/free-router";
 // The shared derivation, not `ChatView` — the menu is rendered *by* ChatView, so
 // importing the tone helpers back out of it would make the cycle load-bearing.
-import { FREE_TONE_DOT, freeCatalogTone, type FreeCatalogTone } from "@/lib/freeCatalogTone";
+import { FREE_TONE_DOT, type FreeCatalogTone, freeCatalogTone } from "@/lib/freeCatalogTone";
 // The per-provider strings live in `lib/` so they can be driven directly by
 // `free-catalog-view.test.mjs` without a DOM or a renderer.
 import {
+  emptyFilterText,
+  freeCatalogSummary,
   healthDot,
   healthLabel,
   latencyText,
   modelCountText,
   truncationText,
-  freeCatalogSummary,
-  emptyFilterText,
 } from "@/lib/freeCatalogView";
+import type { FreeProviderHealth } from "@/lib/freeModels";
+import { relTime } from "@/lib/time";
 
 const MENU_ID = "free-catalog-menu";
 /** Wider than the nav menu's 256: model IDs do not wrap legibly at that width. */
@@ -157,7 +157,9 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
         aria-label={note || "Free keyless models — not read yet. Open the provider list."}
       >
         <span className={`size-1.5 rounded-full ${FREE_TONE_DOT[tone]}`} aria-hidden="true" />
-        <span className="hidden lg:inline">{refreshing ? "Refreshing free…" : note ? note.split(".")[0] : "Free models"}</span>
+        <span className="hidden lg:inline">
+          {refreshing ? "Refreshing free…" : note ? note.split(".")[0] : "Free models"}
+        </span>
         <span className="lg:hidden">Free</span>
         <ChevronDown className={menuChevronClass(open)} aria-hidden="true" />
       </button>
@@ -171,253 +173,265 @@ export function FreeCatalogMenu(props: FreeCatalogMenuProps) {
         width={PANEL_WIDTH}
         className={`${MENU_PANEL_BASE_CLASS} p-3`}
       >
-              {/* The headline counts, spelled out per state rather than as one
+        {/* The headline counts, spelled out per state rather than as one
                   healthy/total fraction: "8/10 healthy" alone cannot say whether
                   the other 2 failed or were simply never probed. */}
-              <div className="text-[11px] text-muted-foreground leading-relaxed">
-                {providers.length === 0 ? (
-                  <span>
-                    {error
-                      ? "The catalog read failed, so no provider was measured."
-                      : "The server reported no free providers."}
-                  </span>
-                ) : (
-                  <span>
-                    <strong className="text-foreground font-semibold">{summary.healthy}</strong> of {summary.total} healthy
-                    {summary.failing > 0 ? (
-                      <>
-                        {" · "}
-                        <span className="text-red-500">{summary.failing} failing</span>
-                      </>
-                    ) : null}
-                    {summary.notProbed > 0 ? (
-                      <>
-                        {" · "}
-                        <span className="text-muted-foreground/80">{summary.notProbed} not probed</span>
-                      </>
-                    ) : null}
-                    {" · "}
-                    {summary.eligible} eligible {summary.eligible === 1 ? "provider" : "providers"} for chat
-                  </span>
-                )}
-              </div>
-
-              {error ? (
-                <div className="flex items-start gap-1.5 rounded-lg border border-red-500/30 bg-red-500/5 px-2 py-1.5 text-[11px] text-red-400">
-                  <AlertTriangle className="size-3 mt-px shrink-0" aria-hidden="true" />
-                  <span>{error}</span>
-                </div>
+        <div className="text-[11px] text-muted-foreground leading-relaxed">
+          {providers.length === 0 ? (
+            <span>
+              {error
+                ? "The catalog read failed, so no provider was measured."
+                : "The server reported no free providers."}
+            </span>
+          ) : (
+            <span>
+              <strong className="text-foreground font-semibold">{summary.healthy}</strong> of{" "}
+              {summary.total} healthy
+              {summary.failing > 0 ? (
+                <>
+                  {" · "}
+                  <span className="text-red-500">{summary.failing} failing</span>
+                </>
               ) : null}
+              {summary.notProbed > 0 ? (
+                <>
+                  {" · "}
+                  <span className="text-muted-foreground/80">{summary.notProbed} not probed</span>
+                </>
+              ) : null}
+              {" · "}
+              {summary.eligible} eligible {summary.eligible === 1 ? "provider" : "providers"} for
+              chat
+            </span>
+          )}
+        </div>
 
-              {/* The refresh the trigger used to perform on every click. It lives
+        {error ? (
+          <div className="flex items-start gap-1.5 rounded-lg border border-red-500/30 bg-red-500/5 px-2 py-1.5 text-[11px] text-red-400">
+            <AlertTriangle className="size-3 mt-px shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        ) : null}
+
+        {/* The refresh the trigger used to perform on every click. It lives
                   here so opening the list costs no network call, and it is
                   disabled while in flight because a second click would be a
                   second probe of the same gateways. */}
-              <MenuActionButton
-                icon={RefreshCw}
-                busy={refreshing}
-                busyLabel={"Re-probing providers…"}
-                label={"Re-probe live"}
-                onClick={onRefresh}
-              />
+        <MenuActionButton
+          icon={RefreshCw}
+          busy={refreshing}
+          busyLabel={"Re-probing providers…"}
+          label={"Re-probe live"}
+          onClick={onRefresh}
+        />
 
-              {/* The daily sync the autonomy loop would drive: forced
+        {/* The daily sync the autonomy loop would drive: forced
                   discovery plus the durable sync stamp. Candidates below are
                   re-read from the router after it lands. */}
-              <MenuActionButton
-                icon={CalendarClock}
-                busy={syncing}
-                busyIconClassName="animate-pulse"
-                busyLabel={"Syncing catalog…"}
-                label={"Sync daily now"}
-                onClick={() => {
-                  void onSync();
-                }}
-              />
-              {syncError ? (
-                <p className="text-[11px] text-red-600">Sync failed: {syncError}</p>
-              ) : null}
-              {routerView ? (
-                <div className="rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5 text-[11px]">
-                  <p className="font-medium text-foreground">
-                    Router: {routerView.eligible_candidates.length} eligible candidate(s)
-                    {routerView.due_for_sync ? " · daily sync due" : ""}
-                  </p>
-                  {routerView.unavailable_reason ? (
-                    <p className="text-muted-foreground">{routerView.unavailable_reason}</p>
-                  ) : (
-                    <ul className="mt-1 space-y-0.5 text-muted-foreground">
-                      {routerView.eligible_candidates.slice(0, 5).map((c) => (
-                        <li key={`${c.provider}:${c.model}`} className="font-mono">
-                          free:{c.provider}:{c.model}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              ) : null}
+        <MenuActionButton
+          icon={CalendarClock}
+          busy={syncing}
+          busyIconClassName="animate-pulse"
+          busyLabel={"Syncing catalog…"}
+          label={"Sync daily now"}
+          onClick={() => {
+            void onSync();
+          }}
+        />
+        {syncError ? <p className="text-[11px] text-red-600">Sync failed: {syncError}</p> : null}
+        {routerView ? (
+          <div className="rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5 text-[11px]">
+            <p className="font-medium text-foreground">
+              Router: {routerView.eligible_candidates.length} eligible candidate(s)
+              {routerView.due_for_sync ? " · daily sync due" : ""}
+            </p>
+            {routerView.unavailable_reason ? (
+              <p className="text-muted-foreground">{routerView.unavailable_reason}</p>
+            ) : (
+              <ul className="mt-1 space-y-0.5 text-muted-foreground">
+                {routerView.eligible_candidates.slice(0, 5).map((c) => (
+                  <li key={`${c.provider}:${c.model}`} className="font-mono">
+                    free:{c.provider}:{c.model}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
 
-              {providers.length > 1 ? (
-                <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground select-none cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={healthyOnly}
-                    onChange={(e) => setHealthyOnly(e.target.checked)}
-                    className="size-3 accent-primary"
-                  />
-                  Healthy only
-                  {healthyOnly && hiddenByFilter > 0 ? (
-                    <span className="text-muted-foreground/70">
-                      ({hiddenByFilter} hidden — they are not healthy, not empty)
+        {providers.length > 1 ? (
+          <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground select-none cursor-pointer">
+            <input
+              type="checkbox"
+              checked={healthyOnly}
+              onChange={(e) => setHealthyOnly(e.target.checked)}
+              className="size-3 accent-primary"
+            />
+            Healthy only
+            {healthyOnly && hiddenByFilter > 0 ? (
+              <span className="text-muted-foreground/70">
+                ({hiddenByFilter} hidden — they are not healthy, not empty)
+              </span>
+            ) : null}
+          </label>
+        ) : null}
+
+        {visible.length === 0 ? (
+          <div className={MENU_EMPTY_CLASS}>
+            {providers.length === 0
+              ? error
+                ? "No provider list was returned, so nothing can be shown."
+                : "The server reported no free providers right now."
+              : emptyFilterText(hiddenByFilter)}
+          </div>
+        ) : (
+          <ul className="space-y-1">
+            {visible.map((provider) => {
+              const isOpen = expanded[provider.name] === true;
+              return (
+                <li key={provider.name} className="rounded-lg border border-border/60 bg-muted/20">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpanded((prev) => ({ ...prev, [provider.name]: !prev[provider.name] }))
+                    }
+                    aria-expanded={isOpen}
+                    className="w-full flex items-center gap-1.5 px-2 py-1.5 text-left hover:bg-muted/40 transition-colors"
+                  >
+                    <ChevronRight
+                      className={`size-3 shrink-0 text-muted-foreground transition-transform dur-fast ${isOpen ? "rotate-90" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span
+                      className={`size-1.5 shrink-0 rounded-full ${healthDot(provider)}`}
+                      aria-hidden="true"
+                    />
+                    <span className="text-[11px] font-semibold text-foreground truncate">
+                      {provider.name}
                     </span>
-                  ) : null}
-                </label>
-              ) : null}
+                    <span className="text-[11px] text-muted-foreground shrink-0">
+                      {healthLabel(provider)}
+                    </span>
+                    {provider.eligibilityKnown ? (
+                      <span
+                        className={`text-[11px] px-1 rounded-full shrink-0 ${
+                          provider.eligible
+                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                            : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {provider.eligible ? "eligible" : "not eligible"}
+                      </span>
+                    ) : (
+                      // Absent eligibility data is not the same as "not
+                      // eligible", so it says which of the two it is.
+                      <span className="text-[11px] px-1 rounded-full bg-muted text-muted-foreground/80 shrink-0">
+                        eligibility not reported
+                      </span>
+                    )}
+                    <span className="ml-auto text-[11px] text-muted-foreground shrink-0 tabular-nums">
+                      {modelCountText(provider)}
+                    </span>
+                  </button>
 
-              {visible.length === 0 ? (
-                <div className={MENU_EMPTY_CLASS}>
-                  {providers.length === 0
-                    ? error
-                      ? "No provider list was returned, so nothing can be shown."
-                      : "The server reported no free providers right now."
-                    : emptyFilterText(hiddenByFilter)}
-                </div>
-              ) : (
-                <ul className="space-y-1">
-                  {visible.map((provider) => {
-                    const isOpen = expanded[provider.name] === true;
-                    return (
-                      <li key={provider.name} className="rounded-lg border border-border/60 bg-muted/20">
-                        <button
-                          type="button"
-                          onClick={() => setExpanded((prev) => ({ ...prev, [provider.name]: !prev[provider.name] }))}
-                          aria-expanded={isOpen}
-                          className="w-full flex items-center gap-1.5 px-2 py-1.5 text-left hover:bg-muted/40 transition-colors"
-                        >
-                          <ChevronRight
-                            className={`size-3 shrink-0 text-muted-foreground transition-transform dur-fast ${isOpen ? "rotate-90" : ""}`}
-                            aria-hidden="true"
-                          />
-                          <span className={`size-1.5 shrink-0 rounded-full ${healthDot(provider)}`} aria-hidden="true" />
-                          <span className="text-[11px] font-semibold text-foreground truncate">{provider.name}</span>
-                          <span className="text-[11px] text-muted-foreground shrink-0">{healthLabel(provider)}</span>
-                          {provider.eligibilityKnown ? (
-                            <span
-                              className={`text-[11px] px-1 rounded-full shrink-0 ${
-                                provider.eligible
-                                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                                  : "bg-muted text-muted-foreground"
-                              }`}
-                            >
-                              {provider.eligible ? "eligible" : "not eligible"}
-                            </span>
-                          ) : (
-                            // Absent eligibility data is not the same as "not
-                            // eligible", so it says which of the two it is.
-                            <span className="text-[11px] px-1 rounded-full bg-muted text-muted-foreground/80 shrink-0">
-                              eligibility not reported
-                            </span>
-                          )}
-                          <span className="ml-auto text-[11px] text-muted-foreground shrink-0 tabular-nums">
-                            {modelCountText(provider)}
-                          </span>
-                        </button>
+                  {isOpen ? (
+                    <div className="px-2 pb-2 space-y-1.5">
+                      <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+                        <dt>Latency</dt>
+                        <dd className="tabular-nums">{latencyText(provider)}</dd>
+                        <dt>Last checked</dt>
+                        <dd>
+                          {provider.lastChecked
+                            ? (relTime(provider.lastChecked) ?? "reported, not parsable")
+                            : "never checked"}
+                        </dd>
+                        {provider.consecutiveFailures !== null &&
+                        provider.consecutiveFailures > 0 ? (
+                          <>
+                            <dt>Failures</dt>
+                            <dd className="text-red-400">
+                              {provider.consecutiveFailures} in a row
+                            </dd>
+                          </>
+                        ) : null}
+                        {provider.cooldownUntil ? (
+                          <>
+                            <dt>Cooldown</dt>
+                            <dd className="text-amber-500">
+                              in backoff until {provider.cooldownUntil}
+                            </dd>
+                          </>
+                        ) : null}
+                        {provider.sourceLabels.length > 0 ? (
+                          <>
+                            <dt>Sources</dt>
+                            <dd>{provider.sourceLabels.join(", ")}</dd>
+                          </>
+                        ) : null}
+                      </dl>
 
-                        {isOpen ? (
-                          <div className="px-2 pb-2 space-y-1.5">
-                            <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
-                              <dt>Latency</dt>
-                              <dd className="tabular-nums">{latencyText(provider)}</dd>
-                              <dt>Last checked</dt>
-                              <dd>
-                                {provider.lastChecked
-                                  ? (relTime(provider.lastChecked) ?? "reported, not parsable")
-                                  : "never checked"}
-                              </dd>
-                              {provider.consecutiveFailures !== null && provider.consecutiveFailures > 0 ? (
-                                <>
-                                  <dt>Failures</dt>
-                                  <dd className="text-red-400">
-                                    {provider.consecutiveFailures} in a row
-                                  </dd>
-                                </>
-                              ) : null}
-                              {provider.cooldownUntil ? (
-                                <>
-                                  <dt>Cooldown</dt>
-                                  <dd className="text-amber-500">in backoff until {provider.cooldownUntil}</dd>
-                                </>
-                              ) : null}
-                              {provider.sourceLabels.length > 0 ? (
-                                <>
-                                  <dt>Sources</dt>
-                                  <dd>{provider.sourceLabels.join(", ")}</dd>
-                                </>
-                              ) : null}
-                            </dl>
+                      {provider.failure ? (
+                        <p className="text-[11px] text-red-400 break-words">
+                          Last failure: {provider.failure}
+                        </p>
+                      ) : null}
+                      {provider.discoveryError ? (
+                        <p className="text-[11px] text-amber-500 break-words">
+                          Catalog discovery failed: {provider.discoveryError}
+                        </p>
+                      ) : null}
 
-                            {provider.failure ? (
-                              <p className="text-[11px] text-red-400 break-words">
-                                Last failure: {provider.failure}
-                              </p>
-                            ) : null}
-                            {provider.discoveryError ? (
-                              <p className="text-[11px] text-amber-500 break-words">
-                                Catalog discovery failed: {provider.discoveryError}
-                              </p>
-                            ) : null}
-
-                            {provider.modelIds.length === 0 ? (
-                              <p className="text-[11px] text-muted-foreground">
-                                No model IDs reported for this provider
-                                {provider.discoveryOk === false ? " — its catalog fetch failed." : "."}
-                              </p>
-                            ) : (
-                              <>
-                                <ul className="flex flex-wrap gap-1">
-                                  {provider.modelIds.map((id) => (
-                                    <li
-                                      key={id}
-                                      className="px-1.5 py-0.5 rounded-md bg-muted/70 text-[11px] font-mono text-foreground/90 break-all"
-                                    >
-                                      {id}
-                                    </li>
-                                  ))}
-                                </ul>
-                                {/*
+                      {provider.modelIds.length === 0 ? (
+                        <p className="text-[11px] text-muted-foreground">
+                          No model IDs reported for this provider
+                          {provider.discoveryOk === false ? " — its catalog fetch failed." : "."}
+                        </p>
+                      ) : (
+                        <>
+                          <ul className="flex flex-wrap gap-1">
+                            {provider.modelIds.map((id) => (
+                              <li
+                                key={id}
+                                className="px-1.5 py-0.5 rounded-md bg-muted/70 text-[11px] font-mono text-foreground/90 break-all"
+                              >
+                                {id}
+                              </li>
+                            ))}
+                          </ul>
+                          {/*
                                   A bounded prefix must not read as the whole
                                   catalog. The server sends at most 25 IDs and
                                   sets `models_truncated`, so the count is taken
                                   from `model_count` rather than from the length
                                   of the list that was cut.
                                 */}
-                                {truncationText(provider) ? (
-                                  <p className="text-[11px] text-muted-foreground/80">
-                                    {truncationText(provider)}
-                                  </p>
-                                ) : null}
-                              </>
-                            )}
-                          </div>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+                          {truncationText(provider) ? (
+                            <p className="text-[11px] text-muted-foreground/80">
+                              {truncationText(provider)}
+                            </p>
+                          ) : null}
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
-              {/*
+        {/*
                 The disclosure that keeps the list honest: health is a
                 provider-level measurement, so no model ID here has been
                 individually proven to answer. Rendered once rather than as a
                 per-row tint, which would overstate what was measured.
               */}
-              <p className="text-[11px] leading-relaxed text-muted-foreground/80 border-t border-border/50 pt-2">
-                Health is measured per provider, not per model — a listed ID is served by a
-                gateway in that state, not individually proven.{" "}
-                {props.selectionMethod ? `${props.selectionMethod} ` : ""}
-                {props.disclaimer ?? ""}
-              </p>
+        <p className="text-[11px] leading-relaxed text-muted-foreground/80 border-t border-border/50 pt-2">
+          Health is measured per provider, not per model — a listed ID is served by a gateway in
+          that state, not individually proven.{" "}
+          {props.selectionMethod ? `${props.selectionMethod} ` : ""}
+          {props.disclaimer ?? ""}
+        </p>
       </FloatingPortalPanel>
     </div>
   );

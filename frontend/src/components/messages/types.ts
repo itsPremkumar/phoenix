@@ -26,9 +26,7 @@ export type Filter =
  */
 export type GroupsTab = "all" | "tree" | "working";
 
-export type Selection =
-  | { kind: "group"; name: string }
-  | { kind: "dm"; peer: string };
+export type Selection = { kind: "group"; name: string } | { kind: "dm"; peer: string };
 
 /** One row of the conversation list: a group room or a local DM. */
 export interface Conv {

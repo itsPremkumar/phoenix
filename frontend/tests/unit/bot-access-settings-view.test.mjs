@@ -64,9 +64,15 @@ test("provider parser accepts the value envelope and a bare value", () => {
       pools: [{ id: "pool-a" }],
     },
   });
-  assert.deepEqual(enveloped.routing.map((entry) => entry.id), ["openai"]);
+  assert.deepEqual(
+    enveloped.routing.map((entry) => entry.id),
+    ["openai"],
+  );
   assert.deepEqual(enveloped.fallbacks, ["openai"]);
-  assert.deepEqual(enveloped.pools.map((entry) => entry.id), ["pool-a"]);
+  assert.deepEqual(
+    enveloped.pools.map((entry) => entry.id),
+    ["pool-a"],
+  );
 
   const bare = mod.normalizeProviderSettings({ routing: [] });
   assert.deepEqual(bare.routing, []);
@@ -95,7 +101,10 @@ test("provider parser tolerates string entries and alternate id keys", () => {
       pools: "not-a-list",
     },
   });
-  assert.deepEqual(parsed.routing.map((entry) => entry.id), ["anthropic", "openai", "local"]);
+  assert.deepEqual(
+    parsed.routing.map((entry) => entry.id),
+    ["anthropic", "openai", "local"],
+  );
   assert.deepEqual(parsed.fallbacks, ["openai", "backup"]);
   assert.equal(parsed.pools, null);
 });
@@ -104,7 +113,10 @@ test("providerAccounts reports only a status the server sent", () => {
   const settings = mod.normalizeProviderSettings({
     value: {
       pools: [{ provider: "a", status: "ready" }, { provider: "b" }],
-      routing: [{ provider: "a", status: "ignored" }, { provider: "c", health: "ok" }],
+      routing: [
+        { provider: "a", status: "ignored" },
+        { provider: "c", health: "ok" },
+      ],
     },
   });
   assert.deepEqual(mod.providerAccounts(settings), [
@@ -127,7 +139,13 @@ test("provider parsing strips credential-shaped fields and raw-key values", () =
           note: "sk-live-abcdefgh",
         },
       ],
-      pools: [{ provider: "openai", key_env: "OPENAI_API_KEY", credentials: { token: "tok-123", region: "us" } }],
+      pools: [
+        {
+          provider: "openai",
+          key_env: "OPENAI_API_KEY",
+          credentials: { token: "tok-123", region: "us" },
+        },
+      ],
     },
   });
   const serialized = JSON.stringify(parsed);
@@ -168,12 +186,18 @@ test("routing order round-trips through the payload", () => {
   const draft = mod.providerSettingsDraft(settings);
   draft.routing = mod.moveEntry(draft.routing, 2, -1);
   const payload = mod.providerSettingsPayload(draft);
-  assert.deepEqual(payload.routing.map((entry) => entry.provider), ["a", "c", "b"]);
+  assert.deepEqual(
+    payload.routing.map((entry) => entry.provider),
+    ["a", "c", "b"],
+  );
 });
 
 test("addProviderId appends once and refuses empty/duplicates", () => {
   const base = [{ id: "a", raw: { provider: "a" } }];
-  assert.deepEqual(mod.addProviderId(base, " b ").map((entry) => entry.id), ["a", "b"]);
+  assert.deepEqual(
+    mod.addProviderId(base, " b ").map((entry) => entry.id),
+    ["a", "b"],
+  );
   assert.deepEqual(mod.addProviderId(base, "a"), base);
   assert.deepEqual(mod.addProviderId(base, "  "), base);
   assert.deepEqual(mod.removeAt(["a", "b", "c"], 1), ["a", "c"]);
@@ -230,7 +254,9 @@ test("an unknown approval mode is preserved verbatim", () => {
 });
 
 test("an edited guardrail value is parsed, an untouched one keeps its original type", () => {
-  const settings = mod.normalizeSafetySettings({ value: { guardrails: { retries: "3", dry_run: "false" } } });
+  const settings = mod.normalizeSafetySettings({
+    value: { guardrails: { retries: "3", dry_run: "false" } },
+  });
   const draft = mod.safetySettingsDraft(settings);
   assert.deepEqual(mod.guardrailsToObject(draft.guardrails), { retries: "3", dry_run: "false" });
   draft.guardrails[0].text = "5";
@@ -254,13 +280,18 @@ test("providers fetch/save use the per-bot settings route and the value envelope
   const fetched = await mod.fetchBotProviderSettings("a/b");
   assert.equal(http.calls[0].method, "GET");
   assert.equal(http.calls[0].path, "/bots/a%2Fb/settings/providers");
-  assert.deepEqual(fetched.routing.map((entry) => entry.id), ["a"]);
+  assert.deepEqual(
+    fetched.routing.map((entry) => entry.id),
+    ["a"],
+  );
 
   http.responses.push({ value: { routing: [{ provider: "a" }], fallbacks: ["b"] } });
   await mod.saveBotProviderSettings("quill", { routing: [{ provider: "a" }], fallbacks: ["b"] });
   assert.equal(http.calls[1].method, "PUT");
   assert.equal(http.calls[1].path, "/bots/quill/settings/providers");
-  assert.deepEqual(http.calls[1].payload, { value: { routing: [{ provider: "a" }], fallbacks: ["b"] } });
+  assert.deepEqual(http.calls[1].payload, {
+    value: { routing: [{ provider: "a" }], fallbacks: ["b"] },
+  });
 });
 
 test("safety fetch/save use the per-bot settings route and the value envelope", async () => {
@@ -277,7 +308,9 @@ test("safety fetch/save use the per-bot settings route and the value envelope", 
   await mod.saveBotSafetySettings("quill", { approval_mode: "off", guardrails: { dry_run: true } });
   assert.equal(http.calls[1].method, "PUT");
   assert.equal(http.calls[1].path, "/bots/quill/settings/safety");
-  assert.deepEqual(http.calls[1].payload, { value: { approval_mode: "off", guardrails: { dry_run: true } } });
+  assert.deepEqual(http.calls[1].payload, {
+    value: { approval_mode: "off", guardrails: { dry_run: true } },
+  });
 });
 
 /* ── View pins ─────────────────────────────────────────────────────────── */

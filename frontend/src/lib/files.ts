@@ -59,7 +59,9 @@ function normalizeUploadList(data: unknown): UploadedFile[] | null {
   const hasEnvelopeList =
     data &&
     typeof data === "object" &&
-    ["files", "uploads", "data"].some((key) => Array.isArray((data as Record<string, unknown>)[key]));
+    ["files", "uploads", "data"].some((key) =>
+      Array.isArray((data as Record<string, unknown>)[key]),
+    );
   if (!Array.isArray(data) && !hasEnvelopeList) return null;
   return asList(data, ["files", "uploads", "data"]).map((file) => ({
     name: String(pick(file, ["filename", "name", "path"], "")),
@@ -77,7 +79,9 @@ export async function listUploads(threadId: string): Promise<UploadedFile[]> {
 
 async function listUploadsForPreflight(threadId: string): Promise<UploadedFile[]> {
   const response = await apiFetch(`/threads/${encodeURIComponent(threadId)}/uploads/list`);
-  const data = await response.json().catch(() => { throw new ApiClientError("response"); });
+  const data = await response.json().catch(() => {
+    throw new ApiClientError("response");
+  });
   const uploads = normalizeUploadList(data);
   if (!uploads) throw new ApiClientError("response");
   return uploads;
@@ -85,7 +89,9 @@ async function listUploadsForPreflight(threadId: string): Promise<UploadedFile[]
 
 async function getUploadLimits(threadId: string): Promise<UploadLimits> {
   const response = await apiFetch(`/threads/${encodeURIComponent(threadId)}/uploads/limits`);
-  const body = await response.json().catch(() => { throw new ApiClientError("response"); });
+  const body = await response.json().catch(() => {
+    throw new ApiClientError("response");
+  });
   const maxBytes = Number(pick(body, ["max_bytes"], Number.NaN));
   const maxFiles = Number(pick(body, ["max_files"], Number.NaN));
   const rawAllowedTypes: unknown = pick(body, ["allowed_types"], null);
@@ -108,7 +114,10 @@ async function getUploadLimits(threadId: string): Promise<UploadLimits> {
   return { maxBytes, maxFiles, allowedTypes: new Set(allowedTypes) };
 }
 
-export async function uploadFiles(threadId: string, files: FileList | File[]): Promise<UploadedFile[]> {
+export async function uploadFiles(
+  threadId: string,
+  files: FileList | File[],
+): Promise<UploadedFile[]> {
   // The uploads route takes JSON {filename, content, content_type}, not
   // multipart. Use apiFetch directly (as before) so transport failures keep
   // the ApiClientError type the rest of the chat shell recognizes.
@@ -141,7 +150,9 @@ export async function uploadFiles(threadId: string, files: FileList | File[]): P
         content_type: file.type || "application/octet-stream",
       }),
     });
-    const body = await res.json().catch(() => { throw new ApiClientError("response"); });
+    const body = await res.json().catch(() => {
+      throw new ApiClientError("response");
+    });
     // The route returns a single object; older builds wrapped it in a list.
     const row = Array.isArray(body)
       ? (body[0] ?? {})
@@ -156,9 +167,11 @@ export async function uploadFiles(threadId: string, files: FileList | File[]): P
 }
 
 export async function deleteUpload(threadId: string, filename: string): Promise<void> {
-  await send(`/threads/${encodeURIComponent(threadId)}/uploads/${encodeURIComponent(filename)}`, "DELETE");
+  await send(
+    `/threads/${encodeURIComponent(threadId)}/uploads/${encodeURIComponent(filename)}`,
+    "DELETE",
+  );
 }
-
 
 function artifactPath(threadId: string, path: string): string {
   const clean = path.replace(/^\/+/, "");
@@ -174,7 +187,12 @@ export function artifactUrl(threadId: string, path: string, download = false): s
 export async function previewArtifact(threadId: string, path: string): Promise<string> {
   const res = await apiFetch(artifactPath(threadId, path));
   const type = (res.headers.get("content-type") || "").toLowerCase();
-  if (!type.startsWith("text/") && !type.includes("json") && !type.includes("markdown") && type !== "") {
+  if (
+    !type.startsWith("text/") &&
+    !type.includes("json") &&
+    !type.includes("markdown") &&
+    type !== ""
+  ) {
     // Try decoding anyway for typical code/text without content-type
     if (!/\.(txt|md|json|yaml|yml|csv|log|py|ts|tsx|js|jsx|css|html|xml|sh)$/i.test(path)) {
       await cancelArtifactBody(res);
@@ -183,4 +201,3 @@ export async function previewArtifact(threadId: string, path: string): Promise<s
   }
   return readArtifactPreview(res);
 }
-

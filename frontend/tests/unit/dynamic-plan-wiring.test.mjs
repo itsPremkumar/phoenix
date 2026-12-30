@@ -37,7 +37,7 @@ test("the preview renders the observed count and the echoed proposal", () => {
 test("the panel says the route returns no intent, goal or resource assembly", () => {
   assert.match(
     section,
-    /no intent classification,\s+goal\s+decomposition or resource assembly/,
+    /no intent classification,\s+goal\s+decomposition\s+or\s+resource\s+assembly/,
   );
 });
 

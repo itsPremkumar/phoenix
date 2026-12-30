@@ -11,12 +11,12 @@
  * a denied permission surfaces a worded remedy, never a silent no-op.
  */
 
-import { useState, type ReactNode } from "react";
 import { Check, ChevronDown, Coins, Copy, Cpu, type LucideIcon } from "lucide-react";
-import { formatCost, formatTokenCount, type RunUsage } from "@/lib/runs";
-import { TONE_TEXT, TONE_BG, TONE_BORDER } from "@/lib/ui-catalog";
-import { COPIED_FEEDBACK_MS } from "@/lib/timings";
+import { type ReactNode, useState } from "react";
 import { Badge } from "@/components/ui";
+import { formatCost, formatTokenCount, type RunUsage } from "@/lib/runs";
+import { COPIED_FEEDBACK_MS } from "@/lib/timings";
+import { TONE_BG, TONE_BORDER, TONE_TEXT } from "@/lib/ui-catalog";
 
 /** Stable aliases for existing importers; the tables live in `lib/ui-catalog`. */
 export const KIND_TEXT = TONE_TEXT;
@@ -68,11 +68,7 @@ export function CopyButton({ text, label, className = "" }: CopyButtonProps) {
       title={failed ? "Copy failed — check clipboard permission" : label}
       aria-label={label}
       className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 min-h-6 text-[11px] font-medium transition-colors hover:bg-muted/70 ${
-        failed
-          ? "text-destructive"
-          : copied
-            ? "text-emerald-500"
-            : "text-muted-foreground"
+        failed ? "text-destructive" : copied ? "text-emerald-500" : "text-muted-foreground"
       } ${className}`}
     >
       {failed ? (
@@ -88,13 +84,7 @@ export function CopyButton({ text, label, className = "" }: CopyButtonProps) {
 }
 
 /** Chevron used by collapsible agent-UI blocks. */
-export function DisclosureChevron({
-  open,
-  className = "",
-}: {
-  open: boolean;
-  className?: string;
-}) {
+export function DisclosureChevron({ open, className = "" }: { open: boolean; className?: string }) {
   return (
     <ChevronDown
       className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "" : "-rotate-90"} ${className}`.trim()}
@@ -115,7 +105,17 @@ export function FileHeaderRow(props: {
   children?: ReactNode;
   copyLabel?: string;
 }) {
-  const { open, onToggle, title, icon, label, path, pathIcon, children, copyLabel = "Copy file path" } = props;
+  const {
+    open,
+    onToggle,
+    title,
+    icon,
+    label,
+    path,
+    pathIcon,
+    children,
+    copyLabel = "Copy file path",
+  } = props;
   return (
     <div className="flex items-center gap-1 px-1.5 py-1">
       <button
@@ -204,9 +204,12 @@ export function UsageStatTiles(props: {
       </div>
       <div className="rounded-xl bg-muted/40 p-2.5 text-center">
         <div className="text-sm font-bold flex items-center justify-center gap-1">
-          <CostIcon className="size-3.5 text-primary" aria-hidden="true" /> {formatCost(props.totalCost, props.currency) ?? "—"}
+          <CostIcon className="size-3.5 text-primary" aria-hidden="true" />{" "}
+          {formatCost(props.totalCost, props.currency) ?? "—"}
         </div>
-        <div className="text-[11px] text-muted-foreground">{props.pricingConfigured ? "estimated cost" : "cost unavailable"}</div>
+        <div className="text-[11px] text-muted-foreground">
+          {props.pricingConfigured ? "estimated cost" : "cost unavailable"}
+        </div>
       </div>
     </div>
   );
@@ -221,12 +224,24 @@ export function UsageCallRow(props: {
   const { row, currency, showCost } = props;
   return (
     <div className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] flex items-center gap-2 flex-wrap">
-      <span className="font-mono text-[11px] text-muted-foreground w-8 shrink-0">{row.seq ?? "—"}</span>
+      <span className="font-mono text-[11px] text-muted-foreground w-8 shrink-0">
+        {row.seq ?? "—"}
+      </span>
       <span className="font-mono font-semibold">{row.model ?? "model unknown"}</span>
-      <Badge tone={row.source === "subagent" ? "purple" : "blue"}>{row.caller ?? (row.source === "subagent" ? "subagent" : "llm")}</Badge>
-      {row.status && <Badge tone={row.status === "completed" ? "green" : "red"}>{row.status}</Badge>}
-      {row.call_index !== null && <span className="text-muted-foreground font-mono">call {row.call_index}</span>}
-      {row.latency_ms !== null && <span className="text-muted-foreground font-mono">{Math.round(row.latency_ms / 100) / 10}s</span>}
+      <Badge tone={row.source === "subagent" ? "purple" : "blue"}>
+        {row.caller ?? (row.source === "subagent" ? "subagent" : "llm")}
+      </Badge>
+      {row.status && (
+        <Badge tone={row.status === "completed" ? "green" : "red"}>{row.status}</Badge>
+      )}
+      {row.call_index !== null && (
+        <span className="text-muted-foreground font-mono">call {row.call_index}</span>
+      )}
+      {row.latency_ms !== null && (
+        <span className="text-muted-foreground font-mono">
+          {Math.round(row.latency_ms / 100) / 10}s
+        </span>
+      )}
       <span className="text-muted-foreground font-mono ml-auto">
         {formatTokenCount(row.input_tokens)} in / {formatTokenCount(row.output_tokens)} out
         {showCost ? <> · {formatCost(row.cost, currency) ?? "—"}</> : null}

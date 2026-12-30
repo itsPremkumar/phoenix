@@ -8,20 +8,14 @@
 // "not reported" as if nothing existed. A bound project or company is a real
 // link (or the section's own open handler), never a name-shaped string.
 
-import { useState, type ReactNode } from "react";
+import { type ReactNode, useState } from "react";
+import { GroupProfilePanel } from "@/components/groups/GroupProfilePanel";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { Btn, DetailRow, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
 import { text } from "@/lib/api-envelope";
 import { deleteRoom } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
 import { companyViewUrl, projectViewUrl } from "@/lib/workspace-view";
-import { GroupProfilePanel } from "@/components/groups/GroupProfilePanel";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import {
-  Btn,
-  DetailRow,
-  EmptyState,
-  ErrorBox,
-  SkeletonList,
-} from "@/components/ui";
 import { Avatar } from "./Avatar";
 import { railReadState } from "./context-rail";
 import type { MessagesModel } from "./useMessagesWorkspace";
@@ -54,11 +48,8 @@ export function DetailsPane(props: {
 
   if (!sel) return null;
   const isGroup = sel.kind === "group";
-  const roomNode = isGroup
-    ? (tree.find((node) => node.name === sel.name) ?? null)
-    : null;
-  const roomId =
-    roomNode?.room_id ?? activeRoster?.room_id ?? (isGroup ? sel.name : sel.peer);
+  const roomNode = isGroup ? (tree.find((node) => node.name === sel.name) ?? null) : null;
+  const roomId = roomNode?.room_id ?? activeRoster?.room_id ?? (isGroup ? sel.name : sel.peer);
   const kindLabel = isGroup ? "Group room" : "Direct thread";
 
   const metadataState = railReadState({
@@ -98,10 +89,7 @@ export function DetailsPane(props: {
         {project.name}
       </button>
     ) : (
-      <a
-        href={projectViewUrl(project.id)}
-        className="font-semibold text-primary hover:underline"
-      >
+      <a href={projectViewUrl(project.id)} className="font-semibold text-primary hover:underline">
         {project.name}
       </a>
     )
@@ -147,10 +135,7 @@ export function DetailsPane(props: {
     <div className="space-y-3">
       <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-1">
         <p className="text-xs font-bold">Room details</p>
-        <DetailRow
-          label="Room"
-          value={sel.kind === "group" ? `# ${sel.name}` : sel.peer}
-        />
+        <DetailRow label="Room" value={sel.kind === "group" ? `# ${sel.name}` : sel.peer} />
         <DetailRow label="Room id" value={roomId} mono />
         <DetailRow label="Kind" value={kindLabel} />
         <DetailRow
@@ -159,12 +144,7 @@ export function DetailsPane(props: {
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-flex -space-x-1.5" aria-hidden="true">
                 {activeMembers.slice(0, 4).map((name) => (
-                  <Avatar
-                    key={name}
-                    name={name}
-                    avatar={props.avatars?.[name] ?? null}
-                    size="sm"
-                  />
+                  <Avatar key={name} name={name} avatar={props.avatars?.[name] ?? null} size="sm" />
                 ))}
               </span>
               {activeMembers.length}
@@ -192,11 +172,7 @@ export function DetailsPane(props: {
             <>
               {metadataFields.map((field) =>
                 field.value ? (
-                  <DetailRow
-                    key={field.label}
-                    label={field.label}
-                    value={field.value}
-                  />
+                  <DetailRow key={field.label} label={field.label} value={field.value} />
                 ) : null,
               )}
               {missingMetadata.length > 0 && (
@@ -256,9 +232,7 @@ export function DetailsPane(props: {
                   className="rounded-lg bg-muted/40 px-2 py-1.5"
                 >
                   <div className="flex items-baseline justify-between gap-2">
-                    <p className="min-w-0 truncate text-xs font-semibold">
-                      {eventType}
-                    </p>
+                    <p className="min-w-0 truncate text-xs font-semibold">{eventType}</p>
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {stamp || "time not reported"}
                     </span>
@@ -282,8 +256,8 @@ export function DetailsPane(props: {
           Close conversation
         </Btn>
         <p className="text-xs text-muted-foreground">
-          Closing hides the conversation here. The group and its history stay on
-          the server; open it again from the list.
+          Closing hides the conversation here. The group and its history stay on the server; open it
+          again from the list.
         </p>
         <ConfirmDialog
           open={confirmDeleteRoom}

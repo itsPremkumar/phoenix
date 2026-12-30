@@ -7,21 +7,22 @@
  * ladder the composer's picker reads. The shell keeps the render tree; this
  * hook keeps the state and derivations that feed it.
  */
-import { useRef, useState } from "react";
+
 import type { Dispatch, SetStateAction } from "react";
-import type { ChatMessage } from "@/types/chat";
+import { useRef, useState } from "react";
+import {
+  type TranscriptFollow,
+  useTranscriptFollow,
+} from "@/components/chat/use-transcript-follow";
+import type { TranscriptSearch } from "@/components/chat/use-transcript-search";
+import { FALLBACK_LABELS, FALLBACK_LADDER } from "@/lib/reasoning-effort";
 import {
   ensureIndexVisible,
   initialStart,
   nextWindowState,
   type TranscriptWindowState,
 } from "@/lib/transcript-window";
-import { FALLBACK_LABELS, FALLBACK_LADDER } from "@/lib/reasoning-effort";
-import {
-  useTranscriptFollow,
-  type TranscriptFollow,
-} from "@/components/chat/use-transcript-follow";
-import type { TranscriptSearch } from "@/components/chat/use-transcript-search";
+import type { ChatMessage } from "@/types/chat";
 
 export interface TranscriptWiringOptions {
   /** The visible transcript: the window and search index derive from it. */

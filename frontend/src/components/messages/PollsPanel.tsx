@@ -7,8 +7,8 @@
 // polls". Each poll is its own card with its own busy/error state, so one
 // failed vote cannot replace the list with an error screen.
 
-import { useState } from "react";
 import { Plus } from "lucide-react";
+import { useState } from "react";
 import { Btn, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
 import { railReadState } from "./context-rail";
 import { PollCard } from "./PollCard";
@@ -56,10 +56,7 @@ export function PollsPanel({ model }: { model: MessagesModel }) {
       ) : pollState === "loading" ? (
         <SkeletonList rows={2} />
       ) : pollState === "empty" ? (
-        <EmptyState
-          title="No polls yet"
-          hint="Ask the room a question with two or more options."
-        />
+        <EmptyState title="No polls yet" hint="Ask the room a question with two or more options." />
       ) : (
         <div className="space-y-2">
           {polls.map((poll) => (

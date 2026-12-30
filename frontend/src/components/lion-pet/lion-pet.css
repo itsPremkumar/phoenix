@@ -39,7 +39,9 @@
   max-width: 100%;
   cursor: grab;
   filter: drop-shadow(0 18px 20px rgb(15 23 42 / 0.28));
-  transition: filter 180ms ease, transform 180ms ease;
+  transition:
+    filter 180ms ease,
+    transform 180ms ease;
 }
 
 .lion-pet-hit-area:hover,
@@ -265,7 +267,11 @@
   color: rgb(203 213 225 / 0.72);
   font-size: 0.52rem;
   line-height: 1.1;
-  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 140ms ease;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    color 140ms ease,
+    transform 140ms ease;
 }
 
 .lion-pet-skin-button:hover,
@@ -303,7 +309,11 @@
   color: rgb(203 213 225 / 0.78);
   font-size: 0.52rem;
   line-height: 1.1;
-  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 140ms ease;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    color 140ms ease,
+    transform 140ms ease;
 }
 
 .lion-pet-action-button:hover,
@@ -457,7 +467,9 @@
   color: var(--lion-warm-ink);
   opacity: 0;
   transform: translateY(-3px);
-  transition: opacity 160ms ease, transform 160ms ease;
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease;
 }
 
 .lion-pet-settings-hint {
@@ -481,7 +493,9 @@
      would sit over the pet's corner eating clicks. These go live only while it
      is actually shown. */
   pointer-events: none;
-  transition: opacity 160ms ease, transform 160ms ease;
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease;
 }
 
 .lion-pet-close-button:focus-visible {
@@ -573,223 +587,468 @@
 }
 
 @keyframes lion-prowl {
-  0%, 100% { transform: translateX(0) translateY(2px) rotate(-1deg) scaleY(0.96); }
-  50% { transform: translateX(5px) translateY(4px) rotate(1deg) scaleY(0.94); }
+  0%,
+  100% {
+    transform: translateX(0) translateY(2px) rotate(-1deg) scaleY(0.96);
+  }
+  50% {
+    transform: translateX(5px) translateY(4px) rotate(1deg) scaleY(0.94);
+  }
 }
 
 @keyframes lion-hunt {
-  0%, 100% { transform: translateX(0) translateY(4px) rotate(-2deg) scale(1.02, 0.9); }
-  50% { transform: translateX(3px) translateY(1px) rotate(2deg) scale(1.04, 0.88); }
+  0%,
+  100% {
+    transform: translateX(0) translateY(4px) rotate(-2deg) scale(1.02, 0.9);
+  }
+  50% {
+    transform: translateX(3px) translateY(1px) rotate(2deg) scale(1.04, 0.88);
+  }
 }
 
 @keyframes lion-shake {
-  0%, 100% { transform: rotate(0); }
-  25% { transform: rotate(-2deg) translateX(-2px); }
-  75% { transform: rotate(2deg) translateX(2px); }
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  25% {
+    transform: rotate(-2deg) translateX(-2px);
+  }
+  75% {
+    transform: rotate(2deg) translateX(2px);
+  }
 }
 
 @keyframes lion-spin {
-  0% { transform: rotate(0) scale(0.92); }
-  50% { transform: rotate(180deg) translateY(-8px) scale(1.08); }
-  100% { transform: rotate(360deg) scale(1); }
+  0% {
+    transform: rotate(0) scale(0.92);
+  }
+  50% {
+    transform: rotate(180deg) translateY(-8px) scale(1.08);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
 }
 
 @keyframes lion-leg-step-a {
-  0% { transform: rotate(0deg) translateY(0); }
-  50% { transform: rotate(-8deg) translateY(-4px); }
-  100% { transform: rotate(5deg) translateY(0); }
+  0% {
+    transform: rotate(0deg) translateY(0);
+  }
+  50% {
+    transform: rotate(-8deg) translateY(-4px);
+  }
+  100% {
+    transform: rotate(5deg) translateY(0);
+  }
 }
 
 @keyframes lion-leg-step-b {
-  0% { transform: rotate(0deg) translateY(0); }
-  50% { transform: rotate(8deg) translateY(-4px); }
-  100% { transform: rotate(-5deg) translateY(0); }
+  0% {
+    transform: rotate(0deg) translateY(0);
+  }
+  50% {
+    transform: rotate(8deg) translateY(-4px);
+  }
+  100% {
+    transform: rotate(-5deg) translateY(0);
+  }
 }
 
 @keyframes lion-leg-run-a {
-  0% { transform: rotate(-3deg) translateY(0); }
-  50% { transform: rotate(-18deg) translateY(-8px); }
-  100% { transform: rotate(10deg) translateY(0); }
+  0% {
+    transform: rotate(-3deg) translateY(0);
+  }
+  50% {
+    transform: rotate(-18deg) translateY(-8px);
+  }
+  100% {
+    transform: rotate(10deg) translateY(0);
+  }
 }
 
 @keyframes lion-leg-run-b {
-  0% { transform: rotate(3deg) translateY(0); }
-  50% { transform: rotate(18deg) translateY(-8px); }
-  100% { transform: rotate(-10deg) translateY(0); }
+  0% {
+    transform: rotate(3deg) translateY(0);
+  }
+  50% {
+    transform: rotate(18deg) translateY(-8px);
+  }
+  100% {
+    transform: rotate(-10deg) translateY(0);
+  }
 }
 
 @keyframes lion-leg-prowl-a {
-  0% { transform: rotate(0) translateY(0); }
-  50% { transform: rotate(-5deg) translateY(-2px); }
-  100% { transform: rotate(3deg) translateY(0); }
+  0% {
+    transform: rotate(0) translateY(0);
+  }
+  50% {
+    transform: rotate(-5deg) translateY(-2px);
+  }
+  100% {
+    transform: rotate(3deg) translateY(0);
+  }
 }
 
 @keyframes lion-leg-prowl-b {
-  0% { transform: rotate(0) translateY(0); }
-  50% { transform: rotate(5deg) translateY(-2px); }
-  100% { transform: rotate(-3deg) translateY(0); }
+  0% {
+    transform: rotate(0) translateY(0);
+  }
+  50% {
+    transform: rotate(5deg) translateY(-2px);
+  }
+  100% {
+    transform: rotate(-3deg) translateY(0);
+  }
 }
 
 @keyframes lion-leg-hunt {
-  0%, 100% { transform: rotate(0) translateY(0); }
-  35% { transform: rotate(-15deg) translateY(-10px); }
-  70% { transform: rotate(5deg) translateY(0); }
+  0%,
+  100% {
+    transform: rotate(0) translateY(0);
+  }
+  35% {
+    transform: rotate(-15deg) translateY(-10px);
+  }
+  70% {
+    transform: rotate(5deg) translateY(0);
+  }
 }
 
 @keyframes lion-leg-hunt-idle {
-  0%, 100% { transform: rotate(0) translateY(1px); }
-  50% { transform: rotate(2deg) translateY(0); }
+  0%,
+  100% {
+    transform: rotate(0) translateY(1px);
+  }
+  50% {
+    transform: rotate(2deg) translateY(0);
+  }
 }
 
 @keyframes lion-leg-tuck {
-  0%, 100% { transform: rotate(0) translateY(0); }
-  40% { transform: rotate(16deg) translateY(-9px) scaleY(0.85); }
-  75% { transform: rotate(-8deg) translateY(2px) scaleY(1.05); }
+  0%,
+  100% {
+    transform: rotate(0) translateY(0);
+  }
+  40% {
+    transform: rotate(16deg) translateY(-9px) scaleY(0.85);
+  }
+  75% {
+    transform: rotate(-8deg) translateY(2px) scaleY(1.05);
+  }
 }
 
 @keyframes lion-leg-sleep {
-  0%, 100% { transform: rotate(0) translateY(2px) scaleY(0.92); }
-  50% { transform: rotate(2deg) translateY(4px) scaleY(0.9); }
+  0%,
+  100% {
+    transform: rotate(0) translateY(2px) scaleY(0.92);
+  }
+  50% {
+    transform: rotate(2deg) translateY(4px) scaleY(0.9);
+  }
 }
 
 @keyframes lion-leg-stretch {
-  0%, 100% { transform: rotate(0) translateY(0); }
-  45% { transform: rotate(-8deg) translateY(-4px) scaleY(1.08); }
+  0%,
+  100% {
+    transform: rotate(0) translateY(0);
+  }
+  45% {
+    transform: rotate(-8deg) translateY(-4px) scaleY(1.08);
+  }
 }
 
 @keyframes lion-head-shake {
-  0%, 100% { transform: rotate(0) translateX(0); }
-  25% { transform: rotate(-3deg) translateX(-2px); }
-  75% { transform: rotate(3deg) translateX(2px); }
+  0%,
+  100% {
+    transform: rotate(0) translateX(0);
+  }
+  25% {
+    transform: rotate(-3deg) translateX(-2px);
+  }
+  75% {
+    transform: rotate(3deg) translateX(2px);
+  }
 }
 
 @keyframes lion-walk {
-  0%, 100% { transform: translateX(0) rotate(-1deg) translateY(0); }
-  50% { transform: translateX(3px) rotate(1deg) translateY(-2px); }
+  0%,
+  100% {
+    transform: translateX(0) rotate(-1deg) translateY(0);
+  }
+  50% {
+    transform: translateX(3px) rotate(1deg) translateY(-2px);
+  }
 }
 
 @keyframes lion-run {
-  0%, 100% { transform: translateX(0) rotate(-3deg) translateY(0); }
-  50% { transform: translateX(7px) rotate(3deg) translateY(-4px); }
+  0%,
+  100% {
+    transform: translateX(0) rotate(-3deg) translateY(0);
+  }
+  50% {
+    transform: translateX(7px) rotate(3deg) translateY(-4px);
+  }
 }
 
 @keyframes lion-jump {
-  0%, 100% { transform: translateY(0) scale(1); }
-  18% { transform: translateY(4px) scale(0.96, 0.9); }
-  52% { transform: translateY(-34px) scale(0.96, 1.06); }
-  78% { transform: translateY(2px) scale(1.04, 0.94); }
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  18% {
+    transform: translateY(4px) scale(0.96, 0.9);
+  }
+  52% {
+    transform: translateY(-34px) scale(0.96, 1.06);
+  }
+  78% {
+    transform: translateY(2px) scale(1.04, 0.94);
+  }
 }
 
 @keyframes lion-roar {
-  0%, 100% { transform: translateY(0) rotate(0); }
-  35% { transform: translateY(-7px) rotate(-2deg) scale(1.04); }
-  70% { transform: translateY(-2px) rotate(2deg) scale(1.02); }
+  0%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  35% {
+    transform: translateY(-7px) rotate(-2deg) scale(1.04);
+  }
+  70% {
+    transform: translateY(-2px) rotate(2deg) scale(1.02);
+  }
 }
 
 @keyframes lion-pounce {
-  0%, 100% { transform: translateY(0) scale(1); }
-  22% { transform: translateY(5px) scale(1.08, 0.88); }
-  58% { transform: translateY(-25px) scale(0.9, 1.12) rotate(-4deg); }
-  82% { transform: translateY(2px) scale(1.06, 0.92) rotate(2deg); }
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  22% {
+    transform: translateY(5px) scale(1.08, 0.88);
+  }
+  58% {
+    transform: translateY(-25px) scale(0.9, 1.12) rotate(-4deg);
+  }
+  82% {
+    transform: translateY(2px) scale(1.06, 0.92) rotate(2deg);
+  }
 }
 
 @keyframes lion-play {
-  0%, 100% { transform: translateY(0) rotate(-2deg); }
-  25% { transform: translateY(-8px) rotate(3deg); }
-  50% { transform: translateY(0) rotate(-3deg); }
-  75% { transform: translateY(-5px) rotate(2deg); }
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2deg);
+  }
+  25% {
+    transform: translateY(-8px) rotate(3deg);
+  }
+  50% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  75% {
+    transform: translateY(-5px) rotate(2deg);
+  }
 }
 
 @keyframes lion-sleep-action {
-  0%, 100% { transform: translateY(2px) scale(0.98); }
-  50% { transform: translateY(5px) scale(0.96); }
+  0%,
+  100% {
+    transform: translateY(2px) scale(0.98);
+  }
+  50% {
+    transform: translateY(5px) scale(0.96);
+  }
 }
 
 @keyframes lion-stretch {
-  0%, 100% { transform: scale(1, 1); }
-  35% { transform: scale(0.9, 1.12) translateY(-3px); }
-  70% { transform: scale(1.08, 0.94) translateY(2px); }
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  35% {
+    transform: scale(0.9, 1.12) translateY(-3px);
+  }
+  70% {
+    transform: scale(1.08, 0.94) translateY(2px);
+  }
 }
 
 @keyframes lion-tail-wag {
-  0% { transform: rotate(-3deg); }
-  100% { transform: rotate(5deg); }
+  0% {
+    transform: rotate(-3deg);
+  }
+  100% {
+    transform: rotate(5deg);
+  }
 }
 
 @keyframes lion-body-step {
-  0% { transform: translateY(0) rotate(-1deg); }
-  100% { transform: translateY(-3px) rotate(1deg); }
+  0% {
+    transform: translateY(0) rotate(-1deg);
+  }
+  100% {
+    transform: translateY(-3px) rotate(1deg);
+  }
 }
 
 @keyframes lion-head-run {
-  0% { transform: rotate(-2deg) translateY(0); }
-  100% { transform: rotate(2deg) translateY(-3px); }
+  0% {
+    transform: rotate(-2deg) translateY(0);
+  }
+  100% {
+    transform: rotate(2deg) translateY(-3px);
+  }
 }
 
 @keyframes lion-shadow-jump {
-  0%, 100% { transform: scaleX(1); opacity: 0.8; }
-  18% { transform: scaleX(0.8); opacity: 0.55; }
-  52% { transform: scaleX(0.55); opacity: 0.3; }
-  78% { transform: scaleX(1.08); opacity: 0.75; }
+  0%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0.8;
+  }
+  18% {
+    transform: scaleX(0.8);
+    opacity: 0.55;
+  }
+  52% {
+    transform: scaleX(0.55);
+    opacity: 0.3;
+  }
+  78% {
+    transform: scaleX(1.08);
+    opacity: 0.75;
+  }
 }
 
 @keyframes lion-decoration-pulse {
-  0% { opacity: 0.35; transform: scale(0.9); }
-  100% { opacity: 1; transform: scale(1.05); }
+  0% {
+    opacity: 0.35;
+    transform: scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
 }
 
 @keyframes lion-breathe {
-  0%, 100% { transform: translateY(0) scale(1); }
-  50% { transform: translateY(-2px) scale(1.012); }
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.012);
+  }
 }
 
 @keyframes lion-shadow-breathe {
-  0%, 100% { transform: scaleX(1); opacity: 0.8; }
-  50% { transform: scaleX(0.92); opacity: 0.58; }
+  0%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0.8;
+  }
+  50% {
+    transform: scaleX(0.92);
+    opacity: 0.58;
+  }
 }
 
 @keyframes lion-think {
-  0%, 100% { transform: rotate(-1deg) translateY(0); }
-  50% { transform: rotate(1deg) translateY(-4px); }
+  0%,
+  100% {
+    transform: rotate(-1deg) translateY(0);
+  }
+  50% {
+    transform: rotate(1deg) translateY(-4px);
+  }
 }
 
 @keyframes lion-work {
-  0%, 100% { transform: translateX(0) rotate(0); }
-  25% { transform: translateX(-2px) rotate(-1deg); }
-  75% { transform: translateX(2px) rotate(1deg); }
+  0%,
+  100% {
+    transform: translateX(0) rotate(0);
+  }
+  25% {
+    transform: translateX(-2px) rotate(-1deg);
+  }
+  75% {
+    transform: translateX(2px) rotate(1deg);
+  }
 }
 
 @keyframes lion-alert {
-  0%, 100% { transform: translateY(0) rotate(0); }
-  50% { transform: translateY(-5px) rotate(-2deg); }
+  0%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  50% {
+    transform: translateY(-5px) rotate(-2deg);
+  }
 }
 
 @keyframes lion-celebrate {
-  0%, 100% { transform: translateY(0) scale(1); }
-  35% { transform: translateY(-10px) scale(1.06) rotate(-2deg); }
-  70% { transform: translateY(-3px) scale(1.02) rotate(2deg); }
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  35% {
+    transform: translateY(-10px) scale(1.06) rotate(-2deg);
+  }
+  70% {
+    transform: translateY(-3px) scale(1.02) rotate(2deg);
+  }
 }
 
 @keyframes lion-error {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-2px) rotate(-1deg); }
-  75% { transform: translateX(2px) rotate(1deg); }
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-2px) rotate(-1deg);
+  }
+  75% {
+    transform: translateX(2px) rotate(1deg);
+  }
 }
 
 @keyframes lion-sleep {
-  0%, 100% { transform: translateY(2px) scale(0.98); }
-  50% { transform: translateY(5px) scale(0.96); }
+  0%,
+  100% {
+    transform: translateY(2px) scale(0.98);
+  }
+  50% {
+    transform: translateY(5px) scale(0.96);
+  }
 }
 
 @keyframes lion-bubble-in {
-  from { opacity: 0; transform: translateY(5px) scale(0.96); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 @keyframes lion-heart-pop {
-  0% { opacity: 0; transform: translateY(8px) scale(0.5); }
-  25% { opacity: 1; transform: translateY(0) scale(1.15); }
-  100% { opacity: 0; transform: translateY(-28px) scale(0.8); }
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.5);
+  }
+  25% {
+    opacity: 1;
+    transform: translateY(0) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.8);
+  }
 }
 
 @media (max-width: 720px) {
@@ -829,4 +1088,3 @@
     animation: none;
   }
 }
-

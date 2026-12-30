@@ -8,30 +8,24 @@
 // presence read names its reason and never blanks the roster split, and a
 // failed roster read never blanks the presence list.
 
-import { useState } from "react";
 import { FolderPlus, Users } from "lucide-react";
+import { useState } from "react";
+import { EntityLink } from "@/components/common/EntityLink";
+import { Btn, EmptyState, ErrorBox, inputCls, SkeletonList } from "@/components/ui";
 import {
   addRoomMember,
+  type MemberPresence,
   removeRoomMember,
   setMemberExcluded,
-  type MemberPresence,
 } from "@/lib/comm";
-import { acceptsSubgroups, buildTree, membershipHeadline } from "@/lib/groups-tree";
 import { updateGroupProfile } from "@/lib/groups-profile";
+import { acceptsSubgroups, buildTree, membershipHeadline } from "@/lib/groups-tree";
 import { errMsg } from "@/lib/http";
-import { EntityLink } from "@/components/common/EntityLink";
-import {
-  Btn,
-  EmptyState,
-  ErrorBox,
-  SkeletonList,
-  inputCls,
-} from "@/components/ui";
-import { MemberRow } from "./MemberRow";
-import { SubgroupList } from "./SubgroupList";
-import { presenceDotClass, resolvePresence } from "./roster";
-import { resolveIdentity } from "./identity";
 import { railReadState } from "./context-rail";
+import { resolveIdentity } from "./identity";
+import { MemberRow } from "./MemberRow";
+import { presenceDotClass, resolvePresence } from "./roster";
+import { SubgroupList } from "./SubgroupList";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 /**
@@ -119,9 +113,7 @@ export function MembersPanel(props: {
   const stateLabel = (entry: MemberPresence) =>
     entry.state ? entry.detail || resolvePresence(entry.state).label : "";
   /** Members the roster listed without a presence state. */
-  const unreportedState = activePresence.filter(
-    (entry) => !entry.state,
-  ).length;
+  const unreportedState = activePresence.filter((entry) => !entry.state).length;
 
   return (
     <section className="rounded-xl border border-border/60 bg-card/50 p-3 space-y-2">
@@ -209,10 +201,8 @@ export function MembersPanel(props: {
           ))}
           {unreportedState > 0 && (
             <p className="px-1.5 text-xs text-muted-foreground">
-              No presence state was reported for {unreportedState} of{" "}
-              {activePresence.length} member
-              {activePresence.length === 1 ? "" : "s"}; those rows keep a
-              neutral dot.
+              No presence state was reported for {unreportedState} of {activePresence.length} member
+              {activePresence.length === 1 ? "" : "s"}; those rows keep a neutral dot.
             </p>
           )}
         </div>
@@ -309,9 +299,7 @@ export function MembersPanel(props: {
               key={`inh-${b.name}`}
               name={b.name}
               avatars={props.avatars}
-              state={
-                activePresence.find((p) => p.name === b.name)?.state ?? null
-              }
+              state={activePresence.find((p) => p.name === b.name)?.state ?? null}
               detail={`via ${b.via}`}
               title={`${b.name} is in this group because ${b.via} includes them — not added here.`}
             />
@@ -333,13 +321,9 @@ export function MembersPanel(props: {
                 key={`rule-${b.name}`}
                 name={b.name}
                 avatars={props.avatars}
-                state={
-                  activePresence.find((p) => p.name === b.name)?.state ?? null
-                }
+                state={activePresence.find((p) => p.name === b.name)?.state ?? null}
                 detail={
-                  rule
-                    ? rule.label || `${rule.field} ${rule.op} ${rule.value}`
-                    : "matched a rule"
+                  rule ? rule.label || `${rule.field} ${rule.op} ${rule.value}` : "matched a rule"
                 }
                 title={
                   rule
@@ -370,10 +354,7 @@ export function MembersPanel(props: {
                   className="size-2 rounded-full shrink-0 bg-muted-foreground/30"
                   aria-hidden="true"
                 />
-                <span
-                  className="flex-1 truncate font-semibold"
-                  style={{ color: identity.accent }}
-                >
+                <span className="flex-1 truncate font-semibold" style={{ color: identity.accent }}>
                   {identity.displayName}
                 </span>
                 <button
@@ -400,12 +381,8 @@ export function MembersPanel(props: {
             EXPIRED ({activeBuckets.expired.length})
           </p>
           {activeBuckets.expired.map((name) => (
-            <p
-              key={`exp-${name}`}
-              className="text-xs text-muted-foreground px-1.5 py-1"
-            >
-              {name} — borrowed here and past its expiry, so no longer
-              participating.
+            <p key={`exp-${name}`} className="text-xs text-muted-foreground px-1.5 py-1">
+              {name} — borrowed here and past its expiry, so no longer participating.
             </p>
           ))}
         </div>
@@ -431,8 +408,7 @@ export function MembersPanel(props: {
           </p>
           {canNest && (
             <Btn variant="ghost" onClick={() => setSubgroupFor(roomName ?? "")}>
-              <FolderPlus className="size-3.5" aria-hidden="true" /> Add a group
-              inside
+              <FolderPlus className="size-3.5" aria-hidden="true" /> Add a group inside
             </Btn>
           )}
           <SubgroupList

@@ -15,8 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const chatView = read("../../src/components/ChatView.tsx");
 const landing = read("../../src/components/chat-shell/ChatShellLanding.tsx");
@@ -29,8 +28,7 @@ const landing = read("../../src/components/chat-shell/ChatShellLanding.tsx");
  * read as the copy still being on screen. The behaviour is the rendered string,
  * not the prose a developer wrote about it.
  */
-const code = (source) =>
-  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+const code = (source) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 
 const chat = code(chatView);
 const land = code(landing);
@@ -47,10 +45,7 @@ test("the empty state offers no specialist chips and no raw bot count", () => {
   // Both were a second and third copy of a switcher that already exists in the
   // sidebar rail (BotWorkspaceRail renders "Agent options for <bot>").
   assert.ok(!chat.includes("View all {bots.length}"), "the raw bot count is gone");
-  assert.ok(
-    !/bots\.slice\(0, 5\)/.test(chat),
-    "the empty-state specialist chip row is gone",
-  );
+  assert.ok(!/bots\.slice\(0, 5\)/.test(chat), "the empty-state specialist chip row is gone");
 });
 
 test("the chat banner names the specialist once, without the role inline", () => {

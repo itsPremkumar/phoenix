@@ -21,7 +21,7 @@ const notifications = await import(
       "@/lib/http": httpUrl,
       "./notifications-model": moduleUrl("notifications-model"),
     },
-  }),
+  })
 );
 const { setHttpHandler } = await import(httpUrl);
 
@@ -29,7 +29,11 @@ test("a missing sound preference row is unknown, not checked on", async () => {
   setHttpHandler(() => ({ data: [{ kind: "all", enabled: true }] }));
   const prefs = await notifications.fetchNotificationPreferences();
   assert.equal(prefs.enabled_reported, true);
-  assert.equal(prefs.sound_reported, false, "no sound row was stored, so the switch was never read");
+  assert.equal(
+    prefs.sound_reported,
+    false,
+    "no sound row was stored, so the switch was never read",
+  );
 });
 
 test("a missing global row is unknown too, while a stored sound row keeps its value", async () => {

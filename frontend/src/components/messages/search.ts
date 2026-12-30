@@ -12,9 +12,7 @@
 // import is a test failure rather than a second implementation drifting here.
 
 /** Where a message hit opens: a group room or a direct thread. */
-export type SearchTarget =
-  | { kind: "group"; name: string }
-  | { kind: "dm"; peer: string };
+export type SearchTarget = { kind: "group"; name: string } | { kind: "dm"; peer: string };
 
 /** One loaded message, normalized for search. */
 export interface SearchableMessage {
@@ -70,9 +68,7 @@ export function snippetAround(text: string, query: string, radius = 60): string 
   if (at < 0) return `${clean.slice(0, radius * 2)}…`;
   const start = Math.max(0, at - radius);
   const end = Math.min(clean.length, at + q.length + radius);
-  return `${start > 0 ? "…" : ""}${clean.slice(start, end)}${
-    end < clean.length ? "…" : ""
-  }`;
+  return `${start > 0 ? "…" : ""}${clean.slice(start, end)}${end < clean.length ? "…" : ""}`;
 }
 
 /**
@@ -99,9 +95,7 @@ export function searchWorkspace(
     messages: input.messages
       .filter((m) => `${m.content} ${m.sender}`.toLowerCase().includes(q))
       .map((m) => ({ ...m, snippet: snippetAround(m.content, q) })),
-    rooms: input.rooms.filter((r) =>
-      `${r.name} ${r.members.join(" ")}`.toLowerCase().includes(q),
-    ),
+    rooms: input.rooms.filter((r) => `${r.name} ${r.members.join(" ")}`.toLowerCase().includes(q)),
   };
 }
 
@@ -146,9 +140,7 @@ export function searchFailureReason(input: {
 }
 
 /** The shape of the conversation that is open, as far as a hit cares. */
-export type OpenConversation =
-  | { kind: "group"; name: string }
-  | { kind: "dm"; peer: string };
+export type OpenConversation = { kind: "group"; name: string } | { kind: "dm"; peer: string };
 
 /**
  * Does the open conversation hold the place this hit points at?
@@ -156,12 +148,8 @@ export type OpenConversation =
  * Used to drop a jump request once the operator has navigated elsewhere, so a
  * stale target cannot scroll a room they are no longer looking at.
  */
-export function targetIsOpen(
-  target: SearchTarget,
-  open: OpenConversation | null,
-): boolean {
+export function targetIsOpen(target: SearchTarget, open: OpenConversation | null): boolean {
   if (!open) return false;
-  if (target.kind === "group")
-    return open.kind === "group" && open.name === target.name;
+  if (target.kind === "group") return open.kind === "group" && open.name === target.name;
   return open.kind === "dm" && open.peer === target.peer;
 }

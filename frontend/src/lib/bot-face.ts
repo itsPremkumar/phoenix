@@ -24,7 +24,11 @@ export type BotFaceVariant = "idle" | "working";
  * `seedOffset` is the "roll again" affordance: the same name with a different
  * offset yields a different face, and a locked face stores the offset it liked.
  */
-export function botFaceDataUrl(name: string, seedOffset = 0, variant: BotFaceVariant = "idle"): string {
+export function botFaceDataUrl(
+  name: string,
+  seedOffset = 0,
+  variant: BotFaceVariant = "idle",
+): string {
   const base = fnv1a32(name.trim().toLowerCase() || "bot");
   const h = (base ^ (seedOffset * 0x9e3779b9)) >>> 0;
   const hue = h % 360;

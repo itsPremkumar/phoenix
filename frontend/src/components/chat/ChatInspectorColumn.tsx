@@ -10,14 +10,14 @@
 
 import { Suspense } from "react";
 import dynamic from "@/lib/dynamic";
-import { ChatInspector, type ChatInspectorTab } from "./ChatInspector";
-import { RegistrySection, SectionFallback } from "./WorkspaceSections";
-import { registryBotOptions } from "./registry-bots";
-import type { BotProfile } from "@/types/bots";
+import type { InspectorTab } from "@/lib/project-hub";
 import type { Project } from "@/lib/projects";
 import type { WorkspaceContent } from "@/lib/workspace-sheet";
 import type { WorkspaceView } from "@/lib/workspace-view";
-import type { InspectorTab } from "@/lib/project-hub";
+import type { BotProfile } from "@/types/bots";
+import { ChatInspector, type ChatInspectorTab } from "./ChatInspector";
+import { registryBotOptions } from "./registry-bots";
+import { RegistrySection, SectionFallback } from "./WorkspaceSections";
 
 // The agent-workspace sheet only mounts when its inspector tab is opened, so it
 // stays its own chunk instead of riding in the chat shell's first paint.
@@ -84,7 +84,10 @@ export function ChatInspectorColumn({
       badges={{ agent: workspaceContent.total }}
       panels={{
         conversation: (
-          <aside data-lion-pet-keepout="" className="w-80 shrink-0 h-full hidden lg:block overflow-hidden">
+          <aside
+            data-lion-pet-keepout=""
+            className="w-80 shrink-0 h-full hidden lg:block overflow-hidden"
+          >
             <ProjectDetailPanel
               project={activeProject}
               activeThreadId={activeThreadId}
@@ -122,9 +125,7 @@ export function ChatInspectorColumn({
         agent: (
           <div className="flex h-full min-h-0 flex-col">
             <div className="flex items-center justify-between gap-2 border-b border-agent-line-subtle px-3 py-2">
-              <span className="text-xs font-semibold text-agent-ink-primary">
-                Agent workspace
-              </span>
+              <span className="text-xs font-semibold text-agent-ink-primary">Agent workspace</span>
               <button
                 type="button"
                 onClick={() => setView("agents")}

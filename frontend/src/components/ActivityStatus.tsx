@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
 import { Activity, Wifi, WifiOff } from "lucide-react";
+import React from "react";
 import type { ActivityState } from "@/lib/activity";
 import { formatElapsed, phaseLabel } from "@/lib/activity";
 import type { StreamReconnectStatus } from "@/lib/chat-stream";
@@ -69,10 +69,7 @@ export function ActivityStatus({
   return (
     <div className="text-xs">
       <output className="flex items-center gap-2 px-4 py-2">
-        <Activity
-          className="size-4 shrink-0 animate-spin text-primary"
-          aria-hidden="true"
-        />
+        <Activity className="size-4 shrink-0 animate-spin text-primary" aria-hidden="true" />
 
         <span className="min-w-0 truncate">
           <span className="font-semibold text-foreground/90">{actor}</span>
@@ -104,10 +101,7 @@ export function ActivityStatus({
           className="flex items-center gap-2 px-4 pb-2 pl-8 text-[11px] text-amber-600 dark:text-amber-400"
           title="Measured from the last byte this browser received on the run's stream, heartbeat comments included. The Gateway writes one every 15 seconds by default (stream_bridge.heartbeat_interval_seconds)."
         >
-          <span
-            className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
-            aria-hidden="true"
-          />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
           <span className="min-w-0 truncate">{silence}</span>
         </div>
       )}

@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { CompanyDirectoryCard } from "../../components/common/CompanyDirectoryCard";
+import {
+  PageTabs,
+  pageTabIds,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "../../components/patterns";
 import { Button } from "../../components/primitives/Button";
 import { EmptyState, ErrorBox, Field, inputCls } from "../../components/ui";
-import { PageTabs, SettingsCard, SettingsRow, StateBoundary, pageTabIds } from "../../components/patterns";
 import { workspaceCompanyEntry } from "../../lib/company-directory";
 import { followVisibility } from "../../lib/visibility";
 import {
-  createWorkspaceApi,
   type Bot,
   type CompanyAnalytics,
   type CompanyRoom,
@@ -16,6 +21,7 @@ import {
   type CompanyWorkspaceNavigationRequest,
   type CompanyWorkspaceOpenRequest,
   type CompanyWorkspaceTab,
+  createWorkspaceApi,
   type WorkspaceApi,
   type WorkspaceView,
 } from "../../lib/workspace-api";
@@ -106,7 +112,9 @@ function WorkspaceCard({
     >
       <div className="min-w-0">
         <h3 className="text-sm font-semibold text-agent-ink-primary">{title}</h3>
-        {description ? <p className="mt-0.5 text-xs text-agent-ink-secondary">{description}</p> : null}
+        {description ? (
+          <p className="mt-0.5 text-xs text-agent-ink-secondary">{description}</p>
+        ) : null}
       </div>
       {children}
     </section>
@@ -114,13 +122,7 @@ function WorkspaceCard({
 }
 
 /** A labelled figure; `value` is whatever the server measured, never invented. */
-function Metric({
-  label,
-  value,
-}: {
-  label: string;
-  value: ReactNode;
-}) {
+function Metric({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="rounded-xl border border-agent-line-subtle bg-agent-surface-card px-3 py-2.5">
       <div className="text-xs text-agent-ink-tertiary">{label}</div>
@@ -138,9 +140,7 @@ function Meter({ percent, attention = false }: { percent: number; attention?: bo
         className="h-full"
         style={{
           width: `${clamped}%`,
-          background: attention
-            ? "hsl(var(--agent-status-error))"
-            : "hsl(var(--agent-accent-1))",
+          background: attention ? "hsl(var(--agent-status-error))" : "hsl(var(--agent-accent-1))",
         }}
       />
     </div>
@@ -404,7 +404,8 @@ export function CompanyWorkspacePanel({
       setTagline("");
       const rows = await refresh();
       const created = rows.find((company) => company.slug === result.company.slug);
-      if (!created) setActionError("Company was created, but it was not returned by the refreshed list.");
+      if (!created)
+        setActionError("Company was created, but it was not returned by the refreshed list.");
       else setCreating(false);
     } catch (failure) {
       setActionError(failure instanceof Error ? failure.message : "Could not create the company.");
@@ -484,7 +485,9 @@ export function CompanyWorkspacePanel({
         setTab("rooms");
         setActionError(null);
       } catch (failure) {
-        setRoomError(failure instanceof Error ? failure.message : "Could not open the direct chat.");
+        setRoomError(
+          failure instanceof Error ? failure.message : "Could not open the direct chat.",
+        );
       } finally {
         setBusy(false);
       }
@@ -599,9 +602,7 @@ export function CompanyWorkspacePanel({
       setDraft("");
       await openRoom(room.room.name);
     } catch (failure) {
-      setActionError(
-        failure instanceof Error ? failure.message : "Could not post the message.",
-      );
+      setActionError(failure instanceof Error ? failure.message : "Could not post the message.");
     }
   }, [client, draft, openRoom, room, selected]);
 
@@ -725,10 +726,7 @@ export function CompanyWorkspacePanel({
           }
           empty={companiesLoaded && companies.length === 0}
           emptyState={
-            <EmptyState
-              title="No companies yet"
-              hint="Create one to provision its workspace."
-            />
+            <EmptyState title="No companies yet" hint="Create one to provision its workspace." />
           }
           skeleton={<span className="text-xs text-agent-ink-secondary">Loading companies…</span>}
           onRetry={() => void refresh()}
@@ -748,7 +746,11 @@ export function CompanyWorkspacePanel({
                     <span>{company.rooms} rooms</span>
                   </span>
                 }
-                action={<span className="text-xs font-semibold text-agent-accent-1">View full company →</span>}
+                action={
+                  <span className="text-xs font-semibold text-agent-accent-1">
+                    View full company →
+                  </span>
+                }
               />
             ))}
           </div>
@@ -784,7 +786,12 @@ export function CompanyWorkspacePanel({
               >
                 Save name
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setEditingCompany(false)} disabled={busy}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setEditingCompany(false)}
+                disabled={busy}
+              >
                 Cancel
               </Button>
             </>
@@ -802,10 +809,20 @@ export function CompanyWorkspacePanel({
               </Button>
               {confirmingDelete ? (
                 <>
-                  <Button variant="danger" size="sm" onClick={() => void removeCompany()} disabled={busy}>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => void removeCompany()}
+                    disabled={busy}
+                  >
                     Confirm delete
                   </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setConfirmingDelete(false)} disabled={busy}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setConfirmingDelete(false)}
+                    disabled={busy}
+                  >
                     Keep
                   </Button>
                 </>
@@ -818,8 +835,15 @@ export function CompanyWorkspacePanel({
           )}
         </div>
         {view ? (
-          <nav aria-label="Open company workspace in top navigation" className="flex flex-wrap gap-2">
-            <Button variant="secondary" size="sm" onClick={() => navigateToWorkspace("projects", "projects")}>
+          <nav
+            aria-label="Open company workspace in top navigation"
+            className="flex flex-wrap gap-2"
+          >
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigateToWorkspace("projects", "projects")}
+            >
               Open Projects
             </Button>
             <Button
@@ -868,7 +892,9 @@ export function CompanyWorkspacePanel({
             hint="The workspace returned no company for this selection."
           />
         }
-        skeleton={<span className="text-xs text-agent-ink-secondary">Loading company details…</span>}
+        skeleton={
+          <span className="text-xs text-agent-ink-secondary">Loading company details…</span>
+        }
         onRetry={() => {
           if (selected) void open(selected);
         }}
@@ -885,7 +911,9 @@ export function CompanyWorkspacePanel({
                 </span>
               </SettingsRow>
               <SettingsRow label="Status" description="The registry's own status for this company.">
-                <span className="text-sm text-agent-ink-primary">{summary?.status ?? "unavailable"}</span>
+                <span className="text-sm text-agent-ink-primary">
+                  {summary?.status ?? "unavailable"}
+                </span>
               </SettingsRow>
               <SettingsRow label="Company id" description={`Slug: ${view.company.slug}`}>
                 <span className="text-sm text-agent-ink-primary">{view.company.company_id}</span>
@@ -899,7 +927,8 @@ export function CompanyWorkspacePanel({
               <SettingsRow label="Automation" description="Only when analytics answered.">
                 {analytics ? (
                   <span className="text-sm text-agent-ink-primary">
-                    {analytics.automation_runs} runs · load balance {Math.round(analytics.balance * 100)}%
+                    {analytics.automation_runs} runs · load balance{" "}
+                    {Math.round(analytics.balance * 100)}%
                   </span>
                 ) : (
                   <span className="text-xs text-agent-ink-tertiary">analytics not reported</span>
@@ -924,7 +953,7 @@ export function CompanyWorkspacePanel({
                     : entry.id === "projects"
                       ? view.projects.length
                       : entry.id === "board"
-                        ? activeBoard?.cards.length ?? null
+                        ? (activeBoard?.cards.length ?? null)
                         : entry.id === "rooms"
                           ? view.rooms.length
                           : null;
@@ -996,17 +1025,24 @@ export function CompanyWorkspacePanel({
                 ) : null}
               </WorkspaceCard>
 
-              <WorkspaceCard title="Projects" description="Each project and its milestone progress.">
+              <WorkspaceCard
+                title="Projects"
+                description="Each project and its milestone progress."
+              >
                 {view.projects.length === 0 ? (
                   <p className="text-xs text-agent-ink-tertiary">No projects yet.</p>
                 ) : (
                   <ul className="space-y-2">
                     {view.projects.map((project) => (
-                      <li key={project.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <li
+                        key={project.id}
+                        className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
                         <span className="font-semibold text-agent-ink-primary">{project.name}</span>
                         <span className="text-agent-ink-tertiary">
                           {project.milestones.filter((milestone) => milestone.done).length}/
-                          {project.milestones.length} milestones · {project.status.replaceAll("_", " ")}
+                          {project.milestones.length} milestones ·{" "}
+                          {project.status.replaceAll("_", " ")}
                         </span>
                       </li>
                     ))}
@@ -1031,7 +1067,10 @@ export function CompanyWorkspacePanel({
             </WorkspaceTabPanel>
 
             <WorkspaceTabPanel id="projects" active={tab} baseId={tabsBaseId}>
-              <WorkspaceCard title="New project" description="Projects belong to this company workspace.">
+              <WorkspaceCard
+                title="New project"
+                description="Projects belong to this company workspace."
+              >
                 <div className="flex flex-wrap gap-2">
                   <input
                     aria-label="New project name"
@@ -1057,7 +1096,11 @@ export function CompanyWorkspacePanel({
               ) : (
                 <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                   {view.projects.map((project) => (
-                    <WorkspaceCard key={project.id} title={project.name} description={project.summary}>
+                    <WorkspaceCard
+                      key={project.id}
+                      title={project.name}
+                      description={project.summary}
+                    >
                       <p className="text-xs text-agent-ink-tertiary">
                         {project.status.replaceAll("_", " ")}
                         {project.lead_bot
@@ -1110,7 +1153,10 @@ export function CompanyWorkspacePanel({
                   onRetry={() => void filterBoard(boardProject)}
                 />
               ) : null}
-              <WorkspaceCard title="Board filters" description="The board is scoped to this company.">
+              <WorkspaceCard
+                title="Board filters"
+                description="The board is scoped to this company."
+              >
                 <div className="flex flex-wrap gap-2">
                   <select
                     aria-label="Filter board by project"
@@ -1148,7 +1194,10 @@ export function CompanyWorkspacePanel({
                 </div>
               </WorkspaceCard>
               {activeBoard === null ? (
-                <EmptyState title="No board" hint="The workspace returned no board for this company." />
+                <EmptyState
+                  title="No board"
+                  hint="The workspace returned no board for this company."
+                />
               ) : (
                 <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                   {activeBoard.columns.map((column) => {
@@ -1160,7 +1209,9 @@ export function CompanyWorkspacePanel({
                         description={column.hint}
                       >
                         {cards.length === 0 ? (
-                          <p className="text-xs text-agent-ink-tertiary">No cards in this column.</p>
+                          <p className="text-xs text-agent-ink-tertiary">
+                            No cards in this column.
+                          </p>
                         ) : (
                           <ul className="space-y-2">
                             {cards.map((card) => {
@@ -1216,7 +1267,9 @@ export function CompanyWorkspacePanel({
                 description="Group rooms and direct conversations in this company."
               >
                 {view.rooms.length === 0 ? (
-                  <p className="text-xs text-agent-ink-tertiary">No rooms have been provisioned yet.</p>
+                  <p className="text-xs text-agent-ink-tertiary">
+                    No rooms have been provisioned yet.
+                  </p>
                 ) : (
                   <ul className="space-y-2">
                     {view.rooms.map((entry) => {
@@ -1273,7 +1326,10 @@ export function CompanyWorkspacePanel({
                       room.room.description ?? room.room.name,
                     );
                     return (
-                      <WorkspaceCard title={activeRoomTitle} description="The conversation as the server returned it.">
+                      <WorkspaceCard
+                        title={activeRoomTitle}
+                        description="The conversation as the server returned it."
+                      >
                         <div className="max-h-64 space-y-1.5 overflow-y-auto">
                           {room.messages.length === 0 ? (
                             <p className="text-xs text-agent-ink-tertiary">
@@ -1295,10 +1351,14 @@ export function CompanyWorkspacePanel({
                             value={draft}
                             onChange={(event) => setDraft(event.target.value)}
                             placeholder={
-                              room.room.category === "direct" ? "Message this bot" : "Message the room"
+                              room.room.category === "direct"
+                                ? "Message this bot"
+                                : "Message the room"
                             }
                             aria-label={
-                              room.room.category === "direct" ? "Message this bot" : "Message the room"
+                              room.room.category === "direct"
+                                ? "Message this bot"
+                                : "Message the room"
                             }
                             className={`${inputCls} min-w-48 flex-1`}
                           />

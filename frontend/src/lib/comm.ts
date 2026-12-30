@@ -1,7 +1,7 @@
-import { get, send, asList, pick } from "./http";
 import { text } from "./api-envelope";
 import { listGroupRooms } from "./group-rooms";
-import { subscribeSseChannel, type SseChannelStatus } from "./sse-channel";
+import { asList, get, pick, send } from "./http";
+import { type SseChannelStatus, subscribeSseChannel } from "./sse-channel";
 
 /**
  * The same-origin API prefix the SSE streams open against.
@@ -11,20 +11,36 @@ import { subscribeSseChannel, type SseChannelStatus } from "./sse-channel";
  * that serves the app (Vite proxy in dev, the Gateway in production).
  */
 const ROOM_SSE_BASE = "/api";
-import { fetchRoster, fetchInbox, registerRosterAgent } from "./inbox";
-import type { Breadcrumb, MembershipRule, RoomRoster, RoomScope, RoomState, TreeNode } from "./groups-tree";
-import { toRoomActivity, type RoomActivity } from "./group-activity";
+
+import { type RoomActivity, toRoomActivity } from "./group-activity";
+import type {
+  Breadcrumb,
+  MembershipRule,
+  RoomRoster,
+  RoomScope,
+  RoomState,
+  TreeNode,
+} from "./groups-tree";
+import { fetchInbox, fetchRoster, registerRosterAgent } from "./inbox";
 import { rollingHash31 } from "./stable-hash";
 
-export type { Breadcrumb, RoomRoster, RoomScope, RoomState, TreeNode };
 export type { RoomActivity } from "./group-activity";
+export type { Breadcrumb, RoomRoster, RoomScope, RoomState, TreeNode };
 
 export const OPERATOR = "operator";
 
 /** Sender colors, WhatsApp-style (stable per name). */
 const SENDER_COLORS = [
-  "#35cd71", "#00a0f4", "#e542a3", "#ff8c00", "#7c5cff",
-  "#00b8a9", "#e5c100", "#ef4b4b", "#4b9bef", "#9b59b6",
+  "#35cd71",
+  "#00a0f4",
+  "#e542a3",
+  "#ff8c00",
+  "#7c5cff",
+  "#00b8a9",
+  "#e5c100",
+  "#ef4b4b",
+  "#4b9bef",
+  "#9b59b6",
 ] as const;
 
 export function senderColor(name: string): string {
@@ -122,7 +138,9 @@ export interface Room {
 // List helpers below propagate fetch failures (no catch → no fake `[]`):
 // callers must render an "unavailable" state, never an empty success.
 
-export async function listRooms(): Promise<Array<{ name: string; members: string[]; status: string }>> {
+export async function listRooms(): Promise<
+  Array<{ name: string; members: string[]; status: string }>
+> {
   const rooms = await listGroupRooms();
   return rooms.map(({ name, members, status }) => ({ name, members, status }));
 }
@@ -134,7 +152,9 @@ export async function getRoom(name: string): Promise<Room> {
     name: String(pick(rec, ["name"], name)),
     members: Array.isArray(rec["members"]) ? (rec["members"] as string[]) : [],
     status: String(pick(rec, ["status", "state"], "")),
-    messages: asList(rec["messages"] ?? rec["recent_messages"] ?? d["messages"] ?? [], ["messages"]).map((m, i) => toMsg(m, i)),
+    messages: asList(rec["messages"] ?? rec["recent_messages"] ?? d["messages"] ?? [], [
+      "messages",
+    ]).map((m, i) => toMsg(m, i)),
   };
 }
 
@@ -181,12 +201,23 @@ export async function postToRoom(
 
 /* ---------------- Message features (edit / delete / react / forward) -------- */
 
-export async function editRoomMessage(name: string, messageId: string, content: string): Promise<void> {
-  await send(`/groups/${encodeURIComponent(name)}/messages/${encodeURIComponent(messageId)}`, "PATCH", { content });
+export async function editRoomMessage(
+  name: string,
+  messageId: string,
+  content: string,
+): Promise<void> {
+  await send(
+    `/groups/${encodeURIComponent(name)}/messages/${encodeURIComponent(messageId)}`,
+    "PATCH",
+    { content },
+  );
 }
 
 export async function deleteRoomMessage(name: string, messageId: string): Promise<void> {
-  await send(`/groups/${encodeURIComponent(name)}/messages/${encodeURIComponent(messageId)}`, "DELETE");
+  await send(
+    `/groups/${encodeURIComponent(name)}/messages/${encodeURIComponent(messageId)}`,
+    "DELETE",
+  );
 }
 
 /** Toggle one actor's reaction. Resolves only once the server confirmed the map. */
@@ -215,9 +246,13 @@ export async function forwardRoomMessage(
 ): Promise<void> {
   // The route forwards to `to_group` only; the old target_room/sender/content
   // body was ignored, returning 200 without inserting the forwarded copy.
-  await send(`/groups/${encodeURIComponent(name)}/messages/${encodeURIComponent(messageId)}/forward`, "POST", {
-    to_group: targetRoom,
-  });
+  await send(
+    `/groups/${encodeURIComponent(name)}/messages/${encodeURIComponent(messageId)}/forward`,
+    "POST",
+    {
+      to_group: targetRoom,
+    },
+  );
 }
 
 export async function deleteRoom(name: string): Promise<void> {
@@ -234,7 +269,11 @@ export async function listRoomRuns(name: string): Promise<Array<Record<string, u
 }
 
 export async function cancelRoomRun(name: string, runId: string): Promise<void> {
-  await send(`/groups/${encodeURIComponent(name)}/runs/${encodeURIComponent(runId)}/cancel`, "POST", {});
+  await send(
+    `/groups/${encodeURIComponent(name)}/runs/${encodeURIComponent(runId)}/cancel`,
+    "POST",
+    {},
+  );
 }
 
 /* ---------------- Direct agent↔agent threads (agent_messages, thread-scoped) ---------------- */
@@ -261,19 +300,29 @@ export async function listDmThreads(threadId: string, me = OPERATOR): Promise<Dm
           // hardcoded to "" (no time on DM bubbles) and the kind to
           // "message" (every DM rendered as an untyped note, so a decision
           // or warning never took its colour).
-          all.push({ id: m.id, sender: m.from, content: m.content, at: m.createdAt, kind: m.kind, read: m.read, to: m.to });
+          all.push({
+            id: m.id,
+            sender: m.from,
+            content: m.content,
+            at: m.createdAt,
+            kind: m.kind,
+            read: m.read,
+            to: m.to,
+          });
         }
       } catch {
         /* per-agent tolerance: a single inbox may be inaccessible by design */
         failed += 1;
       }
-    })
+    }),
   );
   // One inaccessible mailbox is tolerable, but when EVERY read failed there
   // is no measurement behind an empty list: reject so the Direct list renders
   // its unavailable state instead of "No direct threads".
   if (names.length > 0 && failed === names.length) {
-    throw new Error("Every direct-message mailbox read failed; the direct thread list is unavailable.");
+    throw new Error(
+      "Every direct-message mailbox read failed; the direct thread list is unavailable.",
+    );
   }
   const seen = new Set<string>();
   const byPeer = new Map<string, ChatMsg[]>();
@@ -285,7 +334,15 @@ export async function listDmThreads(threadId: string, me = OPERATOR): Promise<Dm
     const peer = m.sender === me ? m.to : m.sender;
     if (!peer || peer === "?" || peer === "all") continue;
     if (!byPeer.has(peer)) byPeer.set(peer, []);
-    byPeer.get(peer)?.push({ id: m.id, sender: m.sender, content: m.content, at: m.at, kind: m.kind, read: m.read, to: m.to });
+    byPeer.get(peer)?.push({
+      id: m.id,
+      sender: m.sender,
+      content: m.content,
+      at: m.at,
+      kind: m.kind,
+      read: m.read,
+      to: m.to,
+    });
   }
   return Array.from(byPeer.entries()).map(([peer, messages]) => ({
     id: `dm:${peer}`,
@@ -392,11 +449,9 @@ export async function roomActivity(name: string): Promise<RoomActivity> {
  * conflicts the caller's own claim now overlaps.
  */
 
-
 /** Take over a claim abandoned by a confirmed-dead agent. */
 
 /** Turn a crash verdict into available work. Idempotent on the server. */
-
 
 /** Every room in the forest. Declared server-side before the `/{name}` catch-all. */
 export async function groupTree(): Promise<TreeNode[]> {
@@ -422,9 +477,7 @@ function toTreeNode(n: Record<string, unknown>): TreeNode {
     message_count: Number(pick(n, ["message_count"], 0)) || 0,
     created_at: asTime(pick<unknown>(n, ["created_at"], null)),
     updated_at: asTime(pick<unknown>(n, ["updated_at"], null)),
-    scope: toScope(
-      scopeState === undefined ? rawScope : { ...rawScope, state: scopeState },
-    ),
+    scope: toScope(scopeState === undefined ? rawScope : { ...rawScope, state: scopeState }),
     child_count: Number(pick(n, ["child_count"], 0)) || 0,
     // Absent stays null: a tree node without both counts must not render as 0.
     direct_count: pick<number | null>(n, ["direct_count"], null),
@@ -446,7 +499,11 @@ function toScope(raw: Record<string, unknown>): RoomScope {
     // one would mislabel it.
     state: ((): RoomScope["state"] => {
       const s = raw["state"];
-      return s === "draft" || s === "active" || s === "parked" || s === "archived" || s === "dissolved"
+      return s === "draft" ||
+        s === "active" ||
+        s === "parked" ||
+        s === "archived" ||
+        s === "dissolved"
         ? s
         : null;
     })(),
@@ -472,10 +529,16 @@ export async function roomRoster(name: string): Promise<RoomRoster> {
     rule_matched: asStrings(d["rule_matched"]),
     inherited: asStrings(d["inherited"]),
     inherited_from: Object.fromEntries(
-      Object.entries((d["inherited_from"] as Record<string, unknown>) ?? {}).map(([k, v]) => [k, asStrings(v)]),
+      Object.entries((d["inherited_from"] as Record<string, unknown>) ?? {}).map(([k, v]) => [
+        k,
+        asStrings(v),
+      ]),
     ),
     rule_sources: Object.fromEntries(
-      Object.entries((d["rule_sources"] as Record<string, unknown>) ?? {}).map(([k, v]) => [k, asStrings(v)]),
+      Object.entries((d["rule_sources"] as Record<string, unknown>) ?? {}).map(([k, v]) => [
+        k,
+        asStrings(v),
+      ]),
     ),
     excluded: asStrings(d["excluded"]),
     expired: asStrings(d["expired"]),
@@ -509,7 +572,6 @@ export async function createSubgroup(
   });
 }
 
-
 export async function roomBreadcrumbs(name: string): Promise<Breadcrumb[]> {
   const d = await get<unknown>(`/groups/${encodeURIComponent(name)}/ancestors`);
   return asList(d, ["breadcrumbs"]).map((b) => ({
@@ -521,8 +583,6 @@ export async function roomBreadcrumbs(name: string): Promise<Breadcrumb[]> {
   }));
 }
 
-
-
 export async function moveGroup(name: string, parent: string | null): Promise<void> {
   // The route reads a single `parent` group name. The old `parents` array was
   // silently ignored, so a move left the group where it was.
@@ -530,7 +590,6 @@ export async function moveGroup(name: string, parent: string | null): Promise<vo
     parent: parent?.trim() ? parent.trim() : null,
   });
 }
-
 
 /**
  * Merge every direct child into this room. Resolves with the server's own
@@ -553,15 +612,25 @@ export async function addRoomMember(
 }
 
 export async function removeRoomMember(name: string, botName: string): Promise<void> {
-  await send(`/groups/${encodeURIComponent(name)}/members/${encodeURIComponent(botName)}`, "DELETE");
+  await send(
+    `/groups/${encodeURIComponent(name)}/members/${encodeURIComponent(botName)}`,
+    "DELETE",
+  );
 }
 
-export async function setMemberExcluded(name: string, botName: string, excluded: boolean): Promise<void> {
-  await send(`/groups/${encodeURIComponent(name)}/members/${encodeURIComponent(botName)}/exclude`, "POST", { excluded });
+export async function setMemberExcluded(
+  name: string,
+  botName: string,
+  excluded: boolean,
+): Promise<void> {
+  await send(
+    `/groups/${encodeURIComponent(name)}/members/${encodeURIComponent(botName)}/exclude`,
+    "POST",
+    { excluded },
+  );
 }
 
 /** Declare a rule and learn what it matches, in one round trip. */
-
 
 /** Who each rule matches right now — before it is trusted to populate a room. */
 
@@ -641,7 +710,6 @@ export const MESSAGE_KINDS = [
   "task_completion",
 ] as const;
 
-
 /**
  * Envelope kinds for direct agent↔agent messages. Mirrors
  * `alpha.subagents.messaging.MESSAGE_KINDS` — a *separate* vocabulary from the
@@ -668,7 +736,6 @@ export const DM_MESSAGE_KINDS = [
   "review",
 ] as const;
 
-
 /** Emoji the room accepts for a reaction; mirrors `alpha.groups.room.REACTION_EMOJI`. */
 export const REACTION_EMOJI = ["👍", "👎", "🎉", "🚀", "👀", "❤️", "🔥", "🤔"] as const;
 
@@ -678,7 +745,6 @@ export function kindTone(kind: string): "blue" | "amber" | "green" | "gray" {
   if (kind !== "discussion") return "blue";
   return "gray";
 }
-
 
 // ---------------------------------------------------------------------------
 // Advanced room surface: live events, polls, broadcast mode, templates.
@@ -740,7 +806,11 @@ export function subscribeRoomEvents(
 }
 
 /** Announce (or retract) that `botName` is typing in the room. */
-export async function setRoomTyping(name: string, botName: string, isTyping: boolean): Promise<void> {
+export async function setRoomTyping(
+  name: string,
+  botName: string,
+  isTyping: boolean,
+): Promise<void> {
   await send(`/groups/${encodeURIComponent(name)}/typing`, "POST", {
     bot_name: botName,
     is_typing: isTyping,
@@ -758,11 +828,15 @@ export async function createRoomPoll(
   options: string[],
   createdBy?: string,
 ): Promise<RoomPoll> {
-  const data = (await send<Record<string, unknown>>(`/groups/${encodeURIComponent(name)}/polls`, "POST", {
-    question,
-    options,
-    ...(createdBy ? { created_by: createdBy } : {}),
-  })) as { poll?: RoomPoll };
+  const data = (await send<Record<string, unknown>>(
+    `/groups/${encodeURIComponent(name)}/polls`,
+    "POST",
+    {
+      question,
+      options,
+      ...(createdBy ? { created_by: createdBy } : {}),
+    },
+  )) as { poll?: RoomPoll };
   return data.poll as RoomPoll;
 }
 
@@ -780,7 +854,11 @@ export async function voteRoomPoll(
   return data.poll ?? null;
 }
 
-export async function closeRoomPoll(name: string, pollId: string, actor?: string): Promise<RoomPoll | null> {
+export async function closeRoomPoll(
+  name: string,
+  pollId: string,
+  actor?: string,
+): Promise<RoomPoll | null> {
   const data = (await send<Record<string, unknown>>(
     `/groups/${encodeURIComponent(name)}/polls/${encodeURIComponent(pollId)}/close`,
     "POST",

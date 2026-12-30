@@ -61,7 +61,10 @@ test("asking for activity maps every projected field the payload carries", async
   // department and limit only). Requesting one asked the server for data it
   // never sent; the client now skips the dead parameter and maps whatever
   // activity fields a payload really carries (the profile route does).
-  assert.ok(!calls[0].includes("activity"), `the unimplemented projection must not be requested: ${calls[0]}`);
+  assert.ok(
+    !calls[0].includes("activity"),
+    `the unimplemented projection must not be requested: ${calls[0]}`,
+  );
   assert.equal(bot.unread_count, 3);
   assert.equal(bot.last_message_preview, "ship it");
   assert.equal(bot.last_message_at, 1750000000);
@@ -101,13 +104,27 @@ test("the older `unread_count` name still wins when both are present", async () 
 
 test("a withheld message keeps its null preview and its withheld flag", async () => {
   const { bots } = rosterClient([
-    { ...BASE_ROW, unread_count: 1, last_message_preview: null, last_message_at: 1750000000, last_message_withheld: true },
+    {
+      ...BASE_ROW,
+      unread_count: 1,
+      last_message_preview: null,
+      last_message_at: 1750000000,
+      last_message_withheld: true,
+    },
   ]);
   const [bot] = await bots.fetchBots({ activity: true });
-  assert.equal(bot.last_message_preview, null, "the server withheld the body, so no text may be invented");
+  assert.equal(
+    bot.last_message_preview,
+    null,
+    "the server withheld the body, so no text may be invented",
+  );
   assert.equal(bot.last_message_withheld, true, "the UI needs the flag to explain the gap");
   assert.equal(bot.unread_count, 1);
-  assert.equal(bot.last_message_at, 1750000000, "a withheld message still happened, and its time is known");
+  assert.equal(
+    bot.last_message_at,
+    1750000000,
+    "a withheld message still happened, and its time is known",
+  );
 });
 
 test("filters travel together; the unimplemented opt-in stays off the wire", async () => {

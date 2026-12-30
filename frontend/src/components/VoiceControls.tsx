@@ -1,21 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AudioLines, Loader2, Mic, MicOff, Radio, RotateCcw, Square, Volume2, VolumeX } from "lucide-react";
 import {
-  VoiceSession,
+  AudioLines,
+  Loader2,
+  Mic,
+  MicOff,
+  Radio,
+  RotateCcw,
+  Square,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CapabilitiesReport } from "@/lib/multimodal";
+import { enqueueSpeech } from "@/lib/speech";
+import {
   isTerminalVoiceState,
   primeSpeakerPlayback,
   readAutoplayEnabled,
   speak,
   speakErrorMessage,
-  writeAutoplayEnabled,
   type VoicePhase,
+  VoiceSession,
   type VoiceState,
   type VoiceTranscriptMeta,
+  writeAutoplayEnabled,
 } from "@/lib/voice";
-import { enqueueSpeech } from "@/lib/speech";
-import type { CapabilitiesReport } from "@/lib/multimodal";
 
 export interface VoiceControlsProps {
   /** Push-to-talk/wake transcript insertion (legacy dictation behavior). */
@@ -98,7 +108,13 @@ export function VoiceControls({
     onPartialTranscriptRef.current = onPartialTranscript;
     onPhaseChangeRef.current = onPhaseChange;
     onConversationStateChangeRef.current = onConversationStateChange;
-  }, [onTranscript, onVoiceTranscript, onPartialTranscript, onPhaseChange, onConversationStateChange]);
+  }, [
+    onTranscript,
+    onVoiceTranscript,
+    onPartialTranscript,
+    onPhaseChange,
+    onConversationStateChange,
+  ]);
 
   const conversationActive = conversationEnabled ?? localConversationActive;
   const conversationControlledRef = useRef(conversationEnabled !== undefined);
@@ -134,7 +150,8 @@ export function VoiceControls({
       },
       onCapabilities: (caps) => setReport(caps),
       onScore: (s, t) => setScore({ score: s, threshold: t }),
-      onWake: (s, t, engine) => setNote(`wake detected${engine ? ` (${engine})` : ""} · score ${s.toFixed(2)} ≥ ${t}`),
+      onWake: (s, t, engine) =>
+        setNote(`wake detected${engine ? ` (${engine})` : ""} · score ${s.toFixed(2)} ≥ ${t}`),
       onPartialTranscript: (text, meta) => {
         setInterimTranscript(text.trim() || null);
         onPartialTranscriptRef.current?.(text, meta);
@@ -205,13 +222,22 @@ export function VoiceControls({
     if (lastResumeTokenRef.current === resumeConversationToken) return;
     lastResumeTokenRef.current = resumeConversationToken;
     const session = sessionRef.current;
-    if (!session || !conversationActive || session.mode !== "conversation" || !session.isConversationPaused) return;
-    void session.resumeConversation().then((resumed) => {
-      if (!resumed && conversationIntentRef.current) publishConversationState(false);
-    }).catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : String(err));
-      if (conversationIntentRef.current) publishConversationState(false);
-    });
+    if (
+      !session ||
+      !conversationActive ||
+      session.mode !== "conversation" ||
+      !session.isConversationPaused
+    )
+      return;
+    void session
+      .resumeConversation()
+      .then((resumed) => {
+        if (!resumed && conversationIntentRef.current) publishConversationState(false);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : String(err));
+        if (conversationIntentRef.current) publishConversationState(false);
+      });
   }, [conversationActive, publishConversationState, resumeConversationToken]);
 
   const terminal = isTerminalVoiceState(state);
@@ -225,9 +251,15 @@ export function VoiceControls({
   );
   const voiceBlock = report?.voice && typeof report.voice === "object" ? report.voice : null;
   const voiceEnabled = report ? voiceBlock?.enabled === true : true;
-  const sttAvailable = reportRows.some((row) => row.capability === "stt" && row.status === "available");
-  const ttsAvailable = reportRows.some((row) => row.capability === "tts" && row.status === "available");
-  const wakeAvailable = reportRows.some((row) => row.capability === "wake_word" && row.status === "available");
+  const sttAvailable = reportRows.some(
+    (row) => row.capability === "stt" && row.status === "available",
+  );
+  const ttsAvailable = reportRows.some(
+    (row) => row.capability === "tts" && row.status === "available",
+  );
+  const wakeAvailable = reportRows.some(
+    (row) => row.capability === "wake_word" && row.status === "available",
+  );
   const realTimeSetupUnavailable = report !== null && (!voiceEnabled || !sttAvailable);
   const ttsSetupUnavailable = report !== null && voiceEnabled && sttAvailable && !ttsAvailable;
 
@@ -267,7 +299,8 @@ export function VoiceControls({
     setError(null);
     setNote(null);
     setArming(true);
-    void session.arm()
+    void session
+      .arm()
       .then((started) => {
         if (!started) setArming(false);
       })
@@ -289,7 +322,8 @@ export function VoiceControls({
     }
     setConversationStarting(true);
     setError(null);
-    void session.startConversation()
+    void session
+      .startConversation()
       .then((started) => {
         if (started) publishConversationState(true);
         else publishConversationState(false);
@@ -314,9 +348,11 @@ export function VoiceControls({
     setError(null);
     setNote("testing speaker output…");
     void primeSpeakerPlayback()
-      .then(() => enqueueSpeech("Speaker output is ready.", {
-        player: (value, signal) => speak(value, { signal }),
-      }))
+      .then(() =>
+        enqueueSpeech("Speaker output is ready.", {
+          player: (value, signal) => speak(value, { signal }),
+        }),
+      )
       .then(() => {
         // Settles itself like the disable path above; the chain's own catch
         // owns the speaker test's failures.
@@ -346,16 +382,25 @@ export function VoiceControls({
   }, [publishConversationState]);
 
   const statusText = useMemo(() => {
-    if (state === "engine_missing") return reason ? `engine unavailable — ${reason}` : "engine unavailable";
+    if (state === "engine_missing")
+      return reason ? `engine unavailable — ${reason}` : "engine unavailable";
     if (state === "auth_failed") return reason ? `not signed in — ${reason}` : "not signed in";
-    if (state === "ws_closed") return reason ? `voice disconnected — ${reason}` : "voice disconnected";
+    if (state === "ws_closed")
+      return reason ? `voice disconnected — ${reason}` : "voice disconnected";
     if (speakerTesting) return "testing local speaker output…";
-    if (realTimeSetupUnavailable) return "real-time voice unavailable — run `make voice-setup`, then check Voice & Speakers";
-    if (ttsSetupUnavailable && !conversationActive) return "local TTS unavailable — run `make voice-setup`; responses will stay on screen";
+    if (realTimeSetupUnavailable)
+      return "real-time voice unavailable — run `make voice-setup`, then check Voice & Speakers";
+    if (ttsSetupUnavailable && !conversationActive)
+      return "local TTS unavailable — run `make voice-setup`; responses will stay on screen";
     if (conversationActive) {
       if (conversationMuted && !speaking) return "microphone muted · click mic to resume";
       if (ttsSetupUnavailable && !speaking) {
-        const phaseLabel = phase === "thinking" ? "thinking…" : phase === "waiting" ? "waiting for speech…" : "listening";
+        const phaseLabel =
+          phase === "thinking"
+            ? "thinking…"
+            : phase === "waiting"
+              ? "waiting for speech…"
+              : "listening";
         return `${phaseLabel} · TTS unavailable`;
       }
       if (phase === "speaking" || speaking) return "speaking…";
@@ -376,17 +421,45 @@ export function VoiceControls({
     if (note) return note;
     if (!report) return "checking voice engines…";
     if (!voiceEnabled) return "voice disabled (voice.enabled=false)";
-    const accessLabel = mediaAccess.microphone && mediaAccess.speaker
-      ? "microphone + speaker access ready"
-      : mediaAccess.speaker
-        ? "speaker ready · click mic to grant microphone access"
-        : mediaAccess.microphone
-          ? "microphone ready · use a voice control to unlock the speaker"
-          : "";
-    const engines = reportRows.filter((row) => row.status === "available").map((row) => `${row.tier} ${row.engine}`);
-    if (engines.length === 0) return accessLabel ? `${accessLabel} · no speech engine available` : "no speech engine available";
+    const accessLabel =
+      mediaAccess.microphone && mediaAccess.speaker
+        ? "microphone + speaker access ready"
+        : mediaAccess.speaker
+          ? "speaker ready · click mic to grant microphone access"
+          : mediaAccess.microphone
+            ? "microphone ready · use a voice control to unlock the speaker"
+            : "";
+    const engines = reportRows
+      .filter((row) => row.status === "available")
+      .map((row) => `${row.tier} ${row.engine}`);
+    if (engines.length === 0)
+      return accessLabel
+        ? `${accessLabel} · no speech engine available`
+        : "no speech engine available";
     return `${accessLabel ? `${accessLabel} · ` : ""}${engines.slice(0, 3).join(" · ")}`;
-  }, [state, reason, speakerTesting, realTimeSetupUnavailable, ttsSetupUnavailable, conversationActive, conversationMuted, phase, speaking, processing, listening, arming, armed, score, error, note, report, voiceEnabled, reportRows, mediaAccess.microphone, mediaAccess.speaker]);
+  }, [
+    state,
+    reason,
+    speakerTesting,
+    realTimeSetupUnavailable,
+    ttsSetupUnavailable,
+    conversationActive,
+    conversationMuted,
+    phase,
+    speaking,
+    processing,
+    listening,
+    arming,
+    armed,
+    score,
+    error,
+    note,
+    report,
+    voiceEnabled,
+    reportRows,
+    mediaAccess.microphone,
+    mediaAccess.speaker,
+  ]);
 
   const micTitle = terminal
     ? statusText
@@ -422,14 +495,33 @@ export function VoiceControls({
         ? "Stop hands-free voice conversation"
         : "Start hands-free voice conversation";
 
-  const conversationResponding = conversationActive && !conversationMuted && (processing || speaking);
-  const micDisabled = terminal || report === null || !voiceEnabled || (!conversationActive && processing) || conversationResponding || conversationStarting || !sttAvailable;
-  const armDisabled = terminal || report === null || !voiceEnabled || processing || listening || conversationActive || !wakeAvailable;
-  const realTimeDisabled = terminal || report === null || realTimeSetupUnavailable || conversationStarting;
+  const conversationResponding =
+    conversationActive && !conversationMuted && (processing || speaking);
+  const micDisabled =
+    terminal ||
+    report === null ||
+    !voiceEnabled ||
+    (!conversationActive && processing) ||
+    conversationResponding ||
+    conversationStarting ||
+    !sttAvailable;
+  const armDisabled =
+    terminal ||
+    report === null ||
+    !voiceEnabled ||
+    processing ||
+    listening ||
+    conversationActive ||
+    !wakeAvailable;
+  const realTimeDisabled =
+    terminal || report === null || realTimeSetupUnavailable || conversationStarting;
   const autoplayDisabled = report !== null && !ttsAvailable;
 
   return (
-    <fieldset className={`m-0 min-w-0 border-0 p-0 flex items-center gap-1 ${className ?? ""}`} aria-label="Voice and wake word controls">
+    <fieldset
+      className={`m-0 min-w-0 border-0 p-0 flex items-center gap-1 ${className ?? ""}`}
+      aria-label="Voice and wake word controls"
+    >
       <button
         type="button"
         onClick={toggleMic}
@@ -439,7 +531,13 @@ export function VoiceControls({
         aria-label={micTitle}
         aria-pressed={conversationActive ? conversationMuted : listening}
       >
-        {capturing || processing ? <Loader2 className="size-4 animate-spin" /> : listening ? <MicOff className="size-4 text-primary" /> : <Mic className="size-4" />}
+        {capturing || processing ? (
+          <Loader2 className="size-4 animate-spin" />
+        ) : listening ? (
+          <MicOff className="size-4 text-primary" />
+        ) : (
+          <Mic className="size-4" />
+        )}
       </button>
       <button
         type="button"
@@ -462,7 +560,13 @@ export function VoiceControls({
         aria-pressed={conversationActive}
         data-testid="voice-realtime-toggle"
       >
-        {conversationStarting ? <Loader2 className="size-4 animate-spin" /> : conversationActive ? <Square className="size-3.5 fill-current" /> : <AudioLines className="size-4" />}
+        {conversationStarting ? (
+          <Loader2 className="size-4 animate-spin" />
+        ) : conversationActive ? (
+          <Square className="size-3.5 fill-current" />
+        ) : (
+          <AudioLines className="size-4" />
+        )}
       </button>
       <button
         type="button"
@@ -478,10 +582,22 @@ export function VoiceControls({
                 ? "Autoplay manual replies: on (preference saved locally)"
                 : "Test speaker and enable autoplay for manual replies"
         }
-        aria-label={speakerTesting ? "Testing speaker output" : autoplay ? "Disable speaker autoplay" : "Test speaker and enable autoplay"}
+        aria-label={
+          speakerTesting
+            ? "Testing speaker output"
+            : autoplay
+              ? "Disable speaker autoplay"
+              : "Test speaker and enable autoplay"
+        }
         aria-pressed={autoplay}
       >
-        {speakerTesting ? <Loader2 className="size-4 animate-spin" /> : autoplay ? <Volume2 className="size-4 text-primary" /> : <VolumeX className="size-4" />}
+        {speakerTesting ? (
+          <Loader2 className="size-4 animate-spin" />
+        ) : autoplay ? (
+          <Volume2 className="size-4 text-primary" />
+        ) : (
+          <VolumeX className="size-4" />
+        )}
       </button>
       {terminal && (
         <button
@@ -502,7 +618,11 @@ export function VoiceControls({
         {statusText}
       </output>
       {interimTranscript && (
-        <span className="max-w-[220px] truncate text-[11px] italic text-primary/80" title={interimTranscript} aria-live="polite">
+        <span
+          className="max-w-[220px] truncate text-[11px] italic text-primary/80"
+          title={interimTranscript}
+          aria-live="polite"
+        >
           “{interimTranscript}”
         </span>
       )}

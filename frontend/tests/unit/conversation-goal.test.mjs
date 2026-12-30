@@ -198,7 +198,10 @@ test("a thread switch renders a checking strip, never a premature no-goal claim"
   // Gateway is being asked while it has already answered negatively.
   assert.match(panelSource, /loading && !readError/);
   assert.match(panelSource, /<output/);
-  assert.match(panelSource, /Checking this conversation&rsquo;s goal on the Gateway&hellip;/);
+  assert.match(
+    panelSource,
+    /Checking\s+this\s+conversation&rsquo;s goal\s+on\s+the Gateway&hellip;/,
+  );
 
   // ChatView owns the flag: true on switch, cleared on every exit path.
   assert.match(source, /loading=\{goalLoading\}/);
@@ -229,11 +232,11 @@ test("budget pairs go through the measured-half projection, never a fabricated p
   assert.match(panelSource, /import \{ budgetPairLabel \} from "@\/lib\/goal-view";/);
   assert.match(
     panelSource,
-    /budgetPairLabel\(details\.continuation_count, details\.max_continuations, "used"\)/,
+    /budgetPairLabel\(\s*details\.continuation_count,\s*details\.max_continuations,\s*"used"\s*,?\s*\)/,
   );
   assert.match(
     panelSource,
-    /budgetPairLabel\(details\.no_progress_count, details\.max_no_progress_continuations, "recorded"\)/,
+    /budgetPairLabel\(\s*details\.no_progress_count,\s*details\.max_no_progress_continuations,\s*"recorded"\s*,?\s*\)/,
   );
   assert.doesNotMatch(panelSource, /\$\{details\?\.continuation_count\} of/);
   assert.doesNotMatch(panelSource, /details\?\.continuation_count\}\s*\/\s*max/);
@@ -260,7 +263,7 @@ test("the persistent goal strip opens full details and labels evaluator output h
   assert.match(panelSource, /last_evaluation\.run_id/);
   assert.match(
     panelSource,
-    /does not mean Phoenix is continuously working or guaranteed to run for years/,
+    /does\s+not\s+mean\s+Phoenix\s+is\s+continuously\s+working\s+or\s+guaranteed\s+to\s+run\s+for\s+years/,
   );
 });
 

@@ -22,14 +22,8 @@ import { moduleUrl, stubUrl } from "../support/test-modules.mjs";
  */
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const {
-  calls,
-  httpStub,
-  record,
-  lastCall,
-  resetCalls,
-  apiFailure,
-} = createResponseMapTools(stubUrl);
+const { calls, httpStub, record, lastCall, resetCalls, apiFailure } =
+  createResponseMapTools(stubUrl);
 
 const source = read("../../src/lib/side-effects.ts");
 // `./api-envelope` is a real module supplied through the shared loader's stub
@@ -185,10 +179,17 @@ test("reconcile POSTs {verdict, reason} to .../reconcile", async () => {
       entry: { ...ENTRY_A, status: "reconciled", reconcilable: false },
     },
   });
-  const result = await effects.reconcileSideEffect("call_a", "confirmed_success", "re-ran the command; exit 0");
+  const result = await effects.reconcileSideEffect(
+    "call_a",
+    "confirmed_success",
+    "re-ran the command; exit 0",
+  );
   assert.equal(lastCall().path, "/side-effects/call_a/reconcile");
   assert.equal(lastCall().method, "POST");
-  assert.deepEqual(lastCall().body, { verdict: "confirmed_success", reason: "re-ran the command; exit 0" });
+  assert.deepEqual(lastCall().body, {
+    verdict: "confirmed_success",
+    reason: "re-ran the command; exit 0",
+  });
   assert.equal(result.status, "reconciled");
   assert.equal(result.reconcilable, false);
 });
@@ -215,12 +216,21 @@ test("an unreported summary is all nulls, never zeros or empty tables", () => {
   assert.equal(mapped.unknown, null, "a missing unknown count must not read as an empty queue");
   assert.equal(mapped.by_status, null, "a missing table must not read as zero in every bucket");
   assert.equal(mapped.by_level, null);
-  assert.equal(mapped.oldest_unknown_age_seconds, null, "an unreadable age must not read as 0 seconds old");
+  assert.equal(
+    mapped.oldest_unknown_age_seconds,
+    null,
+    "an unreadable age must not read as 0 seconds old",
+  );
   assert.equal(mapped.generated_at, null);
 });
 
 test("an explicit null age stays null — it is 'nothing is waiting', not '0s'", () => {
-  const mapped = effects.mapSummary({ ...SUMMARY, oldest_unknown_age_seconds: null, unknown: 0, total: 0 });
+  const mapped = effects.mapSummary({
+    ...SUMMARY,
+    oldest_unknown_age_seconds: null,
+    unknown: 0,
+    total: 0,
+  });
   assert.equal(mapped.oldest_unknown_age_seconds, null);
   assert.equal(mapped.unknown, 0, "a measured zero is still reported as 0");
   assert.equal(mapped.total, 0);
@@ -245,7 +255,11 @@ test("list maps the envelope verbatim", () => {
 
 test("an omitted entries list maps to null, not []", () => {
   const mapped = effects.mapList({ reported: true, scope: "all", count: 0 });
-  assert.equal(mapped.entries, null, "the Gateway sending no list is not the same as an empty ledger");
+  assert.equal(
+    mapped.entries,
+    null,
+    "the Gateway sending no list is not the same as an empty ledger",
+  );
   assert.equal(mapped.count, 0);
   assert.equal(mapped.order, null);
   assert.equal(mapped.status_filter, null);
@@ -282,11 +296,20 @@ test("an empty optional field the server sent stays empty; an absent one is null
 test("an entry with no reconcilability claim maps to null, not false", () => {
   const mapped = effects.mapEntry({ tool_call_id: "call_x", status: "unknown" });
   assert.equal(mapped.reconcilable, null, "false would claim the server refused a verdict");
-  assert.equal(mapped.needs_reconciliation, null, "false would claim the server found nothing to reconcile");
+  assert.equal(
+    mapped.needs_reconciliation,
+    null,
+    "false would claim the server found nothing to reconcile",
+  );
 });
 
 test("an unknown status/level/verdict string is preserved verbatim", () => {
-  const mapped = effects.mapEntry({ ...ENTRY_A, status: "quarantined", level: "catastrophic", verdict: "shrug" });
+  const mapped = effects.mapEntry({
+    ...ENTRY_A,
+    status: "quarantined",
+    level: "catastrophic",
+    verdict: "shrug",
+  });
   assert.equal(mapped.status, "quarantined");
   assert.equal(mapped.level, "catastrophic");
   assert.equal(mapped.verdict, "shrug");
@@ -321,12 +344,20 @@ test("clampLimit mirrors the server's ge=1 le=500 window", () => {
   assert.equal(effects.clampLimit(500), 500);
   assert.equal(effects.clampLimit(0), 1, "the server refuses 0, so the client never sends it");
   assert.equal(effects.clampLimit(-5), 1);
-  assert.equal(effects.clampLimit(5001), 500, "the server refuses 5001, so the client never sends it");
+  assert.equal(
+    effects.clampLimit(5001),
+    500,
+    "the server refuses 5001, so the client never sends it",
+  );
   assert.equal(effects.clampLimit(50.4), 50);
   assert.equal(effects.clampLimit(Number.NaN), 50);
   assert.equal(effects.clampLimit(undefined), 50);
   assert.equal(effects.clampLimit(null), 50);
-  assert.equal(effects.clampLimit(Number.POSITIVE_INFINITY), 50, "a non-finite limit is not a limit: fall back to the default, not to the ceiling");
+  assert.equal(
+    effects.clampLimit(Number.POSITIVE_INFINITY),
+    50,
+    "a non-finite limit is not a limit: fall back to the default, not to the ceiling",
+  );
 });
 
 test("the limit sent is always a clamped integer", () => {
@@ -339,48 +370,66 @@ test("the limit sent is always a clamped integer", () => {
 
 test("an unknown status filter is refused locally, naming the allowed set", async () => {
   resetCalls();
-  await assert.rejects(() => effects.fetchSideEffectList({ status: "settled" }), (err) => {
-    assert.match(err.message, /unknown status "settled"/);
-    assert.match(err.message, /pending/);
-    assert.match(err.message, /reconciled/);
-    return true;
-  });
+  await assert.rejects(
+    () => effects.fetchSideEffectList({ status: "settled" }),
+    (err) => {
+      assert.match(err.message, /unknown status "settled"/);
+      assert.match(err.message, /pending/);
+      assert.match(err.message, /reconciled/);
+      return true;
+    },
+  );
   assert.equal(calls.length, 0, "nothing should have been sent to earn a 422");
 });
 
 test("an unknown level filter is refused locally, naming the allowed set", async () => {
   resetCalls();
-  await assert.rejects(() => effects.fetchSideEffectList({ level: "catastrophic" }), (err) => {
-    assert.match(err.message, /unknown level "catastrophic"/);
-    assert.match(err.message, /destructive/);
-    return true;
-  });
+  await assert.rejects(
+    () => effects.fetchSideEffectList({ level: "catastrophic" }),
+    (err) => {
+      assert.match(err.message, /unknown level "catastrophic"/);
+      assert.match(err.message, /destructive/);
+      return true;
+    },
+  );
   assert.equal(calls.length, 0);
 });
 
 test("an empty reason is refused locally with the bound named", async () => {
   resetCalls();
-  await assert.rejects(() => effects.reconcileSideEffect("call_a", "confirmed_success", ""), (err) => {
-    assert.match(err.message, /1–2000 characters/);
-    assert.match(err.message, /\(got 0\)/);
-    return true;
-  });
-  assert.equal(calls.length, 0, "an empty reason is the verdict-with-no-basis this ledger exists to prevent");
+  await assert.rejects(
+    () => effects.reconcileSideEffect("call_a", "confirmed_success", ""),
+    (err) => {
+      assert.match(err.message, /1–2000 characters/);
+      assert.match(err.message, /\(got 0\)/);
+      return true;
+    },
+  );
+  assert.equal(
+    calls.length,
+    0,
+    "an empty reason is the verdict-with-no-basis this ledger exists to prevent",
+  );
 });
 
 test("a reason over the server's 2000-character bound is refused locally", async () => {
   resetCalls();
-  await assert.rejects(() => effects.reconcileSideEffect("call_a", "confirmed_success", "x".repeat(2001)), (err) => {
-    assert.match(err.message, /1–2000 characters/);
-    assert.match(err.message, /\(got 2001\)/);
-    return true;
-  });
+  await assert.rejects(
+    () => effects.reconcileSideEffect("call_a", "confirmed_success", "x".repeat(2001)),
+    (err) => {
+      assert.match(err.message, /1–2000 characters/);
+      assert.match(err.message, /\(got 2001\)/);
+      return true;
+    },
+  );
   assert.equal(calls.length, 0);
 });
 
 test("reasons at both bounds are accepted and sent raw", async () => {
   resetCalls();
-  record("POST /side-effects/call_a/reconcile", { body: { tool_call_id: "call_a", verdict: "confirmed_success", status: "reconciled" } });
+  record("POST /side-effects/call_a/reconcile", {
+    body: { tool_call_id: "call_a", verdict: "confirmed_success", status: "reconciled" },
+  });
   await effects.reconcileSideEffect("call_a", "confirmed_success", "x");
   assert.equal(lastCall().body.reason, "x");
 
@@ -390,12 +439,15 @@ test("reasons at both bounds are accepted and sent raw", async () => {
 
 test("an unknown verdict is refused locally, naming the allowed set", async () => {
   resetCalls();
-  await assert.rejects(() => effects.reconcileSideEffect("call_a", "shrug", "no idea"), (err) => {
-    assert.match(err.message, /unknown verdict "shrug"/);
-    assert.match(err.message, /confirmed_success/);
-    assert.match(err.message, /undetermined/);
-    return true;
-  });
+  await assert.rejects(
+    () => effects.reconcileSideEffect("call_a", "shrug", "no idea"),
+    (err) => {
+      assert.match(err.message, /unknown verdict "shrug"/);
+      assert.match(err.message, /confirmed_success/);
+      assert.match(err.message, /undetermined/);
+      return true;
+    },
+  );
   assert.equal(calls.length, 0);
 });
 
@@ -410,27 +462,48 @@ test("a refused read rejects with the server's reason", async () => {
 test("a refused reconcile rejects rather than resolving to a settled entry", async () => {
   resetCalls();
   record("POST /side-effects/call_a/reconcile", { reject: "side_effect_transition_refused" });
-  await assert.rejects(() => effects.reconcileSideEffect("call_a", "confirmed_success", "checked"), /side_effect_transition_refused/);
+  await assert.rejects(
+    () => effects.reconcileSideEffect("call_a", "confirmed_success", "checked"),
+    /side_effect_transition_refused/,
+  );
 });
 
 /* ── failureText keeps a refusal verbatim ──────────────────────────────── */
 
 test("failureText keeps an ApiError message instead of errMsg's paraphrase", () => {
-  const err = apiFailure(403, "reconciliation requires an administrator (caller 'user-1' is a member)");
-  assert.equal(effects.failureText(err), "reconciliation requires an administrator (caller 'user-1' is a member)");
-  assert.notEqual(effects.failureText(err), "Not allowed — this action needs admin rights or a feature flag.");
+  const err = apiFailure(
+    403,
+    "reconciliation requires an administrator (caller 'user-1' is a member)",
+  );
+  assert.equal(
+    effects.failureText(err),
+    "reconciliation requires an administrator (caller 'user-1' is a member)",
+  );
+  assert.notEqual(
+    effects.failureText(err),
+    "Not allowed — this action needs admin rights or a feature flag.",
+  );
 });
 
 test("failureText keeps a 409 transition refusal verbatim", () => {
-  const err = apiFailure(409, "side-effect entry 'call_a' was already settled by an earlier verdict");
-  assert.equal(effects.failureText(err), "side-effect entry 'call_a' was already settled by an earlier verdict");
+  const err = apiFailure(
+    409,
+    "side-effect entry 'call_a' was already settled by an earlier verdict",
+  );
+  assert.equal(
+    effects.failureText(err),
+    "side-effect entry 'call_a' was already settled by an earlier verdict",
+  );
 });
 
 test("failureText falls back to errMsg for anything without a status", () => {
   assert.equal(effects.failureText("boom"), "Something went wrong.");
   assert.equal(effects.failureText(null), "Something went wrong.");
   // A locally-thrown refusal carries no status, so its own message survives.
-  assert.match(effects.failureText(new Error("reason must be 1–2000 characters (got 0)")), /1–2000/);
+  assert.match(
+    effects.failureText(new Error("reason must be 1–2000 characters (got 0)")),
+    /1–2000/,
+  );
 });
 
 /* ── Source pins ───────────────────────────────────────────────────────── */
@@ -439,7 +512,19 @@ test("the client talks to the gateway only through get/send", () => {
   assert.ok(!/\bfetch\s*\(/.test(source), "components and clients must not call fetch directly");
   // Wave 7.2: the failure/clamp/assert helpers now come from ./http too
   // (canonical home), so the pin names them instead of the old errMsg import.
-  assert.match(source, /import \{ assertReason as sharedAssertReason, clampLimit as sharedClampLimit, failureText, get, REASON_MAX_LENGTH, REASON_MIN_LENGTH, send \} from "\.\/http";/);
+  const httpImport = source.match(/import\s*\{([\s\S]*?)\}\s*from "\.\/http";/)?.[1];
+  assert.ok(httpImport, "the shared HTTP module owns these client helpers");
+  for (const helper of [
+    "assertReason as sharedAssertReason",
+    "clampLimit as sharedClampLimit",
+    "failureText",
+    "get",
+    "REASON_MAX_LENGTH",
+    "REASON_MIN_LENGTH",
+    "send",
+  ]) {
+    assert.ok(httpImport.includes(helper), `${helper} is imported from the shared HTTP module`);
+  }
 });
 
 test("the client never coerces a missing count to zero", () => {

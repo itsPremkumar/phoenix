@@ -1,19 +1,19 @@
 "use client";
 
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { AlertTriangle, ChevronLeft, ChevronRight, ListTree, Pause, Play } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { Badge, Btn, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
+import { errMsg } from "@/lib/http";
 import {
-  RUN_ISSUE_EVENT_TYPES,
-  type RunEvent,
   fetchRunEventsPage,
   isRunIssueEvent,
+  RUN_ISSUE_EVENT_TYPES,
+  type RunEvent,
   runEventSeverity,
   summarizeRunEvent,
 } from "@/lib/runs";
-import { Badge, Btn, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
-import { errMsg } from "@/lib/http";
 import { stampOr } from "@/lib/time";
-import { AlertTriangle, ChevronLeft, ChevronRight, ListTree, Pause, Play } from "lucide-react";
 
 /** Delay between two automatic replay steps. */
 const PLAY_INTERVAL_MS = 600;
@@ -76,7 +76,10 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
   // The server narrows to failure-bearing TYPES; the button promises failures.
   // This keeps only the rows whose own status/action is a failure (a completed
   // subagent or a loop warning is not one), and counts what that hid.
-  const failures = useMemo(() => (errorsOnly ? events.filter(isRunIssueEvent) : events), [events, errorsOnly]);
+  const failures = useMemo(
+    () => (errorsOnly ? events.filter(isRunIssueEvent) : events),
+    [events, errorsOnly],
+  );
   const droppedCount = events.length - failures.length;
 
   const lastIndex = Math.max(failures.length - 1, 0);
@@ -119,11 +122,19 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
               : errorsOnly
                 ? `Errors only — ${failures.length} failure event${failures.length === 1 ? "" : "s"}${droppedCount > 0 ? ` · ${droppedCount} non-failure row${droppedCount === 1 ? "" : "s"} of the failure-bearing types hidden` : ""}${complete ? "" : " (partial page — more may exist)"}`
                 : `${events.length} event${events.length === 1 ? "" : "s"} loaded${complete ? "" : " (partial — more exist)"}`}
-            {!loading && !errorsOnly && !complete && events.length > 0 && " · older/later events were not loaded"}
+            {!loading &&
+              !errorsOnly &&
+              !complete &&
+              events.length > 0 &&
+              " · older/later events were not loaded"}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Btn variant="ghost" onClick={toggleErrors} title="Ask the server only for the event types that can carry failures, then keep only the rows whose own status reports a failure">
+          <Btn
+            variant="ghost"
+            onClick={toggleErrors}
+            title="Ask the server only for the event types that can carry failures, then keep only the rows whose own status reports a failure"
+          >
             <AlertTriangle className="size-3.5" /> {errorsOnly ? "Show all events" : "Errors only"}
           </Btn>
           <Btn variant="ghost" onClick={() => void load()} disabled={loading}>
@@ -133,7 +144,10 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
       </div>
 
       {error ? (
-        <ErrorBox message={`Couldn't read this run's event stream — the event count below is unavailable, not zero. (${error})`} onRetry={() => void load()} />
+        <ErrorBox
+          message={`Couldn't read this run's event stream — the event count below is unavailable, not zero. (${error})`}
+          onRetry={() => void load()}
+        />
       ) : loading ? (
         <SkeletonList rows={3} />
       ) : failures.length === 0 ? (
@@ -150,20 +164,43 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
       ) : (
         <>
           <div className="flex items-center gap-2 flex-wrap">
-            <Btn variant="ghost" onClick={() => { setPlaying(false); setCursor((c) => Math.max(0, c - 1)); }} disabled={atStart} title="Previous event">
+            <Btn
+              variant="ghost"
+              onClick={() => {
+                setPlaying(false);
+                setCursor((c) => Math.max(0, c - 1));
+              }}
+              disabled={atStart}
+              title="Previous event"
+            >
               <ChevronLeft className="size-3.5" /> Back
             </Btn>
-            <Btn variant="ghost" onClick={() => setPlaying((p) => !p)} title={playing ? "Pause the replay" : "Play the recorded steps"}>
-              {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />} {playing ? "Pause" : "Play"}
+            <Btn
+              variant="ghost"
+              onClick={() => setPlaying((p) => !p)}
+              title={playing ? "Pause the replay" : "Play the recorded steps"}
+            >
+              {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}{" "}
+              {playing ? "Pause" : "Play"}
             </Btn>
-            <Btn variant="ghost" onClick={() => { setPlaying(false); setCursor((c) => Math.min(lastIndex, c + 1)); }} disabled={atEnd} title="Next event">
+            <Btn
+              variant="ghost"
+              onClick={() => {
+                setPlaying(false);
+                setCursor((c) => Math.min(lastIndex, c + 1));
+              }}
+              disabled={atEnd}
+              title="Next event"
+            >
               Next <ChevronRight className="size-3.5" />
             </Btn>
             <span className="text-[11px] text-muted-foreground font-mono">
               step {failures.length === 0 ? 0 : cursor + 1} / {failures.length}
             </span>
             {issueCount > 0 && (
-              <span className="text-[11px] text-destructive">{issueCount} error{issueCount === 1 ? "" : "s"} in this stream</span>
+              <span className="text-[11px] text-destructive">
+                {issueCount} error{issueCount === 1 ? "" : "s"} in this stream
+              </span>
             )}
           </div>
 
@@ -185,16 +222,23 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
             <div className="rounded-xl bg-muted/40 px-2.5 py-2 text-[11px]">
               <span className="font-semibold">{current.event_type}</span>
               <span className="text-muted-foreground"> • {current.category}</span>
-              {current.seq !== null && <span className="text-muted-foreground font-mono"> • seq {current.seq}</span>}
-              {current.created_at && <span className="text-muted-foreground"> • {eventTime(current.created_at)}</span>}
-              <div className="mt-1 font-mono break-words">{summarizeRunEvent(current) || "(no readable content)"}</div>
+              {current.seq !== null && (
+                <span className="text-muted-foreground font-mono"> • seq {current.seq}</span>
+              )}
+              {current.created_at && (
+                <span className="text-muted-foreground"> • {eventTime(current.created_at)}</span>
+              )}
+              <div className="mt-1 font-mono break-words">
+                {summarizeRunEvent(current) || "(no readable content)"}
+              </div>
             </div>
           )}
 
           <div className="space-y-1 max-h-72 overflow-y-auto">
             {hiddenRows > 0 && (
               <p className="text-[11px] text-muted-foreground">
-                {hiddenRows} earlier replayed row{hiddenRows === 1 ? "" : "s"} not rendered (showing the last {MAX_RENDERED_ROWS}).
+                {hiddenRows} earlier replayed row{hiddenRows === 1 ? "" : "s"} not rendered (showing
+                the last {MAX_RENDERED_ROWS}).
               </p>
             )}
             {rendered.map((e) => {
@@ -213,11 +257,19 @@ export function RunReplayControls(props: { threadId: string; runId: string }) {
                   <div className="min-w-0">
                     <div className="font-semibold truncate">
                       {e.event_type}
-                      {e.task_id && <span className="text-muted-foreground font-normal"> · {e.task_id}</span>}
+                      {e.task_id && (
+                        <span className="text-muted-foreground font-normal"> · {e.task_id}</span>
+                      )}
                     </div>
-                    <div className="text-muted-foreground font-mono break-words">{summarizeRunEvent(e, 160) || "(no readable content)"}</div>
+                    <div className="text-muted-foreground font-mono break-words">
+                      {summarizeRunEvent(e, 160) || "(no readable content)"}
+                    </div>
                   </div>
-                  {e.created_at && <span className="ml-auto text-[11px] text-muted-foreground shrink-0">{eventTime(e.created_at)}</span>}
+                  {e.created_at && (
+                    <span className="ml-auto text-[11px] text-muted-foreground shrink-0">
+                      {eventTime(e.created_at)}
+                    </span>
+                  )}
                 </div>
               );
             })}

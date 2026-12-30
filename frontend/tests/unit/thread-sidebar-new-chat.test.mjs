@@ -2,8 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const sidebar = readFileSync(new URL("../../src/components/ThreadSidebar.tsx", import.meta.url), "utf8");
-const chatView = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+const sidebar = readFileSync(
+  new URL("../../src/components/ThreadSidebar.tsx", import.meta.url),
+  "utf8",
+);
+const chatView = readFileSync(
+  new URL("../../src/components/ChatView.tsx", import.meta.url),
+  "utf8",
+);
 
 test("New Chat click handlers do not pass the React event as a project id", () => {
   assert.equal(

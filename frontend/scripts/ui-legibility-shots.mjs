@@ -38,7 +38,11 @@ const read = (rel) => readFileSync(join(frontend, rel), "utf8");
 const dataUrl = (c) => `data:text/javascript;charset=utf-8,${encodeURIComponent(c)}`;
 const tr = (s) =>
   ts.transpileModule(s, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
   }).outputText;
 
 /* ── the app's own CSS, compiled from its own Tailwind config ───────────── */
@@ -130,33 +134,76 @@ const CASES = {
   "01-healthy": {
     online: true,
     version: "2.1.0",
-    stats: { runs: 49, threads: 49, agents: 0, tokens: 3612844, cost: null, currency: null, raw: {} },
+    stats: {
+      runs: 49,
+      threads: 49,
+      agents: 0,
+      tokens: 3612844,
+      cost: null,
+      currency: null,
+      raw: {},
+    },
     probes: PROBES,
     probesFailed: false,
     host: HOST,
   },
   "02-stats-failed": {
-    online: true, version: "2.1.0", stats: null, probes: PROBES, probesFailed: false, host: HOST,
+    online: true,
+    version: "2.1.0",
+    stats: null,
+    probes: PROBES,
+    probesFailed: false,
+    host: HOST,
   },
   "03-probes-failed": {
-    online: null, version: "2.1.0",
-    stats: { runs: 49, threads: 49, agents: 0, tokens: 3612844, cost: null, currency: null, raw: {} },
-    probes: [], probesFailed: true, host: HOST,
+    online: null,
+    version: "2.1.0",
+    stats: {
+      runs: 49,
+      threads: 49,
+      agents: 0,
+      tokens: 3612844,
+      cost: null,
+      currency: null,
+      raw: {},
+    },
+    probes: [],
+    probesFailed: true,
+    host: HOST,
   },
   "04-offline-no-host": {
-    online: false, version: "unknown", stats: null, probes: [], probesFailed: false, host: null,
+    online: false,
+    version: "unknown",
+    stats: null,
+    probes: [],
+    probesFailed: false,
+    host: null,
   },
   "06-probed-but-empty": {
     // The probe request SUCCEEDED and the Gateway listed no subsurfaces. A real
     // answer that must not render as a `0/0` ratio.
-    online: true, version: "2.1.0",
+    online: true,
+    version: "2.1.0",
     stats: { runs: 0, threads: 0, agents: 0, tokens: 0, cost: null, currency: null, raw: {} },
-    probes: [], probesFailed: false, host: HOST,
+    probes: [],
+    probesFailed: false,
+    host: HOST,
   },
   "05-priced": {
-    online: true, version: "2.1.0",
-    stats: { runs: 49, threads: 49, agents: 3, tokens: 3612844, cost: 12.5, currency: "USD", raw: {} },
-    probes: PROBES.map((p) => ({ ...p, ok: true })), probesFailed: false, host: HOST,
+    online: true,
+    version: "2.1.0",
+    stats: {
+      runs: 49,
+      threads: 49,
+      agents: 3,
+      tokens: 3612844,
+      cost: 12.5,
+      currency: "USD",
+      raw: {},
+    },
+    probes: PROBES.map((p) => ({ ...p, ok: true })),
+    probesFailed: false,
+    host: HOST,
   },
 };
 

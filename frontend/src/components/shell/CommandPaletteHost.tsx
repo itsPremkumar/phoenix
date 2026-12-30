@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactElement } from "react";
-import { CommandPalette } from "./CommandPalette";
+import { type ReactElement, useCallback, useEffect, useState } from "react";
 import { hasOpenOverlay, isEditableTarget } from "@/lib/a11y";
 import type { WorkspaceView } from "@/lib/workspace-view";
+import { CommandPalette } from "./CommandPalette";
 
 export interface CommandPaletteHostProps {
   onOpenView: (view: WorkspaceView) => void;
@@ -18,9 +18,7 @@ export interface CommandPaletteHostProps {
  * composer and the terminal keep their own keys. Once the palette is open its
  * own handler owns Cmd/Ctrl+K as a toggle.
  */
-export function CommandPaletteHost({
-  onOpenView,
-}: CommandPaletteHostProps): ReactElement {
+export function CommandPaletteHost({ onOpenView }: CommandPaletteHostProps): ReactElement {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {

@@ -1,6 +1,6 @@
+import { optStr as envelopeOptStr, optBool, optNum, text } from "./api-envelope";
+import { num, type Rec, rec } from "./coerce";
 import { get } from "./http";
-import { optStr as envelopeOptStr, optNum, optBool, text } from "./api-envelope";
-import { rec, num, type Rec } from "./coerce";
 
 /** Wired/excluded counts for one manifest section (tools, routers, ...). */
 export interface ClassCoverage {
@@ -193,7 +193,13 @@ function toAutonomy(raw: unknown): AutonomyStatus {
 
 function toEventBus(raw: unknown): EventBusStatus {
   if (raw === undefined || raw === null || typeof raw !== "object") {
-    return { reported: false, enabled: null, published: null, dropped_total: null, subscribers: null };
+    return {
+      reported: false,
+      enabled: null,
+      published: null,
+      dropped_total: null,
+      subscribers: null,
+    };
   }
   const bus = rec(raw);
   return {
@@ -202,7 +208,9 @@ function toEventBus(raw: unknown): EventBusStatus {
     published: optNum(bus["published"]),
     dropped_total: optNum(bus["dropped_total"]),
     // `subscribers` is a list; its length is the only thing the header can say.
-    subscribers: Array.isArray(bus["subscribers"]) ? bus["subscribers"].length : optNum(bus["subscribers"]),
+    subscribers: Array.isArray(bus["subscribers"])
+      ? bus["subscribers"].length
+      : optNum(bus["subscribers"]),
   };
 }
 
@@ -219,7 +227,9 @@ function toPeerNetwork(raw: unknown): PeerNetworkSummary {
 }
 
 function stringList(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
 }
 
 function toPluginStatus(raw: unknown): IntegrationPluginStatus {
@@ -261,7 +271,9 @@ export async function fetchIntegrationHealth(): Promise<IntegrationHealth> {
   }
 
   const capsRecord =
-    d["capabilities"] !== null && typeof d["capabilities"] === "object" && !Array.isArray(d["capabilities"])
+    d["capabilities"] !== null &&
+    typeof d["capabilities"] === "object" &&
+    !Array.isArray(d["capabilities"])
       ? (d["capabilities"] as Rec)
       : null;
   const capabilities: CapabilityStatus[] = Object.entries(capsRecord ?? {})
@@ -337,14 +349,18 @@ export async function fetchPluginInventory(): Promise<PluginInventory> {
   if (payload["health"] !== undefined && !healthListAvailable) {
     throw new Error("GET /plugins returned an invalid plugin health list");
   }
-  if (typeof payload["health_available"] === "boolean"
-    && payload["health_available"] !== healthListAvailable
-    && (payload["health_available"] || (Array.isArray(payload["health"]) && payload["health"].length > 0))) {
+  if (
+    typeof payload["health_available"] === "boolean" &&
+    payload["health_available"] !== healthListAvailable &&
+    (payload["health_available"] ||
+      (Array.isArray(payload["health"]) && payload["health"].length > 0))
+  ) {
     throw new Error("GET /plugins returned inconsistent plugin health availability");
   }
-  const healthReported = typeof payload["health_available"] === "boolean"
-    ? payload["health_available"]
-    : healthListAvailable;
+  const healthReported =
+    typeof payload["health_available"] === "boolean"
+      ? payload["health_available"]
+      : healthListAvailable;
   const healthById = new Map<string, PluginHealthStatus>();
   if (Array.isArray(payload["health"])) {
     for (const raw of payload["health"]) {
@@ -359,30 +375,38 @@ export async function fetchPluginInventory(): Promise<PluginInventory> {
     }
   }
 
-  const plugins = payload["data"].map((raw): PluginInventoryItem => {
-    const item = rec(raw);
-    const category = item["category"];
-    let parsedCategory: PluginInventoryItem["category"] = null;
-    if (category !== undefined && category !== null) {
-      const value = rec(category);
-      parsedCategory = {
-        category: requiredString(value["category"], "plugin category"),
-        subcategory: requiredString(value["subcategory"], "plugin subcategory"),
+  const plugins = payload["data"]
+    .map((raw): PluginInventoryItem => {
+      const item = rec(raw);
+      const category = item["category"];
+      let parsedCategory: PluginInventoryItem["category"] = null;
+      if (category !== undefined && category !== null) {
+        const value = rec(category);
+        parsedCategory = {
+          category: requiredString(value["category"], "plugin category"),
+          subcategory: requiredString(value["subcategory"], "plugin subcategory"),
+        };
+      }
+      const id = requiredString(item["id"], "plugin ID");
+      return {
+        id,
+        version: requiredString(item["version"], "plugin version"),
+        state: requiredString(item["state"], "plugin state"),
+        category: parsedCategory,
+        dependencies: requiredStringList(item["dependencies"], "plugin dependencies"),
+        capabilities: requiredStringList(item["capabilities"], "plugin capabilities"),
+        requested_permissions: requiredStringList(
+          item["requested_permissions"],
+          "requested plugin permissions",
+        ),
+        granted_permissions: requiredStringList(
+          item["granted_permissions"],
+          "granted plugin permissions",
+        ),
+        failure_reason: optionalString(item["failure_reason"], "plugin failure reason"),
+        health: healthById.get(id) ?? null,
       };
-    }
-    const id = requiredString(item["id"], "plugin ID");
-    return {
-      id,
-      version: requiredString(item["version"], "plugin version"),
-      state: requiredString(item["state"], "plugin state"),
-      category: parsedCategory,
-      dependencies: requiredStringList(item["dependencies"], "plugin dependencies"),
-      capabilities: requiredStringList(item["capabilities"], "plugin capabilities"),
-      requested_permissions: requiredStringList(item["requested_permissions"], "requested plugin permissions"),
-      granted_permissions: requiredStringList(item["granted_permissions"], "granted plugin permissions"),
-      failure_reason: optionalString(item["failure_reason"], "plugin failure reason"),
-      health: healthById.get(id) ?? null,
-    };
-  }).sort((a, b) => a.id.localeCompare(b.id));
+    })
+    .sort((a, b) => a.id.localeCompare(b.id));
   return { plugins, health_reported: healthReported };
 }

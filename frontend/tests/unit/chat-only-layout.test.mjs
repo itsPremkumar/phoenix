@@ -43,7 +43,7 @@ const chatColumn = (() => {
   const from = chat.indexOf(gate);
   assert.ok(from > 0, "expected the activeContextTab chain to still exist");
   const ternary = chat.indexOf(') : view === "chat" ? (', from);
-  assert.ok(ternary > from, "the chat column must be gated on view === \"chat\"");
+  assert.ok(ternary > from, 'the chat column must be gated on view === "chat"');
   return chat.slice(ternary);
 })();
 
@@ -54,10 +54,13 @@ test("the chat column is gated on the chat view", () => {
   assert.match(
     chat,
     /activeContextTab === "knowledge"[\s\S]{0,400}?\) : view === "chat" \? \(/,
-    "the chat column must be the `view === \"chat\"` branch, not the bare else",
+    'the chat column must be the `view === "chat"` branch, not the bare else',
   );
   // …and it must not still be the bare else as well.
-  assert.doesNotMatch(chat, /activeContextTab === "knowledge" \? \([\s\S]{0,200}?\n\s*\) : \(\s*<div className="flex-1 flex flex-col/);
+  assert.doesNotMatch(
+    chat,
+    /activeContextTab === "knowledge" \? \([\s\S]{0,200}?\n\s*\) : \(\s*<div className="flex-1 flex flex-col/,
+  );
 });
 
 test("the gate has a final alternative so no view falls through to chat", () => {
@@ -85,10 +88,14 @@ test("the Project Inspector drawer is chat-only", () => {
   // Overview, clipping the atlas at the 540px line where the drawer began.
   assert.match(
     chat,
-    /\{view === "chat" && inspectorOpen && \(/,
+    /\{view === "chat"\s*&&\s*inspectorOpen\s*&&\s*chatInspector\}/,
     "the drawer must be gated on the chat view, not left to the flex row",
   );
-  assert.doesNotMatch(chat, /\{inspectorOpen && \(/);
+  assert.match(
+    chat,
+    /\{view === "chat"\s*&&\s*!inspectorOpen\s*&&\s*inspectorVisible\s*&&\s*chatInspector\}/,
+  );
+  assert.doesNotMatch(chat, /\{inspectorOpen\s*&&/);
 });
 
 test("the chat sub-tabs stay reachable from the chat view", () => {

@@ -68,7 +68,11 @@ function clientFor(timeoutMs: number): ReturnType<typeof createApiClient> {
 }
 
 /** Low-level request. Throws ApiError with the server's detail message on failure. */
-export async function req<T = unknown>(path: string, init?: RequestInit, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
+export async function req<T = unknown>(
+  path: string,
+  init?: RequestInit,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+): Promise<T> {
   let res: Response;
   try {
     res = await clientFor(timeoutMs)(path, init ?? {});
@@ -88,12 +92,21 @@ export function get<T = unknown>(path: string, timeoutMs?: number): Promise<T> {
   return req<T>(path, undefined, timeoutMs);
 }
 
-export function send<T = unknown>(path: string, method: string, payload?: unknown, timeoutMs?: number): Promise<T> {
-  return req<T>(path, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
-  }, timeoutMs);
+export function send<T = unknown>(
+  path: string,
+  method: string,
+  payload?: unknown,
+  timeoutMs?: number,
+): Promise<T> {
+  return req<T>(
+    path,
+    {
+      method,
+      headers: { "Content-Type": "application/json" },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    },
+    timeoutMs,
+  );
 }
 
 /** Human-friendly message for catch blocks. 401 and 403 are different verdicts. */
@@ -104,7 +117,8 @@ export function errMsg(err: unknown): string {
     // for is not permitted. Showing "different permissions" for an expired
     // session sent operators to the wrong control for hours at a time.
     if (err.status === 401) return "Your session has expired — sign in again to continue.";
-    if (err.status === 403) return "Not allowed — your account lacks permission for this action, or the feature is disabled.";
+    if (err.status === 403)
+      return "Not allowed — your account lacks permission for this action, or the feature is disabled.";
     if (err.status === 404) return "Not found — it may have been deleted.";
     return err.message;
   }
@@ -147,7 +161,11 @@ export function failureText(err: unknown, options?: FailureTextOptions): string 
  * to the server's default for anything that is not a finite number rather
  * than omitting it (which could earn an unbounded page).
  */
-export function clampLimit(limit: number | null | undefined, fallback: number, max: number): number {
+export function clampLimit(
+  limit: number | null | undefined,
+  fallback: number,
+  max: number,
+): number {
   if (typeof limit !== "number" || !Number.isFinite(limit)) return fallback;
   return Math.min(max, Math.max(1, Math.round(limit)));
 }

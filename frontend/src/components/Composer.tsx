@@ -1,61 +1,52 @@
 "use client";
 
-import type React from "react";
-import { useRef, useEffect, useState, useMemo, useCallback, useId } from "react";
 import {
-  Send,
-  Square,
-  Wand2,
-  Terminal,
-  ChevronRight,
-  Check,
-  X,
-  AtSign,
-  Clock,
-  Loader2,
   AlertTriangle,
+  AtSign,
+  Check,
+  ChevronRight,
+  Clock,
   Layers,
+  Loader2,
+  Send,
   SlidersHorizontal,
+  Square,
+  Terminal,
+  Wand2,
+  X,
 } from "lucide-react";
-import type { AIModel, SlashCommandInfo } from "@/types/chat";
-import {
-  fetchCommandCatalog,
-  configureProviderCredentials,
-  type CommandCatalogEntry,
-} from "@/lib/api";
-import { errMsg } from "@/lib/http";
-import { ReasoningEffortPicker } from "@/components/ReasoningEffortPicker";
+import type React from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApexModePicker } from "@/components/ApexModePicker";
-import { ComposerModes } from "@/components/chat/composer/ComposerModes";
 import { ComposerModelChip } from "@/components/chat/composer/ComposerModelChip";
+import { ComposerModes } from "@/components/chat/composer/ComposerModes";
 import { ComposerVoice } from "@/components/chat/composer/ComposerVoice";
-import type { SlashCommand } from "@/lib/commands";
-import { branding } from "@/lib/branding";
-import {
-  DEFAULT_EFFORT,
-  FALLBACK_LABELS,
-  FALLBACK_LADDER,
-  type EffortChoice,
-} from "@/lib/reasoning-effort";
-import { InsertMenu } from "@/components/InsertMenu";
+import type { QueuedSend } from "@/components/chat/composer/queued-send";
+import { hasSlashArguments } from "@/components/chat/composer/slash-submit";
+import { useMentionPalette } from "@/components/chat/use-mention-palette";
 import { DelegationPlanPreview } from "@/components/DelegationPlanPreview";
-import { QUICK_KEY_PROVIDERS } from "@/lib/model-menu";
-import { listSubagentCatalog, type SubagentDef } from "@/lib/subagents";
+import { InsertMenu } from "@/components/InsertMenu";
+import { ReasoningEffortPicker } from "@/components/ReasoningEffortPicker";
 import {
-  DEFAULT_DELEGATION_MODE,
-  DELEGATION_PREFERENCE_WRITE_FAILED_EVENT,
-  defaultStorage,
-  hydrateDelegationMode,
-  reconcileDelegationMode,
-  storeDelegationMode,
-  type DelegationWriteFailure,
-} from "@/lib/delegation-preference";
+  applyMention,
+  buildMentionRows,
+  countMentionTokens,
+  departmentRoleIndex,
+  findMentionAtCaret,
+  type MentionAgent,
+  type MentionRow,
+  parseMentions,
+  rosterHandles,
+} from "@/lib/agent-mentions";
 import {
-  SWARM_PREFERENCE_WRITE_FAILED_EVENT,
-  type SwarmWriteFailure,
-} from "@/lib/swarm-preference";
-import { useNoticeTimer } from "@/lib/use-notice";
+  type CommandCatalogEntry,
+  configureProviderCredentials,
+  fetchCommandCatalog,
+} from "@/lib/api";
 import { getArenaConfig } from "@/lib/arena";
+import { branding } from "@/lib/branding";
+import { availableChatModes, chatModesByGroup, type ExecutionModeSettings } from "@/lib/chat-modes";
+import type { SlashCommand } from "@/lib/commands";
 import {
   buildDelegationGroups,
   buildEngineGroups,
@@ -65,38 +56,40 @@ import {
   selectedDetail,
 } from "@/lib/delegation-mode-view";
 import {
-  availableChatModes,
-  chatModesByGroup,
-  type ExecutionModeSettings,
-} from "@/lib/chat-modes";
-import {
-  concurrencyForTotal,
-  concurrencyOptionsForTotal,
-} from "@/lib/subagent-capacity";
+  DEFAULT_DELEGATION_MODE,
+  DELEGATION_PREFERENCE_WRITE_FAILED_EVENT,
+  type DelegationWriteFailure,
+  defaultStorage,
+  hydrateDelegationMode,
+  reconcileDelegationMode,
+  storeDelegationMode,
+} from "@/lib/delegation-preference";
 import type { FreeProviderHealth } from "@/lib/freeModels";
+import { type MentionPreviewResponse, previewMentions } from "@/lib/groups-profile";
+import { errMsg } from "@/lib/http";
+import { QUICK_KEY_PROVIDERS } from "@/lib/model-menu";
 import {
-  applyMention,
-  buildMentionRows,
-  countMentionTokens,
-  departmentRoleIndex,
-  findMentionAtCaret,
-  parseMentions,
-  rosterHandles,
-  type MentionAgent,
-  type MentionRow,
-} from "@/lib/agent-mentions";
-import { useMentionPalette } from "@/components/chat/use-mention-palette";
-import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
-import { hasSlashArguments } from "@/components/chat/composer/slash-submit";
-import type { QueuedSend } from "@/components/chat/composer/queued-send";
+  DEFAULT_EFFORT,
+  type EffortChoice,
+  FALLBACK_LABELS,
+  FALLBACK_LADDER,
+} from "@/lib/reasoning-effort";
 import {
-  describePalette,
-  splitRunnableRows,
-  runnableHeadline,
-  type PaletteCommand,
   buildCommandHierarchy,
+  describePalette,
   filterCommandsWithFamilies,
+  type PaletteCommand,
+  runnableHeadline,
+  splitRunnableRows,
 } from "@/lib/slash-command-palette";
+import { concurrencyForTotal, concurrencyOptionsForTotal } from "@/lib/subagent-capacity";
+import { listSubagentCatalog, type SubagentDef } from "@/lib/subagents";
+import {
+  SWARM_PREFERENCE_WRITE_FAILED_EVENT,
+  type SwarmWriteFailure,
+} from "@/lib/swarm-preference";
+import { useNoticeTimer } from "@/lib/use-notice";
+import type { AIModel, SlashCommandInfo } from "@/types/chat";
 
 const DEFAULT_CORE_COMMANDS: SlashCommandInfo[] = [
   {
@@ -294,9 +287,11 @@ function NonExecutableBadge({
   return (
     <span
       className="text-[11px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-warning/10 text-warning font-semibold shrink-0"
-      title={label === "catalog disabled"
-        ? "The Gateway's command catalog is disabled, so no command can execute right now"
-        : "The registry reports this command cannot execute without human approval"}
+      title={
+        label === "catalog disabled"
+          ? "The Gateway's command catalog is disabled, so no command can execute right now"
+          : "The registry reports this command cannot execute without human approval"
+      }
     >
       {label}
     </span>
@@ -515,15 +510,19 @@ export function Composer({
   const [subagentCatalogError, setSubagentCatalogError] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
-    void listSubagentCatalog().then((rows) => {
-      if (active) {
-        setSubagentChoices(rows.filter((row) => row.enabled === true && !row.conflict));
-        setSubagentCatalogError(null);
-      }
-    }).catch((error: unknown) => {
-      if (active) setSubagentCatalogError(error instanceof Error ? error.message : String(error));
-    });
-    return () => { active = false; };
+    void listSubagentCatalog()
+      .then((rows) => {
+        if (active) {
+          setSubagentChoices(rows.filter((row) => row.enabled === true && !row.conflict));
+          setSubagentCatalogError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) setSubagentCatalogError(error instanceof Error ? error.message : String(error));
+      });
+    return () => {
+      active = false;
+    };
   }, []);
   /**
    * The subagent picker, grouped by what the choice actually is.
@@ -637,9 +636,7 @@ export function Composer({
     const available = catalogValues.filter((value) =>
       // `type:` workers ride the delegation engine and have no catalog row of
       // their own; every other value is a row the server must still expose.
-      value.startsWith("type:")
-        ? backendModeValues.has("auto")
-        : backendModeValues.has(value),
+      value.startsWith("type:") ? backendModeValues.has("auto") : backendModeValues.has(value),
     );
     // `off` is the fallback, never a dead value: reconciling to it must remain
     // possible even on a server that hides the answer group.
@@ -727,7 +724,9 @@ export function Composer({
       .catch(() => {
         if (active) setArenaEnabled(null);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
   const engineGroups = useMemo(() => buildEngineGroups({ arenaEnabled }), [arenaEnabled]);
   /**
@@ -753,8 +752,8 @@ export function Composer({
    */
   const delegationTitle = subagentCatalogError
     ? `Subagent catalog unavailable: ${subagentCatalogError}`
-    : (selectedDetail(delegationGroups, delegationMode) ||
-      "Choose whether and how Phoenix delegates this message");
+    : selectedDetail(delegationGroups, delegationMode) ||
+      "Choose whether and how Phoenix delegates this message";
   /**
    * The scroll container holding the palette rows.
    *
@@ -773,9 +772,9 @@ export function Composer({
    * operator typed more" (reopen) from "we filled it in" (stay closed).
    */
   const [completedToken, setCompletedToken] = useState<string | null>(null);
-  const [availableCommands, setAvailableCommands] = useState<
-    CommandCatalogEntry[]
-  >(() => DEFAULT_CORE_COMMANDS.map((command) => ({ ...command, executable: null })));
+  const [availableCommands, setAvailableCommands] = useState<CommandCatalogEntry[]>(() =>
+    DEFAULT_CORE_COMMANDS.map((command) => ({ ...command, executable: null })),
+  );
   const [registryError, setRegistryError] = useState<string | null>(null);
   /**
    * The server's command-catalog switch.
@@ -848,9 +847,7 @@ export function Composer({
         }
       } catch (err) {
         if (cancelled) return;
-        setRegistryError(
-          `Backend command registry unavailable — ${errMsg(err)}`,
-        );
+        setRegistryError(`Backend command registry unavailable — ${errMsg(err)}`);
       }
     }
     void load();
@@ -888,42 +885,42 @@ export function Composer({
 
   // Build command hierarchy with family metadata for subcommand expansion
   const commandHierarchy = useMemo(
-    () => buildCommandHierarchy(
-      mergedCommands.map((c) => ({
-        command: c.command,
-        category: c.category,
-        description: c.description,
-        usage: c.usage,
-        // The registry's own verdict, tri-state. `is_core` is a catalog
-        // grouping fact, not a measurement that a handler is bound.
-        hasHandler: c.has_handler ?? null,
-      }))
-    ),
+    () =>
+      buildCommandHierarchy(
+        mergedCommands.map((c) => ({
+          command: c.command,
+          category: c.category,
+          description: c.description,
+          usage: c.usage,
+          // The registry's own verdict, tri-state. `is_core` is a catalog
+          // grouping fact, not a measurement that a handler is bound.
+          hasHandler: c.has_handler ?? null,
+        })),
+      ),
     [mergedCommands],
   );
 
   // Filter commands with family-aware logic (supports subcommand expansion)
-  const palette = useMemo(
-    () => {
-      const prefix = input.trim();
-      if (!prefix.startsWith("/")) {
-        return { rows: [], applicable: false, prefix, matched: 0, total: commandHierarchy.length };
-      }
-      const filtered = filterCommandsWithFamilies(commandHierarchy, input.trim(), expandedFamilies, navigationPath);
-      return {
-        rows: filtered,
-        applicable: true,
-        prefix: input.trim(),
-        matched: filtered.length,
-        total: commandHierarchy.length,
-      };
-    },
-    [commandHierarchy, input, expandedFamilies, navigationPath],
-  );
-  const suggestions = useMemo(
-    () => (isDismissed ? [] : palette.rows),
-    [isDismissed, palette.rows],
-  );
+  const palette = useMemo(() => {
+    const prefix = input.trim();
+    if (!prefix.startsWith("/")) {
+      return { rows: [], applicable: false, prefix, matched: 0, total: commandHierarchy.length };
+    }
+    const filtered = filterCommandsWithFamilies(
+      commandHierarchy,
+      input.trim(),
+      expandedFamilies,
+      navigationPath,
+    );
+    return {
+      rows: filtered,
+      applicable: true,
+      prefix: input.trim(),
+      matched: filtered.length,
+      total: commandHierarchy.length,
+    };
+  }, [commandHierarchy, input, expandedFamilies, navigationPath]);
+  const suggestions = useMemo(() => (isDismissed ? [] : palette.rows), [isDismissed, palette.rows]);
 
   /**
    * "Runnable only" — hide rows the registry positively reports as handler-less.
@@ -943,7 +940,8 @@ export function Composer({
   /** Registry-level truth for the headline: runnable of listed. */
   const listedCount = mergedCommands.length;
   const runnableCount = useMemo(
-    () => runnableHeadline(mergedCommands.map((c) => ({ hasHandler: c.has_handler ?? null }))).runnable,
+    () =>
+      runnableHeadline(mergedCommands.map((c) => ({ hasHandler: c.has_handler ?? null }))).runnable,
     [mergedCommands],
   );
 
@@ -954,7 +952,8 @@ export function Composer({
    * needs the server's verdict, which travels on the merged rows.
    */
   const registryRowByCommand = useMemo(
-    () => new Map(mergedCommands.map((command) => [command.command.toLowerCase(), command] as const)),
+    () =>
+      new Map(mergedCommands.map((command) => [command.command.toLowerCase(), command] as const)),
     [mergedCommands],
   );
 
@@ -1402,7 +1401,9 @@ export function Composer({
                       </div>
                       <span
                         className={`text-[11px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
-                          row.mode === "switch" ? "bg-primary/15 text-primary" : "bg-muted/80 text-muted-foreground"
+                          row.mode === "switch"
+                            ? "bg-primary/15 text-primary"
+                            : "bg-muted/80 text-muted-foreground"
                         }`}
                       >
                         {row.badge}
@@ -1416,7 +1417,8 @@ export function Composer({
 
           {mentionFilter && mentionFilter.hidden > 0 && (
             <div className="px-3 py-1.5 border-t border-border/60 bg-muted/40 text-[10.5px] text-muted-foreground">
-              {mentionFilter.hidden} more tag{mentionFilter.hidden === 1 ? "" : "s"} matched — keep typing to narrow the list.
+              {mentionFilter.hidden} more tag{mentionFilter.hidden === 1 ? "" : "s"} matched — keep
+              typing to narrow the list.
             </div>
           )}
         </div>
@@ -1476,9 +1478,7 @@ export function Composer({
                 aria-selected={idx === selectedIndex}
                 onClick={() => selectCommand(cmd)}
                 className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 ${
-                  idx === selectedIndex
-                    ? "bg-accent text-accent-foreground"
-                    : "hover:bg-muted/60"
+                  idx === selectedIndex ? "bg-accent text-accent-foreground" : "hover:bg-muted/60"
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -1525,8 +1525,8 @@ export function Composer({
           conditional and offers the undo directly. */}
       {runnableOnly && suggestions.length > 0 && visibleSuggestions.length === 0 && (
         <div className="absolute bottom-full mb-2 left-3 right-3 rounded-xl border border-border bg-popover elev-3 px-3 py-2 text-[11px] text-muted-foreground z-50">
-          All {suggestions.length} matching command{suggestions.length === 1 ? "" : "s"} are
-          hidden by “runnable only”.
+          All {suggestions.length} matching command{suggestions.length === 1 ? "" : "s"} are hidden
+          by “runnable only”.
           <button
             type="button"
             onClick={() => setRunnableOnly(false)}
@@ -1536,7 +1536,6 @@ export function Composer({
           </button>
         </div>
       )}
-
 
       {/* Queued sends (D-14).
 
@@ -1652,7 +1651,9 @@ export function Composer({
                   Complete selector · runtime workers and failure states
                 </summary>
                 <div className="space-y-1 pt-1.5">
-                  <label className="sr-only" htmlFor="composer-subagent-mode">Subagent mode</label>
+                  <label className="sr-only" htmlFor="composer-subagent-mode">
+                    Subagent mode
+                  </label>
                   <select
                     id="composer-subagent-mode"
                     value={delegationMode}
@@ -1683,7 +1684,11 @@ export function Composer({
                     {delegationGroups.map((group) => (
                       <optgroup key={group.id} label={group.label}>
                         {group.options.map((option) => (
-                          <option key={`${group.id}:${option.value}`} value={option.value} disabled={option.value === ""}>
+                          <option
+                            key={`${group.id}:${option.value}`}
+                            value={option.value}
+                            disabled={option.value === ""}
+                          >
                             {optionText(option)}
                           </option>
                         ))}
@@ -1702,11 +1707,22 @@ export function Composer({
                             // The catalog owns what the engine is; the live read
                             // still owns whether it can run, so a disabled engine
                             // keeps saying why instead of reading as usable.
-                            const row = group.rows.find((engine) => engineValue(engine) === mode.value);
+                            const row = group.rows.find(
+                              (engine) => engineValue(engine) === mode.value,
+                            );
                             const hint = row?.unavailable || mode.hint;
                             return (
-                              <option key={mode.id} value={mode.value} title={hint || mode.description}>
-                                {optionText({ label: mode.label, hint, value: mode.value, detail: mode.description })}
+                              <option
+                                key={mode.id}
+                                value={mode.value}
+                                title={hint || mode.description}
+                              >
+                                {optionText({
+                                  label: mode.label,
+                                  hint,
+                                  value: mode.value,
+                                  detail: mode.description,
+                                })}
                               </option>
                             );
                           })}
@@ -1808,7 +1824,10 @@ export function Composer({
             out and call nobody. Naming the reason is the only point at which the
             operator can still fix it. */}
         {authoritativeStatus && (
-          <div id="composer-tag-status" className="mx-2 mb-1.5 flex items-center gap-2 flex-wrap text-[10.5px]">
+          <div
+            id="composer-tag-status"
+            className="mx-2 mb-1.5 flex items-center gap-2 flex-wrap text-[10.5px]"
+          >
             {/* Server preview loading indicator */}
             {roomName && serverPreviewLoading && (
               <span className="inline-flex items-center gap-1 text-muted-foreground/70">
@@ -1827,7 +1846,8 @@ export function Composer({
               <>
                 <span className="inline-flex items-center gap-1 text-destructive font-medium">
                   <X className="size-3" />
-                  {authoritativeStatus.unresolved.length} tag{authoritativeStatus.unresolved.length === 1 ? "" : "s"} address nobody
+                  {authoritativeStatus.unresolved.length} tag
+                  {authoritativeStatus.unresolved.length === 1 ? "" : "s"} address nobody
                 </span>
                 {authoritativeStatus.unresolved.slice(0, 3).map((bad) => (
                   <span key={bad.raw} className="text-muted-foreground">
@@ -1836,7 +1856,9 @@ export function Composer({
                   </span>
                 ))}
                 {authoritativeStatus.unresolved.length > 3 && (
-                  <span className="text-muted-foreground/70">+{authoritativeStatus.unresolved.length - 3} more</span>
+                  <span className="text-muted-foreground/70">
+                    +{authoritativeStatus.unresolved.length - 3} more
+                  </span>
                 )}
               </>
             ) : (
@@ -1853,11 +1875,11 @@ export function Composer({
               </span>
             )}
             {/* Server source disclosure */}
-            {roomName && authoritativeStatus.ok && authoritativeStatus.resolvedHandles.length > 0 && (
-              <span className="text-muted-foreground/50 font-mono text-[9px]">
-                via server
-              </span>
-            )}
+            {roomName &&
+              authoritativeStatus.ok &&
+              authoritativeStatus.resolvedHandles.length > 0 && (
+                <span className="text-muted-foreground/50 font-mono text-[9px]">via server</span>
+              )}
           </div>
         )}
 
@@ -1875,9 +1897,7 @@ export function Composer({
               uploading={uploading === true}
               onAttach={onAttach}
               onInsertCode={() => {
-                setInput((prev) =>
-                  prev ? `${prev}\n\`\`\`\n\n\`\`\`` : "```\n\n```",
-                );
+                setInput((prev) => (prev ? `${prev}\n\`\`\`\n\n\`\`\`` : "```\n\n```"));
                 setTimeout(() => textareaRef.current?.focus(), 50);
               }}
             />
@@ -1978,24 +1998,58 @@ export function Composer({
           the trigger reports whether it is expanded.
         */}
         {overflowOpen && (
-          <div id="composer-overflow" className="mt-1 space-y-2 border-t border-border/40 px-2 pt-2">
+          <div
+            id="composer-overflow"
+            className="mt-1 space-y-2 border-t border-border/40 px-2 pt-2"
+          >
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 Run controls
               </span>
               {delegationMode !== "off" && onSubagentConcurrencyChange && onSubagentTotalChange && (
-                <fieldset className="m-0 min-w-0 border-0 p-0 flex items-center gap-1" aria-label="Subagent capacity controls">
-                  <label className="sr-only" htmlFor="composer-subagent-concurrency">Concurrent subagents</label>
-                  <select id="composer-subagent-concurrency" aria-label="Concurrent subagents" title="Maximum task workers at once; cannot exceed the total delegation cap, and the Gateway may apply a lower process limit" value={subagentConcurrency} disabled={isLoading} onChange={(event) => onSubagentConcurrencyChange(Number(event.target.value))} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50">
-                    {concurrencyOptionsForTotal(subagentTotal).map((count) => <option key={count} value={count}>{count} at once</option>)}
+                <fieldset
+                  className="m-0 min-w-0 border-0 p-0 flex items-center gap-1"
+                  aria-label="Subagent capacity controls"
+                >
+                  <label className="sr-only" htmlFor="composer-subagent-concurrency">
+                    Concurrent subagents
+                  </label>
+                  <select
+                    id="composer-subagent-concurrency"
+                    aria-label="Concurrent subagents"
+                    title="Maximum task workers at once; cannot exceed the total delegation cap, and the Gateway may apply a lower process limit"
+                    value={subagentConcurrency}
+                    disabled={isLoading}
+                    onChange={(event) => onSubagentConcurrencyChange(Number(event.target.value))}
+                    className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50"
+                  >
+                    {concurrencyOptionsForTotal(subagentTotal).map((count) => (
+                      <option key={count} value={count}>
+                        {count} at once
+                      </option>
+                    ))}
                   </select>
-                  <label className="sr-only" htmlFor="composer-subagent-total">Total subagents</label>
-                  <select id="composer-subagent-total" aria-label="Total subagents" title="Maximum task delegations for this run; lowering this also lowers concurrency when needed, and the Gateway may apply a lower process limit" value={subagentTotal} disabled={isLoading} onChange={(event) => {
-                    const total = Number(event.target.value);
-                    onSubagentConcurrencyChange(concurrencyForTotal(subagentConcurrency, total));
-                    onSubagentTotalChange(total);
-                  }} className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50">
-                    {[3, 6, 10, 15, 20, 30, 50].map((count) => <option key={count} value={count}>{count} total</option>)}
+                  <label className="sr-only" htmlFor="composer-subagent-total">
+                    Total subagents
+                  </label>
+                  <select
+                    id="composer-subagent-total"
+                    aria-label="Total subagents"
+                    title="Maximum task delegations for this run; lowering this also lowers concurrency when needed, and the Gateway may apply a lower process limit"
+                    value={subagentTotal}
+                    disabled={isLoading}
+                    onChange={(event) => {
+                      const total = Number(event.target.value);
+                      onSubagentConcurrencyChange(concurrencyForTotal(subagentConcurrency, total));
+                      onSubagentTotalChange(total);
+                    }}
+                    className="max-w-24 rounded-lg border border-border/70 bg-muted/60 px-2 py-1.5 text-[11px] text-foreground disabled:opacity-50"
+                  >
+                    {[3, 6, 10, 15, 20, 30, 50].map((count) => (
+                      <option key={count} value={count}>
+                        {count} total
+                      </option>
+                    ))}
                   </select>
                 </fieldset>
               )}
@@ -2026,13 +2080,9 @@ export function Composer({
       </div>
       <div className="text-[11px] text-center text-muted-foreground mt-2">
         {branding.name} • Type{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
-          /
-        </kbd>{" "}
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">/</kbd>{" "}
         for commands •{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
-          @
-        </kbd>{" "}
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">@</kbd>{" "}
         to tag a bot •{" "}
         <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
           Enter
@@ -2042,13 +2092,9 @@ export function Composer({
           Shift + Enter
         </kbd>{" "}
         for new line •{" "}
-        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">
-          ?
-        </kbd>{" "}
+        <kbd className="px-1 py-0.5 rounded bg-muted text-[11px] font-mono text-foreground">?</kbd>{" "}
         for shortcuts
-        {dictating && (
-          <span className="block text-primary mt-1">Transcribing voice…</span>
-        )}
+        {dictating && <span className="block text-primary mt-1">Transcribing voice…</span>}
       </div>
     </div>
   );

@@ -26,9 +26,12 @@ import ts from "@typescript/typescript6";
 // ---------------------------------------------------------------------------
 
 function loadLib(file, requireStub) {
-  const source = ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText;
+  const source = ts.transpileModule(
+    readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"),
+    {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    },
+  ).outputText;
   const m = {};
   new Function("exports", "require", source)(m, requireStub);
   return m;
@@ -86,10 +89,26 @@ test("a click inside the trigger or inside the portalled panel is not outside", 
   const trigger = fakeNode(triggerLeaf);
   const panel = fakeNode(panelLeaf);
 
-  assert.equal(hook.isOutsideFloatingMenu(triggerLeaf, trigger, panel), false, "the trigger's own click toggles, it must not dismiss");
-  assert.equal(hook.isOutsideFloatingMenu(panelLeaf, trigger, panel), false, "the panel was portalled out of the trigger's wrapper; its own clicks are inside");
-  assert.equal(hook.isOutsideFloatingMenu(trigger, trigger, panel), false, "the trigger node itself is inside");
-  assert.equal(hook.isOutsideFloatingMenu(panel, trigger, panel), false, "the panel node itself is inside");
+  assert.equal(
+    hook.isOutsideFloatingMenu(triggerLeaf, trigger, panel),
+    false,
+    "the trigger's own click toggles, it must not dismiss",
+  );
+  assert.equal(
+    hook.isOutsideFloatingMenu(panelLeaf, trigger, panel),
+    false,
+    "the panel was portalled out of the trigger's wrapper; its own clicks are inside",
+  );
+  assert.equal(
+    hook.isOutsideFloatingMenu(trigger, trigger, panel),
+    false,
+    "the trigger node itself is inside",
+  );
+  assert.equal(
+    hook.isOutsideFloatingMenu(panel, trigger, panel),
+    false,
+    "the panel node itself is inside",
+  );
 });
 
 test("a click outside both refs dismisses; a missing ref alone does not change that", () => {
@@ -103,7 +122,11 @@ test("a click outside both refs dismisses; a missing ref alone does not change t
   assert.equal(hook.isOutsideFloatingMenu(elsewhere, null, panel), true);
   assert.equal(hook.isOutsideFloatingMenu(elsewhere, trigger, null), true);
   assert.equal(hook.isOutsideFloatingMenu(elsewhere, trigger, undefined), true);
-  assert.equal(hook.isOutsideFloatingMenu(elsewhere, null, null), true, "the old checks closed when neither ref contained the target");
+  assert.equal(
+    hook.isOutsideFloatingMenu(elsewhere, null, null),
+    true,
+    "the old checks closed when neither ref contained the target",
+  );
 });
 
 test("one root passed as both refs (the in-place chat-shell menus) behaves as one boundary", () => {
@@ -111,7 +134,11 @@ test("one root passed as both refs (the in-place chat-shell menus) behaves as on
   const root = fakeNode(leaf, fakeNode());
 
   assert.equal(hook.isOutsideFloatingMenu(leaf, root, root), false, "inside the root is inside");
-  assert.equal(hook.isOutsideFloatingMenu(fakeNode(), root, root), true, "outside the root is outside");
+  assert.equal(
+    hook.isOutsideFloatingMenu(fakeNode(), root, root),
+    true,
+    "outside the root is outside",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -123,11 +150,18 @@ test("one root passed as both refs (the in-place chat-shell menus) behaves as on
 test("Escape closes when nothing intercepts it", () => {
   assert.equal(hook.decideFloatingMenuEscape("Escape"), "close");
   assert.equal(hook.decideFloatingMenuEscape("Escape", undefined), "close");
-  assert.equal(hook.decideFloatingMenuEscape("Escape", () => false), "close", "an interceptor that declines hands the press back to close");
+  assert.equal(
+    hook.decideFloatingMenuEscape("Escape", () => false),
+    "close",
+    "an interceptor that declines hands the press back to close",
+  );
 });
 
 test("an interceptor that handles Escape suppresses the close", () => {
-  assert.equal(hook.decideFloatingMenuEscape("Escape", () => true), "intercepted");
+  assert.equal(
+    hook.decideFloatingMenuEscape("Escape", () => true),
+    "intercepted",
+  );
 });
 
 test("non-Escape keys are ignored and never reach the interceptor", () => {
@@ -137,7 +171,11 @@ test("non-Escape keys are ignored and never reach the interceptor", () => {
     return true;
   };
   for (const key of ["Enter", " ", "a", "ArrowDown", "Tab"]) {
-    assert.equal(hook.decideFloatingMenuEscape(key, intercept), "ignore", `${JSON.stringify(key)} must not close or intercept`);
+    assert.equal(
+      hook.decideFloatingMenuEscape(key, intercept),
+      "ignore",
+      `${JSON.stringify(key)} must not close or intercept`,
+    );
   }
   assert.equal(calls, 0, "the interceptor (NavTabs query-clear) runs on Escape only");
 });
@@ -171,11 +209,27 @@ test("with borders, the fractional border is added and the sum ceiled", () => {
 
 test("the hook owns placement, re-placement and dismissal listeners", () => {
   assert.match(hookSource, /placeFloatingPanel\(/, "placement goes through the shared geometry");
-  assert.match(hookSource, /addEventListener\("mousedown", handleClickOutside\)/, "outside-click dismissal");
+  assert.match(
+    hookSource,
+    /addEventListener\("mousedown", handleClickOutside\)/,
+    "outside-click dismissal",
+  );
   assert.match(hookSource, /addEventListener\("keydown", handleKeyDown\)/, "Escape dismissal");
-  assert.match(hookSource, /addEventListener\("resize", schedulePlacePanel, \{ passive: true \}\)/, "resize repositions (it does not close), coalesced to one frame and passive");
-  assert.match(hookSource, /addEventListener\("scroll", schedulePlacePanel, \{ passive: true, capture: true \}\)/, "scroll repositions in capture phase, without closing");
-  assert.match(hookSource, /requestAnimationFrame\(/, "re-placement is coalesced into one measurement per frame");
+  assert.match(
+    hookSource,
+    /addEventListener\("resize", schedulePlacePanel, \{ passive: true \}\)/,
+    "resize repositions (it does not close), coalesced to one frame and passive",
+  );
+  assert.match(
+    hookSource,
+    /addEventListener\("scroll", schedulePlacePanel, \{ passive: true, capture: true \}\)/,
+    "scroll repositions in capture phase, without closing",
+  );
+  assert.match(
+    hookSource,
+    /requestAnimationFrame\(/,
+    "re-placement is coalesced into one measurement per frame",
+  );
   for (const listener of [
     /removeEventListener\("mousedown", handleClickOutside\)/,
     /removeEventListener\("keydown", handleKeyDown\)/,
@@ -190,7 +244,11 @@ test("placement (and only placement) is skipped when no panel width is given", (
   // The chat-shell dropdowns are in-place `absolute` panels: they share the
   // dismissal behaviour but have no portal geometry to maintain, and adding
   // resize/scroll listeners to them would be a behaviour change, not a share.
-  assert.match(hookSource, /panelWidth !== undefined/, "the placement branch is gated on a width being supplied");
+  assert.match(
+    hookSource,
+    /panelWidth !== undefined/,
+    "the placement branch is gated on a width being supplied",
+  );
   assert.match(hookSource, /const placementEnabled = options\.panelWidth !== undefined;/);
 });
 
@@ -235,11 +293,19 @@ function fakePanel({ autofocus = null, stops = [], hasTabIndex = false } = {}) {
       panel.focused += 1;
     },
     querySelector(selector) {
-      assert.equal(selector, "[data-autofocus]", "only the autofocus marker is queried by selector");
+      assert.equal(
+        selector,
+        "[data-autofocus]",
+        "only the autofocus marker is queried by selector",
+      );
       return autofocus;
     },
     querySelectorAll(selector) {
-      assert.match(selector, /button:not\(\[disabled\]\)/, "the helpers ask for the focusable vocabulary");
+      assert.match(
+        selector,
+        /button:not\(\[disabled\]\)/,
+        "the helpers ask for the focusable vocabulary",
+      );
       return stops;
     },
   };
@@ -275,7 +341,11 @@ test("a stop with a negative tab index is skipped", () => {
 test("an empty panel is made focusable and takes focus itself", () => {
   const panel = fakePanel();
   assert.equal(hook.focusPanelOnOpen(panel), true);
-  assert.equal(panel.attributes.get("tabindex"), "-1", "a plain div needs a tabindex before it can take focus");
+  assert.equal(
+    panel.attributes.get("tabindex"),
+    "-1",
+    "a plain div needs a tabindex before it can take focus",
+  );
   assert.equal(panel.focused, 1);
 });
 
@@ -291,8 +361,16 @@ test("nothing to focus is reported, not silently pretended", () => {
 });
 
 test("arrow keys rove through the stops and wrap at both ends", () => {
-  assert.equal(hook.rovingKeyIndex("ArrowDown", -1, 3), 0, "from the panel itself, Down enters at the first stop");
-  assert.equal(hook.rovingKeyIndex("ArrowUp", -1, 3), 2, "from the panel itself, Up enters at the last stop");
+  assert.equal(
+    hook.rovingKeyIndex("ArrowDown", -1, 3),
+    0,
+    "from the panel itself, Down enters at the first stop",
+  );
+  assert.equal(
+    hook.rovingKeyIndex("ArrowUp", -1, 3),
+    2,
+    "from the panel itself, Up enters at the last stop",
+  );
   assert.equal(hook.rovingKeyIndex("ArrowDown", 0, 3), 1);
   assert.equal(hook.rovingKeyIndex("ArrowUp", 0, 3), 2, "Up wraps from first to last");
   assert.equal(hook.rovingKeyIndex("ArrowDown", 2, 3), 0, "Down wraps from last to first");
@@ -302,20 +380,44 @@ test("arrow keys rove through the stops and wrap at both ends", () => {
 
 test("non-roving keys are left to the page, and an empty panel has nowhere to go", () => {
   for (const key of ["Enter", "Tab", "a", " ", "ArrowLeft", "ArrowRight", "Escape"]) {
-    assert.equal(hook.rovingKeyIndex(key, 0, 3), null, `${JSON.stringify(key)} is not a roving key`);
+    assert.equal(
+      hook.rovingKeyIndex(key, 0, 3),
+      null,
+      `${JSON.stringify(key)} is not a roving key`,
+    );
   }
   assert.equal(hook.rovingKeyIndex("ArrowDown", -1, 0), null);
 });
 
 test("the hook moves focus into the panel and roves its stops", () => {
-  assert.match(hookSource, /focusPanelOnOpen\(panelRef\.current\)/, "the panel receives focus on open");
-  assert.match(hookSource, /addEventListener\("keydown", handleRovingKeyDown\)/, "the panel owns the roving keys");
-  assert.match(hookSource, /removeEventListener\("keydown", handleRovingKeyDown\)/, "the roving listener is cleaned up");
-  assert.match(hookSource, /isEditableTarget\(event\.target\)/, "arrows in a text field stay with the caret");
+  assert.match(
+    hookSource,
+    /focusPanelOnOpen\(panelRef\.current\)/,
+    "the panel receives focus on open",
+  );
+  assert.match(
+    hookSource,
+    /addEventListener\("keydown", handleRovingKeyDown\)/,
+    "the panel owns the roving keys",
+  );
+  assert.match(
+    hookSource,
+    /removeEventListener\("keydown", handleRovingKeyDown\)/,
+    "the roving listener is cleaned up",
+  );
+  assert.match(
+    hookSource,
+    /isEditableTarget\(event\.target\)/,
+    "arrows in a text field stay with the caret",
+  );
 });
 
 test("Escape hands focus back to the trigger", () => {
-  assert.match(hookSource, /triggerRef\.current\?\.focus\(\)/, "a keyboard dismissal must not drop focus to body");
+  assert.match(
+    hookSource,
+    /triggerRef\.current\?\.focus\(\)/,
+    "a keyboard dismissal must not drop focus to body",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -332,9 +434,7 @@ const PORTALLED = [
   ["components/chat-shell/ProjectDropdownMenu.tsx", "ProjectDropdownMenu"],
 ];
 
-const IN_PLACE = [
-  ["components/chat-shell/Menu.tsx", "Menu"],
-];
+const IN_PLACE = [["components/chat-shell/Menu.tsx", "Menu"]];
 
 test("all eight menus delegate dismissal to useFloatingMenu and keep no private wiring", () => {
   const shellMenus = new Set([
@@ -345,15 +445,35 @@ test("all eight menus delegate dismissal to useFloatingMenu and keep no private 
   for (const [rel, name] of [...PORTALLED, ...IN_PLACE]) {
     const source = read(rel);
     if (shellMenus.has(rel)) {
-      assert.match(source, /from "@\/components\/floatingMenuShared"/, `${name} must import the shared shell`);
+      assert.match(
+        source,
+        /from "@\/components\/floatingMenuShared"/,
+        `${name} must import the shared shell`,
+      );
       assert.match(source, /useFloatingMenuShell\(/, `${name} must call the shared shell`);
     } else {
-      assert.match(source, /from "@\/lib\/use-floating-menu"/, `${name} must import the shared hook`);
+      assert.match(
+        source,
+        /from "@\/lib\/use-floating-menu"/,
+        `${name} must import the shared hook`,
+      );
       assert.match(source, /useFloatingMenu\(/, `${name} must call the shared hook`);
     }
-    assert.doesNotMatch(source, /addEventListener\("mousedown"/, `${name} must not keep its own outside-click listener`);
-    assert.doesNotMatch(source, /addEventListener\("keydown"/, `${name} must not keep its own Escape listener`);
-    assert.doesNotMatch(source, /const useIsomorphicLayoutEffect =/, `${name} must not redefine the isomorphic-effect alias`);
+    assert.doesNotMatch(
+      source,
+      /addEventListener\("mousedown"/,
+      `${name} must not keep its own outside-click listener`,
+    );
+    assert.doesNotMatch(
+      source,
+      /addEventListener\("keydown"/,
+      `${name} must not keep its own Escape listener`,
+    );
+    assert.doesNotMatch(
+      source,
+      /const useIsomorphicLayoutEffect =/,
+      `${name} must not redefine the isomorphic-effect alias`,
+    );
   }
 });
 
@@ -361,8 +481,18 @@ test("the portalled menus pass their width and keep no private placement", () =>
   const shell = read("components/floatingMenuShared.ts");
   for (const [rel, name] of PORTALLED) {
     const source = read(rel);
-    if (["components/FreeCatalogMenu.tsx", "components/InsertMenu.tsx", "components/ModelMenu.tsx"].includes(rel)) {
-      assert.match(source, /useFloatingMenuShell\(PANEL_WIDTH\)/, `${name} passes its pinned width through the shared shell`);
+    if (
+      [
+        "components/FreeCatalogMenu.tsx",
+        "components/InsertMenu.tsx",
+        "components/ModelMenu.tsx",
+      ].includes(rel)
+    ) {
+      assert.match(
+        source,
+        /useFloatingMenuShell\(PANEL_WIDTH\)/,
+        `${name} passes its pinned width through the shared shell`,
+      );
       assert.match(shell, /useFloatingMenu\(triggerRef, panelRef, \{/);
       assert.match(shell, /panelWidth,/);
     } else {
@@ -385,7 +515,11 @@ test("chat pickers use an opaque viewport-bounded dialog surface", () => {
   const dialog = read("components/chat-shell/FloatingMenuDialog.tsx");
   assert.match(dialog, /createPortal\(/, "the shared dialog leaves clipped layout ancestors");
   assert.match(dialog, /document\.body/, "the dialog is attached at the viewport root");
-  assert.match(dialog, /maxHeight: panel\?\.maxHeight/, "the dialog is bounded to the available viewport height");
+  assert.match(
+    dialog,
+    /maxHeight: panel\?\.maxHeight/,
+    "the dialog is bounded to the available viewport height",
+  );
   assert.match(dialog, /overflow-y-auto/, "long menus scroll inside their own panel");
   assert.match(dialog, /bg-card/, "the dialog background is opaque over the transcript");
 });
@@ -399,14 +533,26 @@ test("menus that returned focus to the trigger keep doing so, via the hook optio
   assert.match(shell, /focusTriggerOnEscape: true/);
   for (const rel of ["components/ApexModePicker.tsx", "components/NavTabs.tsx"]) {
     const source = read(rel);
-    assert.doesNotMatch(source, /focusTriggerOnOpen: true/, `${rel} never focused the trigger on open`);
-    assert.doesNotMatch(source, /focusTriggerOnEscape: true/, `${rel} never returned focus on Escape`);
+    assert.doesNotMatch(
+      source,
+      /focusTriggerOnOpen: true/,
+      `${rel} never focused the trigger on open`,
+    );
+    assert.doesNotMatch(
+      source,
+      /focusTriggerOnEscape: true/,
+      `${rel} never returned focus on Escape`,
+    );
   }
 });
 
 test("the per-menu variations are expressed as hook options, not copies", () => {
   const apex = read("components/ApexModePicker.tsx");
-  assert.match(apex, /includeBorders: true/, "APEX alone measures its borders into the natural height");
+  assert.match(
+    apex,
+    /includeBorders: true/,
+    "APEX alone measures its borders into the natural height",
+  );
   assert.match(
     apex,
     /remeasureDeps: \[mode, readError, writeError, pending\]/,
@@ -415,11 +561,23 @@ test("the per-menu variations are expressed as hook options, not copies", () => 
 
   const nav = read("components/NavTabs.tsx");
   assert.match(nav, /onEscape:/, "NavTabs intercepts the first Escape to clear its query");
-  assert.match(nav, /remeasureDeps: \[query\]/, "NavTabs re-measures as the filtered list changes height");
+  assert.match(
+    nav,
+    /remeasureDeps: \[query\]/,
+    "NavTabs re-measures as the filtered list changes height",
+  );
 
   for (const [rel, name] of IN_PLACE) {
     const source = read(rel);
-    assert.match(source, /useFloatingMenu\(rootRef, rootRef,/, `${name} passes its single root as both refs`);
-    assert.doesNotMatch(source, /panelWidth:/, `${name} is in-place: dismissal only, no portal placement`);
+    assert.match(
+      source,
+      /useFloatingMenu\(rootRef, rootRef,/,
+      `${name} passes its single root as both refs`,
+    );
+    assert.doesNotMatch(
+      source,
+      /panelWidth:/,
+      `${name} is in-place: dismissal only, no portal placement`,
+    );
   }
 });

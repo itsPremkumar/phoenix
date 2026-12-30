@@ -1,13 +1,13 @@
-import type { ChatMessage, Thread } from "@/types/chat";
 import { fetchThreadHistoryResult } from "@/lib/api";
-import { errMsg } from "@/lib/http";
 import { listUploads } from "@/lib/files";
 import {
-  loadStore,
   archiveMarker,
+  loadStore,
   markThreadArchived,
   setLocalMessages,
 } from "@/lib/history-store";
+import { errMsg } from "@/lib/http";
+import type { ChatMessage, Thread } from "@/types/chat";
 
 function looksLikeUnsentDraft(thread: Thread): boolean {
   const title = thread.title.trim().toLowerCase();
@@ -53,30 +53,21 @@ export async function hideConfirmedEmptyDrafts(
   }
   const candidates = threads.filter(
     (thread) =>
-      looksLikeUnsentDraft(thread) &&
-      (localMessages[thread.thread_id]?.length ?? 0) === 0,
+      looksLikeUnsentDraft(thread) && (localMessages[thread.thread_id]?.length ?? 0) === 0,
   );
   const empty = new Set<string>();
-  for (
-    let offset = 0;
-    offset < candidates.length;
-    offset += ARCHIVE_BATCH_SIZE
-  ) {
+  for (let offset = 0; offset < candidates.length; offset += ARCHIVE_BATCH_SIZE) {
     const checks = await Promise.all(
-      candidates
-        .slice(offset, offset + ARCHIVE_BATCH_SIZE)
-        .map(async (thread) => ({
-          thread,
-          history: await fetchThreadHistoryResult(thread.thread_id),
-        })),
+      candidates.slice(offset, offset + ARCHIVE_BATCH_SIZE).map(async (thread) => ({
+        thread,
+        history: await fetchThreadHistoryResult(thread.thread_id),
+      })),
     );
     for (const { thread, history } of checks) {
       if (!history.ok) continue;
       if (history.incomplete) {
         // A partial page cannot prove the thread is empty.
-        notes.push(
-          `${threadLabel(thread)}: partial history — ${history.incomplete}`,
-        );
+        notes.push(`${threadLabel(thread)}: partial history — ${history.incomplete}`);
         continue;
       }
       if (history.value.length === 0) {
@@ -85,17 +76,13 @@ export async function hideConfirmedEmptyDrafts(
           if (uploads.length === 0) empty.add(thread.thread_id);
         } catch (error) {
           // Failed upload inspection is not proof that the thread is empty.
-          notes.push(
-            `${threadLabel(thread)}: uploads unavailable — ${errMsg(error)}`,
-          );
+          notes.push(`${threadLabel(thread)}: uploads unavailable — ${errMsg(error)}`);
         }
       } else {
         try {
           await setLocalMessages(thread.thread_id, history.value);
         } catch (error) {
-          notes.push(
-            `${threadLabel(thread)}: local write failed — ${errMsg(error)}`,
-          );
+          notes.push(`${threadLabel(thread)}: local write failed — ${errMsg(error)}`);
         }
       }
     }
@@ -141,9 +128,7 @@ async function archiveServerHistory(threads: Thread[]): Promise<string[]> {
         continue;
       }
       if (history.incomplete) {
-        notes.push(
-          `${threadLabel(thread)}: archived partially — ${history.incomplete}`,
-        );
+        notes.push(`${threadLabel(thread)}: archived partially — ${history.incomplete}`);
       }
       if (history.value.length === 0) continue;
       try {
@@ -151,9 +136,7 @@ async function archiveServerHistory(threads: Thread[]): Promise<string[]> {
         await markThreadArchived(thread.thread_id, thread.updated_at ?? "", history.value.length);
         archived += 1;
       } catch (error) {
-        notes.push(
-          `${threadLabel(thread)}: local write failed — ${errMsg(error)}`,
-        );
+        notes.push(`${threadLabel(thread)}: local write failed — ${errMsg(error)}`);
       }
     }
   }

@@ -9,8 +9,8 @@
  */
 import { ApiClientError } from "@/lib/api-client";
 import type { ChatRequestFailure } from "@/lib/chat-request-error";
-import { chatSupportId } from "@/lib/chat-support-id";
 import { StreamRunFailure } from "@/lib/chat-stream";
+import { chatSupportId } from "@/lib/chat-support-id";
 
 export interface RunFailureInput {
   error: unknown;
@@ -38,25 +38,17 @@ export async function describeRunFailure({
   // it. `StreamRunFailure` is the one place it survives the stream layer;
   // a bare ApiClientError carries no run context, so `supportId` stays
   // undefined and the sentence renders exactly as it did before.
-  const supportId =
-    error instanceof StreamRunFailure
-      ? chatSupportId(error.sseError)
-      : null;
+  const supportId = error instanceof StreamRunFailure ? chatSupportId(error.sseError) : null;
   // The SSE error frame carries the Gateway's reason when it sent one;
   // otherwise the durable run record is the only account of why it
   // failed. Both are untrusted text and are sanitized when rendered.
-  const sseReason =
-    error instanceof StreamRunFailure ? error.sseError?.message ?? null : null;
+  const sseReason = error instanceof StreamRunFailure ? (error.sseError?.message ?? null) : null;
   const serverReason =
     sseReason ??
-    (!signal.aborted && streamedRunId
-      ? await readRunFailure(threadId, streamedRunId)
-      : null);
+    (!signal.aborted && streamedRunId ? await readRunFailure(threadId, streamedRunId) : null);
   return signal.aborted
     ? { kind: "stopped", supportId }
-    : !responseStarted &&
-        error instanceof ApiClientError &&
-        error.kind === "http"
+    : !responseStarted && error instanceof ApiClientError && error.kind === "http"
       ? { kind: "http", status: error.status, detail: error.detail, supportId }
       : {
           kind: responseStarted ? "stream" : "network",

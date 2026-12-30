@@ -1,4 +1,11 @@
-import { CheckCircle2, CircleDashed, CircleSlash, Clock, XCircle, type LucideIcon } from "lucide-react";
+import {
+  CheckCircle2,
+  CircleDashed,
+  CircleSlash,
+  Clock,
+  type LucideIcon,
+  XCircle,
+} from "lucide-react";
 import type { SubagentTask, SubagentTaskStatus } from "@/lib/sse-reducer";
 
 export interface SubagentTaskListProps {
@@ -24,5 +31,7 @@ export function subagentStatusView(
   completedLabel: "completed" | "done" = "completed",
 ): SubagentStatusView {
   const view = STATUS_VIEW[status];
-  return status === "completed" && completedLabel !== view.label ? { ...view, label: completedLabel } : view;
+  return status === "completed" && completedLabel !== view.label
+    ? { ...view, label: completedLabel }
+    : view;
 }

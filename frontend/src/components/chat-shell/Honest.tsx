@@ -1,18 +1,17 @@
 "use client";
 
-
-import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_HINT} from "@/lib/default-agent";
 import {
   botStatusText,
+  type Count,
   countText,
   countTitle,
   isMeasured,
-  presenceDotClass,
-  presenceTitle,
-  type Count,
   type PresenceState,
   type PresenceView,
+  presenceDotClass,
+  presenceTitle,
 } from "@/lib/chat-shell";
+import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_HINT } from "@/lib/default-agent";
 
 /**
  * The only place in the chat shell where a number, a dot or a status becomes
@@ -44,7 +43,11 @@ export function MeasuredCount(props: {
 }) {
   const measured = isMeasured(props.value);
   return (
-    <span className={props.className} title={countTitle(props.value, props.source)} data-measured={measured ? "yes" : "no"}>
+    <span
+      className={props.className}
+      title={countTitle(props.value, props.source)}
+      data-measured={measured ? "yes" : "no"}
+    >
       {measured ? (
         <span className="font-semibold tabular-nums">{(props.value as number).toString()}</span>
       ) : (
@@ -98,9 +101,16 @@ export function PresenceDot(props: {
 }
 
 /** The dot plus the sentence that says which reading it is. */
-export function PresenceLine(props: { view: PresenceView; windowSeconds?: number; className?: string }) {
+export function PresenceLine(props: {
+  view: PresenceView;
+  windowSeconds?: number;
+  className?: string;
+}) {
   return (
-    <span className={`inline-flex items-center gap-1.5 text-[11px] text-muted-foreground ${props.className ?? ""}`} title={presenceTitle(props.view, props.windowSeconds)}>
+    <span
+      className={`inline-flex items-center gap-1.5 text-[11px] text-muted-foreground ${props.className ?? ""}`}
+      title={presenceTitle(props.view, props.windowSeconds)}
+    >
       <PresenceDot view={props.view} windowSeconds={props.windowSeconds} />
       <span className="truncate">{props.view.label}</span>
     </span>
@@ -118,7 +128,10 @@ export function PresenceLine(props: { view: PresenceView; windowSeconds?: number
 export function StatusWord(props: { status: string | null | undefined; className?: string }) {
   const text = botStatusText(props.status);
   return (
-    <span className={`text-[11px] text-muted-foreground ${props.className ?? ""}`} title="The Gateway's own status string, shown verbatim. A colour here would assert a liveness verdict the read did not support.">
+    <span
+      className={`text-[11px] text-muted-foreground ${props.className ?? ""}`}
+      title="The Gateway's own status string, shown verbatim. A colour here would assert a liveness verdict the read did not support."
+    >
       {text}
     </span>
   );
@@ -132,11 +145,19 @@ export function StatusWord(props: { status: string | null | undefined; className
  */
 export function Failed(props: { what: string; reason: string; onRetry?: () => void }) {
   return (
-    <div className="rounded-lg border border-destructive/40 bg-destructive/5 px-2.5 py-2" role="alert" data-read="failed">
+    <div
+      className="rounded-lg border border-destructive/40 bg-destructive/5 px-2.5 py-2"
+      role="alert"
+      data-read="failed"
+    >
       <p className="text-[11px] font-semibold text-destructive">{props.what} could not be read</p>
       <p className="text-[11px] text-destructive/90 mt-0.5 break-words">{props.reason}</p>
       {props.onRetry && (
-        <button type="button" onClick={props.onRetry} className="mt-1.5 px-2 py-1 rounded-lg border border-border text-[11px] font-medium hover:bg-muted">
+        <button
+          type="button"
+          onClick={props.onRetry}
+          className="mt-1.5 px-2 py-1 rounded-lg border border-border text-[11px] font-medium hover:bg-muted"
+        >
           Try again
         </button>
       )}
@@ -154,14 +175,20 @@ export function Failed(props: { what: string; reason: string; onRetry?: () => vo
  */
 export function SourceUnavailable(props: { what: string; reason: string; route?: string }) {
   return (
-    <div className="rounded-lg border border-dashed border-border bg-muted/30 px-2.5 py-2" data-read="unavailable">
-      <p className="text-[11px] font-semibold text-muted-foreground">{props.what} is not available from the Gateway</p>
+    <div
+      className="rounded-lg border border-dashed border-border bg-muted/30 px-2.5 py-2"
+      data-read="unavailable"
+    >
+      <p className="text-[11px] font-semibold text-muted-foreground">
+        {props.what} is not available from the Gateway
+      </p>
       <p className="text-[11px] text-muted-foreground/90 mt-0.5">
         {props.reason}
         {props.route ? (
           <>
             {" "}
-            No <code className="font-mono text-[11px]">{props.route}</code> route exists, so this is not an empty list and no count is shown.
+            No <code className="font-mono text-[11px]">{props.route}</code> route exists, so this is
+            not an empty list and no count is shown.
           </>
         ) : null}
       </p>
@@ -193,12 +220,24 @@ export function Loading(props: { what: string }) {
  * `botInitials` derives from the display name the server sent; there is no
  * image asset to be wrong about, so no branding rule is engaged here.
  */
-export function BotGlyph(props: { initials: string; avatar: string; presence: PresenceView; windowSeconds?: number; className?: string }) {
+export function BotGlyph(props: {
+  initials: string;
+  avatar: string;
+  presence: PresenceView;
+  windowSeconds?: number;
+  className?: string;
+}) {
   return (
-    <span className={`relative inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-[11px] font-bold text-primary overflow-visible ${props.className ?? ""}`}>
+    <span
+      className={`relative inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-[11px] font-bold text-primary overflow-visible ${props.className ?? ""}`}
+    >
       <span className="truncate">{props.avatar || props.initials}</span>
       <span className="absolute -bottom-0.5 -right-0.5">
-        <PresenceDot view={props.presence} windowSeconds={props.windowSeconds} className="ring-2 ring-card rounded-full" />
+        <PresenceDot
+          view={props.presence}
+          windowSeconds={props.windowSeconds}
+          className="ring-2 ring-card rounded-full"
+        />
       </span>
     </span>
   );

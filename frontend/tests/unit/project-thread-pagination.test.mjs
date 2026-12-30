@@ -2,11 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
-const {
-  projectConversationPageBoundary,
-  readProjectConversationPages,
-  PROJECT_THREAD_PAGE_SIZE,
-} = await import(moduleUrl("project-thread-pagination"));
+const { projectConversationPageBoundary, readProjectConversationPages, PROJECT_THREAD_PAGE_SIZE } =
+  await import(moduleUrl("project-thread-pagination"));
 
 test("project conversation page boundaries preserve the first and last ids", () => {
   assert.equal(
@@ -55,7 +52,10 @@ test("shared pagination stops when a server repeats a full page", async () => {
     thread_id: `thread-${index}`,
   }));
   await assert.rejects(
-    readProjectConversationPages(async () => page, (row) => row),
+    readProjectConversationPages(
+      async () => page,
+      (row) => row,
+    ),
     /pagination did not advance/,
   );
 });

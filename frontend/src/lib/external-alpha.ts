@@ -27,9 +27,14 @@
 //     swallowed. When the server sends no bound flag, `null` says so.
 //   * No raw `fetch`: everything goes through `get` from `./http`, which owns
 //     cookie auth, base-URL normalisation and the shared error shape.
-import { get, asList, pick } from "./http";
+
 import { objectOr as record, text } from "./api-envelope";
-import { fieldStr as str, fieldNullableStr as nullableStr, fieldNumOrNull as numOrNull } from "./coerce";
+import {
+  fieldNullableStr as nullableStr,
+  fieldNumOrNull as numOrNull,
+  fieldStr as str,
+} from "./coerce";
+import { asList, get, pick } from "./http";
 
 export type TranscriptRole = "peer_message" | "local_reply" | "local_event";
 
@@ -194,8 +199,6 @@ export interface PeerEventSnapshot {
   count: number;
 }
 
-
-
 /**
  * A finite number, or `0` when the field was absent.
  *
@@ -207,8 +210,6 @@ function num(record: Record<string, unknown>, key: string): number {
   const value = record[key];
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
-
-
 
 function strings(value: unknown): string[] {
   return asList({ items: value }, ["items"]).map((item) => text(item));
@@ -251,7 +252,11 @@ function toEntry(raw: unknown): TranscriptEntry {
   const flat: Record<string, unknown> = { ...body, ...source };
   const direction = str(flat, "direction");
   const role: TranscriptRole =
-    direction === "inbound" ? "peer_message" : direction === "outbound" ? "local_reply" : "local_event";
+    direction === "inbound"
+      ? "peer_message"
+      : direction === "outbound"
+        ? "local_reply"
+        : "local_event";
   return {
     entry_id: str(flat, "message_id", str(flat, "entry_id", str(flat, "id"))),
     role,
@@ -344,7 +349,8 @@ export async function getTranscriptAnalytics(): Promise<TranscriptAnalytics> {
   );
   if (typeof body["messages"] === "number") totals["messages"] = body["messages"];
   if (typeof body["unread_inbound"] === "number") totals["unread_inbound"] = body["unread_inbound"];
-  if (Object.keys(totals).length === 0 || totals["peers"] === undefined) totals["peers"] = Object.keys(byPeer).length;
+  if (Object.keys(totals).length === 0 || totals["peers"] === undefined)
+    totals["peers"] = Object.keys(byPeer).length;
   return {
     totals,
     conversations: num(body, "conversations"),
@@ -408,7 +414,10 @@ export async function listTranscripts(options: { limit?: number } = {}): Promise
   };
 }
 
-export async function getTranscript(conversationId: string, options: { limit?: number } = {}): Promise<Transcript> {
+export async function getTranscript(
+  conversationId: string,
+  options: { limit?: number } = {},
+): Promise<Transcript> {
   const limit = Math.max(1, Math.min(options.limit ?? 1000, 1000));
   const body = await get<Record<string, unknown>>(
     `/peer-network/transcripts/${encodeURIComponent(conversationId)}?limit=${limit}`,
@@ -432,7 +441,10 @@ export async function getTranscript(conversationId: string, options: { limit?: n
  * `turn` is an ARRAY of message rows, not one turn object. Mapping it as a
  * single record produced an all-null detail view; it is mapped as a list here.
  */
-export async function getTurnForensics(conversationId: string, runId: string): Promise<TranscriptTurn> {
+export async function getTurnForensics(
+  conversationId: string,
+  runId: string,
+): Promise<TranscriptTurn> {
   const body = await get<Record<string, unknown>>(
     `/peer-network/transcripts/${encodeURIComponent(conversationId)}/turns/${encodeURIComponent(runId)}`,
   );
@@ -442,7 +454,8 @@ export async function getTurnForensics(conversationId: string, runId: string): P
     run_id: str(body, "run_id", runId),
     messages: turn.map(toEntry),
     count: numOrNull(body, "count") ?? turn.length,
-    events_truncated: typeof body["events_truncated"] === "boolean" ? body["events_truncated"] : null,
+    events_truncated:
+      typeof body["events_truncated"] === "boolean" ? body["events_truncated"] : null,
   };
 }
 

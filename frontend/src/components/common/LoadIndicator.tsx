@@ -25,8 +25,7 @@ export function LoadIndicator({
   size?: "sm" | "md";
 }) {
   const tone = loadTone(percent);
-  const spoken =
-    percent === null ? `${label}: not reported` : `${label}: ${percent.toFixed(1)}%`;
+  const spoken = percent === null ? `${label}: not reported` : `${label}: ${percent.toFixed(1)}%`;
 
   if (variant === "dot") {
     return (
@@ -46,17 +45,11 @@ export function LoadIndicator({
       {/* The painted bar is decoration: the native <progress> beside it is the
           meter, so its value, range and name are the platform's own rather
           than a hand-rolled role with three aria-value attributes. */}
-      <div
-        className={`${height} w-full rounded-full bg-muted overflow-hidden`}
-        aria-hidden="true"
-      >
+      <div className={`${height} w-full rounded-full bg-muted overflow-hidden`} aria-hidden="true">
         <div
           className={`h-full rounded-full transition-all ${loadToneClass(tone)}`}
           style={{
-            width:
-              percent === null
-                ? "0%"
-                : `${Math.min(100, Math.max(0, percent))}%`,
+            width: percent === null ? "0%" : `${Math.min(100, Math.max(0, percent))}%`,
           }}
         />
       </div>
@@ -65,9 +58,7 @@ export function LoadIndicator({
         value={percent === null ? undefined : Math.round(percent)}
         max={100}
         aria-label={
-          percent === null
-            ? `${label}: not reported`
-            : `${label} ${percent.toFixed(1)} percent`
+          percent === null ? `${label}: not reported` : `${label} ${percent.toFixed(1)} percent`
         }
         aria-valuetext={spoken}
       />

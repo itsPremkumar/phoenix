@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { blankSourceComments } from "./source-comments.mjs";
 import { findRawTailwindColors } from "./semantic-color-guard.mjs";
+import { blankSourceComments } from "./source-comments.mjs";
 
 const forbiddenSuppressions = [
   /@ts-ignore/,
@@ -18,7 +18,7 @@ const shellSourcePatterns = [
   },
   { pattern: /\bas\s+any\b|\bas\s+unknown\s+as\b/, description: "no any cast" },
   {
-    pattern: /[A-Za-z0-9_)\]]!(?=[.;,\)\s[])/,
+    pattern: /[A-Za-z0-9_)\]]!(?=[.;,)\s[])/,
     description: "no non-null assertion",
   },
 ];

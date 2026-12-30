@@ -1,13 +1,26 @@
-import type { ChatMessage, Thread, AIModel, SlashCommandInfo, SlashCommandResult, AutonomousDetection, TodoItem } from "@/types/chat";
+import type {
+  AIModel,
+  AutonomousDetection,
+  ChatMessage,
+  SlashCommandInfo,
+  SlashCommandResult,
+  Thread,
+  TodoItem,
+} from "@/types/chat";
 
 /** Mirrors `sse-reducer.TODO_STATUSES` and the backend projection. */
-const TODO_STATUSES: ReadonlySet<string> = new Set(["pending", "in_progress", "completed", "cancelled"]);
+const TODO_STATUSES: ReadonlySet<string> = new Set([
+  "pending",
+  "in_progress",
+  "completed",
+  "cancelled",
+]);
 
-import { apiFetch, ApiClientError, configuredFetchWithTimeout } from "./api-client";
-import { text } from "./api-envelope";
-import { honestToolStatus } from "./sse-reducer";
-import { FALLBACK_LADDER } from "./reasoning-effort";
 import type { ToolCallStatus } from "@/types/chat";
+import { ApiClientError, apiFetch, configuredFetchWithTimeout } from "./api-client";
+import { text } from "./api-envelope";
+import { FALLBACK_LADDER } from "./reasoning-effort";
+import { honestToolStatus } from "./sse-reducer";
 
 /**
  * Distinguishable fetch outcome: a FAILED load is never an empty success.
@@ -28,7 +41,7 @@ function failed(err: unknown): { ok: false; error: string } {
 
 /** Read a JSON value as an object view, or `{}` when it is not an object. */
 function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
 /** Read a JSON value as a string, or `""` when it is not one. */
@@ -76,14 +89,18 @@ async function fetchWithTimeout(
   timeoutMs = PAGE_REQUEST_TIMEOUT_MS,
 ): Promise<Response> {
   try {
-    return await (timeoutMs === PAGE_REQUEST_TIMEOUT_MS ? pageFetch : singleAttemptFetch(timeoutMs))(path, init);
+    return await (timeoutMs === PAGE_REQUEST_TIMEOUT_MS
+      ? pageFetch
+      : singleAttemptFetch(timeoutMs))(path, init);
   } catch (error) {
     if (error instanceof ApiClientError && error.kind === "timeout") {
       // The configured retry reports the combined ceiling verbatim; keep the
       // public ApiRequestTimeoutError sentence exactly as it was before.
-      throw new ApiRequestTimeoutError(error.message === RETRY_SENTENCE
-        ? PAGE_REQUEST_TIMEOUT_MS + THREAD_LIST_TIMEOUT_RETRY_MS
-        : timeoutMs);
+      throw new ApiRequestTimeoutError(
+        error.message === RETRY_SENTENCE
+          ? PAGE_REQUEST_TIMEOUT_MS + THREAD_LIST_TIMEOUT_RETRY_MS
+          : timeoutMs,
+      );
     }
     throw error;
   }
@@ -185,7 +202,9 @@ export async function fetchThreadsResult(limit?: number): Promise<FetchResult<Th
       const boundary =
         firstThread && lastThread ? `${firstThread.thread_id}:${lastThread.thread_id}` : "";
       if (mapped.length === pageSize && boundary && boundary === previousBoundary) {
-        throw new Error("Thread pagination did not advance; sync stopped to avoid an endless loop.");
+        throw new Error(
+          "Thread pagination did not advance; sync stopped to avoid an endless loop.",
+        );
       }
       previousBoundary = boundary;
       for (const thread of mapped) byId.set(thread.thread_id, thread);
@@ -260,7 +279,7 @@ export async function createThread(title?: string, opts?: CreateThreadOptions): 
     let detail: string | null = null;
     try {
       const body = await res.clone().json();
-      const candidate = body && typeof body === "object" ? body.detail ?? body.error : null;
+      const candidate = body && typeof body === "object" ? (body.detail ?? body.error) : null;
       detail = typeof candidate === "string" && candidate ? candidate : null;
     } catch {
       /* Keep the status-only reason. */
@@ -304,11 +323,22 @@ function textOf(content: unknown): string {
  */
 const HISTORY_PAGE_SIZE = 200;
 const MAX_HISTORY_TOOL_OUTPUT_CHARS = 4000;
-type ToolHistoryResult = { callId: string; runId: string; name: string; status: ToolCallStatus; output: string; ambiguous?: boolean };
+type ToolHistoryResult = {
+  callId: string;
+  runId: string;
+  name: string;
+  status: ToolCallStatus;
+  output: string;
+  ambiguous?: boolean;
+};
 const TOOL_RESULT_TYPES = new Set(["tool", "ToolMessage", "tool_message"]);
 
 function historyRunId(row: Record<string, unknown>, inner: Record<string, unknown> = row): string {
-  return typeof row["run_id"] === "string" ? row["run_id"] : typeof inner["run_id"] === "string" ? inner["run_id"] : "";
+  return typeof row["run_id"] === "string"
+    ? row["run_id"]
+    : typeof inner["run_id"] === "string"
+      ? inner["run_id"]
+      : "";
 }
 
 function toolHistoryKey(runId: string, callId: string): string {
@@ -352,14 +382,19 @@ function indexToolResults(rows: unknown[]): Map<string, ToolHistoryResult> {
     if (value === null || typeof value !== "object") continue;
     const row = value as Record<string, unknown>;
     const content = row["content"];
-    const inner = content !== null && typeof content === "object" ? content as Record<string, unknown> : row;
+    const inner =
+      content !== null && typeof content === "object" ? (content as Record<string, unknown>) : row;
     const runId = historyRunId(row, inner);
     const toolCalls = inner["tool_calls"];
     for (const callValue of Array.isArray(toolCalls) ? toolCalls : []) {
       const call = asRecord(callValue);
       if (typeof call["id"] !== "string" || !call["id"]) continue;
       const key = toolHistoryKey(runId, call["id"]);
-      const owner = text(inner["id"] || row["id"] || (row["seq"] !== undefined ? `seq-${text(row["seq"])}` : `row-${index}`));
+      const owner = text(
+        inner["id"] ||
+          row["id"] ||
+          (row["seq"] !== undefined ? `seq-${text(row["seq"])}` : `row-${index}`),
+      );
       const seen = owners.get(key) ?? new Set<string>();
       seen.add(owner);
       owners.set(key, seen);
@@ -374,8 +409,10 @@ function indexToolResults(rows: unknown[]): Map<string, ToolHistoryResult> {
       runId,
       name: typeof inner["name"] === "string" ? inner["name"] : "",
       status: honestToolStatus(inner),
-      output: output.length > MAX_HISTORY_TOOL_OUTPUT_CHARS
-        ? `${output.slice(0, MAX_HISTORY_TOOL_OUTPUT_CHARS)}\n[+${output.length - MAX_HISTORY_TOOL_OUTPUT_CHARS} chars truncated]` : output,
+      output:
+        output.length > MAX_HISTORY_TOOL_OUTPUT_CHARS
+          ? `${output.slice(0, MAX_HISTORY_TOOL_OUTPUT_CHARS)}\n[+${output.length - MAX_HISTORY_TOOL_OUTPUT_CHARS} chars truncated]`
+          : output,
     });
   }
   for (const [key, result] of results) {
@@ -391,7 +428,7 @@ function resultForHistoryCall(
 ) {
   if (typeof call["id"] !== "string" || !call["id"]) return {};
   const result = results?.get(toolHistoryKey(runId, call["id"]));
-  if (!result || result.ambiguous || result.name && result.name !== call["name"]) return {};
+  if (!result || result.ambiguous || (result.name && result.name !== call["name"])) return {};
   return { status: result.status, output: result.output };
 }
 
@@ -411,13 +448,18 @@ function historyToolCall(
   return { ...mapped, ...resultForHistoryCall(results, runId, call) };
 }
 
-function messageFromRow(message: unknown, index: number, toolResults?: Map<string, ToolHistoryResult>): ChatMessage[] {
+function messageFromRow(
+  message: unknown,
+  index: number,
+  toolResults?: Map<string, ToolHistoryResult>,
+): ChatMessage[] {
   if (message === null || typeof message !== "object") return [];
   const row = message as Record<string, unknown>;
   // Event-store row shape (current backend).
   if ("event_type" in row || "seq" in row) {
     const content = row["content"];
-    const inner = content !== null && typeof content === "object" ? content as Record<string, unknown> : {};
+    const inner =
+      content !== null && typeof content === "object" ? (content as Record<string, unknown>) : {};
     const messageType = text(inner["type"]);
     const eventType = text(row["event_type"]);
     let role: ChatMessage["role"] = "assistant";
@@ -431,13 +473,19 @@ function messageFromRow(message: unknown, index: number, toolResults?: Map<strin
     // shows the steps that produced its answer. Absent simply means the run
     // never published one -- never an empty list, which would render as an
     // agent that planned nothing rather than one that never said.
-    const storedTodos = todosFromStored(asRecord(inner["additional_kwargs"])["todos"] ?? row["todos"]);
+    const storedTodos = todosFromStored(
+      asRecord(inner["additional_kwargs"])["todos"] ?? row["todos"],
+    );
     const toolCalls = Array.isArray(inner["tool_calls"]) ? inner["tool_calls"] : [];
-    const invalidToolCalls = Array.isArray(inner["invalid_tool_calls"]) ? inner["invalid_tool_calls"] : [];
+    const invalidToolCalls = Array.isArray(inner["invalid_tool_calls"])
+      ? inner["invalid_tool_calls"]
+      : [];
     const runId = historyRunId(row, inner);
     return [
       {
-        id: text(inner["id"] || (row["seq"] !== undefined ? `seq-${text(row["seq"])}` : `msg-${index}`)),
+        id: text(
+          inner["id"] || (row["seq"] !== undefined ? `seq-${text(row["seq"])}` : `msg-${index}`),
+        ),
         role,
         content: messageText,
         thinking: asString(asRecord(inner["additional_kwargs"])["thinking"]),
@@ -497,10 +545,18 @@ function todosFromStored(value: unknown): TodoItem[] | undefined {
   for (const entry of value.slice(0, 200)) {
     if (!entry || typeof entry !== "object") continue;
     const raw = entry as Record<string, unknown>;
-    const content = typeof raw["content"] === "string" ? raw["content"] : typeof raw["title"] === "string" ? raw["title"] : "";
+    const content =
+      typeof raw["content"] === "string"
+        ? raw["content"]
+        : typeof raw["title"] === "string"
+          ? raw["title"]
+          : "";
     const trimmed = content.trim();
     if (!trimmed) continue;
-    const status = typeof raw["status"] === "string" && TODO_STATUSES.has(raw["status"]) ? raw["status"] as TodoItem["status"] : "pending";
+    const status =
+      typeof raw["status"] === "string" && TODO_STATUSES.has(raw["status"])
+        ? (raw["status"] as TodoItem["status"])
+        : "pending";
     items.push({
       id: typeof raw["id"] === "string" && raw["id"] ? raw["id"] : `todo-${items.length}`,
       content: trimmed.length > 500 ? `${trimmed.slice(0, 499).trimEnd()}…` : trimmed,
@@ -531,7 +587,9 @@ function uniqueMessages(messages: ChatMessage[]): ChatMessage[] {
   });
 }
 
-export async function fetchThreadHistoryResult(threadId: string): Promise<FetchResult<ChatMessage[]>> {
+export async function fetchThreadHistoryResult(
+  threadId: string,
+): Promise<FetchResult<ChatMessage[]>> {
   // The message feed is backward-paginated with a sequence cursor. Walk all
   // pages so reopening a long chat never silently drops its oldest turns.
   // `pages` is newest-first; `beforeSeq` always holds the cursor of the most
@@ -549,11 +607,14 @@ export async function fetchThreadHistoryResult(threadId: string): Promise<FetchR
       );
       if (!res.ok) throw new Error(`Thread history failed (HTTP ${res.status}).`);
       const data = await res.json();
-      const isPage = Boolean(data && typeof data === "object" && !Array.isArray(data) && Array.isArray(data.data));
+      const isPage = Boolean(
+        data && typeof data === "object" && !Array.isArray(data) && Array.isArray(data.data),
+      );
       let page: unknown[];
       if (isPage) page = data.data;
       else if (Array.isArray(data)) page = data;
-      else if (data && typeof data === "object" && Array.isArray(data.messages)) page = data.messages;
+      else if (data && typeof data === "object" && Array.isArray(data.messages))
+        page = data.messages;
       else throw new Error("The server returned an unreadable message page.");
 
       // A bare array is the legacy endpoint shape and has no cursor contract.
@@ -582,10 +643,7 @@ export async function fetchThreadHistoryResult(threadId: string): Promise<FetchR
       pages.push(page);
       beforeSeq = nextCursor;
     } catch (error) {
-      const rows = pages
-        .slice()
-        .reverse()
-        .flat();
+      const rows = pages.slice().reverse().flat();
       const toolResults = indexToolResults(rows);
       const partial = rows.flatMap((message, index) => messageFromRow(message, index, toolResults));
       if (partial.length > 0) {
@@ -602,25 +660,20 @@ export async function fetchThreadHistoryResult(threadId: string): Promise<FetchR
       // A server answer keeps its status: "this thread is gone" (404) is a
       // fact the caller must be able to act on, not a generic failure.
       const status =
-        error instanceof ApiClientError && error.kind === "http"
-          ? error.status
-          : undefined;
-      return status === undefined
-        ? failed(error)
-        : { ...failed(error), status };
+        error instanceof ApiClientError && error.kind === "http" ? error.status : undefined;
+      return status === undefined ? failed(error) : { ...failed(error), status };
     }
   }
 
-  const rows = pages
-    .slice()
-    .reverse()
-    .flat();
+  const rows = pages.slice().reverse().flat();
   // Built from every page fetched, so a call on page 1 still resolves against
   // its result even when the result lands on page 2.
   const toolResults = indexToolResults(rows);
   return {
     ok: true,
-    value: uniqueMessages(rows.flatMap((message, index) => messageFromRow(message, index, toolResults))),
+    value: uniqueMessages(
+      rows.flatMap((message, index) => messageFromRow(message, index, toolResults)),
+    ),
   };
 }
 
@@ -649,7 +702,13 @@ export interface ProviderModelItem {
 export interface LLMProviderCatalogItem {
   id: string;
   name: string;
-  category: "keyless_free" | "recurring_free" | "free_gateway" | "trial_credits" | "paid" | "custom";
+  category:
+    | "keyless_free"
+    | "recurring_free"
+    | "free_gateway"
+    | "trial_credits"
+    | "paid"
+    | "custom";
   key_env: string | null;
   configured: boolean;
   masked_key: string | null;
@@ -722,7 +781,9 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
       return {
         id,
         name: asString(row["display_name"]) || asString(row["name"]) || id,
-        provider: asString(row["provider"]) || (id.startsWith("free:") ? id.split(":")[1] ?? "Standard" : "Standard"),
+        provider:
+          asString(row["provider"]) ||
+          (id.startsWith("free:") ? (id.split(":")[1] ?? "Standard") : "Standard"),
         description: asString(row["description"]),
         is_free: isFree,
         ...(freeStatus !== null ? { free_status: freeStatus } : {}),
@@ -731,27 +792,43 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
         // mapping read `supports_tools`/`supports_reasoning`, which
         // `ModelResponse` has never contained, so both stayed permanently
         // `undefined` and every capability badge read as unknown.
-        supports_vision: typeof row["supports_vision"] === "boolean" ? row["supports_vision"] : null,
+        supports_vision:
+          typeof row["supports_vision"] === "boolean" ? row["supports_vision"] : null,
         supports_tools: typeof row["supports_tools"] === "boolean" ? row["supports_tools"] : null,
-        supports_reasoning: typeof row["supports_reasoning"] === "boolean"
-          ? row["supports_reasoning"]
-          : typeof row["supports_thinking"] === "boolean" ? row["supports_thinking"] : null,
-        supports_reasoning_effort: typeof row["supports_reasoning_effort"] === "boolean" ? row["supports_reasoning_effort"] : null,
+        supports_reasoning:
+          typeof row["supports_reasoning"] === "boolean"
+            ? row["supports_reasoning"]
+            : typeof row["supports_thinking"] === "boolean"
+              ? row["supports_thinking"]
+              : null,
+        supports_reasoning_effort:
+          typeof row["supports_reasoning_effort"] === "boolean"
+            ? row["supports_reasoning_effort"]
+            : null,
         // Absent stays absent: an entry that declared no ladder must keep
         // reading as "no effort control" rather than "declares zero levels".
-        ...(Array.isArray(row["reasoning_efforts"]) ? { reasoning_efforts: row["reasoning_efforts"] as string[] } : {}),
+        ...(Array.isArray(row["reasoning_efforts"])
+          ? { reasoning_efforts: row["reasoning_efforts"] as string[] }
+          : {}),
         ...(typeof row["default_reasoning_effort"] === "string" && row["default_reasoning_effort"]
           ? { default_reasoning_effort: row["default_reasoning_effort"] }
           : {}),
         // `null` (not 0, not "") because these are "not reported" facts.
         context_window: typeof row["context_window"] === "number" ? row["context_window"] : null,
         default: rowDefault ?? (defaultModelId !== null && id === defaultModelId),
-        ...(typeof row["input_price_per_million"] === "number" || typeof row["output_price_per_million"] === "number"
+        ...(typeof row["input_price_per_million"] === "number" ||
+        typeof row["output_price_per_million"] === "number"
           ? {
               pricing: {
                 currency: "USD",
-                input_per_million: typeof row["input_price_per_million"] === "number" ? row["input_price_per_million"] : null,
-                output_per_million: typeof row["output_price_per_million"] === "number" ? row["output_price_per_million"] : null,
+                input_per_million:
+                  typeof row["input_price_per_million"] === "number"
+                    ? row["input_price_per_million"]
+                    : null,
+                output_per_million:
+                  typeof row["output_price_per_million"] === "number"
+                    ? row["output_price_per_million"]
+                    : null,
               },
             }
           : {}),
@@ -764,9 +841,20 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
         seen.add(fm.id);
       }
     }
-    const levels = Array.isArray(data.reasoning_effort_levels) && data.reasoning_effort_levels.length > 0 ? data.reasoning_effort_levels : FALLBACK_EFFORT_LEVELS;
-    const labels = data.reasoning_effort_labels && typeof data.reasoning_effort_labels === "object" ? data.reasoning_effort_labels : {};
-    return { models: serverModels, defaultModel: defaultModelId, reasoningEffortLevels: levels, reasoningEffortLabels: labels };
+    const levels =
+      Array.isArray(data.reasoning_effort_levels) && data.reasoning_effort_levels.length > 0
+        ? data.reasoning_effort_levels
+        : FALLBACK_EFFORT_LEVELS;
+    const labels =
+      data.reasoning_effort_labels && typeof data.reasoning_effort_labels === "object"
+        ? data.reasoning_effort_labels
+        : {};
+    return {
+      models: serverModels,
+      defaultModel: defaultModelId,
+      reasoningEffortLevels: levels,
+      reasoningEffortLabels: labels,
+    };
   } catch {
     // A failed read measured nothing: no default is claimed for the fallback.
     return {
@@ -911,7 +999,10 @@ function toSlashCommandInfo(row: Record<string, unknown>): CommandCatalogEntry |
  * 500 into the same value as a genuinely empty registry, so the composer
  * silently kept its built-in list and disclosed nothing. Propagate instead.
  */
-export async function fetchCommandCatalog(category?: string, coreOnly?: boolean): Promise<CommandCatalog> {
+export async function fetchCommandCatalog(
+  category?: string,
+  coreOnly?: boolean,
+): Promise<CommandCatalog> {
   try {
     const params = new URLSearchParams();
     if (category) params.append("category", category);
@@ -934,7 +1025,10 @@ export async function fetchCommandCatalog(category?: string, coreOnly?: boolean)
 }
 
 /** Rows-only view of the same read, kept for callers that do not need the switch. */
-export async function fetchCommands(category?: string, coreOnly?: boolean): Promise<SlashCommandInfo[]> {
+export async function fetchCommands(
+  category?: string,
+  coreOnly?: boolean,
+): Promise<SlashCommandInfo[]> {
   return (await fetchCommandCatalog(category, coreOnly)).commands;
 }
 
@@ -956,7 +1050,7 @@ export async function searchCommands(q: string): Promise<CommandCatalogEntry[]> 
 
 export async function executeSlashCommand(
   command: string,
-  context?: Record<string, unknown>
+  context?: Record<string, unknown>,
 ): Promise<SlashCommandResult> {
   const res = await apiFetch(`/api/commands/execute`, {
     method: "POST",
@@ -973,7 +1067,7 @@ export async function autoTriggerCommand(
   prompt: string,
   phase?: string,
   autoExecute: boolean = true,
-  context?: Record<string, unknown>
+  context?: Record<string, unknown>,
 ): Promise<AutonomousDetection> {
   const res = await apiFetch(`/api/commands/auto-trigger`, {
     method: "POST",

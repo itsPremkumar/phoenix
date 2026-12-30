@@ -1,8 +1,8 @@
 "use client";
 
+import { ChevronDown } from "lucide-react";
 import type React from "react";
 import { useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 
 /**
@@ -47,7 +47,11 @@ export function Menu(props: {
         }
       >
         {props.trigger}
-        {props.compact ? null : <ChevronDown className={`size-3 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />}
+        {props.compact ? null : (
+          <ChevronDown
+            className={`size-3 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+          />
+        )}
       </button>
       {open && (
         <div
@@ -79,10 +83,14 @@ export function MenuItem(props: {
       title={props.hint}
       className="w-full flex items-start gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] text-foreground/85 hover:bg-muted disabled:opacity-40 disabled:hover:bg-transparent"
     >
-      {props.icon ? <span className="mt-0.5 shrink-0 text-muted-foreground">{props.icon}</span> : null}
+      {props.icon ? (
+        <span className="mt-0.5 shrink-0 text-muted-foreground">{props.icon}</span>
+      ) : null}
       <span className="min-w-0">
         <span className="block truncate">{props.label}</span>
-        {props.hint ? <span className="block truncate text-[11px] text-muted-foreground">{props.hint}</span> : null}
+        {props.hint ? (
+          <span className="block truncate text-[11px] text-muted-foreground">{props.hint}</span>
+        ) : null}
       </span>
     </button>
   );
@@ -92,14 +100,21 @@ export function MenuItem(props: {
 export function MenuGroup(props: { caption: string; children: React.ReactNode }) {
   return (
     <div className="mt-1 first:mt-0">
-      <p className="px-2 pt-1.5 pb-0.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{props.caption}</p>
+      <p className="px-2 pt-1.5 pb-0.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+        {props.caption}
+      </p>
       {props.children}
     </div>
   );
 }
 
 /** A menu row that opens a conversation rather than mutating anything. */
-export function MenuLink(props: { label: string; value: string; onClick: () => void; muted?: boolean }) {
+export function MenuLink(props: {
+  label: string;
+  value: string;
+  onClick: () => void;
+  muted?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -108,7 +123,11 @@ export function MenuLink(props: { label: string; value: string; onClick: () => v
       className={`w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] hover:bg-muted ${props.muted ? "text-muted-foreground italic" : "text-foreground/85"}`}
     >
       <span className="min-w-0 flex-1 truncate">{props.label}</span>
-      {props.value ? <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{props.value}</span> : null}
+      {props.value ? (
+        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+          {props.value}
+        </span>
+      ) : null}
     </button>
   );
 }

@@ -114,7 +114,11 @@ function normalizeCeiling(raw: unknown): CapabilityCeiling | null {
 function normalizeRescope(raw: unknown): CapabilityRescope | null {
   const row = asRecord(raw);
   if (!row) return null;
-  return { by: asString(row["by"]), reason: asString(row["reason"]), previous: asList(row["previous"]) };
+  return {
+    by: asString(row["by"]),
+    reason: asString(row["reason"]),
+    previous: asList(row["previous"]),
+  };
 }
 
 function normalizeDeclared(raw: unknown): CapabilityDeclared | null {
@@ -160,7 +164,10 @@ export function normalizeCapabilityScope(raw: unknown): CapabilityScope {
     ? row["known_capabilities"]
         .map((entry) => asRecord(entry))
         .filter((entry): entry is Record<string, unknown> => entry !== null)
-        .map((entry) => ({ name: typeof entry["name"] === "string" ? entry["name"] : "", rank: optNum(entry["rank"]) }))
+        .map((entry) => ({
+          name: typeof entry["name"] === "string" ? entry["name"] : "",
+          rank: optNum(entry["rank"]),
+        }))
         .filter((entry) => entry.name !== "")
     : [];
   const enforcement: Record<string, string> = {};
@@ -251,7 +258,11 @@ export function createCapabilityClient(options: CapabilityClientOptions = {}): C
   const path = (name: string) => `/bots/${encodeURIComponent(name)}/capabilities`;
 
   /** Run one call, converting a captured refusal into a typed error. */
-  async function call(method: string, relative: string, init: RequestInit = {}): Promise<CapabilityScope> {
+  async function call(
+    method: string,
+    relative: string,
+    init: RequestInit = {},
+  ): Promise<CapabilityScope> {
     const url = apiUrl(relative, base);
     try {
       const response = await request(relative, { ...init, method });
@@ -277,7 +288,9 @@ export function createCapabilityClient(options: CapabilityClientOptions = {}): C
         headers: { "Content-Type": "application/json" },
         // The reason is optional; the server's own default names this panel
         // when the operator states none.
-        body: JSON.stringify(reason?.trim() ? { capabilities, reason: reason.trim() } : { capabilities }),
+        body: JSON.stringify(
+          reason?.trim() ? { capabilities, reason: reason.trim() } : { capabilities },
+        ),
       }),
   };
 }
@@ -285,8 +298,11 @@ export function createCapabilityClient(options: CapabilityClientOptions = {}): C
 /** The default client components import. */
 const capabilityClient = createCapabilityClient();
 
-
-export function rescopeBotCapabilities(name: string, capabilities: string[], reason?: string): Promise<CapabilityScope> {
+export function rescopeBotCapabilities(
+  name: string,
+  capabilities: string[],
+  reason?: string,
+): Promise<CapabilityScope> {
   return capabilityClient.put(name, capabilities, reason);
 }
 
@@ -320,7 +336,9 @@ export function capabilityChangeLine(scope: CapabilityScope): string | null {
   if (!change) return null;
   const parts = [`v${change.version_before ?? "?"} → v${scope.version ?? "?"}`];
   parts.push(
-    change.epoch_moved ? `epoch ${change.epoch_before ?? "?"} → ${scope.epoch ?? "?"}` : "epoch unchanged",
+    change.epoch_moved
+      ? `epoch ${change.epoch_before ?? "?"} → ${scope.epoch ?? "?"}`
+      : "epoch unchanged",
   );
   return parts.join(" · ");
 }

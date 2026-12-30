@@ -39,12 +39,15 @@ test("skips fenced code and markdown tables/URLs", () => {
 });
 
 test("removes inline markdown noise while retaining link labels", () => {
-  assert.deepEqual(segmentSpeechText("**Bold** and [the docs](https://example.test)."), ["Bold and the docs."]);
+  assert.deepEqual(segmentSpeechText("**Bold** and [the docs](https://example.test)."), [
+    "Bold and the docs.",
+  ]);
 });
 
 test("chunks long unpunctuated text at bounded speakable sizes", () => {
   const segmenter = new SpeechSegmenter({ maxChars: 20, minClauseChars: 1000 });
-  const text = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau";
+  const text =
+    "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau";
   const segments = [...segmenter.push(text), ...segmenter.flush()];
   assert.ok(segments.length > 1);
   assert.ok(segments.every((segment) => segment.length <= 20));
@@ -53,13 +56,17 @@ test("chunks long unpunctuated text at bounded speakable sizes", () => {
 
 test("releases a completed natural clause when configured for low latency", () => {
   const segmenter = new SpeechSegmenter({ minClauseChars: 5 });
-  assert.deepEqual(segmenter.push("Here is a clause, and this is still streaming"), ["Here is a clause,"]);
+  assert.deepEqual(segmenter.push("Here is a clause, and this is still streaming"), [
+    "Here is a clause,",
+  ]);
   assert.deepEqual(segmenter.flush(), ["and this is still streaming"]);
 });
 
 test("final flush preserves order when a prior line is still pending", () => {
   const segmenter = new SpeechSegmenter();
-  assert.deepEqual(segmenter.push("A complete line without punctuation\nThe next sentence."), ["A complete line without punctuation The next sentence."]);
+  assert.deepEqual(segmenter.push("A complete line without punctuation\nThe next sentence."), [
+    "A complete line without punctuation The next sentence.",
+  ]);
   assert.deepEqual(segmenter.flush(), []);
 });
 
@@ -100,20 +107,28 @@ test("queue serializes players and never overlaps speech requests", async () => 
     queue.enqueue("three", { player }),
   ]);
   assert.equal(maximum, 1);
-  assert.deepEqual(order, ["start:one", "end:one", "start:two", "end:two", "start:three", "end:three"]);
+  assert.deepEqual(order, [
+    "start:one",
+    "end:one",
+    "start:two",
+    "end:two",
+    "start:three",
+    "end:three",
+  ]);
 });
 
 test("queue cancellation rejects pending work and aborts the active player", async () => {
   const queue = new SpeechQueue();
   const started = [];
-  const player = (text, signal) => new Promise((resolve, reject) => {
-    started.push(text);
-    if (text === "active") {
-      signal.addEventListener("abort", () => reject(new SpeechCancelledError()), { once: true });
-    } else {
-      resolve();
-    }
-  });
+  const player = (text, signal) =>
+    new Promise((resolve, reject) => {
+      started.push(text);
+      if (text === "active") {
+        signal.addEventListener("abort", () => reject(new SpeechCancelledError()), { once: true });
+      } else {
+        resolve();
+      }
+    });
   const active = queue.enqueue("active", { player });
   const pending = queue.enqueue("pending", { player });
   await new Promise((resolve) => setImmediate(resolve));

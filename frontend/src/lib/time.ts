@@ -121,7 +121,11 @@ export function absoluteStamp(value: TimeInput): string | null {
  * active-now reading. An unreadable timestamp is *not* recent, so a bot with
  * no recorded activity never shows as working.
  */
-export function isRecent(value: TimeInput, windowSeconds: number, now: number = Date.now()): boolean {
+export function isRecent(
+  value: TimeInput,
+  windowSeconds: number,
+  now: number = Date.now(),
+): boolean {
   const ms = parseTime(value);
   if (ms === null) return false;
   return Math.max(0, now - ms) <= windowSeconds * SECOND;
@@ -151,7 +155,8 @@ export function stampOr(value: unknown, fallback: null | "" | "raw" = null): str
   if (fallback === "") return "";
   if (value === null || value === undefined) return "";
   if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint")
+    return String(value);
   return "";
 }
 

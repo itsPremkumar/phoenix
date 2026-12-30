@@ -52,17 +52,28 @@ test("an unrecognized backend name is never claimed as native", () => {
 });
 
 test("no status other than available is claimed, and the note survives", () => {
-  for (const status of ["not_installed", "not_configured", "probe_failed", "skipped_no_provider", "unknown_state", ""]) {
+  for (const status of [
+    "not_installed",
+    "not_configured",
+    "probe_failed",
+    "skipped_no_provider",
+    "unknown_state",
+    "",
+  ]) {
     const detail = `computer_use ${status}`;
     const options = computerUseOptions(
       report([row({ status, engine: "native", detail, model: "ui-tars-1.5-7b" })]),
     );
-    assert.deepEqual(options, {
-      enabled: false,
-      backend: null,
-      platformNote: detail,
-      model: null,
-    }, status);
+    assert.deepEqual(
+      options,
+      {
+        enabled: false,
+        backend: null,
+        platformNote: detail,
+        model: null,
+      },
+      status,
+    );
   }
 });
 
@@ -102,18 +113,22 @@ test("the first computer_use row wins", () => {
 
 test("detail wins over note, and note is read when detail is absent", () => {
   assert.equal(
-    computerUseOptions(report([row({ status: "available", detail: "detail", note: "note" })])).platformNote,
+    computerUseOptions(report([row({ status: "available", detail: "detail", note: "note" })]))
+      .platformNote,
     "detail",
   );
   assert.equal(
-    computerUseOptions(report([row({ status: "not_configured", note: "set tools.computer_use.binary" })])).platformNote,
+    computerUseOptions(
+      report([row({ status: "not_configured", note: "set tools.computer_use.binary" })]),
+    ).platformNote,
     "set tools.computer_use.binary",
   );
 });
 
 test("a non-string detail is not rewritten into a note", () => {
   assert.equal(
-    computerUseOptions(report([row({ status: "available", detail: 7, note: "note" })])).platformNote,
+    computerUseOptions(report([row({ status: "available", detail: 7, note: "note" })]))
+      .platformNote,
     "note",
   );
   assert.equal(
@@ -131,7 +146,8 @@ test("the platform note is never trimmed or rewritten", () => {
 });
 
 test("the model is only claimed as a non-empty string on an available row", () => {
-  const model = (fields) => computerUseOptions(report([row({ status: "available", ...fields })])).model;
+  const model = (fields) =>
+    computerUseOptions(report([row({ status: "available", ...fields })])).model;
   assert.equal(model({ model: "ui-tars-1.5-7b" }), "ui-tars-1.5-7b");
   assert.equal(model({ model: "" }), null);
   assert.equal(model({ model: 7 }), null);

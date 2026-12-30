@@ -19,12 +19,26 @@ test("listGoalContracts maps the strict GoalContract fields", async () => {
     assert.equal(path, "/goals/contracts");
     assert.equal(method, "GET");
     return [
-      { id: "gc_1", owner_id: "u1", created_at: 1760000000.25, updated_at: 1760000010, objective: "Ship digest", status: "active" },
+      {
+        id: "gc_1",
+        owner_id: "u1",
+        created_at: 1760000000.25,
+        updated_at: 1760000010,
+        objective: "Ship digest",
+        status: "active",
+      },
     ];
   });
   const list = await goals.listGoalContracts();
   assert.deepEqual(list, [
-    { id: "gc_1", owner_id: "u1", created_at: 1760000000.25, updated_at: 1760000010, objective: "Ship digest", status: "active" },
+    {
+      id: "gc_1",
+      owner_id: "u1",
+      created_at: 1760000000.25,
+      updated_at: 1760000010,
+      objective: "Ship digest",
+      status: "active",
+    },
   ]);
 });
 
@@ -38,7 +52,14 @@ test("createGoalContract posts exactly {objective} and keeps the returned status
     assert.equal(path, "/goals/contracts");
     assert.equal(method, "POST");
     assert.deepEqual(payload, { objective: "Ship digest" });
-    return { id: "gc_2", owner_id: "u1", created_at: 1, updated_at: 1, objective: "Ship digest", status: "active" };
+    return {
+      id: "gc_2",
+      owner_id: "u1",
+      created_at: 1,
+      updated_at: 1,
+      objective: "Ship digest",
+      status: "active",
+    };
   });
   const contract = await goals.createGoalContract("Ship digest");
   assert.equal(contract.status, "active");
@@ -50,7 +71,16 @@ test("createGoalPlan posts the content object under the exact plans path", async
     assert.equal(path, "/goals/contracts/gc_1/plans");
     assert.equal(method, "POST");
     assert.deepEqual(payload, { content: { steps: ["build", "verify"] } });
-    return { id: "pl_1", owner_id: "u1", created_at: 1, updated_at: 1, contract_id: "gc_1", version: 1, content: { steps: ["build", "verify"] }, status: "draft" };
+    return {
+      id: "pl_1",
+      owner_id: "u1",
+      created_at: 1,
+      updated_at: 1,
+      contract_id: "gc_1",
+      version: 1,
+      content: { steps: ["build", "verify"] },
+      status: "draft",
+    };
   });
   const plan = await goals.createGoalPlan("gc_1", { steps: ["build", "verify"] });
   assert.equal(plan.version, 1);
@@ -62,7 +92,16 @@ test("approveGoalPlan targets the version-scoped approve path", async () => {
   setHttpHandler((path, method) => {
     assert.equal(path, "/goals/contracts/gc_1/plans/2/approve");
     assert.equal(method, "POST");
-    return { id: "pl_2", owner_id: "u1", created_at: 1, updated_at: 2, contract_id: "gc_1", version: 2, content: {}, status: "approved" };
+    return {
+      id: "pl_2",
+      owner_id: "u1",
+      created_at: 1,
+      updated_at: 2,
+      contract_id: "gc_1",
+      version: 2,
+      content: {},
+      status: "approved",
+    };
   });
   const plan = await goals.approveGoalPlan("gc_1", 2);
   assert.equal(plan.status, "approved");
@@ -73,7 +112,15 @@ test("transitionGoalAttempt sends {status} to the transition path and preserves 
     assert.equal(path, "/goals/contracts/gc_1/attempts/at_9/transition");
     assert.equal(method, "POST");
     assert.deepEqual(payload, { status: "failed" });
-    return { id: "at_9", owner_id: "u1", created_at: 1, updated_at: 2, plan_id: "pl_1", intent: "do it", status: "failed" };
+    return {
+      id: "at_9",
+      owner_id: "u1",
+      created_at: 1,
+      updated_at: 2,
+      plan_id: "pl_1",
+      intent: "do it",
+      status: "failed",
+    };
   });
   const attempt = await goals.transitionGoalAttempt("gc_1", "at_9", "failed");
   assert.equal(attempt.status, "failed");
@@ -84,7 +131,10 @@ test("auditGoalIntegrity posts goal+subtasks and preserves drift flags", async (
   setHttpHandler((path, method, payload) => {
     assert.equal(path, "/goal-integrity/audit");
     assert.equal(method, "POST");
-    assert.deepEqual(payload, { mission_goal: "Ship digest", subtasks: ["build the email", "kafka cluster"] });
+    assert.deepEqual(payload, {
+      mission_goal: "Ship digest",
+      subtasks: ["build the email", "kafka cluster"],
+    });
     return {
       mission_goal: "Ship digest",
       audited_subtasks_count: 2,
@@ -92,13 +142,22 @@ test("auditGoalIntegrity posts goal+subtasks and preserves drift flags", async (
       is_aligned: false,
       scope_creep_detected: true,
       overengineering_detected: false,
-      flagged_tasks: [{ task_id: "task-1", description: "kafka cluster", reason: "Introduced unrequested complex infrastructure: kafka." }],
+      flagged_tasks: [
+        {
+          task_id: "task-1",
+          description: "kafka cluster",
+          reason: "Introduced unrequested complex infrastructure: kafka.",
+        },
+      ],
       findings: ["High goal drift detected (score=0.85)."],
       recommendations: ["Realign task queue."],
       timestamp: 1760000000,
     };
   });
-  const report = await goals.auditGoalIntegrity("Ship digest", ["build the email", "kafka cluster"]);
+  const report = await goals.auditGoalIntegrity("Ship digest", [
+    "build the email",
+    "kafka cluster",
+  ]);
   assert.equal(report.drift_score, 0.85);
   assert.equal(report.is_aligned, false);
   assert.equal(report.scope_creep_detected, true);
@@ -109,9 +168,16 @@ test("auditGoalIntegrity posts goal+subtasks and preserves drift flags", async (
 
 test("an aligned audit stays aligned — boolean true passes through", async () => {
   setHttpHandler(() => ({
-    mission_goal: "g", audited_subtasks_count: 1, drift_score: 0.15, is_aligned: true,
-    scope_creep_detected: false, overengineering_detected: false,
-    flagged_tasks: [], findings: ["ok"], recommendations: [], timestamp: 1,
+    mission_goal: "g",
+    audited_subtasks_count: 1,
+    drift_score: 0.15,
+    is_aligned: true,
+    scope_creep_detected: false,
+    overengineering_detected: false,
+    flagged_tasks: [],
+    findings: ["ok"],
+    recommendations: [],
+    timestamp: 1,
   }));
   const report = await goals.auditGoalIntegrity("g", ["build tests"]);
   assert.equal(report.is_aligned, true);
@@ -125,7 +191,18 @@ test("listMissions maps the {missions,count} envelope and mission fields", async
     assert.equal(method, "GET");
     return {
       missions: [
-        { mission_id: "msn-1", owner: "local-user", objective: "Migrate billing", constraints: {}, budget: {}, status: "draft", thread_ids: ["thr-1"], artifacts: [], created_at: 1760000000, updated_at: 1760000000 },
+        {
+          mission_id: "msn-1",
+          owner: "local-user",
+          objective: "Migrate billing",
+          constraints: {},
+          budget: {},
+          status: "draft",
+          thread_ids: ["thr-1"],
+          artifacts: [],
+          created_at: 1760000000,
+          updated_at: 1760000000,
+        },
       ],
       count: 1,
     };
@@ -142,7 +219,18 @@ test("transitionMission sends {to} in the body (Rust missions_ext requires JSON 
     assert.equal(path, "/missions/msn-1/transition");
     assert.equal(method, "POST");
     assert.deepEqual(body, { to: "paused" });
-    return { mission_id: "msn-1", owner: "local-user", objective: "Migrate billing", constraints: {}, budget: {}, status: "paused", thread_ids: [], artifacts: [], created_at: 1, updated_at: 2 };
+    return {
+      mission_id: "msn-1",
+      owner: "local-user",
+      objective: "Migrate billing",
+      constraints: {},
+      budget: {},
+      status: "paused",
+      thread_ids: [],
+      artifacts: [],
+      created_at: 1,
+      updated_at: 2,
+    };
   });
   const mission = await goals.transitionMission("msn-1", "paused");
   assert.equal(mission.status, "paused");
@@ -153,7 +241,18 @@ test("attachMissionThread posts {thread_id} to the threads path", async () => {
     assert.equal(path, "/missions/msn-1/threads");
     assert.equal(method, "POST");
     assert.deepEqual(payload, { thread_id: "thr-9" });
-    return { mission_id: "msn-1", owner: "o", objective: "obj", constraints: {}, budget: {}, status: "active", thread_ids: ["thr-9"], artifacts: [], created_at: 1, updated_at: 2 };
+    return {
+      mission_id: "msn-1",
+      owner: "o",
+      objective: "obj",
+      constraints: {},
+      budget: {},
+      status: "active",
+      thread_ids: ["thr-9"],
+      artifacts: [],
+      created_at: 1,
+      updated_at: 2,
+    };
   });
   const mission = await goals.attachMissionThread("msn-1", "thr-9");
   assert.deepEqual(mission.thread_ids, ["thr-9"]);
@@ -164,7 +263,18 @@ test("createMission sends objective with empty constraints/budget defaults", asy
     assert.equal(path, "/missions");
     assert.equal(method, "POST");
     assert.deepEqual(payload, { objective: "Long lived objective", constraints: {}, budget: {} });
-    return { mission_id: "msn-2", owner: "o", objective: "Long lived objective", constraints: {}, budget: {}, status: "draft", thread_ids: [], artifacts: [], created_at: 1, updated_at: 1 };
+    return {
+      mission_id: "msn-2",
+      owner: "o",
+      objective: "Long lived objective",
+      constraints: {},
+      budget: {},
+      status: "draft",
+      thread_ids: [],
+      artifacts: [],
+      created_at: 1,
+      updated_at: 1,
+    };
   });
   const mission = await goals.createMission("Long lived objective");
   assert.equal(mission.status, "draft");
@@ -179,6 +289,12 @@ test("a failed mission list rejects instead of returning an empty view", async (
 });
 
 test("status whitelists mirror the server models", () => {
-  assert.deepEqual([...goals.ATTEMPT_STATUSES], ["pending", "running", "succeeded", "failed", "cancelled"]);
-  assert.deepEqual([...goals.MISSION_TRANSITION_TARGETS], ["active", "paused", "completed", "cancelled"]);
+  assert.deepEqual(
+    [...goals.ATTEMPT_STATUSES],
+    ["pending", "running", "succeeded", "failed", "cancelled"],
+  );
+  assert.deepEqual(
+    [...goals.MISSION_TRANSITION_TARGETS],
+    ["active", "paused", "completed", "cancelled"],
+  );
 });

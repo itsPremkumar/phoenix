@@ -211,7 +211,10 @@ test("a gate with no evidence is distinct from a failed one", () => {
 test("observe mode never claims a completion it did not apply", () => {
   assert.ok(section.includes("enforced: false"));
   assert.match(section, /enforced: false — decision recorded, status unchanged/);
-  assert.match(section, /labelled <span className="font-mono">enforced: false<\/span>/);
+  assert.match(
+    section,
+    /<Badge\s+tone="blue"\s+title="Observe mode computes the decision and records it without moving the scope"\s*>\s*enforced: false/,
+  );
   assert.match(section, /observe mode never claims a completion it did not apply/);
 });
 
@@ -312,7 +315,7 @@ test("each tab renders a labelled tabpanel from the same label source", () => {
     section,
     /import \{ SectionTabPanel \} from "@\/components\/sections\/SectionTabPanel"/,
   );
-  assert.match(section, /<SectionTabPanel label=\{tabLabel\("posture"\)\}/);
+  assert.match(section, /<SectionTabPanel\s+label=\{tabLabel\("posture"\)\}/);
   assert.match(sharedTabPanel, /role="tabpanel"/);
   assert.match(sharedTabPanel, /aria-label=\{props\.label\}/);
   // The strip and the panel read one label table, so they cannot drift.
@@ -342,7 +345,7 @@ test("cancel, block and gate review each own their reason", () => {
   assert.match(section, /blockReason\.trim\(\) \|\| "blocked from the completion panel"/);
   assert.match(
     section,
-    /approveGate\(\s*p\.scopeId,\s*gate\.gate_id,\s*reviewer\.trim\(\),\s*reviewReason,\s*\)/,
+    /approveGate\(\s*p\.scopeId,\s*gate\.gate_id,\s*reviewer\.trim\(\),\s*reviewReason\s*,?\s*\)/,
   );
   assert.match(
     section,

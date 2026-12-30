@@ -10,9 +10,9 @@
 // node --test tests/unit/entity-links.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
+import { findRawTailwindColors } from "../support/semantic-color-guard.mjs";
 import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
-import { findRawTailwindColors } from "../support/semantic-color-guard.mjs";
 
 const { read } = createInlineTestModuleTools(import.meta.url);
 

@@ -119,10 +119,10 @@ test("the enabled count and the proposal review sentence are retained", () => {
   // The count is only a count when the read answered; a failed read says so.
   assert.match(
     section,
-    /Review requested \(\{readAnswered \? proposals\.length : "not read"\}\) — the agent proposes new skills, you approve them\./,
+    /Review requested\s*\(\{readAnswered\s*\?\s*proposals\.length\s*:\s*"not read"\}\)\s*—\s*the agent\s+proposes new skills, you approve them\./,
   );
-  assert.match(section, />Approve</);
-  assert.match(section, />Reject</);
+  assert.match(section, />\s*Approve\s*</);
+  assert.match(section, />\s*Reject\s*</);
 });
 
 test("a failed proposals read rejects instead of rendering as zero proposals", async () => {
@@ -141,13 +141,19 @@ test("a failed proposals read rejects instead of rendering as zero proposals", a
 });
 
 test("the library still filters on name and description", () => {
-  assert.match(section, /`\$\{s\.name\} \$\{s\.description\}`\.toLowerCase\(\)\.includes\(search\.toLowerCase\(\)\)/);
+  assert.match(
+    section,
+    /`\$\{s\.name\} \$\{s\.description\}`\.toLowerCase\(\)\.includes\(search\.toLowerCase\(\)\)/,
+  );
 });
 
 /* ── Reads and actions ────────────────────────────────────────────────── */
 
 test("the one read still loads skills and proposals together", () => {
-  assert.match(section, /runLoad\(setLoading, setError, \(\) => Promise\.all\(\[listSkills\(\), listProposals\(\)\]\)/);
+  assert.match(
+    section,
+    /runLoad\(\s*setLoading,\s*setError,\s*\(\) => Promise\.all\(\[\s*listSkills\(\),\s*listProposals\(\)\s*,?\s*\]\)/,
+  );
   assert.match(sectionHelpers, /onSuccess\(await work\(\)\)/);
   assert.match(section, /setSkills\(s\);/);
   assert.match(section, /setProposals\(p\);/);
@@ -156,10 +162,15 @@ test("the one read still loads skills and proposals together", () => {
 test("the toggle patches the row instead of replacing it with the partial response", () => {
   // The backend returns only {name, updated}; replacing the row blanked the
   // description and lost the enabled state until reload.
-  assert.match(section, /prev\.map\(\(x\) => \(x\.name === s\.name \? \{ \.\.\.x, enabled: next \} : x\)\)/);
+  assert.match(
+    section,
+    /prev\.map\(\(x\) => \(x\.name === s\.name \? \{ \.\.\.x, enabled: next \} : x\)\)/,
+  );
   assert.match(section, /role="switch"/);
   assert.match(section, /aria-checked=\{s\.enabled\}/);
-  assert.ok(section.includes(`aria-label={\`\${s.enabled ? "Disable" : "Enable"} skill \${s.name}\`}`));
+  assert.ok(
+    section.includes(`aria-label={\`\${s.enabled ? "Disable" : "Enable"} skill \${s.name}\`}`),
+  );
 });
 
 test("a skill the server marks missing renders as missing, not as an enabled switch", () => {
@@ -181,7 +192,10 @@ test("each domain has its own loading, error and empty state", () => {
   assert.match(section, /<SectionReadBoundary/);
   assert.match(sectionReadBoundary, /loading=\{props\.loading && !props\.hasData\}/);
   assert.match(sectionReadBoundary, /error=\{!props\.hasData \? props\.error : null\}/);
-  assert.match(sectionReadBoundary, /empty=\{!props\.loading && props\.error === null && \(props\.empty \?\? false\)\}/);
+  assert.match(
+    sectionReadBoundary,
+    /empty=\{!props\.loading && props\.error === null && \(props\.empty \?\? false\)\}/,
+  );
   assert.match(sectionReadBoundary, /emptyState=\{props\.emptyState\}/);
   assert.match(sectionReadBoundary, /onRetry=\{props\.onRetry\}/);
 });
@@ -191,10 +205,11 @@ test("a failed read never renders as an empty list", () => {
   // "the server has none" and "your search matched none" distinguishable.
   assert.match(
     section,
-    /hint=\{skills\.length === 0 \? "The server reported no skills\." : "Try a different search\."\}/,
+    /hint=\{\s*skills\.length === 0\s*\?\s*"The server reported no skills\."\s*:\s*"Try a different search\."\s*\}/,
   );
-  assert.ok(
-    section.includes('<EmptyState title="No proposals waiting" hint="The agent has not proposed any new skills." />'),
+  assert.match(
+    section,
+    /<EmptyState\s+title="No proposals waiting"\s+hint="The agent has not proposed any new skills\."\s*\/>/,
     "the proposals empty state is its own honest sentence",
   );
 });
@@ -209,7 +224,14 @@ test("tab counts appear only when the read actually answered", () => {
 /* ── House rules ──────────────────────────────────────────────────────── */
 
 test("the page speaks the agent tokens, not the raw palette", () => {
-  for (const banned of ["bg-white", "bg-primary", "bg-muted", "text-muted-foreground", "bg-card", "border-border"]) {
+  for (const banned of [
+    "bg-white",
+    "bg-primary",
+    "bg-muted",
+    "text-muted-foreground",
+    "bg-card",
+    "border-border",
+  ]) {
     assert.ok(!code.includes(banned), `${banned} is raw palette; use the agent token`);
   }
 });

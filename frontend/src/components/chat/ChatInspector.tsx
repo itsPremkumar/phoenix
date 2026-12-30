@@ -21,24 +21,19 @@
  * verbatim - the inspector never substitutes an empty success.
  */
 
-import type React from "react";
-import { useEffect, useRef, useState } from "react";
 import {
   Brain,
   FileText,
   ListTodo,
+  type LucideIcon,
   MessageSquare,
   SlidersHorizontal,
-  type LucideIcon,
 } from "lucide-react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import { Sheet } from "@/components/primitives/overlays/Sheet";
 
-export type ChatInspectorTab =
-  | "conversation"
-  | "files"
-  | "tasks"
-  | "knowledge"
-  | "agent";
+export type ChatInspectorTab = "conversation" | "files" | "tasks" | "knowledge" | "agent";
 
 interface InspectorTab {
   id: ChatInspectorTab;
@@ -82,11 +77,7 @@ export const CHAT_LAYOUT_BREAKPOINTS = {
 } as const;
 
 /** Which arrangement the chat page uses at one viewport width. */
-export type ChatLayout =
-  | "four-column"
-  | "inspector-drawer"
-  | "roster-sheet"
-  | "single-column";
+export type ChatLayout = "four-column" | "inspector-drawer" | "roster-sheet" | "single-column";
 
 /**
  * The layout for a viewport width.
@@ -219,15 +210,8 @@ export function ChatInspector({
    * because switching a tab here is a pure render - no read, no history - so
    * the extra Enter press the manual pattern requires would buy nothing.
    */
-  const onTabKeyDown = (
-    event: React.KeyboardEvent<HTMLButtonElement>,
-    index: number,
-  ) => {
-    const next = nextInspectorTabIndex(
-      index,
-      event.key,
-      CHAT_INSPECTOR_TABS.length,
-    );
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const next = nextInspectorTabIndex(index, event.key, CHAT_INSPECTOR_TABS.length);
     if (next === null) return;
     event.preventDefault();
     const tab = CHAT_INSPECTOR_TABS[next];

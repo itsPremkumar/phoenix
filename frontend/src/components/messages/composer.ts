@@ -18,12 +18,7 @@ const OBSERVE_ONLY_NOTICE = "Observe only - sending joins the room";
  * escalation and the transcript export - is one level down in the overflow,
  * and the project/company bindings are one level down in Attach context.
  */
-export const COMPOSER_CORE_ROW = [
-  "message",
-  "mention",
-  "attach",
-  "send",
-] as const;
+export const COMPOSER_CORE_ROW = ["message", "mention", "attach", "send"] as const;
 
 /** What the Attach context menu carries: the bindings and the details rail. */
 export const COMPOSER_ATTACH_ACTIONS = ["project", "company", "details"] as const;
@@ -62,8 +57,7 @@ export interface ComposerState {
  * room.
  */
 export function composerState(input: ComposerStateInput): ComposerState {
-  const observeOnly =
-    input.kind === "dm" && directFlow(input.messages, input.me) === "a2a";
+  const observeOnly = input.kind === "dm" && directFlow(input.messages, input.me) === "a2a";
   return {
     observeOnly,
     notice: observeOnly ? OBSERVE_ONLY_NOTICE : null,

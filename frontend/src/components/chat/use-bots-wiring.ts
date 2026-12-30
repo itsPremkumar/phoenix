@@ -9,18 +9,15 @@
  * never folded into an empty fleet.
  */
 import type { Dispatch, SetStateAction } from "react";
-import type { BotProfile } from "@/types/bots";
-import type { Thread } from "@/types/chat";
+import { type AgentMentions, useAgentMentions } from "@/components/chat/use-agent-mentions";
+import { clearDraftChatState, type DraftResetControls } from "@/components/chat/use-draft-scope";
+import { fetchBotsResult } from "@/lib/bots";
 import type { ThreadMeta } from "@/lib/history-store";
 import { setThreadMeta } from "@/lib/history-store";
-import { fetchBotsResult } from "@/lib/bots";
-import { writeServerPreference } from "@/lib/preferences";
 import { errMsg } from "@/lib/http";
-import {
-  useAgentMentions,
-  type AgentMentions,
-} from "@/components/chat/use-agent-mentions";
-import { clearDraftChatState, type DraftResetControls } from "@/components/chat/use-draft-scope";
+import { writeServerPreference } from "@/lib/preferences";
+import type { BotProfile } from "@/types/bots";
+import type { Thread } from "@/types/chat";
 
 export interface BotsWiringOptions extends DraftResetControls {
   /** The loaded roster. */
@@ -44,10 +41,7 @@ export interface BotsWiringOptions extends DraftResetControls {
   /** The committed local thread metadata cache, keyed by thread id. */
   localThreadMetaRef: { current: Record<string, ThreadMeta> };
   /** Archive a local write and report its failure; true when it landed. */
-  persistLocalHistory: (
-    operation: () => Promise<void>,
-    failureMessage: string,
-  ) => Promise<boolean>;
+  persistLocalHistory: (operation: () => Promise<void>, failureMessage: string) => Promise<boolean>;
   /** Invalidate an in-flight run and stop voice before navigating. */
   stopVoiceForNavigation: () => void;
   flash: (message: string) => void;
@@ -93,7 +87,6 @@ export function useBotsWiring({
   setView,
   flash,
 }: BotsWiringOptions): BotsWiring {
-
   /**
    * Swap the Bots view between the Agents workspace and the classic gallery,
    * persisting the choice in `agents.workspace_v2`. The view changes first so
@@ -186,14 +179,13 @@ export function useBotsWiring({
   };
 
   // Composer tag palette: roster reduction, readability and tag selection.
-  const { mentionAgents, mentionAgentsState, switchAgentFromTag } =
-    useAgentMentions({
-      bots,
-      botsLoading,
-      botsError,
-      selectAgent: rememberBot,
-      flash,
-    });
+  const { mentionAgents, mentionAgentsState, switchAgentFromTag } = useAgentMentions({
+    bots,
+    botsLoading,
+    botsError,
+    selectAgent: rememberBot,
+    flash,
+  });
 
   return {
     rememberBot,

@@ -24,14 +24,20 @@ test("the errors-only view keeps failures, not every failure-bearing type", () =
 
 test("every replayed row and the step counter come from the refined list", () => {
   assert.match(source, /const lastIndex = Math\.max\(failures\.length - 1, 0\)/);
-  assert.match(source, /const revealed = useMemo\(\(\) => failures\.slice\(0, cursor \+ 1\), \[failures, cursor\]\)/);
+  assert.match(
+    source,
+    /const revealed = useMemo\(\(\) => failures\.slice\(0, cursor \+ 1\), \[failures, cursor\]\)/,
+  );
   assert.match(source, /failures\.length === 0 \? 0 : cursor \+ 1\} \/ \{failures\.length\}/);
   assert.match(source, /value=\{failures\.length === 0 \? 0 : Math\.min\(cursor, lastIndex\)\}/);
 });
 
 test("the copy says failures and discloses what the refinement hid", () => {
   assert.match(source, /Errors only — \$\{failures\.length\} failure event/);
-  assert.match(source, /non-failure row\$\{droppedCount === 1 \? "" : "s"\} of the failure-bearing types hidden/);
+  assert.match(
+    source,
+    /non-failure row\$\{droppedCount === 1 \? "" : "s"\} of the failure-bearing types hidden/,
+  );
   // The old line called every loaded row an "issue event" and counted them.
   assert.doesNotMatch(source, /Errors only — \$\{events\.length\} issue event/);
   // The tooltip now describes what the code does.

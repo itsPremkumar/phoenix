@@ -12,19 +12,13 @@
  * like a silent no-op.
  */
 
+import { FileCode2, FilePenLine, FilePlus2, FileText, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import {
-  FileCode2,
-  FilePlus2,
-  FilePenLine,
-  FileText,
-  type LucideIcon,
-} from "lucide-react";
-import type { ToolCall } from "@/types/chat";
-import { extractFilePath, parseDiff } from "@/lib/agent-ui";
 import { toolStatusView } from "@/components/ToolPill";
-import { CopyButton, FileHeaderRow, renderLucideIcon } from "./shared";
+import { extractFilePath, parseDiff } from "@/lib/agent-ui";
+import type { ToolCall } from "@/types/chat";
 import { DiffView } from "./DiffView";
+import { CopyButton, FileHeaderRow, renderLucideIcon } from "./shared";
 
 interface FileWriteBlockProps {
   toolCall: ToolCall;
@@ -64,7 +58,9 @@ export function FileWriteBlock({
   const [open, setOpen] = useState(defaultOpen);
   const path = extractFilePath(toolCall.args);
   const output = typeof toolCall.output === "string" ? toolCall.output : "";
-  const status = toolStatusView(toolCall.status === undefined && inFlight ? "running" : toolCall.status);
+  const status = toolStatusView(
+    toolCall.status === undefined && inFlight ? "running" : toolCall.status,
+  );
   // A proposed or rejected patch is not evidence that any lines were applied.
   // Keep its raw output visible, but do not count or colour it as a landed diff.
   const diff = parseDiff(status.isSuccess ? output : "");
@@ -75,8 +71,11 @@ export function FileWriteBlock({
   return (
     <div
       className={`my-2 overflow-hidden rounded-lg border bg-muted/30 ${
-        status.isSuccess ? "border-emerald-500/25"
-          : status.state === "error" || status.state === "failed" ? "border-red-500/25" : "border-border/60"
+        status.isSuccess
+          ? "border-emerald-500/25"
+          : status.state === "error" || status.state === "failed"
+            ? "border-red-500/25"
+            : "border-border/60"
       }`}
       data-file-block
       data-tool-id={toolCall.id}
@@ -135,7 +134,11 @@ export function FileWriteBlock({
             </div>
           ) : (
             <div className="px-3 py-2 text-[11px] text-muted-foreground">
-              {running ? (variant === "file-edit" ? "Editing file…" : "Writing file…") : "No output reported"}
+              {running
+                ? variant === "file-edit"
+                  ? "Editing file…"
+                  : "Writing file…"
+                : "No output reported"}
             </div>
           )}
         </div>

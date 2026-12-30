@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "@typescript/typescript6";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 import { createRecordingApiClientStub } from "../support/http-answer-harness.mjs";
+import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 const compileOptions = {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },

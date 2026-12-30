@@ -182,7 +182,10 @@ export function swarmTaskRows(tasks: unknown): SwarmTaskRow[] {
   // A list is tolerated as well as a map, because a plan serialised from a list
   // is the same plan; only the addressing differs.
   const entries: Array<[string, unknown]> = Array.isArray(tasks)
-    ? tasks.map((t, i) => [String(has(t, "task_id") ? (t as Record<string, unknown>)["task_id"] : i), t])
+    ? tasks.map((t, i) => [
+        String(has(t, "task_id") ? (t as Record<string, unknown>)["task_id"] : i),
+        t,
+      ])
     : has(tasks, "x") || typeof tasks !== "object" || tasks === null
       ? []
       : Object.entries(tasks as Record<string, unknown>);
@@ -192,16 +195,25 @@ export function swarmTaskRows(tasks: unknown): SwarmTaskRow[] {
 
     const objective = typeof t.objective === "string" && t.objective.trim() ? t.objective : null;
     const state = typeof t.state === "string" && t.state.trim() ? t.state : null;
-    const worker = typeof t.assigned_worker === "string" && t.assigned_worker.trim() ? t.assigned_worker : null;
-    const workerType = typeof t.worker_type === "string" && t.worker_type.trim() ? t.worker_type : null;
-    const requestedModel = typeof t.model_override === "string" && t.model_override.trim()
-      ? t.model_override.trim()
-      : null;
+    const worker =
+      typeof t.assigned_worker === "string" && t.assigned_worker.trim() ? t.assigned_worker : null;
+    const workerType =
+      typeof t.worker_type === "string" && t.worker_type.trim() ? t.worker_type : null;
+    const requestedModel =
+      typeof t.model_override === "string" && t.model_override.trim()
+        ? t.model_override.trim()
+        : null;
     const usedModels = Array.isArray(t.evidence)
-      ? [...new Set(t.evidence
-          .map((item) => objectOr(item)["model"])
-          .filter((model): model is string => typeof model === "string" && model.trim().length > 0)
-          .map((model) => model.trim()))]
+      ? [
+          ...new Set(
+            t.evidence
+              .map((item) => objectOr(item)["model"])
+              .filter(
+                (model): model is string => typeof model === "string" && model.trim().length > 0,
+              )
+              .map((model) => model.trim()),
+          ),
+        ]
       : [];
 
     const depsRaw = t.dependencies;
@@ -219,44 +231,47 @@ export function swarmTaskRows(tasks: unknown): SwarmTaskRow[] {
 
     const summaryText = t.result_summary;
     const displayable = isDisplayableSummary(summaryText);
-    const acceptanceStatus = typeof t.acceptance_status === "string" && t.acceptance_status.trim()
-      ? t.acceptance_status
-      : null;
+    const acceptanceStatus =
+      typeof t.acceptance_status === "string" && t.acceptance_status.trim()
+        ? t.acceptance_status
+        : null;
     const acceptanceCriteriaCount = Array.isArray(t.acceptance_criteria)
       ? t.acceptance_criteria.length
       : null;
     const verification = objectOr(t.verification);
-    const acceptanceVerified = typeof verification["verified"] === "boolean"
-      ? verification["verified"]
-      : null;
-    const acceptanceNote = acceptanceCriteriaCount === 0
-      ? "No acceptance criteria were declared. Completed means execution ended; the result was not verified."
-      : acceptanceVerified === true
-        ? "Gateway acceptance checks passed."
-        : acceptanceVerified === false
-          ? "Gateway acceptance checks failed."
-          : acceptanceCriteriaCount !== null && acceptanceCriteriaCount > 0
-            ? "Acceptance criteria were declared, but no verification verdict was reported."
-            : acceptanceStatus
-              ? `Gateway acceptance status: ${acceptanceStatus}; verification was not inferred.`
-              : "Acceptance criteria and verification were not reported by the Gateway.";
+    const acceptanceVerified =
+      typeof verification["verified"] === "boolean" ? verification["verified"] : null;
+    const acceptanceNote =
+      acceptanceCriteriaCount === 0
+        ? "No acceptance criteria were declared. Completed means execution ended; the result was not verified."
+        : acceptanceVerified === true
+          ? "Gateway acceptance checks passed."
+          : acceptanceVerified === false
+            ? "Gateway acceptance checks failed."
+            : acceptanceCriteriaCount !== null && acceptanceCriteriaCount > 0
+              ? "Acceptance criteria were declared, but no verification verdict was reported."
+              : acceptanceStatus
+                ? `Gateway acceptance status: ${acceptanceStatus}; verification was not inferred.`
+                : "Acceptance criteria and verification were not reported by the Gateway.";
     const citationVerdict = objectOr(t.citation_audit);
     // Only an audit carrying the receipt-citations contract speaks. An empty
     // or foreign-shaped field means no audit was computed, so no note — and a
     // resolved verdict citing nothing is a vacuous pass that renders nothing,
     // mirroring the backend's `render_citation_verdict`.
     const citedIds = Array.isArray(citationVerdict["cited"]) ? citationVerdict["cited"] : [];
-    const citationNote = citationVerdict["source"] !== "receipt_citations"
-      ? ""
-      : citationVerdict["citation_resolved"] === true
-        ? citedIds.length > 0
-          ? "Receipt citations resolve to recorded calls; this does not prove claim correctness."
-          : ""
-        : citationVerdict["no_citation_claims"] === true
-          ? "Action claims were not supported by receipt citations."
-          : "One or more receipt citations did not resolve to a successful matching call.";
+    const citationNote =
+      citationVerdict["source"] !== "receipt_citations"
+        ? ""
+        : citationVerdict["citation_resolved"] === true
+          ? citedIds.length > 0
+            ? "Receipt citations resolve to recorded calls; this does not prove claim correctness."
+            : ""
+          : citationVerdict["no_citation_claims"] === true
+            ? "Action claims were not supported by receipt citations."
+            : "One or more receipt citations did not resolve to a successful matching call.";
 
-    const error = typeof t.error_message === "string" && t.error_message.trim() ? t.error_message : null;
+    const error =
+      typeof t.error_message === "string" && t.error_message.trim() ? t.error_message : null;
 
     return {
       taskId: typeof t.task_id === "string" && t.task_id ? t.task_id : key,
@@ -321,7 +336,9 @@ export interface SwarmLeaderView {
 }
 
 export function swarmLeaderView(detail: unknown): SwarmLeaderView {
-  const metrics = objectOr(has(detail, "metrics") ? (detail as Record<string, unknown>)["metrics"] : null);
+  const metrics = objectOr(
+    has(detail, "metrics") ? (detail as Record<string, unknown>)["metrics"] : null,
+  );
   const election = objectOr(metrics["leader_election"]);
 
   if (Object.keys(election).length === 0) {
@@ -334,14 +351,17 @@ export function swarmLeaderView(detail: unknown): SwarmLeaderView {
     };
   }
 
-  const leader = typeof election["leader"] === "string" && election["leader"].trim() ? election["leader"] : null;
+  const leader =
+    typeof election["leader"] === "string" && election["leader"].trim() ? election["leader"] : null;
   return {
     leader,
     // An election with no winner is a real outcome and is reported as one.
     note: leader === null ? "the server reported an election but named no leader" : "",
-    method: typeof election["method"] === "string" && election["method"] ? election["method"] : null,
+    method:
+      typeof election["method"] === "string" && election["method"] ? election["method"] : null,
     score: isFiniteNumber(election["score"]) ? election["score"] : null,
-    reason: typeof election["reason"] === "string" && election["reason"] ? election["reason"] : null,
+    reason:
+      typeof election["reason"] === "string" && election["reason"] ? election["reason"] : null,
   };
 }
 
@@ -366,7 +386,10 @@ export interface SwarmLeaderRouteRead {
  * leader exists - without this, the panel said "no leader election reported"
  * while `/leader` answered with a name.
  */
-function withLeaderRoute(election: SwarmLeaderView, route: SwarmLeaderRouteRead | null | undefined): SwarmLeaderView {
+function withLeaderRoute(
+  election: SwarmLeaderView,
+  route: SwarmLeaderRouteRead | null | undefined,
+): SwarmLeaderView {
   if (election.leader !== null || route === null || route === undefined) return election;
   if (route.error !== null) {
     return { ...election, note: `the leader could not be read: ${route.error}` };
@@ -380,7 +403,10 @@ function withLeaderRoute(election: SwarmLeaderView, route: SwarmLeaderRouteRead 
       reason: null,
     };
   }
-  return { ...election, note: "no leader election reported by the server; GET /leader named no active member" };
+  return {
+    ...election,
+    note: "no leader election reported by the server; GET /leader named no active member",
+  };
 }
 
 export interface SwarmTeamView {
@@ -390,7 +416,9 @@ export interface SwarmTeamView {
 }
 
 export function swarmTeamView(detail: unknown): SwarmTeamView {
-  const metrics = objectOr(has(detail, "metrics") ? (detail as Record<string, unknown>)["metrics"] : null);
+  const metrics = objectOr(
+    has(detail, "metrics") ? (detail as Record<string, unknown>)["metrics"] : null,
+  );
   const team = objectOr(metrics["team"]);
 
   if (Object.keys(team).length === 0) {
@@ -432,26 +460,48 @@ export interface SwarmModeBadge {
 const SWARM_MODE_BADGES: Record<string, { label: string; note: string }> = {
   auto: { label: "Auto", note: "topology routed from the goal and the measured task graph" },
   parallel: { label: "Parallel", note: "independent tasks run concurrently" },
-  map_reduce: { label: "Map–Reduce", note: "independent work items, then one gather task combines them" },
-  scatter_gather: { label: "Scatter–Gather", note: "broad exploration first, then a collection phase" },
+  map_reduce: {
+    label: "Map–Reduce",
+    note: "independent work items, then one gather task combines them",
+  },
+  scatter_gather: {
+    label: "Scatter–Gather",
+    note: "broad exploration first, then a collection phase",
+  },
   hierarchical: { label: "Hierarchical", note: "levels coordinate through parent tasks" },
   debate: { label: "Debate", note: "independent positions challenge one another" },
   ensemble: { label: "Ensemble", note: "independent solutions feed a synthesis" },
   coding_worktree: { label: "Coding Worktree", note: "coding workers run in isolated worktrees" },
-  read_fanout: { label: "Read Fanout", note: "read-only workers, no isolation cost — safe to scale wide" },
-  critical_path_split: { label: "Critical Path Split", note: "the longest dependency chain is shortened" },
+  read_fanout: {
+    label: "Read Fanout",
+    note: "read-only workers, no isolation cost — safe to scale wide",
+  },
+  critical_path_split: {
+    label: "Critical Path Split",
+    note: "the longest dependency chain is shortened",
+  },
 };
 
 export function swarmModeBadge(mode: unknown): SwarmModeBadge {
   if (typeof mode !== "string" || !mode.trim()) {
-    return { mode: null, label: "Topology not reported", note: "the Gateway did not report this swarm's topology", tone: "gray" };
+    return {
+      mode: null,
+      label: "Topology not reported",
+      note: "the Gateway did not report this swarm's topology",
+      tone: "gray",
+    };
   }
   const reported = mode.trim();
   const known = SWARM_MODE_BADGES[reported];
   if (!known) {
     // A topology this frontend does not know is preserved verbatim: an older
     // client ahead of a newer Gateway must never silently re-label a mode.
-    return { mode: reported, label: reported, note: "topology reported verbatim; this frontend has no description for it", tone: "amber" };
+    return {
+      mode: reported,
+      label: reported,
+      note: "topology reported verbatim; this frontend has no description for it",
+      tone: "amber",
+    };
   }
   return { mode: reported, label: known.label, note: known.note, tone: "blue" };
 }
@@ -471,26 +521,36 @@ export function swarmTelemetryView(payload: unknown): SwarmTelemetryView {
   const completion = objectOr(telemetry["subtask_completion_ratio"]);
   const parallelState = typeof parallel["state"] === "string" ? parallel["state"] : null;
   const maxConcurrent = measuredCount(parallel["max_concurrent_observed"]);
-  const parallelism = parallelState === "unknown"
-    ? "task overlap not measured"
-    : maxConcurrent === null && parallelState === null
-      ? "task overlap not reported"
-    : maxConcurrent === null
-      ? "peak concurrent tasks not reported"
-      : `${maxConcurrent} task${maxConcurrent === 1 ? "" : "s"} concurrent at peak${parallel["flagged"] === true ? " · serial collapse flagged" : ""}`;
+  const parallelism =
+    parallelState === "unknown"
+      ? "task overlap not measured"
+      : maxConcurrent === null && parallelState === null
+        ? "task overlap not reported"
+        : maxConcurrent === null
+          ? "peak concurrent tasks not reported"
+          : `${maxConcurrent} task${maxConcurrent === 1 ? "" : "s"} concurrent at peak${parallel["flagged"] === true ? " · serial collapse flagged" : ""}`;
 
   const spawned = measuredCount(completion["tasks_spawned"]);
   const completedWithResults = measuredCount(completion["tasks_with_results"]);
   const completionState = typeof completion["state"] === "string" ? completion["state"] : null;
-  const completionText = completionState === "unknown"
-    ? "meaningful completion not measured"
-    : completionState === null
-      ? "meaningful completion not reported"
-    : spawned === null || completedWithResults === null
-      ? "meaningful completion not reported"
-      : `${completedWithResults} of ${spawned} tasks produced a result${completion["flagged"] === true ? " · low completion flagged" : ""}`;
+  const completionText =
+    completionState === "unknown"
+      ? "meaningful completion not measured"
+      : completionState === null
+        ? "meaningful completion not reported"
+        : spawned === null || completedWithResults === null
+          ? "meaningful completion not reported"
+          : `${completedWithResults} of ${spawned} tasks produced a result${completion["flagged"] === true ? " · low completion flagged" : ""}`;
   const rawSignals = Array.isArray(telemetry["risk_signals"]) ? telemetry["risk_signals"] : [];
-  const riskSignals = [...new Set(rawSignals.filter((signal): signal is string => typeof signal === "string" && signal.trim().length > 0).map((signal) => signal.trim()))];
+  const riskSignals = [
+    ...new Set(
+      rawSignals
+        .filter(
+          (signal): signal is string => typeof signal === "string" && signal.trim().length > 0,
+        )
+        .map((signal) => signal.trim()),
+    ),
+  ];
   const available = Object.keys(telemetry).length > 0;
   return {
     parallelism,
@@ -516,7 +576,10 @@ export function swarmEventRows(events: unknown): SwarmEventRow[] {
     .map((e, index) => ({
       sequence: measuredCount(e["sequence"]),
       order: index,
-      eventType: typeof e["event_type"] === "string" && e["event_type"] ? e["event_type"] : "event type not reported",
+      eventType:
+        typeof e["event_type"] === "string" && e["event_type"]
+          ? e["event_type"]
+          : "event type not reported",
       at: typeof e["timestamp"] === "string" && e["timestamp"] ? e["timestamp"] : null,
       taskId: typeof e["task_id"] === "string" && e["task_id"] ? e["task_id"] : null,
       worker: typeof e["worker"] === "string" && e["worker"] ? e["worker"] : null,

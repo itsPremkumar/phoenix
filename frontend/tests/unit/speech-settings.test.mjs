@@ -10,7 +10,13 @@ import { moduleUrl } from "../support/test-modules.mjs";
 
 const { speechOptions } = await import(moduleUrl("speech-settings"));
 
-const row = (capability, engine, status, detail = "") => ({ capability, tier: "T0", engine, status, detail });
+const row = (capability, engine, status, detail = "") => ({
+  capability,
+  tier: "T0",
+  engine,
+  status,
+  detail,
+});
 const report = (rows, voice = { enabled: false }) => ({ rows, voice, note: "" });
 
 test("an available sherpa tts row selects the local engine", () => {
@@ -20,11 +26,16 @@ test("an available sherpa tts row selects the local engine", () => {
 });
 
 test("an available http engine is reported as http, never as local", () => {
-  assert.equal(speechOptions(report([row("tts", "openai_compatible", "available")])).engine, "http");
+  assert.equal(
+    speechOptions(report([row("tts", "openai_compatible", "available")])).engine,
+    "http",
+  );
 });
 
 test("a not_configured report claims no engine", () => {
-  const options = speechOptions(report([row("tts", "sherpa", "not_configured", "set tools.speech_models_dir")]));
+  const options = speechOptions(
+    report([row("tts", "sherpa", "not_configured", "set tools.speech_models_dir")]),
+  );
   assert.equal(options.engine, null);
   assert.equal(options.detail, "set tools.speech_models_dir");
 });
@@ -36,11 +47,13 @@ test("an absent or malformed report claims nothing", () => {
 });
 
 test("configured model and voice come from the voice block, not invented", () => {
-  const options = speechOptions(report([], {
-    enabled: true,
-    tts: { autoplay: false, voice: "af" },
-    stt: { model_size: "zipformer-en", language: null },
-  }));
+  const options = speechOptions(
+    report([], {
+      enabled: true,
+      tts: { autoplay: false, voice: "af" },
+      stt: { model_size: "zipformer-en", language: null },
+    }),
+  );
   assert.deepEqual(options.ttsVoices, ["af"]);
   assert.deepEqual(options.sttModels, ["zipformer-en"]);
 });

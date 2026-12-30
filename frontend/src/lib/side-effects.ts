@@ -1,5 +1,13 @@
-import { assertReason as sharedAssertReason, clampLimit as sharedClampLimit, failureText, get, REASON_MAX_LENGTH, REASON_MIN_LENGTH, send } from "./http";
-import { asRecordOrEmpty as rec, optCounts, optStr, optNum, optBool } from "./api-envelope";
+import { optBool, optCounts, optNum, optStr, asRecordOrEmpty as rec } from "./api-envelope";
+import {
+  failureText,
+  get,
+  REASON_MAX_LENGTH,
+  REASON_MIN_LENGTH,
+  send,
+  assertReason as sharedAssertReason,
+  clampLimit as sharedClampLimit,
+} from "./http";
 import { assertAllowedFilter, setNonEmptyQueryParam } from "./query-params";
 
 export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
@@ -41,13 +49,30 @@ export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
  */
 
 /** Every status the list filter accepts, in the server's enum order. */
-export const SIDE_EFFECT_STATUSES = ["pending", "in_flight", "completed", "failed", "unknown", "reconciled"] as const;
+export const SIDE_EFFECT_STATUSES = [
+  "pending",
+  "in_flight",
+  "completed",
+  "failed",
+  "unknown",
+  "reconciled",
+] as const;
 
 /** Every risk level the list filter accepts, in the server's enum order. */
-export const SIDE_EFFECT_LEVELS = ["read_only", "low_risk", "moderate", "high_risk", "destructive"] as const;
+export const SIDE_EFFECT_LEVELS = [
+  "read_only",
+  "low_risk",
+  "moderate",
+  "high_risk",
+  "destructive",
+] as const;
 
 /** The three verdicts a reconciliation may record. */
-export const RECONCILE_VERDICTS = ["confirmed_success", "confirmed_failure", "undetermined"] as const;
+export const RECONCILE_VERDICTS = [
+  "confirmed_success",
+  "confirmed_failure",
+  "undetermined",
+] as const;
 
 export type SideEffectStatus = (typeof SIDE_EFFECT_STATUSES)[number];
 
@@ -254,7 +279,9 @@ export function buildListPath(query: SideEffectListQuery = {}): string {
 /** Refuse a verdict the server does not accept, naming the allowed set. */
 function assertVerdict(verdict: string): void {
   if (!(RECONCILE_VERDICTS as readonly string[]).includes(verdict)) {
-    throw new Error(`unknown verdict ${JSON.stringify(verdict)}; expected one of ${JSON.stringify([...RECONCILE_VERDICTS])}`);
+    throw new Error(
+      `unknown verdict ${JSON.stringify(verdict)}; expected one of ${JSON.stringify([...RECONCILE_VERDICTS])}`,
+    );
   }
 }
 
@@ -268,7 +295,9 @@ export async function fetchSideEffectSummary(): Promise<SideEffectSummary> {
 }
 
 /** `GET /side-effects` — a bounded, filterable page of ledger rows. */
-export async function fetchSideEffectList(query: SideEffectListQuery = {}): Promise<SideEffectList> {
+export async function fetchSideEffectList(
+  query: SideEffectListQuery = {},
+): Promise<SideEffectList> {
   return mapList(await get<unknown>(buildListPath(query)));
 }
 
@@ -284,9 +313,17 @@ export async function fetchSideEffect(toolCallId: string): Promise<SideEffectEnt
  * request and surfaces the server's 403. Local refusals (a bound the server
  * would reject anyway) throw before any request is made.
  */
-export async function reconcileSideEffect(toolCallId: string, verdict: string, reason: string): Promise<ReconcileResult> {
+export async function reconcileSideEffect(
+  toolCallId: string,
+  verdict: string,
+  reason: string,
+): Promise<ReconcileResult> {
   assertVerdict(verdict);
   sharedAssertReason(reason, { minLength: REASON_MIN_LENGTH, maxLength: REASON_MAX_LENGTH });
-  const raw = await send<unknown>(`/side-effects/${encodeURIComponent(toolCallId)}/reconcile`, "POST", { verdict, reason });
+  const raw = await send<unknown>(
+    `/side-effects/${encodeURIComponent(toolCallId)}/reconcile`,
+    "POST",
+    { verdict, reason },
+  );
   return mapReconcileResult(raw);
 }

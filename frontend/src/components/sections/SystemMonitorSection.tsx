@@ -1,22 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Activity, Cpu, Globe, HardDrive, MemoryStick, MonitorSmartphone, RefreshCw, TriangleAlert } from "lucide-react";
-import { Badge, EmptyState, ErrorBox, SkeletonList, StatCard } from "@/components/ui";
-import { followVisibility } from "@/lib/visibility";
-import { LoadIndicator } from "@/components/common/LoadIndicator";
-import { errMsg } from "@/lib/http";
-import { formatScaledBytes } from "@/lib/byte-size";
-import { formatGiB, formatUptime, loadTone, loadToneClass } from "@/lib/vitals-format";
 import {
-  type SystemAlert,
-  type SystemProcessesResponse,
-  type SystemVitals,
+  Activity,
+  Cpu,
+  Globe,
+  HardDrive,
+  MemoryStick,
+  MonitorSmartphone,
+  RefreshCw,
+  TriangleAlert,
+} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { LoadIndicator } from "@/components/common/LoadIndicator";
+import { Badge, EmptyState, ErrorBox, SkeletonList, StatCard } from "@/components/ui";
+import { formatScaledBytes } from "@/lib/byte-size";
+import { errMsg } from "@/lib/http";
+import {
   fetchSystemAlerts,
   fetchSystemHistory,
   fetchSystemProcesses,
   fetchSystemVitals,
+  type SystemAlert,
+  type SystemProcessesResponse,
+  type SystemVitals,
 } from "@/lib/systemMonitor";
+import { followVisibility } from "@/lib/visibility";
+import { formatGiB, formatUptime, loadTone, loadToneClass } from "@/lib/vitals-format";
 
 /** Outcome of one optional widget fetch: success data or the failure message. */
 type FetchOutcome<T> = { data: T } | { error: string };
@@ -69,10 +78,19 @@ function RamSparkline({ points }: { points: Array<{ timestamp: number; percent: 
   const span = Math.max(1, max - min);
   const step = w / (points.length - 1);
   const path = points
-    .map((p, i) => `${i === 0 ? "M" : "L"}${(i * step).toFixed(1)},${(h - 3 - ((p.percent - min) / span) * (h - 6)).toFixed(1)}`)
+    .map(
+      (p, i) =>
+        `${i === 0 ? "M" : "L"}${(i * step).toFixed(1)},${(h - 3 - ((p.percent - min) / span) * (h - 6)).toFixed(1)}`,
+    )
     .join(" ");
   return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="mt-2 w-full max-w-[13.75rem]" aria-hidden="true">
+    <svg
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+      className="mt-2 w-full max-w-[13.75rem]"
+      aria-hidden="true"
+    >
       {/* `max-w-55` is not in Tailwind's spacing scale (it steps 48 -> 52 ->
           56), so it generated no CSS and this sparkline had no width cap at
           all - it silently rendered full-width.
@@ -129,7 +147,9 @@ export function SystemMonitorSection() {
         setTrend([]);
       } else {
         setHistoryError(null);
-        setTrend(history.data.points.map((p) => ({ timestamp: p.timestamp, percent: p.ram_percent })));
+        setTrend(
+          history.data.points.map((p) => ({ timestamp: p.timestamp, percent: p.ram_percent })),
+        );
       }
     } catch (e) {
       setError(errMsg(e));
@@ -147,8 +167,13 @@ export function SystemMonitorSection() {
     // Host metrics are only useful on screen: the poll is cleared in a hidden
     // window and catches up when it is shown again.
     return followVisibility(
-      () => window.setInterval(() => { void refresh(false); }, 5000),
-      () => { void refresh(false); },
+      () =>
+        window.setInterval(() => {
+          void refresh(false);
+        }, 5000),
+      () => {
+        void refresh(false);
+      },
     );
   }, [refresh]);
 
@@ -197,7 +222,9 @@ export function SystemMonitorSection() {
             ? `Online${vitals.internet.rtt_ms !== null ? ` • ${vitals.internet.rtt_ms} ms` : ""}`
             : "Offline"}
         </Badge>
-        {!vitals.psutil_available && <Badge tone="amber">Limited readings (host counters unavailable)</Badge>}
+        {!vitals.psutil_available && (
+          <Badge tone="amber">Limited readings (host counters unavailable)</Badge>
+        )}
         <span className="ml-auto">
           <button
             type="button"
@@ -228,7 +255,13 @@ export function SystemMonitorSection() {
           </span>
           <span className="ml-auto">
             <Badge tone={tone === "gray" ? "gray" : tone}>
-              {tone === "red" ? "critical" : tone === "amber" ? "elevated" : tone === "gray" ? "not reported" : "healthy"}
+              {tone === "red"
+                ? "critical"
+                : tone === "amber"
+                  ? "elevated"
+                  : tone === "gray"
+                    ? "not reported"
+                    : "healthy"}
             </Badge>
           </span>
         </div>
@@ -338,7 +371,8 @@ export function SystemMonitorSection() {
           </div>
           {vitals.cpu.load ? (
             <div className="mt-2 text-[11px] text-muted-foreground tabular-nums">
-              load avg {vitals.cpu.load.one_minute.toFixed(2)} / {vitals.cpu.load.five_minutes.toFixed(2)} /{" "}
+              load avg {vitals.cpu.load.one_minute.toFixed(2)} /{" "}
+              {vitals.cpu.load.five_minutes.toFixed(2)} /{" "}
               {vitals.cpu.load.fifteen_minutes.toFixed(2)} (1/5/15 min)
             </div>
           ) : (
@@ -369,7 +403,10 @@ export function SystemMonitorSection() {
             hint={procData.reason ?? "Process enumeration is unsupported on this host."}
           />
         ) : procData.processes === null ? (
-          <EmptyState title="No process data" hint="Process telemetry is unavailable on this host." />
+          <EmptyState
+            title="No process data"
+            hint="Process telemetry is unavailable on this host."
+          />
         ) : procData.processes.length === 0 ? (
           <EmptyState title="No process data" hint="The host reported no processes." />
         ) : (
@@ -379,10 +416,18 @@ export function SystemMonitorSection() {
                 key={p.pid}
                 className="flex items-center gap-2 px-3 py-1.5 text-[11px] border-b border-border/40 last:border-0"
               >
-                <span className="font-mono text-muted-foreground w-14 shrink-0 tabular-nums">{p.pid}</span>
+                <span className="font-mono text-muted-foreground w-14 shrink-0 tabular-nums">
+                  {p.pid}
+                </span>
                 <span className="font-medium truncate flex-1">{p.name}</span>
-                <span className="tabular-nums text-muted-foreground">{p.memory_mb >= 1024 ? `${(p.memory_mb / 1024).toFixed(1)} GiB` : `${p.memory_mb.toFixed(0)} MiB`}</span>
-                <span className="font-bold tabular-nums w-14 text-right">{p.cpu_percent.toFixed(1)}%</span>
+                <span className="tabular-nums text-muted-foreground">
+                  {p.memory_mb >= 1024
+                    ? `${(p.memory_mb / 1024).toFixed(1)} GiB`
+                    : `${p.memory_mb.toFixed(0)} MiB`}
+                </span>
+                <span className="font-bold tabular-nums w-14 text-right">
+                  {p.cpu_percent.toFixed(1)}%
+                </span>
               </div>
             ))}
           </div>

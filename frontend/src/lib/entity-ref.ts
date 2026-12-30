@@ -12,6 +12,8 @@
  * `feature-navigation.ts` keeps its own older `EntityRef` vocabulary for the
  * "Open in..." menus; this module is the typed layer the shared renderers use.
  */
+
+import { DUMMY_URL_ORIGIN } from "./dummy-url";
 import {
   boardViewUrl,
   botDetailUrl,
@@ -22,7 +24,6 @@ import {
   workspaceViewParamsFor,
   workspaceViewUrl,
 } from "./workspace-view";
-import { DUMMY_URL_ORIGIN } from "./dummy-url";
 
 export type EntityKind = "agent" | "project" | "company" | "board" | "room";
 
@@ -53,12 +54,7 @@ const CONTEXT_PARAM: Readonly<Record<keyof EntityContext, string>> = {
 };
 
 /** Stable order, so a context iterates without an untyped cast. */
-const CONTEXT_KEYS: readonly (keyof EntityContext)[] = [
-  "agent",
-  "project",
-  "company",
-  "room",
-];
+const CONTEXT_KEYS: readonly (keyof EntityContext)[] = ["agent", "project", "company", "room"];
 
 /** Only used to parse the relative URLs the builders return. */
 const URL_BASE = DUMMY_URL_ORIGIN;
@@ -122,9 +118,7 @@ function withContext(url: string, context: EntityContext): string {
  */
 export function entityUrl(ref: EntityRef, context: EntityContext = {}): string {
   if (ref.id.trim() === "") {
-    return ref.kind === "agent"
-      ? workspaceViewUrl("bots")
-      : withoutEmptyParams(canonicalUrl(ref));
+    return ref.kind === "agent" ? workspaceViewUrl("bots") : withoutEmptyParams(canonicalUrl(ref));
   }
   if (ref.kind === "agent") return botDetailUrl(ref.id);
   return withContext(canonicalUrl(ref), context);

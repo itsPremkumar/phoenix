@@ -1,19 +1,31 @@
 "use client";
 
+import {
+  CheckCircle2,
+  Circle,
+  Copy,
+  Link2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Target,
+  Trash2,
+  UserRound,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link2, Pencil, Plus, RefreshCw, Target, Trash2, UserRound, CheckCircle2, Circle, Copy } from "lucide-react";
 
 import { Badge, Btn, ErrorBox, Field, inputCls } from "@/components/ui";
-import { errMsg } from "@/lib/http";
-import { listProjects, type Project } from "@/lib/projects";
 import {
   addGroupGoal,
   addGroupLink,
   cloneGroup,
+  fetchGroupGoals,
   fetchGroupLinks,
   fetchGroupProfile,
-  fetchGroupGoals,
   fetchGroupProjectLink,
+  type GroupGoal,
+  type GroupLink,
+  type GroupProfile,
   linkGroupProject,
   profileCompletion,
   removeGroupLink,
@@ -21,10 +33,9 @@ import {
   unlinkGroupProject,
   updateGroupGoal,
   updateGroupProfile,
-  type GroupGoal,
-  type GroupLink,
-  type GroupProfile,
 } from "@/lib/groups-profile";
+import { errMsg } from "@/lib/http";
+import { listProjects, type Project } from "@/lib/projects";
 
 /**
  * The group's charter: identity, links, goals, project binding, and cloning.
@@ -152,7 +163,11 @@ export function GroupProfilePanel(props: {
 
   /** Run a room-scoped read and apply it only when this room is still current. */
   const guardedRead = useCallback(
-    async <T,>(opts: { setError: (value: string | null) => void; read: () => Promise<T>; apply: (value: T) => void }) => {
+    async <T,>(opts: {
+      setError: (value: string | null) => void;
+      read: () => Promise<T>;
+      apply: (value: T) => void;
+    }) => {
       const token = roomGeneration.current;
       opts.setError(null);
       try {
@@ -373,7 +388,12 @@ export function GroupProfilePanel(props: {
     if (!name) return;
     setCloning(true);
     try {
-      await cloneGroup(room, { new_name: name, include_members: true, include_links: true, include_profile: true });
+      await cloneGroup(room, {
+        new_name: name,
+        include_members: true,
+        include_links: true,
+        include_profile: true,
+      });
       setCloneName("");
       props.onCloned?.(name);
       props.onChanged();
@@ -422,8 +442,14 @@ export function GroupProfilePanel(props: {
             <div className="flex items-center gap-2">
               {/* A completion bar beside its own counts — a bare percentage is
                   not checkable against the fields it summarises. */}
-              <div className="h-1.5 flex-1 rounded-full bg-muted overflow-hidden" aria-hidden="true">
-                <div className="h-full bg-primary transition-all" style={{ width: `${completion.percent}%` }} />
+              <div
+                className="h-1.5 flex-1 rounded-full bg-muted overflow-hidden"
+                aria-hidden="true"
+              >
+                <div
+                  className="h-full bg-primary transition-all"
+                  style={{ width: `${completion.percent}%` }}
+                />
               </div>
               <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
                 {completion.filled}/{completion.total}
@@ -456,7 +482,14 @@ export function GroupProfilePanel(props: {
                   />
                 </Field>
                 <div className="grid grid-cols-1 gap-2">
-                  <Field label="Category" hint={profile.valid_categories?.length ? undefined : "This build declares no categories."}>
+                  <Field
+                    label="Category"
+                    hint={
+                      profile.valid_categories?.length
+                        ? undefined
+                        : "This build declares no categories."
+                    }
+                  >
                     <input
                       value={draft.category}
                       onChange={(e) => setDraft((d) => ({ ...d, category: e.target.value }))}
@@ -466,7 +499,9 @@ export function GroupProfilePanel(props: {
                     />
                     <datalist id={`cats-${room}`}>
                       {(profile.valid_categories ?? []).map((c) => (
-                        <option key={c} value={c}>{c}</option>
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
                       ))}
                     </datalist>
                   </Field>
@@ -495,7 +530,11 @@ export function GroupProfilePanel(props: {
                 <ProfileField label="Purpose" value={profile.purpose} />
                 <div className="grid grid-cols-2 gap-2">
                   <ProfileField label="Category" value={profile.category} />
-                  <ProfileField label="Tags" value={(profile.tags ?? []).join(", ")} empty="no tags yet" />
+                  <ProfileField
+                    label="Tags"
+                    value={(profile.tags ?? []).join(", ")}
+                    empty="no tags yet"
+                  />
                 </div>
               </div>
             )}
@@ -534,10 +573,16 @@ export function GroupProfilePanel(props: {
             {(links ?? []).map((link) => {
               const href = safeHref(link.url);
               return (
-                <div key={link.link_id} className="flex items-center gap-2 text-[11px] rounded-lg bg-muted/40 px-2 py-1.5">
+                <div
+                  key={link.link_id}
+                  className="flex items-center gap-2 text-[11px] rounded-lg bg-muted/40 px-2 py-1.5"
+                >
                   <span className="font-semibold truncate flex-1" title={link.url}>
                     {link.label}
-                    <span className="text-[9px] font-normal text-muted-foreground"> · {link.link_type || "custom"}</span>
+                    <span className="text-[9px] font-normal text-muted-foreground">
+                      {" "}
+                      · {link.link_type || "custom"}
+                    </span>
                   </span>
                   {href ? (
                     <a
@@ -644,7 +689,10 @@ export function GroupProfilePanel(props: {
             {(goals ?? []).map((goal) => {
               const done = goal.status === "completed" || (goal.progress ?? 0) >= 100;
               return (
-                <div key={goal.goal_id} className="flex items-start gap-2 text-[11px] rounded-lg bg-muted/40 px-2 py-1.5">
+                <div
+                  key={goal.goal_id}
+                  className="flex items-start gap-2 text-[11px] rounded-lg bg-muted/40 px-2 py-1.5"
+                >
                   {/* The toggle is a write, so it lives in edit mode; the read
                       view shows the same state as a plain marker. */}
                   {editingGoals ? (
@@ -653,7 +701,9 @@ export function GroupProfilePanel(props: {
                       onClick={() => void onToggleGoal(goal)}
                       disabled={busyKey === `goal:${goal.goal_id}`}
                       className="mt-0.5 shrink-0 disabled:opacity-30"
-                      aria-label={done ? `Reopen goal ${goal.title}` : `Complete goal ${goal.title}`}
+                      aria-label={
+                        done ? `Reopen goal ${goal.title}` : `Complete goal ${goal.title}`
+                      }
                       title={done ? "Mark as not completed" : "Mark as completed"}
                     >
                       <GoalStatusIcon done={done} />
@@ -664,10 +714,20 @@ export function GroupProfilePanel(props: {
                     </span>
                   )}
                   <span className="flex-1 min-w-0">
-                    <span className={`block truncate font-semibold ${done ? "line-through opacity-70" : ""}`}>{goal.title}</span>
-                    {goal.description && <span className="block text-[11px] text-muted-foreground line-clamp-2">{goal.description}</span>}
+                    <span
+                      className={`block truncate font-semibold ${done ? "line-through opacity-70" : ""}`}
+                    >
+                      {goal.title}
+                    </span>
+                    {goal.description && (
+                      <span className="block text-[11px] text-muted-foreground line-clamp-2">
+                        {goal.description}
+                      </span>
+                    )}
                   </span>
-                  <span className="text-[9px] text-muted-foreground tabular-nums shrink-0">{goal.progress ?? 0}%</span>
+                  <span className="text-[9px] text-muted-foreground tabular-nums shrink-0">
+                    {goal.progress ?? 0}%
+                  </span>
                 </div>
               );
             })}
@@ -683,7 +743,11 @@ export function GroupProfilePanel(props: {
               aria-label="New goal"
               className={inputCls}
             />
-            <Btn variant="ghost" onClick={() => void onAddGoal()} disabled={addingGoal || !goalDraft.trim()}>
+            <Btn
+              variant="ghost"
+              onClick={() => void onAddGoal()}
+              disabled={addingGoal || !goalDraft.trim()}
+            >
               <Plus className="size-3.5" aria-hidden="true" />
             </Btn>
           </div>
@@ -694,12 +758,17 @@ export function GroupProfilePanel(props: {
       <section className="rounded-xl border border-border/60 p-2.5 space-y-2">
         <p className="text-[11px] font-bold">Linked project</p>
         {projectError ? (
-          <ErrorBox message={`Project link unavailable — not read. (${projectError})`} onRetry={() => void loadProject()} />
+          <ErrorBox
+            message={`Project link unavailable — not read. (${projectError})`}
+            onRetry={() => void loadProject()}
+          />
         ) : !projectRead ? (
           <p className="text-[11px] text-muted-foreground">Reading the project binding…</p>
         ) : projectId ? (
           <div className="space-y-2">
-            <p className="text-[11px] font-semibold break-all">{projectLinkValue(projectLink)?.project_name || projectId}</p>
+            <p className="text-[11px] font-semibold break-all">
+              {projectLinkValue(projectLink)?.project_name || projectId}
+            </p>
             {/*
               The way back to the project. Withheld without a handler, so the
               panel never offers a control its parent cannot honour.
@@ -713,7 +782,11 @@ export function GroupProfilePanel(props: {
                 Open project read
               </Btn>
             )}
-            <Btn variant="danger" onClick={() => void onUnlinkProject()} disabled={busyKey === "project"}>
+            <Btn
+              variant="danger"
+              onClick={() => void onUnlinkProject()}
+              disabled={busyKey === "project"}
+            >
               {busyKey === "project" ? "Unlinking…" : "Unlink project"}
             </Btn>
           </div>
@@ -733,7 +806,11 @@ export function GroupProfilePanel(props: {
                 </option>
               ))}
             </select>
-            <Btn variant="ghost" onClick={() => void onLinkProject()} disabled={!projectLinkId.trim() || busyKey === "project"}>
+            <Btn
+              variant="ghost"
+              onClick={() => void onLinkProject()}
+              disabled={!projectLinkId.trim() || busyKey === "project"}
+            >
               Link
             </Btn>
             <Btn variant="ghost" onClick={() => setLinkingProject(false)}>
@@ -770,7 +847,11 @@ export function GroupProfilePanel(props: {
               aria-label="New group name"
               className={inputCls}
             />
-            <Btn variant="ghost" onClick={() => void onClone()} disabled={cloning || !cloneName.trim()}>
+            <Btn
+              variant="ghost"
+              onClick={() => void onClone()}
+              disabled={cloning || !cloneName.trim()}
+            >
               {cloning ? "Cloning…" : "Clone"}
             </Btn>
             <Btn variant="ghost" onClick={() => setCloneFormOpen(false)} disabled={cloning}>
@@ -785,14 +866,15 @@ export function GroupProfilePanel(props: {
       </section>
 
       <p className="text-[11px] text-muted-foreground">
-        <RefreshCw className="size-3 inline align-[-2px]" aria-hidden="true" /> Reopens with the group to re-read every
-        block above.
+        <RefreshCw className="size-3 inline align-[-2px]" aria-hidden="true" /> Reopens with the
+        group to re-read every block above.
       </p>
-      <Badge tone="gray">{linkTypes.length > 0 ? `${linkTypes.length} link types` : "link types not reported"}</Badge>
+      <Badge tone="gray">
+        {linkTypes.length > 0 ? `${linkTypes.length} link types` : "link types not reported"}
+      </Badge>
     </div>
   );
 }
-
 
 function SectionEditToggle(props: {
   editing: boolean;
@@ -828,7 +910,8 @@ function ReadState(props: {
   children: React.ReactNode;
 }) {
   if (props.error) return <ErrorBox message={props.errorMessage} onRetry={props.onRetry} />;
-  if (props.loading) return <p className="text-[11px] text-muted-foreground">{props.loadingLabel}</p>;
+  if (props.loading)
+    return <p className="text-[11px] text-muted-foreground">{props.loadingLabel}</p>;
   if (props.empty) return <p className="text-[11px] text-muted-foreground">{props.emptyLabel}</p>;
   return <>{props.children}</>;
 }
@@ -866,6 +949,7 @@ function ProfileField(props: { label: string; value?: string | null | undefined;
 
 /** Read a project binding that may arrive as an object or as null. */
 function projectLinkValue(value: unknown): { project_id?: string; project_name?: string } | null {
-  if (value && typeof value === "object") return value as { project_id?: string; project_name?: string };
+  if (value && typeof value === "object")
+    return value as { project_id?: string; project_name?: string };
   return null;
 }

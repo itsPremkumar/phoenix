@@ -1,7 +1,7 @@
 "use client";
 
+import { Check, ShieldAlert, Terminal, X } from "lucide-react";
 import { useState } from "react";
-import { ShieldAlert, Check, X, Terminal } from "lucide-react";
 import type { HumanApproval } from "@/types/chat";
 
 interface HumanApprovalCardProps {
@@ -25,7 +25,8 @@ export function HumanApprovalCard({ approval, onDecision }: HumanApprovalCardPro
       </div>
 
       <p className="text-muted-foreground leading-relaxed">
-        {approval.prompt || `The agent requires your authorization to execute the sensitive tool ${approval.toolName}.`}
+        {approval.prompt ||
+          `The agent requires your authorization to execute the sensitive tool ${approval.toolName}.`}
       </p>
 
       {approval.args && Object.keys(approval.args).length > 0 && (

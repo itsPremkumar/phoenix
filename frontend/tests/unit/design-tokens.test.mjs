@@ -8,10 +8,10 @@
 // Pure Node test (node --test src/lib/design-tokens.test.mjs): reads one file
 // from disk. No network, no browser, no build step.
 
-import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, globSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const raw = readFileSync(
@@ -73,7 +73,16 @@ function lightness(body, name) {
  * what re-tints all three levels. Duplicating the shadow values per theme
  * would put the ladder in two places and let the two drift.
  */
-const COLOUR_TOKENS = ["--background", "--foreground", "--card", "--primary", "--border", "--ring", "--shadow-color", "--secondary"];
+const COLOUR_TOKENS = [
+  "--background",
+  "--foreground",
+  "--card",
+  "--primary",
+  "--border",
+  "--ring",
+  "--shadow-color",
+  "--secondary",
+];
 
 test("every colour token is defined in both themes", () => {
   for (const name of COLOUR_TOKENS) {
@@ -87,7 +96,11 @@ test("theme-independent tokens are declared once, not mirrored", () => {
   // place to change the motion scale, and nothing would fail if the two drifted.
   for (const name of ["--radius", "--dur-fast", "--ease-standard", "--shadow-e2"]) {
     assert.match(rootBody, new RegExp(`${name}\\s*:`), `:root must define ${name}`);
-    assert.doesNotMatch(darkBody, new RegExp(`${name}\\s*:`), `${name} is theme-independent and must not be mirrored into .dark`);
+    assert.doesNotMatch(
+      darkBody,
+      new RegExp(`${name}\\s*:`),
+      `${name} is theme-independent and must not be mirrored into .dark`,
+    );
   }
 });
 
@@ -115,7 +128,10 @@ test("the three surface rungs are distinguishable, and raised is above the page"
   // the raised rung only: chrome (--secondary) sits *below* the page in light
   // mode and above it in dark, and pinning a single direction for it would be
   // pinning an accident of the palette rather than a rule.
-  for (const [mode, body] of [["light", rootBody], ["dark", darkBody]]) {
+  for (const [mode, body] of [
+    ["light", rootBody],
+    ["dark", darkBody],
+  ]) {
     assert.ok(
       lightness(body, "--card") > lightness(body, "--background"),
       `${mode}: the raised surface must be lighter than the page, or cards stop reading as raised`,
@@ -158,7 +174,10 @@ test("each elevation level composes a contact shadow with an ambient one", () =>
   // shadow and a wide soft one.
   for (const level of [1, 2, 3]) {
     const layers = token(`--shadow-e${level}`).split(",");
-    assert.ok(layers.length >= 2, `--shadow-e${level} needs a contact and an ambient shadow, got ${layers.length}`);
+    assert.ok(
+      layers.length >= 2,
+      `--shadow-e${level} needs a contact and an ambient shadow, got ${layers.length}`,
+    );
     assert.ok(
       reach(layers.slice(1).join(",")) >= reach(layers[0]),
       `--shadow-e${level}'s ambient shadow must be at least as large as its contact shadow`,
@@ -168,18 +187,31 @@ test("each elevation level composes a contact shadow with an ambient one", () =>
 
 test("elevation levels increase in spread", () => {
   // Without this the ladder is three names for the same shadow.
-  assert.ok(reach(token("--shadow-e1")) < reach(token("--shadow-e2")), "elev-2 must reach further than elev-1");
-  assert.ok(reach(token("--shadow-e2")) < reach(token("--shadow-e3")), "elev-3 must reach further than elev-2");
+  assert.ok(
+    reach(token("--shadow-e1")) < reach(token("--shadow-e2")),
+    "elev-2 must reach further than elev-1",
+  );
+  assert.ok(
+    reach(token("--shadow-e2")) < reach(token("--shadow-e3")),
+    "elev-3 must reach further than elev-2",
+  );
 });
 
 test("elevation levels are registered as Tailwind utilities, not bare component classes", () => {
   // Only utilities get variants. As plain `@layer components` classes,
   // `hover:elev-2` and `max-md:elev-3` were generated as dead classes that
   // silently did nothing, so the config is the thing that has to hold.
-  const config = readFileSync(fileURLToPath(new URL("../../tailwind.config.cjs", import.meta.url)), "utf8");
+  const config = readFileSync(
+    fileURLToPath(new URL("../../tailwind.config.cjs", import.meta.url)),
+    "utf8",
+  );
   assert.match(config, /boxShadow:\s*\{/, "tailwind.config.cjs must extend boxShadow");
   for (const level of [1, 2, 3]) {
-    assert.match(config, new RegExp(`${level}:\\s*"var\\(--shadow-e${level}\\)"`), `elev-${level} must map to its token`);
+    assert.match(
+      config,
+      new RegExp(`${level}:\\s*"var\\(--shadow-e${level}\\)"`),
+      `elev-${level} must map to its token`,
+    );
   }
   // And the values must not live in two places, or the ladder drifts.
   assert.doesNotMatch(raw, /\.elev-\d\s*\{/, "the levels must not also be defined in globals.css");
@@ -221,7 +253,11 @@ test("the motion scale is a small named set, and instant is zero", () => {
   for (const name of ["--dur-instant", "--dur-fast", "--dur-slow"]) {
     assert.match(rootBody, new RegExp(`${name}\\s*:`), `light mode must define ${name}`);
   }
-  assert.match(rootBody.match(/--dur-instant:\s*([^;]+);/)[1], /0/, "a state flip that must not read as animation needs zero");
+  assert.match(
+    rootBody.match(/--dur-instant:\s*([^;]+);/)[1],
+    /0/,
+    "a state flip that must not read as animation needs zero",
+  );
 
   const fast = Number(rootBody.match(/--dur-fast:\s*(\d+)ms/)[1]);
   const slow = Number(rootBody.match(/--dur-slow:\s*(\d+)ms/)[1]);
@@ -231,7 +267,8 @@ test("the motion scale is a small named set, and instant is zero", () => {
 test("the standard easing decelerates and the emphasised one is symmetric", () => {
   // Standard follows a pointer or key press, so it must stop gently. Emphasised
   // is for motion the user did not drive and shares a control point end to end.
-  const bezier = (name) => rootBody.match(new RegExp(`${name}\\s*:\\s*cubic-bezier\\(([^)]+)\\)`))?.[1];
+  const bezier = (name) =>
+    rootBody.match(new RegExp(`${name}\\s*:\\s*cubic-bezier\\(([^)]+)\\)`))?.[1];
 
   const standard = bezier("--ease-standard");
   assert.ok(standard, "light mode must define --ease-standard");
@@ -250,21 +287,40 @@ test("the motion scale is reachable from a class name, not only from CSS", () =>
   // `transition-colors dur-fast` is reviewable because it names the intent -
   // "this is hover feedback" - where `duration-150` is a number that happened
   // to be near the right value.
-  const config = readFileSync(fileURLToPath(new URL("../../tailwind.config.cjs", import.meta.url)), "utf8");
-  assert.match(config, /transitionDuration:\s*\{/, "tailwind.config.cjs must extend transitionDuration");
-  assert.match(config, /transitionTimingFunction:\s*\{/, "tailwind.config.cjs must extend transitionTimingFunction");
+  const config = readFileSync(
+    fileURLToPath(new URL("../../tailwind.config.cjs", import.meta.url)),
+    "utf8",
+  );
+  assert.match(
+    config,
+    /transitionDuration:\s*\{/,
+    "tailwind.config.cjs must extend transitionDuration",
+  );
+  assert.match(
+    config,
+    /transitionTimingFunction:\s*\{/,
+    "tailwind.config.cjs must extend transitionTimingFunction",
+  );
   for (const [util, token] of [
     ["instant", "--dur-instant"],
     ["fast", "--dur-fast"],
     ["slow", "--dur-slow"],
   ]) {
-    assert.match(config, new RegExp(`${util}:\\s*"var\\(${token}\\)"`), `dur-${util} must map to ${token}`);
+    assert.match(
+      config,
+      new RegExp(`${util}:\\s*"var\\(${token}\\)"`),
+      `dur-${util} must map to ${token}`,
+    );
   }
   for (const [util, token] of [
     ["standard", "--ease-standard"],
     ["emphasised", "--ease-emphasised"],
   ]) {
-    assert.match(config, new RegExp(`${util}:\\s*"var\\(${token}\\)"`), `ease-${util} must map to ${token}`);
+    assert.match(
+      config,
+      new RegExp(`${util}:\\s*"var\\(${token}\\)"`),
+      `ease-${util} must map to ${token}`,
+    );
   }
 });
 
@@ -292,5 +348,9 @@ test("motion is still suppressed for users who ask for less of it", () => {
   // forget that the reduced-motion block has to keep covering them.
   const at = css.indexOf("prefers-reduced-motion");
   assert.notEqual(at, -1, "a reduced-motion block must exist");
-  assert.match(css.slice(at), /animation|transition/, "the reduced-motion block must neutralise both");
+  assert.match(
+    css.slice(at),
+    /animation|transition/,
+    "the reduced-motion block must neutralise both",
+  );
 });

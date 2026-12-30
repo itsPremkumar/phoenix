@@ -1,19 +1,28 @@
 "use client";
 
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useCallback, useEffect, useState } from "react";
-import { companyStatus } from "@/lib/teamops";
-import {
-  listKanbanTasks, moveKanbanTask, KANBAN_COLUMNS, UNMAPPED_COLUMN_ID,
-  kanbanStatusLabel, nextKanbanStatus, unmappedKanbanTasks,
-  type KanbanTask,
-} from "@/lib/kanban";
-import { errMsg } from "@/lib/http";
-import { isNoCompanyConfigured, serverReason, NO_COMPANY_CONFIGURED_VIEW } from "@/lib/server-reasons";
-import { clockTime } from "@/lib/time";
-import { Btn, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
-import { describeServerValue, textOf, type ReadErrorMap } from "@/components/teamops/shared";
 import { ChevronLeft, ChevronRight, CircleSlash, RefreshCw, User } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { describeServerValue, type ReadErrorMap, textOf } from "@/components/teamops/shared";
+import { Btn, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
+import { errMsg } from "@/lib/http";
+import {
+  KANBAN_COLUMNS,
+  type KanbanTask,
+  kanbanStatusLabel,
+  listKanbanTasks,
+  moveKanbanTask,
+  nextKanbanStatus,
+  UNMAPPED_COLUMN_ID,
+  unmappedKanbanTasks,
+} from "@/lib/kanban";
+import {
+  isNoCompanyConfigured,
+  NO_COMPANY_CONFIGURED_VIEW,
+  serverReason,
+} from "@/lib/server-reasons";
+import { companyStatus } from "@/lib/teamops";
+import { clockTime } from "@/lib/time";
 
 /** The Company subtab: work board, executive briefing, key figures and status. */
 export function CompanyPanel(props: {
@@ -24,54 +33,58 @@ export function CompanyPanel(props: {
 }) {
   const { digest, kpis, readErrors, setError } = props;
   return (
-        <div role="tabpanel" aria-label="Company" className="space-y-3 focus-visible:outline-none">
-          <KanbanBoard onError={setError} />
-          <CompanyDigest digest={digest} />
-          <div className="rounded-2xl border border-border/60 bg-card p-4">
-            <p className="text-xs font-semibold mb-2">
-              Key figures ({readErrors.kpis ? "count unavailable" : kpis.length})
-            </p>
-            {readErrors.kpis ? (
-              <p className="text-xs text-muted-foreground">
-                The key figures could not be read, so nothing here is a
-                measurement. See the banner above for the server&apos;s reason.
-              </p>
-            ) : kpis.length === 0 ? (
-              <p className="text-xs text-muted-foreground">The server reported no KPIs. That is an empty answer, not a measured zero.</p>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {kpis.slice(0, 12).map((k, i) => {
-                  // `String(k.value ?? k.current ?? "")` rendered an EMPTY slot
-                  // in the bold value position for a KPI the server sent
-                  // without a value, and invented the name "KPI 3" for one
-                  // without a label. Both are fabrications: an unnamed,
-                  // unvalued tile is a claim the server never made.
-                  const raw = k["value"] ?? k["current"];
-                  const value =
-                    raw === null || raw === undefined || raw === ""
-                      ? "not reported"
-                      : typeof raw === "number" || typeof raw === "boolean"
-                        ? String(raw)
-                        : textOf(raw) ?? "not reported";
-                  const name = k["name"] ?? k["label"] ?? k["metric"];
-                  const nameText =
-                    typeof name === "number" || typeof name === "boolean" ? String(name) : textOf(name);
-                  return (
-                  <div key={nameText ?? JSON.stringify(k)} className="rounded-xl bg-muted/40 p-2.5">
-                    <p className={`text-sm font-bold ${value === "not reported" ? "text-xs font-normal text-muted-foreground" : ""}`}>
-                      {value}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {nameText ?? `unnamed figure ${i + 1} — the server sent no label`}
-                    </p>
-                  </div>
-                  );
-                })}
-              </div>
-            )}
+    <div role="tabpanel" aria-label="Company" className="space-y-3 focus-visible:outline-none">
+      <KanbanBoard onError={setError} />
+      <CompanyDigest digest={digest} />
+      <div className="rounded-2xl border border-border/60 bg-card p-4">
+        <p className="text-xs font-semibold mb-2">
+          Key figures ({readErrors.kpis ? "count unavailable" : kpis.length})
+        </p>
+        {readErrors.kpis ? (
+          <p className="text-xs text-muted-foreground">
+            The key figures could not be read, so nothing here is a measurement. See the banner
+            above for the server&apos;s reason.
+          </p>
+        ) : kpis.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            The server reported no KPIs. That is an empty answer, not a measured zero.
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {kpis.slice(0, 12).map((k, i) => {
+              // `String(k.value ?? k.current ?? "")` rendered an EMPTY slot
+              // in the bold value position for a KPI the server sent
+              // without a value, and invented the name "KPI 3" for one
+              // without a label. Both are fabrications: an unnamed,
+              // unvalued tile is a claim the server never made.
+              const raw = k["value"] ?? k["current"];
+              const value =
+                raw === null || raw === undefined || raw === ""
+                  ? "not reported"
+                  : typeof raw === "number" || typeof raw === "boolean"
+                    ? String(raw)
+                    : (textOf(raw) ?? "not reported");
+              const name = k["name"] ?? k["label"] ?? k["metric"];
+              const nameText =
+                typeof name === "number" || typeof name === "boolean" ? String(name) : textOf(name);
+              return (
+                <div key={nameText ?? JSON.stringify(k)} className="rounded-xl bg-muted/40 p-2.5">
+                  <p
+                    className={`text-sm font-bold ${value === "not reported" ? "text-xs font-normal text-muted-foreground" : ""}`}
+                  >
+                    {value}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {nameText ?? `unnamed figure ${i + 1} — the server sent no label`}
+                  </p>
+                </div>
+              );
+            })}
           </div>
-          <CompanyStatusBox />
-        </div>
+        )}
+      </div>
+      <CompanyStatusBox />
+    </div>
   );
 }
 
@@ -89,12 +102,13 @@ function CompanyDigest(props: { digest: string }) {
     <div className="rounded-2xl border border-border/60 bg-card p-4">
       <p className="text-xs font-semibold mb-1.5">Executive briefing</p>
       {props.digest ? (
-        <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">{props.digest}</p>
+        <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">
+          {props.digest}
+        </p>
       ) : (
         <p className="text-xs text-muted-foreground">
-          The server returned no briefing text. That is an empty answer, not a
-          measured &quot;nothing to report&quot; — see the banner above if the read
-          itself failed.
+          The server returned no briefing text. That is an empty answer, not a measured
+          &quot;nothing to report&quot; — see the banner above if the read itself failed.
         </p>
       )}
     </div>
@@ -152,8 +166,8 @@ function CompanyStatusBox() {
               The Gateway did not report a company. It said: {error}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
-              This is a server answer, not a failure to read: nothing here is a
-              measurement of a running company.
+              This is a server answer, not a failure to read: nothing here is a measurement of a
+              running company.
             </p>
           </>
         )}
@@ -265,9 +279,15 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
       <div className="rounded-2xl border border-border/60 bg-card p-4">
         <p className="text-xs font-semibold mb-1.5">Work board</p>
         {notConfigured ? (
-          <EmptyState title={NO_COMPANY_CONFIGURED_VIEW.title} hint={NO_COMPANY_CONFIGURED_VIEW.hint} />
+          <EmptyState
+            title={NO_COMPANY_CONFIGURED_VIEW.title}
+            hint={NO_COMPANY_CONFIGURED_VIEW.hint}
+          />
         ) : (
-          <ErrorBox message={`Work board could not be read — this is a fetch failure, not an empty board. (${loadError})`} onRetry={() => void load()} />
+          <ErrorBox
+            message={`Work board could not be read — this is a fetch failure, not an empty board. (${loadError})`}
+            onRetry={() => void load()}
+          />
         )}
       </div>
     );
@@ -289,7 +309,12 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
   const inColumns = tasks.length - other.length;
   const columns: Array<{ id: string; label: string; hint: string; items: KanbanTask[] }> = [
     ...KANBAN_COLUMNS.map((c) => ({ ...c, items: tasks.filter((t) => t.status === c.id) })),
-    { id: UNMAPPED_COLUMN_ID, label: "Other statuses", hint: "Not shown in the columns above", items: other },
+    {
+      id: UNMAPPED_COLUMN_ID,
+      label: "Other statuses",
+      hint: "Not shown in the columns above",
+      items: other,
+    },
   ].filter((c) => c.items.length > 0 || c.id !== UNMAPPED_COLUMN_ID);
 
   // `move` accepts one request at a time, so every arrow on every card is
@@ -305,13 +330,15 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
           {/* The count and the board used to disagree with no explanation. */}
           {other.length > 0 && (
             <span className="font-normal text-muted-foreground">
-              {" "}— {inColumns} in the columns below, {other.length} in other statuses
+              {" "}
+              — {inColumns} in the columns below, {other.length} in other statuses
             </span>
           )}
         </p>
         {locked && (
           <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
-            <CircleSlash className="size-3" aria-hidden="true" /> Another card's move is still saving; all moves are locked.
+            <CircleSlash className="size-3" aria-hidden="true" /> Another card's move is still
+            saving; all moves are locked.
           </span>
         )}
         <Btn variant="ghost" onClick={() => void load()}>
@@ -320,24 +347,29 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
         {columns.map((col) => (
-            <div key={col.id} className="rounded-xl bg-muted/40 p-2 space-y-1.5">
-              <p className="text-xs font-bold px-1">{col.label} ({col.items.length})</p>
-              <p className="text-xs text-muted-foreground px-1 -mt-1">{col.hint}</p>
-              {col.items.slice(0, expandedColumns[col.id] ? col.items.length : 12).map((t) => {
-                const back = nextKanbanStatus(t.status, -1);
-                const fwd = nextKanbanStatus(t.status, 1);
-                const busy = busyCard === t.id;
-                const label = t.title || t.id || "(untitled card)";
-                // Another card's save holds the single-move guard; an arrow that
-                // looked enabled here would drop its click, so it says why.
-                const lockedReason = locked && !busy ? "Another card's move is still saving" : null;
-                return (
+          <div key={col.id} className="rounded-xl bg-muted/40 p-2 space-y-1.5">
+            <p className="text-xs font-bold px-1">
+              {col.label} ({col.items.length})
+            </p>
+            <p className="text-xs text-muted-foreground px-1 -mt-1">{col.hint}</p>
+            {col.items.slice(0, expandedColumns[col.id] ? col.items.length : 12).map((t) => {
+              const back = nextKanbanStatus(t.status, -1);
+              const fwd = nextKanbanStatus(t.status, 1);
+              const busy = busyCard === t.id;
+              const label = t.title || t.id || "(untitled card)";
+              // Another card's save holds the single-move guard; an arrow that
+              // looked enabled here would drop its click, so it says why.
+              const lockedReason = locked && !busy ? "Another card's move is still saving" : null;
+              return (
                 <div key={t.id} className="rounded-lg bg-card border border-border/60 p-2">
                   <p className="text-xs font-medium leading-snug">{label}</p>
                   {/* The server's stage, named — including when this build has
                       no column for it, which is why it is in this column. */}
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    stage: {t.status ? (kanbanStatusLabel(t.status) ?? `unrecognised ("${t.status}")`) : "not reported by the server"}
+                    stage:{" "}
+                    {t.status
+                      ? (kanbanStatusLabel(t.status) ?? `unrecognised ("${t.status}")`)
+                      : "not reported by the server"}
                   </p>
                   {t.assignee && (
                     <p className="text-xs text-muted-foreground mt-0.5 inline-flex items-center gap-1">
@@ -355,8 +387,19 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
                       onClick={() => void move(t, -1)}
                       disabled={!back || locked}
                       className="p-0.5 rounded bg-muted hover:bg-muted/70 disabled:opacity-30"
-                      title={lockedReason ?? (back ? `Move "${label}" back to ${kanbanStatusLabel(back) ?? back}` : "This card is in the first column the board shows")}
-                      aria-label={lockedReason ? `Move ${label} back — ${lockedReason}` : back ? `Move ${label} back to ${kanbanStatusLabel(back) ?? back}` : `Move ${label} back — not available`}
+                      title={
+                        lockedReason ??
+                        (back
+                          ? `Move "${label}" back to ${kanbanStatusLabel(back) ?? back}`
+                          : "This card is in the first column the board shows")
+                      }
+                      aria-label={
+                        lockedReason
+                          ? `Move ${label} back — ${lockedReason}`
+                          : back
+                            ? `Move ${label} back to ${kanbanStatusLabel(back) ?? back}`
+                            : `Move ${label} back — not available`
+                      }
                     >
                       <ChevronLeft className="size-3.5" aria-hidden="true" />
                     </button>
@@ -365,8 +408,19 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
                       onClick={() => void move(t, 1)}
                       disabled={!fwd || locked}
                       className="p-0.5 rounded bg-muted hover:bg-muted/70 disabled:opacity-30"
-                      title={lockedReason ?? (fwd ? `Move "${label}" forward to ${kanbanStatusLabel(fwd) ?? fwd}` : "This card is in the last column the board shows, or its stage is not one the board can move")}
-                      aria-label={lockedReason ? `Move ${label} forward — ${lockedReason}` : fwd ? `Move ${label} forward to ${kanbanStatusLabel(fwd) ?? fwd}` : `Move ${label} forward — not available`}
+                      title={
+                        lockedReason ??
+                        (fwd
+                          ? `Move "${label}" forward to ${kanbanStatusLabel(fwd) ?? fwd}`
+                          : "This card is in the last column the board shows, or its stage is not one the board can move")
+                      }
+                      aria-label={
+                        lockedReason
+                          ? `Move ${label} forward — ${lockedReason}`
+                          : fwd
+                            ? `Move ${label} forward to ${kanbanStatusLabel(fwd) ?? fwd}`
+                            : `Move ${label} forward — not available`
+                      }
                     >
                       <ChevronRight className="size-3.5" aria-hidden="true" />
                     </button>
@@ -377,23 +431,25 @@ function KanbanBoard(props: { onError: (m: string) => void }) {
                     )}
                   </div>
                 </div>
-                );
-              })}
-              {col.items.length === 0 && <p className="text-xs text-muted-foreground px-1 py-2">No cards in this column</p>}
-              {col.items.length > 12 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setExpandedColumns((current) => ({ ...current, [col.id]: !current[col.id] }))
-                  }
-                  className="w-full rounded bg-muted px-1 py-1 text-xs text-muted-foreground hover:bg-muted/70"
-                >
-                  {expandedColumns[col.id]
-                    ? "Show the first 12"
-                    : `Show all ${col.items.length} cards (12 shown)`}
-                </button>
-              )}
-            </div>
+              );
+            })}
+            {col.items.length === 0 && (
+              <p className="text-xs text-muted-foreground px-1 py-2">No cards in this column</p>
+            )}
+            {col.items.length > 12 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedColumns((current) => ({ ...current, [col.id]: !current[col.id] }))
+                }
+                className="w-full rounded bg-muted px-1 py-1 text-xs text-muted-foreground hover:bg-muted/70"
+              >
+                {expandedColumns[col.id]
+                  ? "Show the first 12"
+                  : `Show all ${col.items.length} cards (12 shown)`}
+              </button>
+            )}
+          </div>
         ))}
       </div>
     </div>

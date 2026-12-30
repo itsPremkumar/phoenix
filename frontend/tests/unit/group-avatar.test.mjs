@@ -4,8 +4,9 @@
 // There is no server-side group picture, so this module turns the room name into
 // a glyph. The properties worth pinning are the ones that stop it from being read
 // as a stored setting or as one of the group's members.
-import test from "node:test";
+
 import assert from "node:assert/strict";
+import test from "node:test";
 import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
 
 // The derivation under test is the SHIPPED source, not a pinned copy. Its
@@ -47,8 +48,8 @@ test("different rooms do not all collapse to one picture", () => {
   // A palette that always returned the same glyph would be a decoration, not a
   // way to tell rooms apart.
   const drawn = new Set(
-    ["release-train", "platform-incidents", "brand-refresh", "sample", "ops"].map(
-      (n) => groupAvatarEmoji(n),
+    ["release-train", "platform-incidents", "brand-refresh", "sample", "ops"].map((n) =>
+      groupAvatarEmoji(n),
     ),
   );
   assert.ok(drawn.size > 1, "every room drew the same picture");
@@ -64,10 +65,7 @@ test("a nameless room gets no picture rather than a fabricated one", () => {
 });
 
 test("whitespace does not change which picture a room gets", () => {
-  assert.equal(
-    groupAvatarEmoji("release-train"),
-    groupAvatarEmoji(" release-train "),
-  );
+  assert.equal(groupAvatarEmoji("release-train"), groupAvatarEmoji(" release-train "));
 });
 
 test("the palette stays away from people emoji", () => {

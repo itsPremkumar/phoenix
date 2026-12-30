@@ -64,18 +64,25 @@ async function loadProbeAll(httpStub) {
     skills: stub("listSkills", "return Promise.resolve([]);"),
     scheduled: stub("listScheduledTasks", "return Promise.resolve([]);"),
     channels: stub("channelStatus", "return Promise.resolve([]);"),
-    supervision: stub(
-      "watchdogDetail",
-      "return 'no workers reporting';",
-    ) + stub("parseFleetWorkers", "return [];") + stub("observedReason", "return '';") + stub("isWatching", "return false;"),
+    supervision:
+      stub("watchdogDetail", "return 'no workers reporting';") +
+      stub("parseFleetWorkers", "return [];") +
+      stub("observedReason", "return '';") +
+      stub("isWatching", "return false;"),
     company: stub("listCompanies", "return Promise.resolve([]);"),
     mcp: stub("fetchMcpConfig", "return Promise.resolve([]);"),
-    multimodal: stub("getCapabilities", "return Promise.resolve({ rows: [], voice: { enabled: false } });"),
+    multimodal: stub(
+      "getCapabilities",
+      "return Promise.resolve({ rows: [], voice: { enabled: false } });",
+    ),
   };
   let code = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
   }).outputText;
-  code = code.replace(/from "\.\/([a-z-]+)"/g, (_, dep) => `from "${toDataUrl(stubs[dep] ?? "export {};")}"`);
+  code = code.replace(
+    /from "\.\/([a-z-]+)"/g,
+    (_, dep) => `from "${toDataUrl(stubs[dep] ?? "export {};")}"`,
+  );
   const mod = await import(toDataUrl(code));
   return mod.probeAll;
 }
@@ -136,29 +143,35 @@ test("agents_api.enabled=true is a passing row", async () => {
 });
 
 test("web research readiness reflects the live registered search and read tools", async () => {
-  const probeAll = await loadProbeAll(featuresHttp({
-    agents_api: { enabled: true },
-    web_search: { enabled: true },
-    web_read: { enabled: true },
-  }));
+  const probeAll = await loadProbeAll(
+    featuresHttp({
+      agents_api: { enabled: true },
+      web_search: { enabled: true },
+      web_read: { enabled: true },
+    }),
+  );
   const web = find(await probeAll(), "webResearch");
   assert.equal(web.ok, true);
   assert.equal(web.detail, "search and page reading enabled");
 });
 
 test("web research exposes search-only mode and reports disabled search honestly", async () => {
-  const readOnly = await loadProbeAll(featuresHttp({
-    web_search: { enabled: true },
-    web_read: { enabled: false },
-  }));
+  const readOnly = await loadProbeAll(
+    featuresHttp({
+      web_search: { enabled: true },
+      web_read: { enabled: false },
+    }),
+  );
   const partial = find(await readOnly(), "webResearch");
   assert.equal(partial.ok, true);
   assert.equal(partial.detail, "search enabled; page reading disabled");
 
-  const off = await loadProbeAll(featuresHttp({
-    web_search: { enabled: false },
-    web_read: { enabled: false },
-  }));
+  const off = await loadProbeAll(
+    featuresHttp({
+      web_search: { enabled: false },
+      web_read: { enabled: false },
+    }),
+  );
   const disabled = find(await off(), "webResearch");
   assert.equal(disabled.ok, false);
   assert.match(disabled.detail, /web_search\.enabled=false/);

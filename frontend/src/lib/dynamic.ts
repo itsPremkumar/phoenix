@@ -33,9 +33,5 @@ export default function dynamic<T extends React.ElementType>(
     return { default: component as React.ComponentType<React.ComponentProps<T>> };
   });
   return (props: React.ComponentProps<T>) =>
-    React.createElement(
-      React.Suspense,
-      { fallback },
-      React.createElement(Lazy, props),
-    );
+    React.createElement(React.Suspense, { fallback }, React.createElement(Lazy, props));
 }

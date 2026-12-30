@@ -51,6 +51,4 @@ export async function syncFreeCatalog(): Promise<FreeSyncResult> {
   return send<FreeSyncResult>(`/models/free/sync`, "POST", {}, 180000);
 }
 
-
-
 /** `POST /models/free/chat` — routed chat with honest per-attempt marks. */

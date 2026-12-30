@@ -168,7 +168,9 @@ export function parseEvidence(evidence: string | null): ProposalEvidence {
   }
   const record = asRecord(parsed);
   if (record === null) return empty;
-  const skills: unknown[] = Array.isArray(record["suggested_skills"]) ? record["suggested_skills"] : [];
+  const skills: unknown[] = Array.isArray(record["suggested_skills"])
+    ? record["suggested_skills"]
+    : [];
   return {
     runs: optNum(record["runs"]),
     errors: optNum(record["errors"]),

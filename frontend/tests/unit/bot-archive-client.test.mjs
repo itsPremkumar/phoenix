@@ -51,7 +51,10 @@ test("archiveBot posts to the archive route and maps the archived profile", asyn
     data: { name: "quill", display_name: "Quill", state: "archived" },
   });
   const result = await bots.archiveBot("quill");
-  assert.deepEqual(calls.map((c) => [c.method, c.path]), [["POST", "/bots/quill/archive"]]);
+  assert.deepEqual(
+    calls.map((c) => [c.method, c.path]),
+    [["POST", "/bots/quill/archive"]],
+  );
   assert.deepEqual(calls[0].payload, {});
   assert.equal(result.archived, true);
   assert.equal(result.bot.name, "quill");

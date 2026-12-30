@@ -100,7 +100,11 @@ export interface RunFilter {
 export function applyRunFilter(runs: RunRecord[], query: string): RunFilter {
   const needle = normalizeQuery(query);
   if (needle === "") return { runs, query: "", filtered: false };
-  return { runs: runs.filter((run) => runMatchesQuery(run, needle)), query: needle, filtered: true };
+  return {
+    runs: runs.filter((run) => runMatchesQuery(run, needle)),
+    query: needle,
+    filtered: true,
+  };
 }
 
 /* ── the permalink ─────────────────────────────────────────────────────────── */
@@ -135,7 +139,9 @@ function decodeSegment(segment: string): string | null {
  * and "malformed escapes" — none of those is a run, and guessing which run a
  * broken link meant would be inventing a selection nobody asked for.
  */
-export function parseRunInspectorHash(hash: string | null | undefined): { threadId: string; runId: string } | null {
+export function parseRunInspectorHash(
+  hash: string | null | undefined,
+): { threadId: string; runId: string } | null {
   if (typeof hash !== "string") return null;
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
   const parts = raw.split("/");

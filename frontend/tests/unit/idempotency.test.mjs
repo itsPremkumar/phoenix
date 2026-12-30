@@ -21,10 +21,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 test("a key is a UUID-shaped unique string", () => {
   const key = newIdempotencyKey();
-  assert.match(
-    key,
-    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-  );
+  assert.match(key, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.notEqual(key, newIdempotencyKey());
 });
 
@@ -119,10 +116,7 @@ test("a server answer is never retried, even a 5xx", async () => {
       { path: "/threads/t1/runs/stream", idempotencyKey: "key-1" },
       { attempts: 3, baseDelayMs: 0, maxDelayMs: 0 },
     ),
-    (error) =>
-      error instanceof ApiClientError &&
-      error.kind === "http" &&
-      error.status === 503,
+    (error) => error instanceof ApiClientError && error.kind === "http" && error.status === 503,
   );
   assert.equal(calls, 1);
 });
@@ -165,10 +159,7 @@ test("the retry budget is bounded: the last transport failure propagates", async
     { path: "/p", idempotencyKey: "key-1" },
     { attempts: 3, baseDelayMs: 1, maxDelayMs: 2 },
   );
-  const assertion = assert.rejects(
-    pending,
-    (error) => error.kind === "network",
-  );
+  const assertion = assert.rejects(pending, (error) => error.kind === "network");
   // Each attempt's backoff timer is scheduled from a microtask, so
   // the clock is stepped one flush→tick pair at a time. The
   // rejection handler is attached before any clock advance so the
@@ -236,10 +227,7 @@ test("equal jitter keeps a real floor: no attempt re-dials immediately", async (
   t.mock.timers.tick(1);
   await flush();
   assert.equal(calls, 3);
-  const assertion = assert.rejects(
-    pending,
-    (error) => error.kind === "network",
-  );
+  const assertion = assert.rejects(pending, (error) => error.kind === "network");
   t.mock.timers.runAll();
   await flush();
   await assertion;

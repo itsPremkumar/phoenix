@@ -5,24 +5,33 @@ import { stubUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const source = read("../../src/components/chat/send-thread-admission.ts")
-  .replace('from "@/lib/api"', `from "${stubUrl(`
+  .replace(
+    'from "@/lib/api"',
+    `from "${stubUrl(`
     export async function createThread(title, options) {
       return globalThis.__createThread(title, options);
     }
-  `)}"`)
-  .replace('from "@/lib/history-store"', `from "${stubUrl(`
+  `)}"`,
+  )
+  .replace(
+    'from "@/lib/history-store"',
+    `from "${stubUrl(`
     export async function upsertLocalThread(thread) {
       return globalThis.__upsertLocalThread(thread);
     }
     export async function remapThreadId(localId, thread) {
       return globalThis.__remapThreadId(localId, thread);
     }
-  `)}"`)
-  .replace('from "@/lib/http"', `from "${stubUrl(`
+  `)}"`,
+  )
+  .replace(
+    'from "@/lib/http"',
+    `from "${stubUrl(`
     export function errMsg(error) {
       return error instanceof Error ? error.message : String(error);
     }
-  `)}"`);
+  `)}"`,
+  );
 const { admitDraftThread } = await import(stubUrl(source));
 
 function setup({ activeThreadId = null, threads = [], createThread, remapThreadId } = {}) {
@@ -115,7 +124,11 @@ test("a null server id leaves the saved draft available and reports no thrown er
 
 test("a server refusal is returned with the local draft id and the original error", async () => {
   const refusal = new Error("server unavailable");
-  const { state, input } = setup({ createThread: () => { throw refusal; } });
+  const { state, input } = setup({
+    createThread: () => {
+      throw refusal;
+    },
+  });
 
   const result = await admitDraftThread(input);
 
@@ -139,7 +152,11 @@ test("an existing server thread is returned without creating another draft", asy
 
 test("caller-specific remap failure is reported while server admission succeeds", async () => {
   const failure = new Error("local archive busy");
-  const { state, input } = setup({ remapThreadId: () => { throw failure; } });
+  const { state, input } = setup({
+    remapThreadId: () => {
+      throw failure;
+    },
+  });
   const remapFailures = [];
   input.onRemapFailure = (error) => remapFailures.push(error);
 
@@ -154,8 +171,17 @@ test("caller-specific remap failure is reported while server admission succeeds"
 test("shortcut and attachment flows delegate draft creation to the shared admission owner", () => {
   const chatView = read("../../src/components/ChatView.tsx");
 
-  assert.match(chatView, /import \{ admitDraftThread \} from "@\/components\/chat\/send-thread-admission"/);
-  assert.match(chatView, /content: command,[\s\S]*?onRemapFailure:[\s\S]*?The shortcut chat exists on the server/);
-  assert.match(chatView, /content: title,[\s\S]*?draftTitle: title,[\s\S]*?The upload chat exists on the server/);
+  assert.match(
+    chatView,
+    /import \{ admitDraftThread \} from "@\/components\/chat\/send-thread-admission"/,
+  );
+  assert.match(
+    chatView,
+    /content: command,[\s\S]*?onRemapFailure:[\s\S]*?The shortcut chat exists on the server/,
+  );
+  assert.match(
+    chatView,
+    /content: title,[\s\S]*?draftTitle: title,[\s\S]*?The upload chat exists on the server/,
+  );
   assert.doesNotMatch(chatView, /serverId = await createThread\(/);
 });

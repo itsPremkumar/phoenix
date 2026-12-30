@@ -7,19 +7,14 @@
 // settles separately from activity; a failed read records its reason per room
 // instead of dressing up as an empty one.
 
+import { type Dispatch, type SetStateAction, useCallback, useState } from "react";
 import {
-  useCallback,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
-import {
+  type Breadcrumb,
   listRoomMembers,
-  roomRoster,
-  roomBreadcrumbs,
   type MemberPresence,
   type RoomRoster,
-  type Breadcrumb,
+  roomBreadcrumbs,
+  roomRoster,
 } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
 import { resolvePresence } from "./roster";
@@ -41,9 +36,7 @@ export function useRoomPresence({ setError }: RoomPresenceInput) {
    * `unknown`. A failed read leaves the key absent and `membersError` set, so
    * the panel reports "could not read this roster" instead of "nobody is here".
    */
-  const [membersByRoom, setMembersByRoom] = useState<
-    Record<string, MemberPresence[]>
-  >({});
+  const [membersByRoom, setMembersByRoom] = useState<Record<string, MemberPresence[]>>({});
   const [membersError, setMembersError] = useState<Record<string, string>>({});
 
   /** Per-room roster, kept apart from the flat room list. */
@@ -76,46 +69,47 @@ export function useRoomPresence({ setError }: RoomPresenceInput) {
   }, []);
 
   /** Re-read one room's roster. Success replaces the entry; failure records the reason. */
-  const loadMembers = useCallback(async (name: string) => {
-    // Presence and the split roster are two different reads and settle
-    // separately: a roster that names who is inherited can still fail while the
-    // presence dots succeed.
-    await loadPresence(name);
-    try {
-      const roster = await roomRoster(name);
-      // The roster route can omit its counts while still listing the members
-      // (the transport reads an absent number as 0), which put "· 0 members"
-      // in the header over rows naming two. The lists are the same read's
-      // membership, so they are the count whenever the server sent none.
-      const measured: RoomRoster = {
-        ...roster,
-        direct_count: roster.direct_count || roster.direct.length,
-        effective_count: roster.effective_count || roster.effective.length,
-      };
-      setRosters((prev) => ({ ...prev, [name]: measured }));
-      setRosterErrors((prev) => {
-        const next = { ...prev };
-        delete next[name];
-        return next;
-      });
-    } catch (e) {
-      setRosterErrors((prev) => ({ ...prev, [name]: errMsg(e) }));
-    }
-    try {
-      const chain = await roomBreadcrumbs(name);
-      setCrumbs(chain);
-    } catch (e) {
-      setCrumbs([]);
-      setError(errMsg(e));
-    }
-  }, [loadPresence, setError]);
+  const loadMembers = useCallback(
+    async (name: string) => {
+      // Presence and the split roster are two different reads and settle
+      // separately: a roster that names who is inherited can still fail while the
+      // presence dots succeed.
+      await loadPresence(name);
+      try {
+        const roster = await roomRoster(name);
+        // The roster route can omit its counts while still listing the members
+        // (the transport reads an absent number as 0), which put "· 0 members"
+        // in the header over rows naming two. The lists are the same read's
+        // membership, so they are the count whenever the server sent none.
+        const measured: RoomRoster = {
+          ...roster,
+          direct_count: roster.direct_count || roster.direct.length,
+          effective_count: roster.effective_count || roster.effective.length,
+        };
+        setRosters((prev) => ({ ...prev, [name]: measured }));
+        setRosterErrors((prev) => {
+          const next = { ...prev };
+          delete next[name];
+          return next;
+        });
+      } catch (e) {
+        setRosterErrors((prev) => ({ ...prev, [name]: errMsg(e) }));
+      }
+      try {
+        const chain = await roomBreadcrumbs(name);
+        setCrumbs(chain);
+      } catch (e) {
+        setCrumbs([]);
+        setError(errMsg(e));
+      }
+    },
+    [loadPresence, setError],
+  );
 
   /** room name -> measured busy count (working now), or absent when presence was never read. */
   const busyByRoom: Record<string, number> = {};
   for (const [name, list] of Object.entries(membersByRoom)) {
-    busyByRoom[name] = list.filter(
-      (m) => resolvePresence(m.state).working,
-    ).length;
+    busyByRoom[name] = list.filter((m) => resolvePresence(m.state).working).length;
   }
 
   /**
@@ -128,9 +122,7 @@ export function useRoomPresence({ setError }: RoomPresenceInput) {
     if (!convId.startsWith("group:")) return 0;
     const room = convId.slice("group:".length);
     if (membersByRoom[room] === undefined || membersError[room]) return 0;
-    return membersByRoom[room].filter(
-      (m) => resolvePresence(m.state).working,
-    ).length;
+    return membersByRoom[room].filter((m) => resolvePresence(m.state).working).length;
   };
 
   return {

@@ -36,14 +36,16 @@ export async function readServerPreference() { return { ok: false }; }
 export async function writeServerPreference() { return undefined; }
 `);
 
-const mod = await import(moduleUrl("voice", {
-  stubs: {
-    "./api-client": apiClientStub,
-    "./speech": speechStub,
-    "./multimodal": multimodalStub,
-    "./preferences": preferencesStub,
-  },
-}));
+const mod = await import(
+  moduleUrl("voice", {
+    stubs: {
+      "./api-client": apiClientStub,
+      "./speech": speechStub,
+      "./multimodal": multimodalStub,
+      "./preferences": preferencesStub,
+    },
+  })
+);
 
 /* ── Browser-shaped fakes for the microphone pipeline ─────────────────── */
 
@@ -57,13 +59,23 @@ class FakeAudioContext {
     this.destination = {};
     this.audioWorklet = { addModule: async () => {} };
   }
-  createMediaStreamSource() { return { connect() {} }; }
-  createGain() { return { gain: { value: 0 }, connect() {} }; }
-  resume() { return Promise.resolve(); }
-  close() { return Promise.resolve(); }
+  createMediaStreamSource() {
+    return { connect() {} };
+  }
+  createGain() {
+    return { gain: { value: 0 }, connect() {} };
+  }
+  resume() {
+    return Promise.resolve();
+  }
+  close() {
+    return Promise.resolve();
+  }
 }
 class FakeAudioWorkletNode {
-  constructor() { this.port = { onmessage: null, postMessage() {} }; }
+  constructor() {
+    this.port = { onmessage: null, postMessage() {} };
+  }
   connect() {}
   disconnect() {}
 }
@@ -94,7 +106,9 @@ function newSession() {
   session.ws = {
     readyState: 1,
     bufferedAmount: 0,
-    send(raw) { sent.push(JSON.parse(raw)); },
+    send(raw) {
+      sent.push(JSON.parse(raw));
+    },
     close() {},
   };
   return { session, events, sent };
@@ -126,13 +140,20 @@ test("a ready wake engine frame starts wake capture instead of ending the sessio
   assert.equal(session.armPhase, "awaiting_frames");
   assert.deepEqual(events.engines, [], "a ready engine is not an issue to render as an error");
   assert.equal(events.media.at(-1)?.microphone, true, "microphone access is reported");
-  assert.equal(sent.some((m) => m.type === "disarm"), false, "the session must not be disarmed");
+  assert.equal(
+    sent.some((m) => m.type === "disarm"),
+    false,
+    "the session must not be disarmed",
+  );
   assert.equal(stoppedTracks.length, 0, "the microphone must not be torn down");
 
   // Armed is claimed only once a frame actually reached the wire.
   session.onFrame(new Float32Array(1600));
   assert.equal(session.state, "wake_armed");
-  assert.ok(sent.some((m) => m.type === "audio"), "wake audio was sent");
+  assert.ok(
+    sent.some((m) => m.type === "audio"),
+    "wake audio was sent",
+  );
 });
 
 test("a not-configured wake engine is surfaced as an honest terminal miss", () => {
@@ -143,7 +164,8 @@ test("a not-configured wake engine is surfaced as an honest terminal miss", () =
     type: "engine",
     capability: "wake_word",
     status: "not_configured",
-    detail: "no wake-word scorer endpoint is configured; set tools.realtime_voice.wake_word_endpoint to host one",
+    detail:
+      "no wake-word scorer endpoint is configured; set tools.realtime_voice.wake_word_endpoint to host one",
     threshold: 0.5,
     armed: false,
     engine: "remote_scorer",
@@ -160,7 +182,13 @@ test("a not-configured wake engine is surfaced as an honest terminal miss", () =
 test("a failed stt engine frame stays a terminal miss", () => {
   const { session } = newSession();
 
-  frame(session, { type: "engine", capability: "stt", status: "failed", detail: "every speech tier failed", final: true });
+  frame(session, {
+    type: "engine",
+    capability: "stt",
+    status: "failed",
+    detail: "every speech tier failed",
+    final: true,
+  });
 
   assert.equal(session.state, "engine_missing");
   assert.match(session.reason ?? "", /stt failed/);
@@ -171,7 +199,12 @@ test("a failed stt engine frame stays a terminal miss", () => {
 test("a wake transcript is delivered as a final transcript and the session stays armed", async () => {
   const { session, events } = newSession();
   session.armPhase = "awaiting";
-  frame(session, { type: "engine", capability: "wake_word", status: "ready", engine: "remote_scorer" });
+  frame(session, {
+    type: "engine",
+    capability: "wake_word",
+    status: "ready",
+    engine: "remote_scorer",
+  });
   await flush();
   session.onFrame(new Float32Array(1600));
   assert.equal(session.state, "wake_armed");
@@ -188,7 +221,12 @@ test("a wake transcript is delivered as a final transcript and the session stays
     attempts: [],
   });
 
-  assert.deepEqual(events.finals, [{ text: "what is the deployment status", meta: { engine: "phoenix_openai_compatible", tier: "T1" } }]);
+  assert.deepEqual(events.finals, [
+    {
+      text: "what is the deployment status",
+      meta: { engine: "phoenix_openai_compatible", tier: "T1" },
+    },
+  ]);
   assert.equal(session.state, "wake_armed", "the wake session is still armed on the server");
   assert.equal(session.mode, "wake");
   assert.equal(stoppedTracks.length, 0);
@@ -197,7 +235,12 @@ test("a wake transcript is delivered as a final transcript and the session stays
 test("a wake error is surfaced without disarming or tearing down the mic", async () => {
   const { session, events } = newSession();
   session.armPhase = "awaiting";
-  frame(session, { type: "engine", capability: "wake_word", status: "ready", engine: "remote_scorer" });
+  frame(session, {
+    type: "engine",
+    capability: "wake_word",
+    status: "ready",
+    engine: "remote_scorer",
+  });
   await flush();
   session.onFrame(new Float32Array(1600));
 
@@ -220,7 +263,11 @@ test("a wake error is surfaced without disarming or tearing down the mic", async
 test("wake transcript text and attribution survive the nested source spelling", () => {
   const { session, events } = newSession();
 
-  frame(session, { type: "wake_transcript", transcript: "nested text", source: { stt_engine: "local_faster_whisper_gateway", stt_tier: "T3" } });
+  frame(session, {
+    type: "wake_transcript",
+    transcript: "nested text",
+    source: { stt_engine: "local_faster_whisper_gateway", stt_tier: "T3" },
+  });
 
   assert.equal(events.finals.length, 1);
   assert.equal(events.finals[0].text, "nested text");

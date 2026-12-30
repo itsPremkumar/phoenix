@@ -15,10 +15,10 @@
 // the numbers do not depend on the server serving precompressed files
 // (phoenix-api serves .br/.gz siblings through ServeDir's precompressed
 // support, but the budget stays runtime-independent).
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { gzipSync } from "node:zlib";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const assetsDir = path.join(frontend, "dist", "assets");
@@ -58,7 +58,8 @@ export function evaluateBudget(current, budget, tolerance = budget.tolerance_byt
   const rows = [];
   for (const [name, entry] of Object.entries(current.chunks)) {
     const allowed = budget.chunks?.[name];
-    const status = allowed === undefined ? "new" : entry.bytes > allowed + tolerance ? "OVER" : "ok";
+    const status =
+      allowed === undefined ? "new" : entry.bytes > allowed + tolerance ? "OVER" : "ok";
     if (status !== "ok") overages.push({ name, bytes: entry.bytes, allowed, status });
     rows.push({ name, bytes: entry.bytes, gzip: entry.gzip, allowed, status });
   }
@@ -67,10 +68,20 @@ export function evaluateBudget(current, budget, tolerance = budget.tolerance_byt
   }
   rows.sort((a, b) => b.bytes - a.bytes);
   if (current.totals.js > (budget.total_js ?? 0) + tolerance) {
-    overages.push({ name: "total js", bytes: current.totals.js, allowed: budget.total_js, status: "OVER" });
+    overages.push({
+      name: "total js",
+      bytes: current.totals.js,
+      allowed: budget.total_js,
+      status: "OVER",
+    });
   }
   if (current.totals.css > (budget.total_css ?? 0) + tolerance) {
-    overages.push({ name: "total css", bytes: current.totals.css, allowed: budget.total_css, status: "OVER" });
+    overages.push({
+      name: "total css",
+      bytes: current.totals.css,
+      allowed: budget.total_css,
+      status: "OVER",
+    });
   }
   return { rows, overages };
 }
@@ -105,7 +116,9 @@ function main() {
       ),
     };
     writeFileSync(budgetPath, `${JSON.stringify(budget, null, 2)}\n`);
-    console.log(`Recorded bundle budget: JS ${kib(current.totals.js)}, CSS ${kib(current.totals.css)}, ${Object.keys(current.chunks).length} chunks.`);
+    console.log(
+      `Recorded bundle budget: JS ${kib(current.totals.js)}, CSS ${kib(current.totals.css)}, ${Object.keys(current.chunks).length} chunks.`,
+    );
     return 0;
   }
   if (!existsSync(budgetPath)) {
@@ -117,14 +130,21 @@ function main() {
   for (const row of rows) {
     const gzip = row.gzip === 0 ? "-" : kib(row.gzip);
     const allowed = row.allowed === undefined ? "-" : kib(row.allowed);
-    console.log(`${row.status.padEnd(4)} ${row.name.padEnd(40)} ${kib(row.bytes).padStart(10)}  gzip ${gzip.padStart(10)}  budget ${allowed.padStart(10)}`);
+    console.log(
+      `${row.status.padEnd(4)} ${row.name.padEnd(40)} ${kib(row.bytes).padStart(10)}  gzip ${gzip.padStart(10)}  budget ${allowed.padStart(10)}`,
+    );
   }
-  console.log(`\nJS total ${kib(current.totals.js)} (gzip ${kib(current.totals.gzip_js)}), CSS total ${kib(current.totals.css)} (gzip ${kib(current.totals.gzip_css)})`);
+  console.log(
+    `\nJS total ${kib(current.totals.js)} (gzip ${kib(current.totals.gzip_js)}), CSS total ${kib(current.totals.css)} (gzip ${kib(current.totals.gzip_css)})`,
+  );
   if (overages.length > 0) {
     console.error(`\nBundle budget exceeded by ${overages.length} item(s):`);
     for (const { name, bytes, allowed, status } of overages) {
-      const limit = allowed === undefined ? "no budget entry" : kib(allowed + (budget.tolerance_bytes ?? 0));
-      console.error(`  ${status === "new" ? "new chunk" : "over"}: ${name} ${kib(bytes)} > ${limit}`);
+      const limit =
+        allowed === undefined ? "no budget entry" : kib(allowed + (budget.tolerance_bytes ?? 0));
+      console.error(
+        `  ${status === "new" ? "new chunk" : "over"}: ${name} ${kib(bytes)} > ${limit}`,
+      );
     }
     console.error("Remove the growth, or run --write for a reviewed budget increase.");
     return 1;

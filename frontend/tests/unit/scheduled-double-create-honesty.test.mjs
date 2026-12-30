@@ -27,7 +27,11 @@ const body = (from, to) => {
 
 test("onCreate refuses a second click synchronously, before the await", () => {
   const fn = body("const onCreate = async", "const act = async");
-  assert.match(fn, /if \(saving\) return;/, "a second click must be refused before the request is issued");
+  assert.match(
+    fn,
+    /if \(saving\) return;/,
+    "a second click must be refused before the request is issued",
+  );
   // The guard must precede the POST, otherwise it can never observe `saving`.
   assert.ok(
     fn.indexOf("if (saving) return;") < fn.indexOf("await createScheduledTask("),
@@ -61,8 +65,15 @@ test("every per-row mutation control is disabled during its own request", () => 
   const row = body("{tasks.map((t) => (", "EmptyState");
   const disabled = row.match(/disabled=\{actingOn === t\.id\}/g) || [];
   // Run now + (Resume|Pause) + Delete.
-  assert.ok(disabled.length >= 3, `expected at least 3 guarded row controls, found ${disabled.length}`);
-  assert.match(row, /act\(t\.id, \(\) => triggerTask\(t\.id\)/, "act must receive the id it is mutating");
+  assert.ok(
+    disabled.length >= 3,
+    `expected at least 3 guarded row controls, found ${disabled.length}`,
+  );
+  assert.match(
+    row,
+    /act\(\s*t\.id,\s*\(\) => triggerTask\(t\.id\)/,
+    "act must receive the id it is mutating",
+  );
 });
 
 test("the section does not disable one row's controls for a different row", () => {
@@ -78,6 +89,12 @@ test("a mutation still announces only after the server confirmed it", () => {
   // re-reads the list. Painting the notice before the await would report work
   // the Gateway never accepted.
   const fn = body("const act = async", "return (");
-  assert.ok(fn.indexOf("await fn()") < fn.indexOf("flash(ok)"), "the notice must follow the confirmed mutation");
-  assert.ok(fn.indexOf("flash(ok)") < fn.indexOf("await load()"), "…and the list must then be re-read, not assumed");
+  assert.ok(
+    fn.indexOf("await fn()") < fn.indexOf("flash(ok)"),
+    "the notice must follow the confirmed mutation",
+  );
+  assert.ok(
+    fn.indexOf("flash(ok)") < fn.indexOf("await load()"),
+    "…and the list must then be re-read, not assumed",
+  );
 });

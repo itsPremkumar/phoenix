@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { Navigate, Routes, Route, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, Route, Routes, useParams, useSearchParams } from "react-router-dom";
 
 import { parseRunInspectorHash } from "@/lib/runs-inspector-picker";
 import { isWorkspaceView, projectViewUrl, workspaceViewUrl } from "@/lib/workspace-view";
@@ -50,18 +50,13 @@ function Home() {
   const candidate = searchParams.get("view");
   // The canonical permalink is a hash carrying both thread and run. Older
   // `?run=` links carry only the run; honour those too where possible.
-  const linked =
-    typeof window === "undefined" ? null : parseRunInspectorHash(window.location.hash);
+  const linked = typeof window === "undefined" ? null : parseRunInspectorHash(window.location.hash);
   const runId = linked?.runId ?? searchParams.get("run");
   const threadId = linked?.threadId ?? searchParams.get("thread");
   const initialView = runId ? "run-inspector" : isWorkspaceView(candidate) ? candidate : "chat";
   return (
     <Suspense fallback={<ChatShellFallback />}>
-      <ChatView
-        initialView={initialView}
-        initialRunId={runId}
-        initialThreadId={threadId}
-      />
+      <ChatView initialView={initialView} initialRunId={runId} initialThreadId={threadId} />
     </Suspense>
   );
 }

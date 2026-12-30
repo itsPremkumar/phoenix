@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
-import { useNoticeTimer } from "@/lib/use-notice";
+import type { ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  PageHeader,
+  PageTabs,
+  pageTabIds,
+  SettingsCard,
+  StateBoundary,
+} from "@/components/patterns";
 import { Badge, Btn, ErrorBox, Notice, SkeletonList } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 export function formatByKind(byKind: Record<string, number>): string {
   return Object.entries(byKind)
@@ -21,13 +27,27 @@ export function PassHistoryTableHead() {
   return (
     <thead className="text-agent-ink-tertiary">
       <tr>
-        <th scope="col" className="py-1 pr-3">Recorded</th>
-        <th scope="col" className="py-1 pr-3">State</th>
-        <th scope="col" className="py-1 pr-3">Finished</th>
-        <th scope="col" className="py-1 pr-3">Signals</th>
-        <th scope="col" className="py-1 pr-3">Escalations</th>
-        <th scope="col" className="py-1 pr-3">By kind</th>
-        <th scope="col" className="py-1 pr-3">Checked</th>
+        <th scope="col" className="py-1 pr-3">
+          Recorded
+        </th>
+        <th scope="col" className="py-1 pr-3">
+          State
+        </th>
+        <th scope="col" className="py-1 pr-3">
+          Finished
+        </th>
+        <th scope="col" className="py-1 pr-3">
+          Signals
+        </th>
+        <th scope="col" className="py-1 pr-3">
+          Escalations
+        </th>
+        <th scope="col" className="py-1 pr-3">
+          By kind
+        </th>
+        <th scope="col" className="py-1 pr-3">
+          Checked
+        </th>
       </tr>
     </thead>
   );
@@ -35,15 +55,15 @@ export function PassHistoryTableHead() {
 
 /** Pass state badge used by Sentinel/Supervisor history rows. */
 export function PassStateBadge({ state }: { state: string | null | undefined }) {
-  return (
-    <Badge tone={state === "completed" ? "green" : "gray"}>
-      {state ?? "not reported"}
-    </Badge>
-  );
+  return <Badge tone={state === "completed" ? "green" : "gray"}>{state ?? "not reported"}</Badge>;
 }
 
 /** Shared tab/refresh/notice shell state for Sentinel-style section pages. */
-export function useSectionTabs<T extends string>(tabIds: readonly T[], initial: T, noticeMs: number) {
+export function useSectionTabs<T extends string>(
+  tabIds: readonly T[],
+  initial: T,
+  noticeMs: number,
+) {
   const [tab, setTab] = useState<T>(initial);
   const [refreshKey, setRefreshKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -133,10 +153,7 @@ function useResourceCore<T>(
  * Loads once on mount (stable load callback) and exposes manual reload.
  * Behavior-preserving extraction of the repeated load/error/loading pattern.
  */
-export function useAsyncResource<T>(
-  loader: () => Promise<T>,
-  formatError: (e: unknown) => string,
-) {
+export function useAsyncResource<T>(loader: () => Promise<T>, formatError: (e: unknown) => string) {
   const core = useResourceCore(loader, formatError, true);
   const { load } = core;
   useEffect(() => {
@@ -189,7 +206,12 @@ export function LedgerPanel<T>(props: {
         >
           {props.value ? (
             <div className={contentClassName}>
-              {props.error && <ErrorBox message={props.refreshErrorMessage(props.error)} onRetry={props.onRetry} />}
+              {props.error && (
+                <ErrorBox
+                  message={props.refreshErrorMessage(props.error)}
+                  onRetry={props.onRetry}
+                />
+              )}
               {props.children(props.value)}
             </div>
           ) : null}

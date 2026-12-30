@@ -8,7 +8,7 @@
 // Field names mirror the router responses exactly. Statuses and scores pass
 // through as the server sent them; failures reject instead of returning
 // fabricated records.
-import { get, send, asList, pick } from "./http";
+import { asList, get, pick, send } from "./http";
 
 interface OwnedRecordFields {
   id: string;
@@ -82,13 +82,19 @@ function toPlan(p: Record<string, unknown>): PlanVersion {
     ...ownedRecordFields(p),
     contract_id: String(pick(p, ["contract_id"], "")),
     version: Number.isFinite(version) ? version : 0,
-    content: p["content"] && typeof p["content"] === "object" ? (p["content"] as Record<string, unknown>) : {},
+    content:
+      p["content"] && typeof p["content"] === "object"
+        ? (p["content"] as Record<string, unknown>)
+        : {},
     status: String(pick(p, ["status"], "unknown")),
   };
 }
 
 /** POST /goals/contracts/{contract_id}/plans → PlanVersion (goal_contracts.py:92) */
-export async function createGoalPlan(contractId: string, content: Record<string, unknown>): Promise<PlanVersion> {
+export async function createGoalPlan(
+  contractId: string,
+  content: Record<string, unknown>,
+): Promise<PlanVersion> {
   const d = await send<Record<string, unknown>>(
     `/goals/contracts/${encodeURIComponent(contractId)}/plans`,
     "POST",
@@ -186,7 +192,10 @@ export interface IntegrityReport {
 }
 
 /** POST /goal-integrity/audit → GoalIntegrityReport.model_dump() (goal_integrity.py:22) */
-export async function auditGoalIntegrity(missionGoal: string, subtasks: string[]): Promise<IntegrityReport> {
+export async function auditGoalIntegrity(
+  missionGoal: string,
+  subtasks: string[],
+): Promise<IntegrityReport> {
   const d = await send<Record<string, unknown>>("/goal-integrity/audit", "POST", {
     mission_goal: missionGoal,
     subtasks,
@@ -242,7 +251,10 @@ function toMission(m: Record<string, unknown>): Mission {
   // The Rust ledger returns { id, state, body, created_at, ... } where the
   // mission fields live inside `body`. Older builds flattened them; accept
   // both so cards are never blank.
-  const body = (m["body"] && typeof m["body"] === "object" ? m["body"] : {}) as Record<string, unknown>;
+  const body = (m["body"] && typeof m["body"] === "object" ? m["body"] : {}) as Record<
+    string,
+    unknown
+  >;
   const field = (key: string, fallback: unknown) => pick(m, [key], pick(body, [key], fallback));
   const created = Number(field("created_at", 0));
   const updated = Number(field("updated_at", 0));
@@ -254,7 +266,10 @@ function toMission(m: Record<string, unknown>): Mission {
     mission_id: String(field("mission_id", field("id", ""))),
     owner: String(field("owner", "")),
     objective: String(field("objective", "")),
-    constraints: constraints && typeof constraints === "object" ? (constraints as Record<string, unknown>) : {},
+    constraints:
+      constraints && typeof constraints === "object"
+        ? (constraints as Record<string, unknown>)
+        : {},
     budget: budget && typeof budget === "object" ? (budget as Record<string, unknown>) : {},
     status: String(pick(m, ["state"], field("status", "unknown"))),
     thread_ids: Array.isArray(threads) ? threads.map((x) => String(x)) : [],
@@ -298,8 +313,12 @@ export async function transitionMission(missionId: string, to: string): Promise<
 
 /** POST /missions/{mission_id}/threads → Mission.to_dict() with the thread attached (missions.py:103) */
 export async function attachMissionThread(missionId: string, threadId: string): Promise<Mission> {
-  const d = await send<Record<string, unknown>>(`/missions/${encodeURIComponent(missionId)}/threads`, "POST", {
-    thread_id: threadId,
-  });
+  const d = await send<Record<string, unknown>>(
+    `/missions/${encodeURIComponent(missionId)}/threads`,
+    "POST",
+    {
+      thread_id: threadId,
+    },
+  );
   return toMission(d);
 }

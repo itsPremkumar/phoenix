@@ -17,21 +17,18 @@
  * pet measures.
  */
 
-import {
-  Plus,
-  PanelRight,
-} from "lucide-react";
-import type { BotProfile } from "@/types/bots";
-import type { Project } from "@/lib/projects";
-import type { WorkspaceView } from "@/lib/workspace-view";
-import { PresenceLine } from "@/components/chat-shell/Honest";
-import { BotDropdownMenu } from "@/components/chat-shell/BotDropdownMenu";
+import { PanelRight, Plus } from "lucide-react";
 import {
   BotIdentityAvatar,
   BotIdentityName,
   ChatBreadcrumb,
   resolveHeaderPresence,
 } from "@/components/chat/ChatBreadcrumb";
+import { BotDropdownMenu } from "@/components/chat-shell/BotDropdownMenu";
+import { PresenceLine } from "@/components/chat-shell/Honest";
+import type { Project } from "@/lib/projects";
+import type { WorkspaceView } from "@/lib/workspace-view";
+import type { BotProfile } from "@/types/bots";
 import type { Thread } from "@/types/chat";
 
 export interface ChatHeaderProps {

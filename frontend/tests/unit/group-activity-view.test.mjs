@@ -10,22 +10,18 @@
  * Modelled on `groups-nesting-honesty.test.mjs`.
  */
 
-import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const panel = readFileSync(
-  fileURLToPath(
-    new URL("../../src/components/groups/GroupActivityPanel.tsx", import.meta.url),
-  ),
+  fileURLToPath(new URL("../../src/components/groups/GroupActivityPanel.tsx", import.meta.url)),
   "utf-8",
 );
 const section = [
   readFileSync(
-    fileURLToPath(
-      new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url),
-    ),
+    fileURLToPath(new URL("../../src/components/sections/MessagesSection.tsx", import.meta.url)),
     "utf-8",
   ),
   // The workspace is a shell plus its modules now; a pin on its polling and
@@ -47,9 +43,7 @@ test("crashed and unresponsive are not painted the same colour", () => {
   assert.match(panel, /bad:\s*"bg-red-500"/);
   assert.match(panel, /warn:\s*"bg-amber-500"/);
   // `bad` appears only for a tone the server resolved as a confirmed crash.
-  const toneRows = panel
-    .split("\n")
-    .filter((l) => /^\s*(busy|ok|warn|bad|off|unknown):/.test(l));
+  const toneRows = panel.split("\n").filter((l) => /^\s*(busy|ok|warn|bad|off|unknown):/.test(l));
   assert.ok(toneRows.length >= 6, "every declared tone should have one class");
 });
 

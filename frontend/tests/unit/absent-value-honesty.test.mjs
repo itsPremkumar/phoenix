@@ -78,7 +78,9 @@ const _external = load("external-alpha.ts", { "./http": stubHttp({}) });
 
 test("a vitals payload without ram.percent yields null, not 0", async () => {
   const m = load("systemMonitor.ts", {
-    "./http": stubHttp({ "/system/vitals": { memory: { ram: { total_mb: 8192, used_mb: 1000 } } } }),
+    "./http": stubHttp({
+      "/system/vitals": { memory: { ram: { total_mb: 8192, used_mb: 1000 } } },
+    }),
   });
   const v = await m.fetchSystemVitals();
   assert.equal(v.ram.percent, null);
@@ -124,7 +126,10 @@ test("normalizeBot with no status yields null, not 'active'", () => {
 
 test("normalizeBot keeps a reported status verbatim", () => {
   assert.equal(bots.normalizeBot({ name: "r1", status: "paused" }).status, "paused");
-  assert.equal(bots.normalizeBot({ name: "r1", status: "weird-future-state" }).status, "weird-future-state");
+  assert.equal(
+    bots.normalizeBot({ name: "r1", status: "weird-future-state" }).status,
+    "weird-future-state",
+  );
 });
 
 test("an unreported bot is not counted as active", () => {

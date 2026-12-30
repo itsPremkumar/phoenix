@@ -1,4 +1,4 @@
-import { get, send, asList } from "./http";
+import { asList, get, send } from "./http";
 import { endpoints } from "./phoenix/endpoints";
 import type {
   ProjectStateDigest,
@@ -10,9 +10,7 @@ import type {
 // The canonical project/War Room view types live in `./project-inspector` (the
 // single client for the whole per-project surface). This module keeps its old
 // exported names for existing importers, but they are the same type.
-export type {
-  WarRoomCanaryResult,
-};
+export type { WarRoomCanaryResult };
 export type ProjectStateSnapshot = ProjectStateDigest;
 // The wire row identifies a decision by `decision_id`; the inspector normalises
 // that to `id`. Sharing every other field keeps the two mirrors from drifting.
@@ -28,11 +26,14 @@ interface WarRoomCostSummary {
   daily_budget_usd: number;
   current_spend_24h: number;
   budget_utilized_ratio: number;
-  bot_breakdown: Record<string, {
-    input_tokens: number;
-    output_tokens: number;
-    cost_usd: number;
-  }>;
+  bot_breakdown: Record<
+    string,
+    {
+      input_tokens: number;
+      output_tokens: number;
+      cost_usd: number;
+    }
+  >;
 }
 
 export interface PresenceMember {
@@ -46,33 +47,42 @@ export interface PresenceMember {
   last_activity: string;
 }
 
-
 const enc = encodeURIComponent;
 
-export async function joinProject(projectId: string, botName: string, role = "worker"): Promise<PresenceMember> {
-  return send<PresenceMember>(`/projects/${enc(projectId)}/join`, "POST", { bot_name: botName, role_in_project: role });
+export async function joinProject(
+  projectId: string,
+  botName: string,
+  role = "worker",
+): Promise<PresenceMember> {
+  return send<PresenceMember>(`/projects/${enc(projectId)}/join`, "POST", {
+    bot_name: botName,
+    role_in_project: role,
+  });
 }
-
 
 export async function fetchPresence(projectId: string): Promise<PresenceMember[]> {
   const d = await get<{ members: PresenceMember[] }>(`/projects/${enc(projectId)}/presence`);
   return d.members || [];
 }
 
-export async function fetchProjectState(projectId: string, refresh = false): Promise<ProjectStateSnapshot> {
-  return get<ProjectStateSnapshot>(`/projects/${enc(projectId)}/state${refresh ? "?refresh=true" : ""}`);
+export async function fetchProjectState(
+  projectId: string,
+  refresh = false,
+): Promise<ProjectStateSnapshot> {
+  return get<ProjectStateSnapshot>(
+    `/projects/${enc(projectId)}/state${refresh ? "?refresh=true" : ""}`,
+  );
 }
 
-
-
-
-export async function fetchProjectEvents(projectId: string, afterSeq = 0): Promise<Array<Record<string, unknown>>> {
-  const d = await get<{ events: Array<Record<string, unknown>> }>(`/projects/${enc(projectId)}/events?after_seq=${afterSeq}`);
+export async function fetchProjectEvents(
+  projectId: string,
+  afterSeq = 0,
+): Promise<Array<Record<string, unknown>>> {
+  const d = await get<{ events: Array<Record<string, unknown>> }>(
+    `/projects/${enc(projectId)}/events?after_seq=${afterSeq}`,
+  );
   return d.events || [];
 }
-
-
-
 
 /** One row of GET /api/ops/advice: the resource monitor's severity-tagged advice. */
 export interface OpsAdviceRow {
@@ -90,9 +100,6 @@ export async function fetchOpsAdvice(currentWorkers = 1): Promise<OpsAdviceRow[]
   }));
 }
 
-
-
-
 export async function createMission(objective: string): Promise<Record<string, unknown>> {
   return send("/missions", "POST", { objective });
 }
@@ -106,8 +113,6 @@ export async function runBenchmarkSuite(name: string): Promise<Record<string, un
   return send(`/benchmarks/suites/${enc(name)}/run`, "POST", {});
 }
 
-
-
 export interface DMInboxMessage {
   delivery_id: string;
   sender: string;
@@ -117,11 +122,18 @@ export interface DMInboxMessage {
   created_at: number;
 }
 
-export async function fetchInbox(botName: string, unreadOnly = false): Promise<{ messages: DMInboxMessage[]; unread_count: number }> {
+export async function fetchInbox(
+  botName: string,
+  unreadOnly = false,
+): Promise<{ messages: DMInboxMessage[]; unread_count: number }> {
   return get(`/bots/${enc(botName)}/inbox?unread_only=${unreadOnly ? "true" : "false"}`);
 }
 
-export async function sendDM(botName: string, target: string, message: string): Promise<Record<string, unknown>> {
+export async function sendDM(
+  botName: string,
+  target: string,
+  message: string,
+): Promise<Record<string, unknown>> {
   return send(`/bots/${enc(botName)}/dm`, "POST", { target, message });
 }
 
@@ -129,15 +141,16 @@ export async function ackDM(botName: string, deliveryId: string): Promise<Record
   return send(`/bots/${enc(botName)}/inbox/${enc(deliveryId)}/ack`, "POST", {});
 }
 
-
-
-
-
-export async function releaseLock(projectId: string, lockId: string, requesterBot: string): Promise<Record<string, unknown>> {
-  return send(`/projects/${enc(projectId)}/locks/${enc(lockId)}?requester_bot=${enc(requesterBot)}`, "DELETE");
+export async function releaseLock(
+  projectId: string,
+  lockId: string,
+  requesterBot: string,
+): Promise<Record<string, unknown>> {
+  return send(
+    `/projects/${enc(projectId)}/locks/${enc(lockId)}?requester_bot=${enc(requesterBot)}`,
+    "DELETE",
+  );
 }
-
-
 
 /** One telemetry row of GET /api/skills/usage. */
 export interface SkillUsageRow {
@@ -210,7 +223,10 @@ export interface CuratorCounts {
 
 /** Read `{observed, promoted}` from an answer or a parsed log detail. */
 export function curatorCounts(value: unknown): CuratorCounts {
-  const record = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const record =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
   return {
     observed: typeof record["observed"] === "number" ? record["observed"] : null,
     promoted: typeof record["promoted"] === "number" ? record["promoted"] : null,
@@ -235,40 +251,54 @@ export async function fetchSkillTiers(): Promise<Array<Record<string, unknown>>>
 }
 
 export async function fetchBlueprints(): Promise<Array<Record<string, unknown>>> {
-  const d = await get<{ blueprints: Array<Record<string, unknown>> }>(`/scheduled-tasks/blueprints`);
+  const d = await get<{ blueprints: Array<Record<string, unknown>> }>(
+    `/scheduled-tasks/blueprints`,
+  );
   return d.blueprints || [];
 }
 
-export async function launchBlueprint(blueprintId: string, values: Record<string, string>): Promise<Record<string, unknown>> {
+export async function launchBlueprint(
+  blueprintId: string,
+  values: Record<string, string>,
+): Promise<Record<string, unknown>> {
   return send(`/scheduled-tasks/blueprints/${enc(blueprintId)}/launch`, "POST", { values });
 }
-
 
 export async function fetchBenchmarkSuites(): Promise<Array<Record<string, unknown>>> {
   const d = await get<{ suites: Array<Record<string, unknown>> }>(`/benchmarks/suites`);
   return d.suites || [];
 }
 
-export async function fetchConsoleInsights(days = 7): Promise<{ digest: string; report: Record<string, unknown> }> {
+export async function fetchConsoleInsights(
+  days = 7,
+): Promise<{ digest: string; report: Record<string, unknown> }> {
   return get(`/console/insights?days=${days}`);
 }
 
 export async function listCouncilCases(status?: string): Promise<Array<Record<string, unknown>>> {
-  const d = await get<{ cases: Array<Record<string, unknown>> }>(`/council/cases${status ? `?status=${enc(status)}` : ""}`);
+  const d = await get<{ cases: Array<Record<string, unknown>> }>(
+    `/council/cases${status ? `?status=${enc(status)}` : ""}`,
+  );
   return d.cases || [];
 }
 
-
 export async function fetchPendingApprovals(): Promise<Array<Record<string, unknown>>> {
-  const d = await get<{ approvals: Array<Record<string, unknown>> }>(`/policy/approvals?status=pending`);
+  const d = await get<{ approvals: Array<Record<string, unknown>> }>(
+    `/policy/approvals?status=pending`,
+  );
   return d.approvals || [];
 }
 
-export async function decideApproval(requestId: string, approved: boolean): Promise<Record<string, unknown>> {
+export async function decideApproval(
+  requestId: string,
+  approved: boolean,
+): Promise<Record<string, unknown>> {
   return send(`/policy/approvals/${enc(requestId)}/decide`, "POST", { approved });
 }
 
-export async function localEndpointHealth(baseUrl: string): Promise<{ reachable: boolean; models: string[]; reason: string }> {
+export async function localEndpointHealth(
+  baseUrl: string,
+): Promise<{ reachable: boolean; models: string[]; reason: string }> {
   return get(`/models/local/health?base_url=${enc(baseUrl)}`);
 }
 
@@ -288,7 +318,9 @@ export interface ReportedList<T> {
 }
 
 export function reportedList<T>(value: readonly T[] | null | undefined): ReportedList<T> {
-  return Array.isArray(value) ? { reported: true, items: [...value] } : { reported: false, items: [] };
+  return Array.isArray(value)
+    ? { reported: true, items: [...value] }
+    : { reported: false, items: [] };
 }
 
 export interface WarRoomSnapshot {
@@ -332,7 +364,14 @@ export interface WarRoomSnapshot {
   checkpoints?: WarRoomCheckpoint[];
   leaderboard?: WarRoomLeaderboardEntry[];
   canary_history?: WarRoomCanaryResult[];
-  visual_qa?: Array<{ receipt_id: string; url: string; passed: boolean; visual_stability_score: number; verified_by: string; verified_at: string }>;
+  visual_qa?: Array<{
+    receipt_id: string;
+    url: string;
+    passed: boolean;
+    visual_stability_score: number;
+    verified_by: string;
+    verified_at: string;
+  }>;
   avo_lineage?: WarRoomAVOLineage;
   epistemic_claims?: WarRoomEpistemicClaim[];
   rsi_status?: WarRoomRSIStatus;
@@ -385,7 +424,12 @@ interface WarRoomContractItem {
   assignee_bot: string;
   verifier_bot?: string;
   status: string;
-  evidence_receipts: Array<{ kind: string; reference: string; verified_by: string; detail?: string }>;
+  evidence_receipts: Array<{
+    kind: string;
+    reference: string;
+    verified_by: string;
+    detail?: string;
+  }>;
   created_at: string;
 }
 
@@ -403,14 +447,17 @@ interface WarRoomLivingSpec {
   project_id: string;
   title: string;
   updated_at: string;
-  sections: Record<string, {
-    section_key: string;
-    title: string;
-    content: string;
-    last_author_bot: string;
-    version: number;
-    updated_at: string;
-  }>;
+  sections: Record<
+    string,
+    {
+      section_key: string;
+      title: string;
+      content: string;
+      last_author_bot: string;
+      version: number;
+      updated_at: string;
+    }
+  >;
 }
 
 export async function fetchWarRoomData(projectId: string): Promise<WarRoomSnapshot> {
@@ -422,7 +469,7 @@ export async function resolveApprovalRequest(
   requestId: string,
   approved: boolean,
   comment = "",
-  resolvedBy = "human_operator"
+  resolvedBy = "human_operator",
 ): Promise<WarRoomApprovalItem> {
   return send(`/projects/${enc(projectId)}/approvals/${enc(requestId)}/resolve`, "POST", {
     approved,
@@ -440,16 +487,29 @@ export interface WarRoomCheckpoint {
   contracts: Array<Record<string, unknown>>;
 }
 
-export async function createCheckpoint(projectId: string, tag = "manual"): Promise<WarRoomCheckpoint> {
+export async function createCheckpoint(
+  projectId: string,
+  tag = "manual",
+): Promise<WarRoomCheckpoint> {
   return send(`/projects/${enc(projectId)}/checkpoints`, "POST", { tag });
 }
 
-export async function restoreCheckpoint(projectId: string, checkpointId: string): Promise<Record<string, unknown>> {
+export async function restoreCheckpoint(
+  projectId: string,
+  checkpointId: string,
+): Promise<Record<string, unknown>> {
   return send(`/projects/${enc(projectId)}/checkpoints/${enc(checkpointId)}/restore`, "POST", {});
 }
 
-export async function probeCanary(projectId: string, port = endpoints.dev_ui, mockSuccess = false): Promise<WarRoomCanaryResult> {
-  return send(`/projects/${enc(projectId)}/canary/probe`, "POST", { port, mock_success: mockSuccess });
+export async function probeCanary(
+  projectId: string,
+  port = endpoints.dev_ui,
+  mockSuccess = false,
+): Promise<WarRoomCanaryResult> {
+  return send(`/projects/${enc(projectId)}/canary/probe`, "POST", {
+    port,
+    mock_success: mockSuccess,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -480,7 +540,15 @@ interface WarRoomAVOLineage {
 export interface WarRoomEpistemicClaim {
   claim_id: string;
   text: string;
-  status: "fact" | "observation" | "inference" | "hypothesis" | "assumption" | "contradiction" | "speculation" | "obsolete";
+  status:
+    | "fact"
+    | "observation"
+    | "inference"
+    | "hypothesis"
+    | "assumption"
+    | "contradiction"
+    | "speculation"
+    | "obsolete";
   confidence: number;
   bayesian_prior: number;
   bayesian_posterior: number;
@@ -492,7 +560,15 @@ export interface WarRoomEpistemicClaim {
 }
 
 interface WarRoomRSIStatus {
-  stage: "idle" | "bottleneck_detected" | "hypothesis_generated" | "candidate_created" | "ab_test_running" | "holdout_evaluation" | "promoted" | "rolled_back";
+  stage:
+    | "idle"
+    | "bottleneck_detected"
+    | "hypothesis_generated"
+    | "candidate_created"
+    | "ab_test_running"
+    | "holdout_evaluation"
+    | "promoted"
+    | "rolled_back";
   active_configurations: Record<string, Record<string, unknown>>;
   last_cycle_summary?: string;
 }
@@ -517,28 +593,37 @@ interface WarRoomTrajectoryTrace {
   created_at: string;
 }
 
-
 export async function registerEpistemicClaim(
   projectId: string,
-  payload: { text: string; status?: string; prior_confidence?: number; falsification_test?: string }
+  payload: {
+    text: string;
+    status?: string;
+    prior_confidence?: number;
+    falsification_test?: string;
+  },
 ): Promise<WarRoomEpistemicClaim> {
   return send(`/projects/${enc(projectId)}/epistemics/claims`, "POST", payload);
 }
 
-
 export async function triggerRSICycle(
   projectId: string,
-  payload: { bottleneck: string; target_component?: string }
+  payload: { bottleneck: string; target_component?: string },
 ): Promise<Record<string, unknown>> {
-  return send(`/projects/${enc(projectId)}/rsi/cycle`, "POST", { bottleneck: payload.bottleneck, target_component: payload.target_component, force_promote: false });
+  return send(`/projects/${enc(projectId)}/rsi/cycle`, "POST", {
+    bottleneck: payload.bottleneck,
+    target_component: payload.target_component,
+    force_promote: false,
+  });
 }
 
 export async function replayTrajectory(
   projectId: string,
   goalId: string,
-  fromStepIndex = 0
+  fromStepIndex = 0,
 ): Promise<Record<string, unknown>> {
-  return send(`/projects/${enc(projectId)}/trajectories/${enc(goalId)}/replay`, "POST", { from_step_index: fromStepIndex });
+  return send(`/projects/${enc(projectId)}/trajectories/${enc(goalId)}/replay`, "POST", {
+    from_step_index: fromStepIndex,
+  });
 }
 
 // ==============================================================================
@@ -552,7 +637,15 @@ export interface GoalAnalysisResult {
   complexity: "trivial" | "simple" | "moderate" | "complex" | "research_frontier";
   risk_score: number;
   estimated_turns: number;
-  suggested_mode: "direct" | "plan" | "coding" | "research" | "swarm" | "autonomous" | "recover" | "company";
+  suggested_mode:
+    | "direct"
+    | "plan"
+    | "coding"
+    | "research"
+    | "swarm"
+    | "autonomous"
+    | "recover"
+    | "company";
   recommended_model_tier: "fast_local" | "standard" | "reasoning_frontier" | "multi_model_ensemble";
   recommended_topology: "solo" | "hierarchical" | "debate_council" | "parallel_mesh";
   required_capabilities: string[];
@@ -596,21 +689,29 @@ export interface RuntimeTuningInput {
   disabled_tools?: string[];
 }
 
-export async function fetchSelfConfigStatus(projectId: string): Promise<{ project_id: string; active_profile: SelfConfigProfile; analyses_performed: number; last_analysis: GoalAnalysisResult | null }> {
+export async function fetchSelfConfigStatus(projectId: string): Promise<{
+  project_id: string;
+  active_profile: SelfConfigProfile;
+  analyses_performed: number;
+  last_analysis: GoalAnalysisResult | null;
+}> {
   return get(`/projects/${enc(projectId)}/self-config/status`);
 }
 
 export async function inferSelfConfig(
   projectId: string,
   goal: string,
-  context?: Record<string, unknown>
+  context?: Record<string, unknown>,
 ): Promise<{ analysis: GoalAnalysisResult; recommended_profile: SelfConfigProfile }> {
-  return send(`/projects/${enc(projectId)}/self-config/infer`, "POST", { goal, context: context || {} });
+  return send(`/projects/${enc(projectId)}/self-config/infer`, "POST", {
+    goal,
+    context: context || {},
+  });
 }
 
 export async function tuneSelfConfig(
   projectId: string,
-  tuning: RuntimeTuningInput
+  tuning: RuntimeTuningInput,
 ): Promise<SelfConfigProfile> {
   return send(`/projects/${enc(projectId)}/self-config/tune`, "POST", tuning);
 }
@@ -653,7 +754,6 @@ export interface BenchmarkScorecard {
   evaluated_at: string;
 }
 
-
 export interface MetaLineageData {
   project_id: string;
   active_head: AgentBlueprint;
@@ -670,7 +770,12 @@ export async function fetchMetaLineage(projectId: string): Promise<MetaLineageDa
 
 export async function compileNextGenBlueprint(
   projectId: string,
-  payload: { parent_id?: string; optimization_target?: string; mutation_notes?: string; specialist_domain?: string }
+  payload: {
+    parent_id?: string;
+    optimization_target?: string;
+    mutation_notes?: string;
+    specialist_domain?: string;
+  },
 ): Promise<AgentBlueprint> {
   return send(`/projects/${enc(projectId)}/meta-compiler/compile`, "POST", payload);
 }
@@ -682,12 +787,13 @@ export async function compileNextGenBlueprint(
 export async function benchmarkBlueprint(
   projectId: string,
   blueprintId: string,
-  baselineScore: number
+  baselineScore: number,
 ): Promise<BenchmarkScorecard> {
-  return send(`/projects/${enc(projectId)}/meta-compiler/benchmark`, "POST", { blueprint_id: blueprintId, baseline_score: baselineScore });
+  return send(`/projects/${enc(projectId)}/meta-compiler/benchmark`, "POST", {
+    blueprint_id: blueprintId,
+    baseline_score: baselineScore,
+  });
 }
-
-
 
 // ==============================================================================
 // Perpetual Never-Ending Autonomous Daemon Interfaces & APIs
@@ -737,7 +843,13 @@ interface MemoryConsolidationReportItem {
 }
 
 interface PerpetualDaemonTelemetry {
-  state: "stopped" | "running" | "paused" | "stagnation_recovery" | "consolidating_memory" | "discovering_tasks";
+  state:
+    | "stopped"
+    | "running"
+    | "paused"
+    | "stagnation_recovery"
+    | "consolidating_memory"
+    | "discovering_tasks";
   heartbeat_count: number;
   uptime_seconds: number;
   active_goals_count: number;
@@ -762,23 +874,33 @@ export async function fetchPerpetualStatus(projectId: string): Promise<Perpetual
   return get(`/projects/${enc(projectId)}/perpetual/status`);
 }
 
-export async function startPerpetualDaemon(projectId: string): Promise<{ project_id: string; state: string }> {
+export async function startPerpetualDaemon(
+  projectId: string,
+): Promise<{ project_id: string; state: string }> {
   return send(`/projects/${enc(projectId)}/perpetual/start`, "POST", {});
 }
 
-export async function stopPerpetualDaemon(projectId: string): Promise<{ project_id: string; state: string }> {
+export async function stopPerpetualDaemon(
+  projectId: string,
+): Promise<{ project_id: string; state: string }> {
   return send(`/projects/${enc(projectId)}/perpetual/stop`, "POST", {});
 }
 
-export async function triggerPerpetualHeartbeat(projectId: string): Promise<Record<string, unknown>> {
+export async function triggerPerpetualHeartbeat(
+  projectId: string,
+): Promise<Record<string, unknown>> {
   return send(`/projects/${enc(projectId)}/perpetual/heartbeat`, "POST", {});
 }
 
-export async function triggerPerpetualDiscovery(projectId: string): Promise<{ discovered_count: number; tasks: AutonomousTaskItem[] }> {
+export async function triggerPerpetualDiscovery(
+  projectId: string,
+): Promise<{ discovered_count: number; tasks: AutonomousTaskItem[] }> {
   return send(`/projects/${enc(projectId)}/perpetual/discover`, "POST", {});
 }
 
-export async function triggerPerpetualConsolidation(projectId: string): Promise<Record<string, unknown>> {
+export async function triggerPerpetualConsolidation(
+  projectId: string,
+): Promise<Record<string, unknown>> {
   return send(`/projects/${enc(projectId)}/perpetual/consolidate`, "POST", {});
 }
 
@@ -786,8 +908,11 @@ export async function createPerpetualGoal(
   projectId: string,
   title: string,
   description = "",
-  priority = 1
+  priority = 1,
 ): Promise<PerpetualGoalItem> {
-  return send(`/projects/${enc(projectId)}/perpetual/goals`, "POST", { title, description, priority });
+  return send(`/projects/${enc(projectId)}/perpetual/goals`, "POST", {
+    title,
+    description,
+    priority,
+  });
 }
-

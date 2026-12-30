@@ -19,15 +19,22 @@
  *   is not this project's work, and a skill is attributed to the agent that
  *   actually carries it.
  */
+
+import { text } from "./api-envelope";
 import { fetchBot } from "./bots";
 import { createRoom, getRoom } from "./comm";
 import { getCompany, listCompanies, type ProjectLink } from "./company";
+import { DUMMY_URL_ORIGIN } from "./dummy-url";
 import { fetchGroupProjectLink, linkGroupProject } from "./groups-profile";
 import { errMsg, get } from "./http";
-import { text } from "./api-envelope";
 import { listKanbanTasks, listPluginKanbanCards } from "./kanban";
-import { type Card, COLUMNS, hydrateKanbanCards, loadCards, mergeServerCards } from "./kanban-board";
-import { DUMMY_URL_ORIGIN } from "./dummy-url";
+import {
+  type Card,
+  COLUMNS,
+  hydrateKanbanCards,
+  loadCards,
+  mergeServerCards,
+} from "./kanban-board";
 
 // ---------------------------------------------------------------- rooms
 
@@ -75,18 +82,22 @@ export async function projectRooms(projectId: string): Promise<ProjectRoomsView>
   return {
     rooms: rows.map((row) => {
       const rec = (row ?? {}) as Record<string, unknown>;
-      const members = Array.isArray(rec["members"]) ? rec["members"].map((member) => String(member)) : [];
+      const members = Array.isArray(rec["members"])
+        ? rec["members"].map((member) => String(member))
+        : [];
       return {
         name: text(rec["name"]),
         status: text(rec["status"], "unknown"),
         memberCount: members.length,
         members,
         mode: typeof rec["mode"] === "string" && rec["mode"].trim() ? rec["mode"] : "unknown",
-        moderator: typeof rec["moderator"] === "string" && rec["moderator"].trim() ? rec["moderator"] : null,
+        moderator:
+          typeof rec["moderator"] === "string" && rec["moderator"].trim() ? rec["moderator"] : null,
       };
     }),
     // A count the Gateway skipped is `null`, not a zero read off the array.
-    count: typeof body["count"] === "number" && Number.isFinite(body["count"]) ? body["count"] : null,
+    count:
+      typeof body["count"] === "number" && Number.isFinite(body["count"]) ? body["count"] : null,
   };
 }
 
@@ -358,7 +369,9 @@ export function projectBoardCards(cards: Card[], projectId: string): Card[] {
 }
 
 /** Columns of a card list, in board order, with the empty ones kept visible. */
-export function boardColumns(cards: Card[]): Array<{ id: string; label: string; hint: string; cards: Card[] }> {
+export function boardColumns(
+  cards: Card[],
+): Array<{ id: string; label: string; hint: string; cards: Card[] }> {
   return COLUMNS.map((column) => ({
     ...column,
     cards: cards.filter((card) => card.status === column.id),
@@ -379,8 +392,7 @@ export async function loadProjectBoard(projectId: string): Promise<{
   /** The server board's own failure message, or `null` when it answered. */
   serverBoardError: string | null;
 }> {
-  const local =
-    typeof hydrateKanbanCards === "function" ? await hydrateKanbanCards() : loadCards();
+  const local = typeof hydrateKanbanCards === "function" ? await hydrateKanbanCards() : loadCards();
   try {
     // The fleet board carries every company card; the project's own board
     // carries cards created while the Board was scoped to this project. Both

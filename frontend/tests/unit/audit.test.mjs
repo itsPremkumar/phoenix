@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { requireStub } from "../support/transitive-import-stubs.mjs";
-import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
+import { instantiateCommonJsFile, requireStub } from "../support/transitive-import-stubs.mjs";
 
 /**
  * Regression coverage for the audit-trail client.
@@ -20,14 +19,18 @@ import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs"
  */
 
 const calls = [];
-const audit = instantiateCommonJsFile("../../src/lib/audit.ts", import.meta.url, requireStub({
-  "./http": {
-    get: async (path) => {
-      calls.push(path);
-      return { data: [], cursor: 0, latest: 0, schema_version: 1 };
+const audit = instantiateCommonJsFile(
+  "../../src/lib/audit.ts",
+  import.meta.url,
+  requireStub({
+    "./http": {
+      get: async (path) => {
+        calls.push(path);
+        return { data: [], cursor: 0, latest: 0, schema_version: 1 };
+      },
     },
-  },
-}));
+  }),
+);
 
 const ROW = {
   seq: 42,
@@ -72,7 +75,12 @@ test("normalizeAuditPage rejects a payload with no data list", () => {
 });
 
 test("normalizeAuditPage keeps the server cursor and latest", () => {
-  const page = audit.normalizeAuditPage({ data: [ROW], cursor: 42, latest: 185, schema_version: 1 });
+  const page = audit.normalizeAuditPage({
+    data: [ROW],
+    cursor: 42,
+    latest: 185,
+    schema_version: 1,
+  });
   assert.equal(page.events.length, 1);
   assert.equal(page.events[0].id, "aud_1");
   assert.equal(page.cursor, 42);

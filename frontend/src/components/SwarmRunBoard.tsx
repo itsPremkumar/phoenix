@@ -33,20 +33,33 @@
  *   reuses the Team Ops structue/telemetry projections verbatim.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Layers3, ListChecks, Network, Users } from "lucide-react";
-import { listSwarms, swarmDetails, swarmMetrics, hasRefreshableSwarms, isTerminalSwarmStatus, swarmProgress, swarmProgressLabel } from "@/lib/teamops";
-import { subscribeSwarmEvents, type SwarmEventGap } from "@/lib/swarm-events";
-import { swarmRunRows, swarmRecoveryBanner, type SwarmRunRow, type SwarmRecoveryBanner } from "@/lib/swarm-run-board";
-import { pick } from "@/lib/http";
-import { followVisibility } from "@/lib/visibility";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SwarmOpsStrip } from "@/components/swarm-ops/SwarmOpsStrip";
+import { pick } from "@/lib/http";
+import { type SwarmEventGap, subscribeSwarmEvents } from "@/lib/swarm-events";
 import {
+  type SwarmRecoveryBanner,
+  type SwarmRunRow,
+  swarmRecoveryBanner,
+  swarmRunRows,
+} from "@/lib/swarm-run-board";
+import {
+  type SwarmStructureView,
+  swarmModeBadge,
   swarmStructureView,
   swarmTelemetryView,
-  swarmModeBadge,
-  type SwarmStructureView,
 } from "@/lib/swarm-structure-view";
+import {
+  hasRefreshableSwarms,
+  isTerminalSwarmStatus,
+  listSwarms,
+  swarmDetails,
+  swarmMetrics,
+  swarmProgress,
+  swarmProgressLabel,
+} from "@/lib/teamops";
+import { followVisibility } from "@/lib/visibility";
 
 interface SwarmRunBoardProps {
   /** Hand the operator to Team Ops, which owns every lifecycle control. */
@@ -93,8 +106,13 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
   const [loaded, setLoaded] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<ExpandedState | null>(null);
-  const [streamFallback, setStreamFallback] = useState<{ swarmId: string | null; reason: string } | null>(null);
-  const [streamGap, setStreamGap] = useState<{ swarmId: string | null; gap: SwarmEventGap } | null>(null);
+  const [streamFallback, setStreamFallback] = useState<{
+    swarmId: string | null;
+    reason: string;
+  } | null>(null);
+  const [streamGap, setStreamGap] = useState<{ swarmId: string | null; gap: SwarmEventGap } | null>(
+    null,
+  );
   const [_streamEndedTick, setStreamEndedTick] = useState(0);
   const [recovery, setRecovery] = useState<SwarmRecoveryBanner | null>(null);
   const loadingRef = useRef(false);
@@ -112,7 +130,8 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
       const status = String(pick(detail, ["status", "state"], ""));
       const objective = String(pick(detail, ["objective", "goal"], ""));
       const mode = String(pick(detail, ["mode"], ""));
-      const maxConcurrency = typeof detail["max_concurrency"] === "number" ? detail["max_concurrency"] : undefined;
+      const maxConcurrency =
+        typeof detail["max_concurrency"] === "number" ? detail["max_concurrency"] : undefined;
       const progress = (detail["progress"] ?? undefined) as Record<string, number> | undefined;
       const row: SwarmRunRow = {
         id: swarmId,
@@ -133,11 +152,14 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
     return { rows: swarmRunRows(swarms), recovery: swarmRecoveryBanner(swarms) };
   }, [swarmId]);
 
-  const applyList = useCallback((read: { rows: SwarmRunRow[]; recovery: SwarmRecoveryBanner | null }) => {
-    setRows(read.rows);
-    setRecovery(read.recovery);
-    setReadError(null);
-  }, []);
+  const applyList = useCallback(
+    (read: { rows: SwarmRunRow[]; recovery: SwarmRecoveryBanner | null }) => {
+      setRows(read.rows);
+      setRecovery(read.recovery);
+      setReadError(null);
+    },
+    [],
+  );
 
   const failList = useCallback((e: unknown) => {
     // Keep the previous rows visible: a failed refresh must not read as
@@ -233,9 +255,7 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
   // The same rule for a labelled gap: it belongs to the swarm whose stream
   // reported it, so pinning another swarm cannot inherit the notice.
   const streamGapNotice =
-    streamGap !== null && streamGap.swarmId === (swarmId ?? null)
-      ? streamGap.gap
-      : null;
+    streamGap !== null && streamGap.swarmId === (swarmId ?? null) ? streamGap.gap : null;
 
   useEffect(() => {
     if (!active || !refreshable) return;
@@ -256,7 +276,10 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
     if (!openId) return;
     let cancelled = false;
     const loadExpanded = async () => {
-      const [detail, metrics] = await Promise.allSettled([swarmDetails(openId), swarmMetrics(openId)]);
+      const [detail, metrics] = await Promise.allSettled([
+        swarmDetails(openId),
+        swarmMetrics(openId),
+      ]);
       if (cancelled) return;
       // `undefined` on a rejection keeps the honest "could not be read" shape
       // from the projection itself — no hand-built placeholder rows.
@@ -265,18 +288,23 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
       if (detail.status === "fulfilled") {
         structure = swarmStructureView(detail.value, undefined);
       } else {
-        structureError = detail.reason instanceof Error ? detail.reason.message : String(detail.reason);
+        structureError =
+          detail.reason instanceof Error ? detail.reason.message : String(detail.reason);
       }
       let metricError: string | null = null;
       let telemetry: ExpandedState["telemetry"] = null;
       if (metrics.status === "fulfilled") {
         telemetry = swarmTelemetryView(metrics.value);
       } else {
-        metricError = metrics.reason instanceof Error ? metrics.reason.message : String(metrics.reason);
+        metricError =
+          metrics.reason instanceof Error ? metrics.reason.message : String(metrics.reason);
       }
       // The mode badge also carries the requested topology from the detail
       // read; on a metrics-only failure it still renders.
-      const root = detail.status === "fulfilled" ? ((detail.value ?? {}) as Record<string, unknown>) : undefined;
+      const root =
+        detail.status === "fulfilled"
+          ? ((detail.value ?? {}) as Record<string, unknown>)
+          : undefined;
       setExpanded({
         detail: structure,
         structureError,
@@ -300,9 +328,13 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
     // reason and hand off to Team Ops. No auto-retry storms from chat; Team
     // Ops' own refresh and the next mount re-attempt.
     return (
-      <div className="my-2 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2 text-[11px] text-muted-foreground" data-swarm-run-board>
+      <div
+        className="my-2 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2 text-[11px] text-muted-foreground"
+        data-swarm-run-board
+      >
         <p>
-          The swarm list could not be read ({readError}) — this is not a claim that no swarm is running.
+          The swarm list could not be read ({readError}) — this is not a claim that no swarm is
+          running.
         </p>
         {onOpenTeamOps && (
           <button
@@ -350,27 +382,41 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
         </button>
       </div>
 
-      {modelNote && <p className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400">{modelNote}</p>}
+      {modelNote && (
+        <p className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400">{modelNote}</p>
+      )}
       {streamNote && (
-        <p className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400" data-swarm-stream-fallback>
+        <p
+          className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400"
+          data-swarm-stream-fallback
+        >
           {streamNote}
         </p>
       )}
       {streamGapNotice && (
-        <p className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400" data-swarm-stream-gap>
+        <p
+          className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400"
+          data-swarm-stream-gap
+        >
           {gapNote(streamGapNotice)}
         </p>
       )}
       {recovery && (
-        <p className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400" data-swarm-recovery-banner>
-          {recovery.count === 1 ? "1 swarm was" : `${recovery.count} swarms were`} parked by a process restart
-          ({recovery.terminalReason}) — resume or abandon them in Team Ops.
+        <p
+          className="px-1 pb-2 text-[11px] text-amber-600 dark:text-amber-400"
+          data-swarm-recovery-banner
+        >
+          {recovery.count === 1 ? "1 swarm was" : `${recovery.count} swarms were`} parked by a
+          process restart ({recovery.terminalReason}) — resume or abandon them in Team Ops.
         </p>
       )}
 
       <div className="space-y-1.5">
         {rows.map((row) => (
-          <div key={row.id} className="rounded-md border border-border/50 bg-background/60 px-2.5 py-2">
+          <div
+            key={row.id}
+            className="rounded-md border border-border/50 bg-background/60 px-2.5 py-2"
+          >
             <button
               type="button"
               className="flex w-full items-start gap-2 text-left"
@@ -378,18 +424,29 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
               aria-expanded={expandedId === row.id}
             >
               {expandedId === row.id ? (
-                <ChevronDown className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <ChevronDown
+                  className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
               ) : (
-                <ChevronRight className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <ChevronRight
+                  className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
               )}
-              <Layers3 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <Layers3
+                className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[11px] font-medium">{row.objective}</span>
                 <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
                   <span className="font-mono">{row.id}</span>
                   {/* status text is 10px — the -400 steps keep WCAG AA (4.5:1) on
                       the dark board; the -500 originals measured 2.65:1 for sky */}
-                  <span className={row.paused ? "text-amber-400" : "text-sky-400"}>{row.paused ? "paused" : row.status}</span>
+                  <span className={row.paused ? "text-amber-400" : "text-sky-400"}>
+                    {row.paused ? "paused" : row.status}
+                  </span>
                   {row.topology && <span>{row.topology}</span>}
                   <span>{row.requestedConcurrency}</span>
                 </span>
@@ -405,26 +462,38 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
                 <SwarmOpsStrip swarmId={row.id} />
                 {expanded?.mode && (
                   <p className="text-[11px] text-muted-foreground">
-                    Topology: <span className="font-mono">{expanded.mode.mode}</span> · {expanded.mode.note}
+                    Topology: <span className="font-mono">{expanded.mode.mode}</span> ·{" "}
+                    {expanded.mode.note}
                   </p>
                 )}
                 {expanded?.structureError && (
-                  <p className="text-[11px] text-red-500">This swarm&apos;s task DAG could not be read ({expanded.structureError}).</p>
+                  <p className="text-[11px] text-red-500">
+                    This swarm&apos;s task DAG could not be read ({expanded.structureError}).
+                  </p>
                 )}
                 {expanded?.metricError && (
-                  <p className="text-[11px] text-red-500">This swarm&apos;s measured telemetry could not be read ({expanded.metricError}).</p>
+                  <p className="text-[11px] text-red-500">
+                    This swarm&apos;s measured telemetry could not be read ({expanded.metricError}).
+                  </p>
                 )}
                 {expanded?.detail.taskReadNote && !expanded.structureError && (
-                  <p className="text-[11px] text-muted-foreground">{expanded.detail.taskReadNote}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {expanded.detail.taskReadNote}
+                  </p>
                 )}
                 {expanded && expanded.detail.tasks.length > 0 && (
                   <ul className="space-y-1 pl-1">
                     {expanded.detail.tasks.map((task) => (
                       <li key={task.taskId} className="flex items-center gap-1.5 text-[11px]">
-                        <span className={`size-1.5 shrink-0 rounded-full ${task.stateTone === "green" ? "bg-emerald-500" : task.stateTone === "red" ? "bg-red-500" : task.stateTone === "blue" ? "bg-sky-500" : task.stateTone === "amber" ? "bg-amber-500" : "bg-muted-foreground/40"}`} aria-hidden="true" />
+                        <span
+                          className={`size-1.5 shrink-0 rounded-full ${task.stateTone === "green" ? "bg-emerald-500" : task.stateTone === "red" ? "bg-red-500" : task.stateTone === "blue" ? "bg-sky-500" : task.stateTone === "amber" ? "bg-amber-500" : "bg-muted-foreground/40"}`}
+                          aria-hidden="true"
+                        />
                         <span className="truncate font-mono">{task.taskId}</span>
                         <span className="text-muted-foreground">· {task.stateNote}</span>
-                        <span className="truncate text-muted-foreground">· {task.objective ?? task.objectiveNote}</span>
+                        <span className="truncate text-muted-foreground">
+                          · {task.objective ?? task.objectiveNote}
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -433,8 +502,11 @@ export function SwarmRunBoard({ onOpenTeamOps, swarmId, showList = false }: Swar
                   <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
                     <Users className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
                     <span>
-                      Parallelism: {expanded.telemetry.parallelism} · Meaningful completion: {expanded.telemetry.completion} ·
-                      Advisory risks: {expanded.telemetry.riskSignals.length > 0 ? expanded.telemetry.riskSignals.join(", ") : "none reported"}
+                      Parallelism: {expanded.telemetry.parallelism} · Meaningful completion:{" "}
+                      {expanded.telemetry.completion} · Advisory risks:{" "}
+                      {expanded.telemetry.riskSignals.length > 0
+                        ? expanded.telemetry.riskSignals.join(", ")
+                        : "none reported"}
                     </span>
                   </p>
                 )}

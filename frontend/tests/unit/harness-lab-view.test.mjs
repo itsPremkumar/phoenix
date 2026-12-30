@@ -161,11 +161,11 @@ test("absent counts, costs and sizes render as absent, never zeroed", () => {
     /function sizeText\(size: number \| null\): string \{\s*return size === null \? "size not reported" : /,
   );
   assert.ok(
-    section.includes("no timestamp reported"),
+    flat.includes("no timestamp reported"),
     "an absent timestamp is named, not rendered as the epoch",
   );
   assert.ok(
-    section.includes("timestamp not readable"),
+    flat.includes("timestamp not readable"),
     "an unreadable timestamp is distinct from an absent one",
   );
 });
@@ -185,30 +185,28 @@ test("an absent list and an empty list are different answers everywhere", () => 
     "The Gateway sent no diff block",
     "the Gateway sent no manifest for it",
   ]) {
-    assert.ok(section.includes(title), `absent state missing: ${title}`);
+    assert.ok(flat.includes(title), `absent state missing: ${title}`);
   }
-  assert.ok(section.includes("That is not a claim that the tree is empty"));
-  assert.ok(section.includes("that is not a claim that nothing was recorded"));
+  assert.ok(flat.includes("That is not a claim that the tree is empty"));
+  assert.ok(flat.includes("that is not a claim that nothing was recorded"));
 });
 
 test("an unreadable store shows its own reason, and unreadable rows are named, not dropped", () => {
+  assert.ok(flat.includes(`The store could not be read: \${store.reason ?? "no reason reported"}`));
+  assert.ok(flat.includes("store row(s) could not be read and are not counted above"));
   assert.ok(
-    section.includes(`The store could not be read: \${store.reason ?? "no reason reported"}`),
-  );
-  assert.ok(section.includes("store row(s) could not be read and are not counted above"));
-  assert.ok(
-    section.includes(
-      'data-harness-store={store.readable === true ? "readable" : store.readable === false ? "unreadable" : "unknown"}',
+    /data-harness-store=\{\s*store\.readable === true \? "readable" : store\.readable === false \? "unreadable" : "unknown"\s*\}/.test(
+      section,
     ),
     "readability is tri-state, with an unreported state of its own",
   );
   assert.ok(
-    section.includes(
+    flat.includes(
       "Store readability is not reported, so no count below can be read as a measurement.",
     ),
   );
   assert.ok(
-    section.includes("rather than 0"),
+    flat.includes("rather than 0"),
     "an absent counts block is disclosed instead of reading as zero",
   );
 });
@@ -221,20 +219,20 @@ test("each listing discloses the rows it could not read", () => {
     "experience file(s) could not be read and are not shown",
     "ledger file(s) could not be read and are not shown",
   ]) {
-    assert.ok(section.includes(pattern), `unreadable rows must be named: ${pattern}`);
+    assert.ok(flat.includes(pattern), `unreadable rows must be named: ${pattern}`);
   }
 });
 
 test("the active pointer keeps absent, recorded and manifest-degraded apart", () => {
-  assert.ok(section.includes('data-harness-active="none"'));
-  assert.ok(section.includes('"manifest-degraded" : "recorded"'));
+  assert.ok(flat.includes('data-harness-active="none"'));
+  assert.ok(flat.includes('"manifest-degraded" : "recorded"'));
   assert.ok(
-    section.includes(
+    flat.includes(
       `The active pointer is recorded, but its manifest could not be read: \${active.manifest_error}`,
     ),
   );
   assert.ok(
-    section.includes(
+    flat.includes(
       "No active bundle is recorded. A start is therefore expected to refuse with the absent-baseline reason rather than inventing one.",
     ),
   );
@@ -245,32 +243,30 @@ test("the active pointer keeps absent, recorded and manifest-degraded apart", ()
 test("the execution plane discloses missing wiring by name and never claims it is complete", () => {
   assert.ok(flat.includes("that is not the same as wiring being complete"));
   assert.ok(
-    section.includes(
-      'capability.executes === false ? "does not execute" : "execution not reported"',
-    ),
+    flat.includes('capability.executes === false ? "does not execute" : "execution not reported"'),
   );
-  assert.ok(section.includes('{row.wiring_point || "wiring point not reported"}'));
-  assert.ok(section.includes('{row.why_absent || "no reason reported"}'));
+  assert.ok(flat.includes('{row.wiring_point || "wiring point not reported"}'));
+  assert.ok(flat.includes('{row.why_absent || "no reason reported"}'));
   assert.ok(flat.includes("refused or parked with the missing collaborator named — never faked"));
 });
 
 test("resumability is the server's tri-state answer, never re-derived", () => {
-  assert.ok(section.includes("resumable (the server's answer)"));
-  assert.ok(section.includes("not resumable (the server's answer)"));
-  assert.ok(section.includes('return "resumability not reported";'));
+  assert.ok(flat.includes("resumable (the server's answer)"));
+  assert.ok(flat.includes("not resumable (the server's answer)"));
+  assert.ok(flat.includes('return "resumability not reported";'));
   assert.match(section, /resumableText\(run\.resumable\)/);
   assert.match(section, /resumableText\(detail\.resumable\)/);
-  assert.ok(section.includes("next stage: {detail.next_stage}"));
+  assert.ok(flat.includes("next stage: {detail.next_stage}"));
   // No local terminal-stage table: the badges may tone a stage, but nothing
   // here derives "the run is over" from a stage list of its own.
   assert.doesNotMatch(section, /\b(?:TERMINAL|TERMINAL_STAGES|STAGE_ORDER|LADDER_STAGES)\b/);
 });
 
 test("the promotion ladder is rendered from the Gateway payload, never pinned locally", () => {
-  assert.ok(section.includes("The ladder is read from the Gateway, never pinned here."));
-  assert.ok(section.includes("Object.entries(promotions.ladder)"));
+  assert.ok(flat.includes("The ladder is read from the Gateway, never pinned here."));
+  assert.ok(flat.includes("Object.entries(promotions.ladder)"));
   assert.ok(
-    section.includes("The Gateway sent no ladder; the stage transitions are not reported here."),
+    flat.includes("The Gateway sent no ladder; the stage transitions are not reported here."),
   );
   assert.doesNotMatch(section, /\b(?:LADDER|LADDER_STAGES|STAGES)\b/);
 });
@@ -284,9 +280,9 @@ test("the kill switch is never re-checked here: controls gate on busy/selection 
     ),
   );
   assert.ok(flat.includes("the kill switch must not trap work in flight"));
-  assert.ok(section.includes("disabled={busy}"));
-  assert.ok(section.includes("disabled={busy || selectedBundleId === null}"));
-  assert.ok(section.includes("disabled={busy || activeBundleId === null}"));
+  assert.ok(flat.includes("disabled={busy}"));
+  assert.ok(flat.includes("disabled={busy || selectedBundleId === null}"));
+  assert.ok(flat.includes("disabled={busy || activeBundleId === null}"));
   assert.doesNotMatch(
     section,
     /disabled=\{[^}]*\benabled\b/,
@@ -301,7 +297,7 @@ test("the kill switch is never re-checked here: controls gate on busy/selection 
 /* ── Refusals verbatim, then re-read the authoritative views ────────────── */
 
 test("server refusals are rendered verbatim, including the disabled and absent-baseline answers", () => {
-  assert.ok(section.includes("message={actionError}"));
+  assert.ok(flat.includes("message={actionError}"));
   assert.equal(
     (section.match(/setActionError\(failureText\(err\)\)/g) ?? []).length,
     7,
@@ -309,31 +305,29 @@ test("server refusals are rendered verbatim, including the disabled and absent-b
   );
   assert.ok(flat.includes("409 harness_baseline_absent</span> is rendered verbatim above"));
   assert.ok(
-    flat.includes('writes answer <span className="font-mono">503</span> naming the setting'),
+    /writes answer\s*(?:\{\s*" "\s*\}\s*)?<span className="font-mono">503<\/span>\s+naming the setting/.test(
+      section,
+    ),
     "the disabled-mode refusal names its status and the setting it comes from",
   );
 });
 
 test("every mutation re-reads the authoritative views instead of painting its receipt", () => {
-  assert.ok(section.includes("await Promise.all([loadRuns(), loadStatus()]);"));
-  assert.ok(
-    section.includes("await Promise.all([loadRuns(), loadRunDetail(runId), loadStatus()]);"),
-  );
-  assert.ok(section.includes("await Promise.all([loadRuns(), loadRunDetail(runId)]);"));
-  assert.ok(section.includes("await loadPromotions();"));
-  assert.ok(
-    section.includes(
-      "await Promise.all([loadPromotions(), loadBundles(), loadBundleDetail(selectedBundleId)]);",
-    ),
-  );
-  assert.ok(
-    section.includes(
-      "await Promise.all([loadStatus(), loadBundles(), loadPromotions(), loadBundleDetail(selectedBundleId)]);",
-    ),
-  );
-  assert.ok(
-    section.includes("await Promise.all([loadStatus(), loadBundles(), loadPromotions()]);"),
-  );
+  for (const pattern of [
+    /await Promise\.all\(\[\s*loadRuns\(\),\s*loadStatus\(\)\s*,?\s*\]\);/,
+    /await Promise\.all\(\[\s*loadRuns\(\),\s*loadRunDetail\(runId\),\s*loadStatus\(\)\s*,?\s*\]\);/,
+    /await Promise\.all\(\[\s*loadRuns\(\),\s*loadRunDetail\(runId\)\s*,?\s*\]\);/,
+  ]) {
+    assert.match(section, pattern);
+  }
+  assert.ok(flat.includes("await loadPromotions();"));
+  for (const pattern of [
+    /await Promise\.all\(\[\s*loadPromotions\(\),\s*loadBundles\(\),\s*loadBundleDetail\(selectedBundleId\)\s*,?\s*\]\);/,
+    /await Promise\.all\(\[\s*loadStatus\(\),\s*loadBundles\(\),\s*loadPromotions\(\),\s*loadBundleDetail\(selectedBundleId\)\s*,?\s*\]\);/,
+    /await Promise\.all\(\[\s*loadStatus\(\),\s*loadBundles\(\),\s*loadPromotions\(\)\s*,?\s*\]\);/,
+  ]) {
+    assert.match(section, pattern);
+  }
   assert.ok(
     flat.includes("The list below is re-read from the store rather than built from this receipt."),
   );
@@ -349,10 +343,10 @@ test("six reads fail independently: each section names its own read and retry", 
     'what="the experience library"',
     'what="the budget ledger"',
   ]) {
-    assert.ok(section.includes(what), `the section must render ${what} independently`);
+    assert.ok(flat.includes(what), `the section must render ${what} independently`);
   }
   assert.ok(
-    section.includes("Promise.allSettled"),
+    flat.includes("Promise.allSettled"),
     "one failed read must not blank the five that answered",
   );
 });
@@ -360,20 +354,20 @@ test("six reads fail independently: each section names its own read and retry", 
 /* ── The details that carry the honesty contract ────────────────────────── */
 
 test("experience staleness is reported, not applied", () => {
-  assert.ok(section.includes('"staleness not reported"'));
-  assert.ok(section.includes('"not stale per the recorded conditions"'));
-  assert.ok(section.includes(`\`stale: \${entry.staleness.join("; ")}\``));
-  assert.ok(section.includes("Staleness is reported, not applied"));
+  assert.ok(flat.includes('"staleness not reported"'));
+  assert.ok(flat.includes('"not stale per the recorded conditions"'));
+  assert.ok(flat.includes(`\`stale: \${entry.staleness.join("; ")}\``));
+  assert.ok(flat.includes("Staleness is reported, not applied"));
 });
 
 test("the diff is requested without bodies and the panel says so", () => {
-  assert.ok(section.includes("fetchHarnessBundleDiff(bundleId, { includeContents: false })"));
+  assert.ok(flat.includes("fetchHarnessBundleDiff(bundleId, { includeContents: false })"));
   assert.ok(flat.includes("the client asks the server for the diff without them"));
 });
 
 test("rollback targets the pointer, then the status, then the list — in that order", () => {
   assert.ok(
-    section.includes(
+    flat.includes(
       "promotions?.pointer?.bundle_id ?? status?.active_bundle?.bundle_id ?? bundles?.active_bundle?.bundle_id ?? null",
     ),
   );
@@ -381,7 +375,7 @@ test("rollback targets the pointer, then the status, then the list — in that o
 
 test("only granted approval kinds are sent, and the server stays the authority on pending", () => {
   assert.ok(
-    section.includes(
+    flat.includes(
       "const selectedApprovals = HARNESS_APPROVAL_KINDS.filter((kind) => approvals[kind] === true);",
     ),
   );
@@ -405,14 +399,14 @@ test("the load-bearing states carry data-harness hooks for their tests", () => {
     "data-harness-experience=",
     "data-harness-budget-row=",
   ]) {
-    assert.ok(section.includes(hook), `missing hook: ${hook}`);
+    assert.ok(flat.includes(hook), `missing hook: ${hook}`);
   }
 });
 
 test("the section is wired through the shared client, not through fetch", () => {
   assert.ok(!/\bfetch\s*\(/.test(section), "components must call the client, never fetch directly");
-  assert.ok(section.includes('from "@/lib/harness-lab";'));
-  assert.ok(section.includes("failureText"));
+  assert.ok(flat.includes('from "@/lib/harness-lab";'));
+  assert.ok(flat.includes("failureText"));
 });
 
 test("the client exposes every helper the section renders", () => {
@@ -440,6 +434,6 @@ test("the client exposes every helper the section renders", () => {
       client.includes(name),
       `${name} must be exported or defined by the harness-lab module`,
     );
-    assert.ok(section.includes(name), `${name} must be imported and used by the section`);
+    assert.ok(flat.includes(name), `${name} must be imported and used by the section`);
   }
 });

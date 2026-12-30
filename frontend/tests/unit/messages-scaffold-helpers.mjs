@@ -1,7 +1,7 @@
 import test from "node:test";
 import {
-  assertForbiddenScanDetectsAll,
   assertNoForbiddenConstructs as assertCleanSources,
+  assertForbiddenScanDetectsAll,
 } from "./messages-test-helpers.mjs";
 
 export function assertNoForbiddenConstructs(modules, label) {

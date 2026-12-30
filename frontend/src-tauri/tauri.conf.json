@@ -26,9 +26,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "externalBin": [
-      "bin/phoenix"
-    ],
+    "externalBin": ["bin/phoenix"],
     "resources": {
       "../dist": "dist",
       "../../phoenix.toml.example": "phoenix.toml.example",

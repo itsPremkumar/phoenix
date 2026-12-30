@@ -22,8 +22,14 @@ const panel = readFileSync(
   new URL("../../src/components/bots/settings/ToolsSkillsPanel.tsx", import.meta.url),
   "utf8",
 );
-const client = readFileSync(new URL("../../src/lib/bot-tools-settings.ts", import.meta.url), "utf8");
-const shared = readFileSync(new URL("../../src/components/bots/settings/settings-panel-shared.tsx", import.meta.url), "utf8");
+const client = readFileSync(
+  new URL("../../src/lib/bot-tools-settings.ts", import.meta.url),
+  "utf8",
+);
+const shared = readFileSync(
+  new URL("../../src/components/bots/settings/settings-panel-shared.tsx", import.meta.url),
+  "utf8",
+);
 
 // ── The parser ────────────────────────────────────────────────────────────
 
@@ -68,10 +74,13 @@ test("the parser tolerates a JSON-string value, alternate keys and a data wrappe
     mod.normalizeToolsSettings({ value: '{"enabled_toolsets":["web"]}' }).value.enabled_toolsets,
     ["web"],
   );
-  assert.deepEqual(mod.normalizeToolsSettings({ value: { toolsets: ["web"], tools: ["copy"] } }).value, {
-    enabled_toolsets: ["web"],
-    enabled_tools: ["copy"],
-  });
+  assert.deepEqual(
+    mod.normalizeToolsSettings({ value: { toolsets: ["web"], tools: ["copy"] } }).value,
+    {
+      enabled_toolsets: ["web"],
+      enabled_tools: ["copy"],
+    },
+  );
   const wrapped = mod.normalizeToolsSettings({
     data: { section: "tools", value: { enabled_toolsets: ["web"] }, version: "7" },
   });
@@ -151,8 +160,16 @@ test("sameSelection compares contents, not order, and never equates null with []
 
 test("a toggle diff names exactly what changed", () => {
   const mod = load();
-  assert.deepEqual(mod.selectionDiff(["a"], ["a", "b"]), { changed: true, added: ["b"], removed: [] });
-  assert.deepEqual(mod.selectionDiff(["a", "b"], ["b"]), { changed: true, added: [], removed: ["a"] });
+  assert.deepEqual(mod.selectionDiff(["a"], ["a", "b"]), {
+    changed: true,
+    added: ["b"],
+    removed: [],
+  });
+  assert.deepEqual(mod.selectionDiff(["a", "b"], ["b"]), {
+    changed: true,
+    added: [],
+    removed: ["a"],
+  });
   assert.equal(mod.selectionDiff(null, ["a"]).changed, true);
   assert.equal(mod.selectionDiff([], ["a"]).changed, true);
 });
@@ -183,7 +200,10 @@ test("installAvailability names the missing capability", () => {
   const missing = mod.installAvailability(null);
   assert.equal(missing.available, false);
   assert.match(missing.reason, /install route/i);
-  assert.deepEqual(mod.installAvailability(async () => "ok"), { available: true, reason: null });
+  assert.deepEqual(
+    mod.installAvailability(async () => "ok"),
+    { available: true, reason: null },
+  );
 });
 
 // ── The panel ────────────────────────────────────────────────────────────
@@ -237,5 +257,8 @@ test("the skills hub's no-installer state is disabled and explains why", () => {
   assert.match(panel, /!install\.available/);
   assert.match(panel, /Installing skills is unavailable/);
   assert.match(panel, /disabled=\{!install\.available \|\| installing !== null\}/);
-  assert.match(panel, /title=\{install\.available \? undefined : install\.reason \?\? undefined\}/);
+  assert.match(
+    panel,
+    /title=\{install\.available\s*\?\s*undefined\s*:\s*\(?\s*install\.reason\s*\?\?\s*undefined\s*\)?\}/,
+  );
 });

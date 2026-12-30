@@ -36,9 +36,7 @@ export type FreeCatalogTone = "good" | "partial" | "bad" | "unknown";
  * grades on its measured rows, and a catalog with nothing measured is `unknown`
  * rather than a pass.
  */
-export function freeCatalogTone(
-  providers: Array<{ healthy: boolean | null }>,
-): FreeCatalogTone {
+export function freeCatalogTone(providers: Array<{ healthy: boolean | null }>): FreeCatalogTone {
   const measured = providers.filter((p) => p.healthy !== null);
   // Nobody was measured: unknown, which must not wear a success colour.
   if (measured.length === 0) return "unknown";

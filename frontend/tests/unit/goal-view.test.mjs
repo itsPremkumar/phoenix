@@ -41,8 +41,14 @@ test("the panel renders both budget rows through this helper", () => {
     new URL("../../src/components/ConversationGoalPanel.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(panel, /budgetPairLabel\(details\.continuation_count, details\.max_continuations, "used"\)/);
-  assert.match(panel, /budgetPairLabel\(details\.no_progress_count, details\.max_no_progress_continuations, "recorded"\)/);
+  assert.match(
+    panel,
+    /budgetPairLabel\(\s*details\.continuation_count,\s*details\.max_continuations,\s*"used"\s*,?\s*\)/,
+  );
+  assert.match(
+    panel,
+    /budgetPairLabel\(\s*details\.no_progress_count,\s*details\.max_no_progress_continuations,\s*"recorded"\s*,?\s*\)/,
+  );
   // The old wording discarded a half-reported pair; it must not return.
   assert.doesNotMatch(panel, /Not fully reported/);
 });

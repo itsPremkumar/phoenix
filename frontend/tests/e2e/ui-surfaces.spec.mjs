@@ -12,9 +12,10 @@
 //
 // Screenshots land in frontend/test-results/ui-surfaces/<name>.png (the
 // gitignored Playwright output tree) and are attached to the report as well.
-import { expect, test } from "@playwright/test";
+
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { expect, test } from "@playwright/test";
 
 const SURFACES = [
   { name: "design-system", path: "/design-system" },
@@ -41,7 +42,9 @@ function surfaceUrl(testInfo, path) {
   }
   const owned = fixture();
   if (!owned) {
-    throw new Error("No base URL: set PHOENIX_UI_SMOKE_BASE_URL or run under the isolated runtime fixture");
+    throw new Error(
+      "No base URL: set PHOENIX_UI_SMOKE_BASE_URL or run under the isolated runtime fixture",
+    );
   }
   return `${owned.frontend_url.replace(/\/+$/, "")}${path}`;
 }
@@ -68,9 +71,9 @@ async function signInIfGated(page) {
     await expect(gate).toBeHidden({ timeout: 15000 });
   } catch (failure) {
     throw new Error(
-      "The app is showing its sign-in gate but this run has no account: "
-        + "set PHOENIX_E2E_FIXTURE_PATH or sign in to the server first. "
-        + (failure instanceof Error ? failure.message : String(failure)),
+      "The app is showing its sign-in gate but this run has no account: " +
+        "set PHOENIX_E2E_FIXTURE_PATH or sign in to the server first. " +
+        (failure instanceof Error ? failure.message : String(failure)),
     );
   }
 }
@@ -98,13 +101,21 @@ for (const surface of SURFACES) {
     // Network-failure console entries are tolerated while the backend is
     // incomplete, but every message is attached so none of them go unseen.
     const consoleLog = consoleMessages.join("\n") || "(no console messages)";
-    await testInfo.attach(`${surface.name}-console.txt`, { body: consoleLog, contentType: "text/plain" });
+    await testInfo.attach(`${surface.name}-console.txt`, {
+      body: consoleLog,
+      contentType: "text/plain",
+    });
     for (const line of consoleMessages.filter((message) => message.startsWith("[error]"))) {
       console.log(`${surface.name}: ${line}`);
     }
 
-    expect(pageErrors.map((error) => error.message), "uncaught page errors").toEqual([]);
-    await expect(page.locator("h1:visible"), "exactly one visible h1").toHaveCount(1, { timeout: 5000 });
+    expect(
+      pageErrors.map((error) => error.message),
+      "uncaught page errors",
+    ).toEqual([]);
+    await expect(page.locator("h1:visible"), "exactly one visible h1").toHaveCount(1, {
+      timeout: 5000,
+    });
     await expect(page.locator("main").first(), "a main landmark").toBeVisible({ timeout: 5000 });
     expect(existsSync(screenshot), `screenshot ${screenshot}`).toBe(true);
   });

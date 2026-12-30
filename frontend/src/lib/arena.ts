@@ -13,10 +13,15 @@ export type ArenaRun = {
 export async function listArenaRuns(): Promise<ArenaRun[]> {
   const value = await get<unknown>("/arena/runs");
   if (!Array.isArray(value)) throw new Error("Arena runs response was not a list.");
-  return value.filter((row): row is ArenaRun => Boolean(row && typeof row === "object" && typeof (row as ArenaRun).run_id === "string"));
+  return value.filter((row): row is ArenaRun =>
+    Boolean(row && typeof row === "object" && typeof (row as ArenaRun).run_id === "string"),
+  );
 }
 
-export async function createArenaRun(task: string, options: { mode: ArenaMode; profile: string; agents: number }): Promise<ArenaRun> {
+export async function createArenaRun(
+  task: string,
+  options: { mode: ArenaMode; profile: string; agents: number },
+): Promise<ArenaRun> {
   const payload: Record<string, unknown> = {
     task,
     mode: options.mode,
@@ -26,7 +31,10 @@ export async function createArenaRun(task: string, options: { mode: ArenaMode; p
   return send<ArenaRun>("/arena/runs", "POST", payload);
 }
 
-export async function startArenaRun(runId: string, confirm = false): Promise<{ run_id: string; status: string }> {
+export async function startArenaRun(
+  runId: string,
+  confirm = false,
+): Promise<{ run_id: string; status: string }> {
   return send(`/arena/runs/${encodeURIComponent(runId)}/start`, "POST", { confirm }, 120_000);
 }
 
@@ -64,7 +72,8 @@ const bool = (row: Record<string, unknown>, key: string): boolean | null =>
 
 export async function getArenaConfig(): Promise<ArenaCeiling> {
   const value = await get<Record<string, unknown>>("/arena/config");
-  if (!value || typeof value !== "object") throw new Error("Arena config response was not an object.");
+  if (!value || typeof value !== "object")
+    throw new Error("Arena config response was not an object.");
   return {
     enabled: bool(value, "enabled"),
     defaultAgents: num(value, "default_agents"),
@@ -116,10 +125,13 @@ export interface ArenaCatalogue {
  */
 export async function getArenaCatalogue(): Promise<ArenaCatalogue> {
   const value = await get<Record<string, unknown>>("/arena/profiles");
-  if (!value || typeof value !== "object") throw new Error("Arena profiles response was not an object.");
+  if (!value || typeof value !== "object")
+    throw new Error("Arena profiles response was not an object.");
   const profiles = Array.isArray(value["profiles"]) ? value["profiles"] : [];
   const modes = Array.isArray(value["modes"]) ? value["modes"] : [];
-  const implemented = Array.isArray(value["implemented_modes"]) ? (value["implemented_modes"] as unknown[]) : null;
+  const implemented = Array.isArray(value["implemented_modes"])
+    ? (value["implemented_modes"] as unknown[])
+    : null;
   return {
     profiles: profiles
       .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
@@ -142,4 +154,3 @@ export async function getArenaCatalogue(): Promise<ArenaCatalogue> {
       .filter((row) => row.mode !== ""),
   };
 }
-

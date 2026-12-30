@@ -12,15 +12,10 @@
  * click, and the reported observation expanded below.
  */
 
+import { CircleDashed, ExternalLink, Globe, MousePointerClick } from "lucide-react";
 import { useState } from "react";
-import {
-  CircleDashed,
-  ExternalLink,
-  Globe,
-  MousePointerClick,
-} from "lucide-react";
-import type { ToolCall } from "@/types/chat";
 import { extractBrowserAction, extractUrl } from "@/lib/agent-ui";
+import type { ToolCall } from "@/types/chat";
 import { CopyButton, DisclosureChevron } from "./shared";
 
 interface BrowserBlockProps {
@@ -31,11 +26,7 @@ interface BrowserBlockProps {
   duration?: string;
 }
 
-export function BrowserBlock({
-  toolCall,
-  inFlight = false,
-  duration,
-}: BrowserBlockProps) {
+export function BrowserBlock({ toolCall, inFlight = false, duration }: BrowserBlockProps) {
   const [open, setOpen] = useState(false);
   const action = extractBrowserAction(toolCall.args);
   const url = extractUrl(toolCall.args);
@@ -44,8 +35,7 @@ export function BrowserBlock({
 
   const x = toolCall.args?.["x"];
   const y = toolCall.args?.["y"];
-  const coords =
-    typeof x === "number" && typeof y === "number" ? `${x}, ${y}` : null;
+  const coords = typeof x === "number" && typeof y === "number" ? `${x}, ${y}` : null;
 
   return (
     <div
@@ -65,9 +55,7 @@ export function BrowserBlock({
               {action}
             </span>
           ) : (
-            <span className="shrink-0 text-[11px] text-muted-foreground">
-              browser
-            </span>
+            <span className="shrink-0 text-[11px] text-muted-foreground">browser</span>
           )}
           <span
             className={`min-w-0 flex-1 truncate font-mono text-[11px] ${url ? "text-foreground/80" : "text-muted-foreground"}`}
@@ -113,10 +101,7 @@ export function BrowserBlock({
           )}
           {url && (
             <div className="flex items-center gap-1 border-t border-border/40 px-3 py-1">
-              <ExternalLink
-                className="size-3 text-muted-foreground/60"
-                aria-hidden="true"
-              />
+              <ExternalLink className="size-3 text-muted-foreground/60" aria-hidden="true" />
               <a
                 href={url}
                 target="_blank"

@@ -33,7 +33,10 @@ function parseStringList(val: unknown): string[] {
       const parsed = JSON.parse(val);
       if (Array.isArray(parsed)) return parsed.map(String);
     } catch {
-      return val.split(",").map((s) => s.trim()).filter(Boolean);
+      return val
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
     }
   }
   return [];
@@ -98,18 +101,25 @@ export function normalizeBot(raw: Record<string, unknown>): BotProfile {
         : typeof source["last_heartbeat_at"] === "string"
           ? source["last_heartbeat_at"]
           : null,
-    succession_fallback: typeof source["succession_fallback"] === "string" ? source["succession_fallback"] : null,
+    succession_fallback:
+      typeof source["succession_fallback"] === "string" ? source["succession_fallback"] : null,
     // Backend returns null for bots with no recorded runs (unverified).
     // Never coerce null → 1 — that would fabricate a perfect score.
-    reputation_score: typeof source["reputation_score"] === "number" ? source["reputation_score"] : null,
+    reputation_score:
+      typeof source["reputation_score"] === "number" ? source["reputation_score"] : null,
     task_stats: taskStats,
-    routines: Array.isArray(source["routines"]) ? (source["routines"] as Array<Record<string, unknown>>) : [],
+    routines: Array.isArray(source["routines"])
+      ? (source["routines"] as Array<Record<string, unknown>>)
+      : [],
     created_at: typeof source["created_at"] === "string" ? source["created_at"] : null,
     updated_at: typeof source["updated_at"] === "string" ? source["updated_at"] : null,
     unread_count: unreadCount,
-    last_message_preview: typeof source["last_message_preview"] === "string" ? source["last_message_preview"] : null,
-    last_message_at: typeof source["last_message_at"] === "number" ? source["last_message_at"] : null,
-    last_message_sender: typeof source["last_message_sender"] === "string" ? source["last_message_sender"] : null,
+    last_message_preview:
+      typeof source["last_message_preview"] === "string" ? source["last_message_preview"] : null,
+    last_message_at:
+      typeof source["last_message_at"] === "number" ? source["last_message_at"] : null,
+    last_message_sender:
+      typeof source["last_message_sender"] === "string" ? source["last_message_sender"] : null,
     last_message_withheld: source["last_message_withheld"] === true,
     // No recorded smoke => "created · unverified". The badge may not infer a
     // verdict the server did not record.
@@ -281,7 +291,9 @@ export async function fetchBotTemplates(): Promise<BotTemplate[]> {
       avatar: text(t["avatar"]),
       department: text(t["department"]),
       reports_to: typeof t["reports_to"] === "string" ? t["reports_to"] : null,
-      responsibilities: Array.isArray(t["responsibilities"]) ? (t["responsibilities"] as string[]) : [],
+      responsibilities: Array.isArray(t["responsibilities"])
+        ? (t["responsibilities"] as string[])
+        : [],
       capabilities: Array.isArray(t["capabilities"]) ? (t["capabilities"] as string[]) : [],
     }))
     .filter((t) => t.name !== "");
@@ -490,7 +502,9 @@ export async function forgeBot(input: BotCreateInput): Promise<BotForgeResult> {
     rolledBack: data["rolled_back"] === true,
     steps: Array.isArray(data["steps"]) ? (data["steps"] as string[]) : [],
     warnings: Array.isArray(data["warnings"]) ? (data["warnings"] as string[]) : [],
-    rollbackReport: Array.isArray(data["rollback_report"]) ? (data["rollback_report"] as string[]) : [],
+    rollbackReport: Array.isArray(data["rollback_report"])
+      ? (data["rollback_report"] as string[])
+      : [],
     elapsedSeconds: typeof data["elapsed_seconds"] === "number" ? data["elapsed_seconds"] : 0,
     reply: text(data["reply"]),
   };
@@ -648,14 +662,33 @@ export interface BotSmokeBadgeView {
  */
 export function botSmokeBadge(bot: Pick<BotProfile, "smoke"> | null): BotSmokeBadgeView {
   if (!bot) {
-    return { state: "unknown", label: "verification unknown — profile read failed", runId: null, detail: null };
+    return {
+      state: "unknown",
+      label: "verification unknown — profile read failed",
+      runId: null,
+      detail: null,
+    };
   }
   const smoke = bot.smoke ?? null;
-  if (!smoke) return { state: "unverified", label: "created · unverified", runId: null, detail: null };
-  if (smoke.status === "passed") return { state: "passed", label: "smoke passed", runId: smoke.run_id, detail: smoke.detail };
-  if (smoke.status === "failed") return { state: "failed", label: "smoke failed", runId: smoke.run_id, detail: smoke.detail };
-  if (smoke.status === "timeout") return { state: "timeout", label: "smoke timed out", runId: smoke.run_id, detail: smoke.detail };
+  if (!smoke)
+    return { state: "unverified", label: "created · unverified", runId: null, detail: null };
+  if (smoke.status === "passed")
+    return { state: "passed", label: "smoke passed", runId: smoke.run_id, detail: smoke.detail };
+  if (smoke.status === "failed")
+    return { state: "failed", label: "smoke failed", runId: smoke.run_id, detail: smoke.detail };
+  if (smoke.status === "timeout")
+    return {
+      state: "timeout",
+      label: "smoke timed out",
+      runId: smoke.run_id,
+      detail: smoke.detail,
+    };
   // A verdict this build does not know is shown verbatim — never snapped to a
   // label this build picked.
-  return { state: "unknown", label: `smoke ${smoke.status}`, runId: smoke.run_id, detail: smoke.detail };
+  return {
+    state: "unknown",
+    label: `smoke ${smoke.status}`,
+    runId: smoke.run_id,
+    detail: smoke.detail,
+  };
 }

@@ -9,88 +9,84 @@
 // code; only the enclosing function and its inputs are new.
 
 import {
+  type Dispatch,
+  type SetStateAction,
   useCallback,
   useEffect,
   useMemo,
-  useState,
   useRef,
-  type Dispatch,
-  type SetStateAction,
+  useState,
 } from "react";
+import { useMentionPalette } from "@/components/chat/use-mention-palette";
 import {
-  listRooms,
-  getRoom,
-  listDmThreads,
-  groupTree,
-  unreadCount,
-  markSeen,
-  markRoomMessageRead,
-  postToRoom,
-  setRoomTyping,
-  ensureRosterAgent,
-  editRoomMessage,
-  deleteRoomMessage,
-  reactToRoomMessage,
-  forwardRoomMessage,
-  MESSAGE_KINDS,
-  DM_MESSAGE_KINDS,
-  type ChatMsg,
-  type DmThread,
-  type MemberPresence,
-  type TreeNode,
-  OPERATOR,
-} from "@/lib/comm";
-import { listCompanies, type CompanySummary } from "@/lib/company";
-import { listProjects, type Project } from "@/lib/projects";
-import { botFaceDataUrl } from "@/lib/bot-face";
-import { rosterBuckets } from "@/lib/groups-tree";
-import { boundedRecord, DEFAULT_ROOM_CACHE_LIMIT } from "@/lib/bounded-cache";
-import { fetchRoster, sendAgentMessage } from "@/lib/inbox";
-import { fetchBots } from "@/lib/bots";
-import {
-  type MentionAgent,
-  type MentionRow,
-  countMentionTokens,
-  parseMentions,
-  rosterHandles,
-  departmentRoleIndex,
   applyMention,
   buildMentionRows,
+  countMentionTokens,
+  departmentRoleIndex,
+  type MentionAgent,
+  type MentionRow,
+  parseMentions,
+  rosterHandles,
 } from "@/lib/agent-mentions";
-import { useMentionPalette } from "@/components/chat/use-mention-palette";
-import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
-import { useAsyncRead } from "@/lib/use-async-read";
-import { runCouncil, type CouncilStrategy } from "@/lib/deliberation";
-import { clockTime, dayLabel as sharedDayLabel } from "@/lib/time";
+import { botFaceDataUrl } from "@/lib/bot-face";
+import { fetchBots } from "@/lib/bots";
+import { boundedRecord, DEFAULT_ROOM_CACHE_LIMIT } from "@/lib/bounded-cache";
 import {
-  isInboundToUser,
-  reReadRoomState,
-  type RoomReadState,
-} from "@/lib/messages-view";
-import { orgEvents } from "@/lib/teamops";
+  type ChatMsg,
+  DM_MESSAGE_KINDS,
+  type DmThread,
+  deleteRoomMessage,
+  editRoomMessage,
+  ensureRosterAgent,
+  forwardRoomMessage,
+  getRoom,
+  groupTree,
+  listDmThreads,
+  listRooms,
+  MESSAGE_KINDS,
+  type MemberPresence,
+  markRoomMessageRead,
+  markSeen,
+  OPERATOR,
+  postToRoom,
+  reactToRoomMessage,
+  setRoomTyping,
+  type TreeNode,
+  unreadCount,
+} from "@/lib/comm";
+import { type CompanySummary, listCompanies } from "@/lib/company";
+import { type CouncilStrategy, runCouncil } from "@/lib/deliberation";
+import { type MentionPreviewResponse, previewMentions } from "@/lib/groups-profile";
+import { rosterBuckets } from "@/lib/groups-tree";
 import { asList, errMsg, get } from "@/lib/http";
+import { fetchRoster, sendAgentMessage } from "@/lib/inbox";
+import { isInboundToUser, type RoomReadState, reReadRoomState } from "@/lib/messages-view";
+import { listProjects, type Project } from "@/lib/projects";
+import { orgEvents } from "@/lib/teamops";
+import { clockTime, dayLabel as sharedDayLabel } from "@/lib/time";
+import { useAsyncRead } from "@/lib/use-async-read";
 import { followVisibility } from "@/lib/visibility";
 import {
-  searchFailureReason,
-  searchWorkspace,
-  type SearchableMessage,
-  type SearchableRoom,
-} from "./search";
-import {
+  type AttentionKind,
   attentionOf,
+  INBOX_CHIPS,
+  type InboxItem,
+  type InboxScope,
   inboxSections,
   matchesScope,
   resolveUnread,
-  INBOX_CHIPS,
-  type AttentionKind,
-  type InboxItem,
-  type InboxScope,
 } from "./inbox";
-import { resolvePresence } from "./roster";
-import type { Conv, Filter, Selection } from "./types";
 import { isPlainArrow } from "./keymap";
-import type { RoomPresence } from "./use-room-presence";
+import { resolvePresence } from "./roster";
+import {
+  type SearchableMessage,
+  type SearchableRoom,
+  searchFailureReason,
+  searchWorkspace,
+} from "./search";
+import type { Conv, Filter, Selection } from "./types";
 import type { RoomActivityApi } from "./use-room-activity";
+import type { RoomPresence } from "./use-room-presence";
 
 /** The shell props the list reads. */
 interface RoomListProps {
@@ -138,23 +134,17 @@ export function useRoomList({
   presence,
   activity,
 }: RoomListInput) {
-  const {
-    membersByRoom,
-    membersError,
-    rosters,
-    rosterErrors,
-    loadMembers,
-  } = presence;
+  const { membersByRoom, membersError, rosters, rosterErrors, loadMembers } = presence;
   const { activityByRoom, loadActivity } = activity;
 
-/** One organized row: the attention model's fields plus its conversation. */
-interface InboxRow extends InboxItem {
-  conv: Conv;
-}
+  /** One organized row: the attention model's fields plus its conversation. */
+  interface InboxRow extends InboxItem {
+    conv: Conv;
+  }
 
-  const [rooms, setRooms] = useState<
-    Array<{ name: string; members: string[]; status: string }>
-  >([]);
+  const [rooms, setRooms] = useState<Array<{ name: string; members: string[]; status: string }>>(
+    [],
+  );
   const [dms, setDms] = useState<DmThread[]>([]);
   const [roomMsgs, setRoomMsgs] = useState<Record<string, ChatMsg[]>>({});
   const [roster, setRoster] = useState<
@@ -252,79 +242,82 @@ interface InboxRow extends InboxItem {
     return map;
   }, [botAvatars, roster]);
 
-  const load = useCallback(async (quiet = false) => {
-    if (!quiet) setLoading(true);
-    setError(null);
-    try {
-      // Each list settles independently: one failed fetch flags only that
-      // list as unavailable — never a silent empty array.
-      const [roomsRes, eventsRes, treeRes] = await Promise.allSettled([
-        listRooms(),
-        orgEvents(15),
-        groupTree(),
-      ]);
-      if (treeRes.status === "fulfilled") {
-        setTree(treeRes.value);
-        setTreeError(null);
-      } else {
-        // The forest is what makes subgroups visible at all, so a failed read
-        // is surfaced rather than leaving the sidebar looking like every group
-        // is a leaf.
-        setTreeError(errMsg(treeRes.reason));
-      }
-      if (roomsRes.status === "fulfilled") {
-        setRooms(roomsRes.value);
-        setRoomsError(null);
-      } else {
-        setRoomsError(errMsg(roomsRes.reason));
-      }
-      if (eventsRes.status === "fulfilled") {
-        setEvents(eventsRes.value);
-        setEventsError(null);
-      } else {
-        setEventsError(errMsg(eventsRes.reason));
-      }
-      let tid = props.threadId;
-      if (!tid) {
-        try {
-          const thrRes = await get<Record<string, unknown>>("/threads");
-          const list = asList(thrRes, ["data", "threads"]);
-          if (list.length > 0 && (list[0] as Record<string, unknown>)?.["id"]) {
-            tid = String((list[0] as Record<string, unknown>)["id"]);
-          }
-        } catch {
-          tid = "default";
-        }
-      }
-      if (tid) {
-        const [dmsRes, rosterRes] = await Promise.allSettled([
-          listDmThreads(tid),
-          fetchRoster(tid),
+  const load = useCallback(
+    async (quiet = false) => {
+      if (!quiet) setLoading(true);
+      setError(null);
+      try {
+        // Each list settles independently: one failed fetch flags only that
+        // list as unavailable — never a silent empty array.
+        const [roomsRes, eventsRes, treeRes] = await Promise.allSettled([
+          listRooms(),
+          orgEvents(15),
+          groupTree(),
         ]);
-        if (dmsRes.status === "fulfilled") {
-          setDms(dmsRes.value);
+        if (treeRes.status === "fulfilled") {
+          setTree(treeRes.value);
+          setTreeError(null);
+        } else {
+          // The forest is what makes subgroups visible at all, so a failed read
+          // is surfaced rather than leaving the sidebar looking like every group
+          // is a leaf.
+          setTreeError(errMsg(treeRes.reason));
+        }
+        if (roomsRes.status === "fulfilled") {
+          setRooms(roomsRes.value);
+          setRoomsError(null);
+        } else {
+          setRoomsError(errMsg(roomsRes.reason));
+        }
+        if (eventsRes.status === "fulfilled") {
+          setEvents(eventsRes.value);
+          setEventsError(null);
+        } else {
+          setEventsError(errMsg(eventsRes.reason));
+        }
+        let tid = props.threadId;
+        if (!tid) {
+          try {
+            const thrRes = await get<Record<string, unknown>>("/threads");
+            const list = asList(thrRes, ["data", "threads"]);
+            if (list.length > 0 && (list[0] as Record<string, unknown>)?.["id"]) {
+              tid = String((list[0] as Record<string, unknown>)["id"]);
+            }
+          } catch {
+            tid = "default";
+          }
+        }
+        if (tid) {
+          const [dmsRes, rosterRes] = await Promise.allSettled([
+            listDmThreads(tid),
+            fetchRoster(tid),
+          ]);
+          if (dmsRes.status === "fulfilled") {
+            setDms(dmsRes.value);
+            setDmsError(null);
+          } else {
+            setDmsError(errMsg(dmsRes.reason));
+          }
+          if (rosterRes.status === "fulfilled") {
+            setRoster(rosterRes.value);
+            setRosterError(null);
+          } else {
+            setRosterError(errMsg(rosterRes.reason));
+          }
+        } else {
+          setDms([]);
+          setRoster([]);
           setDmsError(null);
-        } else {
-          setDmsError(errMsg(dmsRes.reason));
-        }
-        if (rosterRes.status === "fulfilled") {
-          setRoster(rosterRes.value);
           setRosterError(null);
-        } else {
-          setRosterError(errMsg(rosterRes.reason));
         }
-      } else {
-        setDms([]);
-        setRoster([]);
-        setDmsError(null);
-        setRosterError(null);
+      } catch (e) {
+        if (!quiet) setError(errMsg(e));
+      } finally {
+        if (!quiet) setLoading(false);
       }
-    } catch (e) {
-      if (!quiet) setError(errMsg(e));
-    } finally {
-      if (!quiet) setLoading(false);
-    }
-  }, [props.threadId, setError]);
+    },
+    [props.threadId, setError],
+  );
 
   // External sync: a thread change invalidates the previous thread's room
   // state, and the fresh read comes from the Gateway (no render-time
@@ -364,50 +357,49 @@ interface InboxRow extends InboxItem {
     };
   }, [live, load]);
 
-  const openRoom = useCallback(async (name: string) => {
-    // Re-opening the room already on screen is a re-read, not a new
-    // selection. Replacing `sel` with a fresh object tore down the room's SSE
-    // effect and resubscribed it, and that subscription's first open reloaded
-    // the room again - a subscription that re-created itself forever.
-    setSel((prev) =>
-      prev && prev.kind === "group" && prev.name === name
-        ? prev
-        : { kind: "group", name },
-    );
-    // A live event re-reads the room already on screen. Resetting the read to
-    // "loading" unmounted the transcript and its scroll position on every
-    // message, so an already-readable room keeps its state until the re-read
-    // settles (a failed re-read still reports its failure).
-    setRoomRead((prev) => reReadRoomState(prev, name));
-    setRoomReadError(null);
-    // The open room is never the evicted one: re-touch its cached entry on
-    // selection, so the LRU order puts it newest even when this read is slow
-    // or fails and a later room insert has to choose an entry to drop.
-    setRoomMsgs((prev) => {
-      const cached = prev[name];
-      return cached === undefined
-        ? prev
-        : boundedRecord(prev, name, cached, DEFAULT_ROOM_CACHE_LIMIT);
-    });
-    // The roster is fetched alongside the transcript, and settles on its own:
-    // a failed member read must not blank a room whose messages arrived fine.
-    void loadMembers(name);
-    try {
-      const room = await getRoom(name);
-      setRoomMsgs((prev) =>
-        boundedRecord(prev, name, room.messages, DEFAULT_ROOM_CACHE_LIMIT),
+  const openRoom = useCallback(
+    async (name: string) => {
+      // Re-opening the room already on screen is a re-read, not a new
+      // selection. Replacing `sel` with a fresh object tore down the room's SSE
+      // effect and resubscribed it, and that subscription's first open reloaded
+      // the room again - a subscription that re-created itself forever.
+      setSel((prev) =>
+        prev && prev.kind === "group" && prev.name === name ? prev : { kind: "group", name },
       );
-      setRoomRead({ name, state: "ok" });
-      // Read receipts are not written here: the gated effect below owns them,
-      // so an SSE-driven re-read while the tab is hidden or the reader is
-      // scrolled up cannot claim the newest message was seen.
-    } catch (e) {
-      // A failed read is NOT an empty room, and it is not a quiet one either.
-      setRoomRead({ name, state: "failed" });
-      setRoomReadError(errMsg(e));
-      setError(errMsg(e));
-    }
-  }, [loadMembers, setError, setSel]);
+      // A live event re-reads the room already on screen. Resetting the read to
+      // "loading" unmounted the transcript and its scroll position on every
+      // message, so an already-readable room keeps its state until the re-read
+      // settles (a failed re-read still reports its failure).
+      setRoomRead((prev) => reReadRoomState(prev, name));
+      setRoomReadError(null);
+      // The open room is never the evicted one: re-touch its cached entry on
+      // selection, so the LRU order puts it newest even when this read is slow
+      // or fails and a later room insert has to choose an entry to drop.
+      setRoomMsgs((prev) => {
+        const cached = prev[name];
+        return cached === undefined
+          ? prev
+          : boundedRecord(prev, name, cached, DEFAULT_ROOM_CACHE_LIMIT);
+      });
+      // The roster is fetched alongside the transcript, and settles on its own:
+      // a failed member read must not blank a room whose messages arrived fine.
+      void loadMembers(name);
+      try {
+        const room = await getRoom(name);
+        setRoomMsgs((prev) => boundedRecord(prev, name, room.messages, DEFAULT_ROOM_CACHE_LIMIT));
+        setRoomRead({ name, state: "ok" });
+        // Read receipts are not written here: the gated effect below owns them,
+        // so an SSE-driven re-read while the tab is hidden or the reader is
+        // scrolled up cannot claim the newest message was seen.
+      } catch (e) {
+        // A failed read is NOT an empty room, and it is not a quiet one either.
+        setRoomRead({ name, state: "failed" });
+        setRoomReadError(errMsg(e));
+        setError(errMsg(e));
+      }
+    },
+    [loadMembers, setError, setSel],
+  );
 
   /**
    * Open the room another surface asked for, then acknowledge it.
@@ -535,9 +527,7 @@ interface InboxRow extends InboxItem {
         unread: unreadMeasured ? unreadCount(`group:${r.name}`, safeMsgs) : 0,
         unreadReported: unreadMeasured,
         projectId,
-        companyId: projectId
-          ? (roomScopes.companyByProject[projectId] ?? null)
-          : null,
+        companyId: projectId ? (roomScopes.companyByProject[projectId] ?? null) : null,
         scopeState: roomScopes.stateByRoom[r.name] ?? null,
         members: members,
       };
@@ -549,8 +539,7 @@ interface InboxRow extends InboxItem {
         id: d.id,
         kind: "dm" as const,
         title: d.peer,
-        subtitle:
-          roster.find((x) => x.name === d.peer)?.status || "direct thread",
+        subtitle: roster.find((x) => x.name === d.peer)?.status || "direct thread",
         lastText: last ? last.content.slice(0, 80) : "No messages yet",
         lastAt: last?.at ?? null,
         unread: unreadCount(d.id, dMessages),
@@ -570,29 +559,30 @@ interface InboxRow extends InboxItem {
    * from the group forest. An unread count that was never measured becomes
    * `null` here - the one place that translation happens.
    */
-  const inboxItem = useCallback((c: Conv): InboxItem => {
-    const room = c.kind === "group" ? c.title.slice(2) : null;
-    const messages: ChatMsg[] =
-      c.kind === "group"
-        ? (roomMsgs[c.title.slice(2)] ?? [])
-        : (dms.find((d) => d.id === c.id)?.messages ?? []);
-    return {
-      id: c.id,
-      kind: c.kind,
-      messages,
-      unread: resolveUnread({
-        count: c.unread,
-        reported: c.unreadReported !== false,
-      }).count,
-      projectId: c.projectId ?? null,
-      companyId: c.companyId ?? null,
-      scopeState: c.scopeState ?? null,
-      activity: room
-        ? (activityByRoom[room]?.agents.map((a) => a.activity) ?? null)
-        : null,
-      presence: room ? (membersByRoom[room]?.map((m) => m.state) ?? null) : null,
-    };
-  }, [roomMsgs, dms, activityByRoom, membersByRoom]);
+  const inboxItem = useCallback(
+    (c: Conv): InboxItem => {
+      const room = c.kind === "group" ? c.title.slice(2) : null;
+      const messages: ChatMsg[] =
+        c.kind === "group"
+          ? (roomMsgs[c.title.slice(2)] ?? [])
+          : (dms.find((d) => d.id === c.id)?.messages ?? []);
+      return {
+        id: c.id,
+        kind: c.kind,
+        messages,
+        unread: resolveUnread({
+          count: c.unread,
+          reported: c.unreadReported !== false,
+        }).count,
+        projectId: c.projectId ?? null,
+        companyId: c.companyId ?? null,
+        scopeState: c.scopeState ?? null,
+        activity: room ? (activityByRoom[room]?.agents.map((a) => a.activity) ?? null) : null,
+        presence: room ? (membersByRoom[room]?.map((m) => m.state) ?? null) : null,
+      };
+    },
+    [roomMsgs, dms, activityByRoom, membersByRoom],
+  );
 
   /**
    * Every conversation's attention, derived once.
@@ -658,8 +648,10 @@ interface InboxRow extends InboxItem {
   );
 
   /** The shared search narrowing: title or last line, case-insensitive. */
-  const matchesQuery = useCallback((c: Conv, q: string): boolean =>
-    !q || `${c.title} ${c.lastText}`.toLowerCase().includes(q), []);
+  const matchesQuery = useCallback(
+    (c: Conv, q: string): boolean => !q || `${c.title} ${c.lastText}`.toLowerCase().includes(q),
+    [],
+  );
 
   /**
    * Does one conversation pass one filter (plus the shared search text)?
@@ -669,49 +661,49 @@ interface InboxRow extends InboxItem {
    * *asked about*, not necessarily the active one, because each chip counts
    * what it would show if it were pressed.
    */
-  const matchesFilter = useCallback((c: Conv, f: Filter, q: string): boolean => {
-    if (f === "groups" && c.kind !== "group") return false;
-    if (f === "needs-you") {
-      // The attention family that asks for a decision, an answer or a failure
-      // read - the same model the rows, the sections and the header render.
-      const kind = attentionByConv[c.id] ?? null;
-      if (kind !== "approval" && kind !== "input" && kind !== "failure")
+  const matchesFilter = useCallback(
+    (c: Conv, f: Filter, q: string): boolean => {
+      if (f === "groups" && c.kind !== "group") return false;
+      if (f === "needs-you") {
+        // The attention family that asks for a decision, an answer or a failure
+        // read - the same model the rows, the sections and the header render.
+        const kind = attentionByConv[c.id] ?? null;
+        if (kind !== "approval" && kind !== "input" && kind !== "failure") return false;
+      }
+      if (f === "direct" && c.kind !== "dm") return false;
+      if (
+        f === "unread" &&
+        !resolveUnread({ count: c.unread, reported: c.unreadReported !== false }).hasUnread
+      )
         return false;
-    }
-    if (f === "direct" && c.kind !== "dm") return false;
-    if (
-      f === "unread" &&
-      !resolveUnread({ count: c.unread, reported: c.unreadReported !== false })
-        .hasUnread
-    )
-      return false;
-    if (f === "a2u") {
-      // The A→U direction only. A mailbox holds what its agent sent to you
-      // *and* what it sent to other agents, so this asks the loaded rows who
-      // each one was addressed to — never the sender alone, which would count
-      // an `architect → docs-writer` handoff as mail to the operator.
-      if (c.kind !== "dm") return false;
-      const msgs = dms.find((d) => d.id === c.id)?.messages;
-      if (!msgs || !isInboundToUser(msgs, OPERATOR)) return false;
-    }
-    if (f === "decisions" || f === "blockers") {
-      // Only rooms whose history has actually been READ can be searched
-      // for a decision or a blocker. Filtering on `roomMsgs[...] || []`
-      // silently dropped every unopened room, so the filter answered "no
-      // decisions" for a workspace full of them. The unsearchable rooms are
-      // named instead of being treated as clean.
-      const msgs =
-        c.kind === "group"
-          ? roomMsgs[c.title.slice(2)]
-          : dms.find((d) => d.id === c.id)?.messages;
-      if (!msgs) return false;
-      const want =
-        f === "decisions" ? ["decision"] : ["blocker", "warning", "escalation"];
-      if (!msgs.some((m) => want.includes(m.kind))) return false;
-    }
-    if (q && !matchesQuery(c, q)) return false;
-    return true;
-  }, [attentionByConv, dms, roomMsgs, matchesQuery]);
+      if (f === "a2u") {
+        // The A→U direction only. A mailbox holds what its agent sent to you
+        // *and* what it sent to other agents, so this asks the loaded rows who
+        // each one was addressed to — never the sender alone, which would count
+        // an `architect → docs-writer` handoff as mail to the operator.
+        if (c.kind !== "dm") return false;
+        const msgs = dms.find((d) => d.id === c.id)?.messages;
+        if (!msgs || !isInboundToUser(msgs, OPERATOR)) return false;
+      }
+      if (f === "decisions" || f === "blockers") {
+        // Only rooms whose history has actually been READ can be searched
+        // for a decision or a blocker. Filtering on `roomMsgs[...] || []`
+        // silently dropped every unopened room, so the filter answered "no
+        // decisions" for a workspace full of them. The unsearchable rooms are
+        // named instead of being treated as clean.
+        const msgs =
+          c.kind === "group"
+            ? roomMsgs[c.title.slice(2)]
+            : dms.find((d) => d.id === c.id)?.messages;
+        if (!msgs) return false;
+        const want = f === "decisions" ? ["decision"] : ["blocker", "warning", "escalation"];
+        if (!msgs.some((m) => want.includes(m.kind))) return false;
+      }
+      if (q && !matchesQuery(c, q)) return false;
+      return true;
+    },
+    [attentionByConv, dms, roomMsgs, matchesQuery],
+  );
 
   const query = search.trim().toLowerCase();
   /**
@@ -721,19 +713,12 @@ interface InboxRow extends InboxItem {
    */
   const searchActive = query.length > 0;
   const searchHits = useMemo(
-    () =>
-      searchWorkspace(
-        { messages: searchableMessages, rooms: searchableRooms },
-        query,
-      ),
+    () => searchWorkspace({ messages: searchableMessages, rooms: searchableRooms }, query),
     [searchableMessages, searchableRooms, query],
   );
   /** Rooms whose history was never opened, so message search cannot see them. */
   const searchUnreadRooms = useMemo(
-    () =>
-      rooms
-        .filter((r) => !Object.hasOwn(roomMsgs, r.name))
-        .map((r) => r.name),
+    () => rooms.filter((r) => !Object.hasOwn(roomMsgs, r.name)).map((r) => r.name),
     [rooms, roomMsgs],
   );
   /**
@@ -840,11 +825,7 @@ interface InboxRow extends InboxItem {
     });
   }, [roomMsgList, roomSearch]);
 
-  const activeTitle = sel
-    ? sel.kind === "group"
-      ? `# ${sel.name}`
-      : sel.peer
-    : "";
+  const activeTitle = sel ? (sel.kind === "group" ? `# ${sel.name}` : sel.peer) : "";
   const activeMembers = sel
     ? sel.kind === "group"
       ? rooms.find((r) => r.name === sel.name)?.members || []
@@ -866,8 +847,7 @@ interface InboxRow extends InboxItem {
       : (dms.find((d) => d.peer === sel.peer)?.id ?? `dm:${sel.peer}`)
     : null;
   /** The open conversation's attention, from the same map every row reads. */
-  const activeAttention =
-    activeConvId !== null ? (attentionByConv[activeConvId] ?? null) : null;
+  const activeAttention = activeConvId !== null ? (attentionByConv[activeConvId] ?? null) : null;
   /**
    * The open conversation's row, and the project/company it is bound to.
    *
@@ -878,14 +858,12 @@ interface InboxRow extends InboxItem {
    */
   const activeConv =
     activeConvId !== null ? (allConvs.find((c) => c.id === activeConvId) ?? null) : null;
-  const activeProject =
-    activeConv?.projectId
-      ? (groupProjects.find((p) => p.id === activeConv.projectId) ?? null)
-      : null;
-  const activeCompany =
-    activeConv?.companyId
-      ? (groupCompanies.find((c) => c.company_id === activeConv.companyId) ?? null)
-      : null;
+  const activeProject = activeConv?.projectId
+    ? (groupProjects.find((p) => p.id === activeConv.projectId) ?? null)
+    : null;
+  const activeCompany = activeConv?.companyId
+    ? (groupCompanies.find((c) => c.company_id === activeConv.companyId) ?? null)
+    : null;
 
   /**
    * The measured roster for the open room.
@@ -897,9 +875,7 @@ interface InboxRow extends InboxItem {
   // The direct counterpart's one roster entry and presence answer, shared by
   // every field the DM's two-member roster states.
   const peerRoster =
-    sel && sel.kind !== "group"
-      ? roster.find((r) => r.name === sel.peer)
-      : undefined;
+    sel && sel.kind !== "group" ? roster.find((r) => r.name === sel.peer) : undefined;
   const peerPresence = resolvePresence(peerRoster?.status);
   const activePresence: MemberPresence[] = sel
     ? sel.kind === "group"
@@ -925,13 +901,10 @@ interface InboxRow extends InboxItem {
           },
         ]
     : [];
-  const activeMembersError =
-    sel?.kind === "group" ? (membersError[sel.name] ?? null) : null;
+  const activeMembersError = sel?.kind === "group" ? (membersError[sel.name] ?? null) : null;
   /** The split roster for the open group: direct / inherited / rule-matched. */
-  const activeRoster =
-    sel?.kind === "group" ? (rosters[sel.name] ?? null) : null;
-  const activeRosterError =
-    sel?.kind === "group" ? (rosterErrors[sel.name] ?? null) : null;
+  const activeRoster = sel?.kind === "group" ? (rosters[sel.name] ?? null) : null;
+  const activeRosterError = sel?.kind === "group" ? (rosterErrors[sel.name] ?? null) : null;
   const activeBuckets = rosterBuckets(
     activeRoster,
     (id) => tree.find((n) => n.room_id === id)?.name ?? id,
@@ -1011,8 +984,7 @@ interface InboxRow extends InboxItem {
 
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  const lastMsgId =
-    sel && sel.kind === "group" ? (roomMsgs[sel.name] ?? []).at(-1)?.id : undefined;
+  const lastMsgId = sel && sel.kind === "group" ? (roomMsgs[sel.name] ?? []).at(-1)?.id : undefined;
 
   const transcriptRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
@@ -1036,8 +1008,7 @@ interface InboxRow extends InboxItem {
     () => typeof document === "undefined" || document.visibilityState !== "hidden",
   );
   useEffect(() => {
-    const onVisibility = () =>
-      setPageVisible(document.visibilityState !== "hidden");
+    const onVisibility = () => setPageVisible(document.visibilityState !== "hidden");
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
@@ -1094,9 +1065,7 @@ interface InboxRow extends InboxItem {
   const typingPing = useRef<number | null>(null);
 
   /** The message open in the inline editor; only one at a time. */
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(
-    null,
-  );
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   /** Per-message in-flight state, so one row's spinner cannot disable another's. */
   const [busyMsg, setBusyMsg] = useState<Record<string, boolean>>({});
@@ -1156,7 +1125,10 @@ interface InboxRow extends InboxItem {
    * thread, a verdict kind, and the card's id in `reply_to`, so a room's
    * decision history is a queryable message log rather than prose.
    */
-  const answerCard = async (card: ChatMsg, verdict: "accept" | "decline" | "approve" | "reject") => {
+  const answerCard = async (
+    card: ChatMsg,
+    verdict: "accept" | "decline" | "approve" | "reject",
+  ) => {
     if (sel?.kind !== "group") return;
     const verdictKind =
       card.kind === "review"
@@ -1167,7 +1139,9 @@ interface InboxRow extends InboxItem {
           ? "task_accepted"
           : "task_declined";
     const note =
-      verdict === "accept" || verdict === "approve" ? "Approved by the operator." : "Declined by the operator.";
+      verdict === "accept" || verdict === "approve"
+        ? "Approved by the operator."
+        : "Declined by the operator.";
     try {
       await postToRoom(sel.name, OPERATOR, note, verdictKind, card.id);
       void openRoom(sel.name);
@@ -1189,9 +1163,12 @@ interface InboxRow extends InboxItem {
 
   // The ping is ref-held like the room's typing auto-clear, so it is released
   // with the workspace: a pending frame must not fire after it is gone.
-  useEffect(() => () => {
-    if (typingPing.current) window.clearTimeout(typingPing.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (typingPing.current) window.clearTimeout(typingPing.current);
+    },
+    [],
+  );
 
   const markBusy = (id: string, on: boolean) =>
     setBusyMsg((prev) => {
@@ -1289,9 +1266,7 @@ interface InboxRow extends InboxItem {
 
   /** The palette row the arrow keys act on, clamped to what it is showing. */
   const activeMention =
-    mentionRows.length === 0
-      ? -1
-      : Math.min(mentionIndex, mentionRows.length - 1);
+    mentionRows.length === 0 ? -1 : Math.min(mentionIndex, mentionRows.length - 1);
 
   /**
    * Apply one palette row: the token written is `row.token` verbatim.
@@ -1364,13 +1339,7 @@ interface InboxRow extends InboxItem {
     if (sel?.kind === "group") {
       setSending(true);
       try {
-        await postToRoom(
-          sel.name,
-          OPERATOR,
-          draft.trim(),
-          effectiveKind,
-          replyTo?.id ?? null,
-        );
+        await postToRoom(sel.name, OPERATOR, draft.trim(), effectiveKind, replyTo?.id ?? null);
         setDraft("");
         // A consumed reply is cleared in the same commit as the send it
         // belonged to: leaving it would silently re-attach the next message
@@ -1385,13 +1354,7 @@ interface InboxRow extends InboxItem {
     } else if (sel?.kind === "dm" && props.threadId) {
       setSending(true);
       try {
-        await sendAgentMessage(
-          props.threadId,
-          OPERATOR,
-          sel.peer,
-          draft.trim(),
-          effectiveKind,
-        );
+        await sendAgentMessage(props.threadId, OPERATOR, sel.peer, draft.trim(), effectiveKind);
         setDraft("");
         await load(true);
       } catch (e) {
@@ -1476,10 +1439,7 @@ interface InboxRow extends InboxItem {
     try {
       await navigator.clipboard.writeText(m.content);
       setCopied(m.id);
-      window.setTimeout(
-        () => setCopied((cur) => (cur === m.id ? null : cur)),
-        1500,
-      );
+      window.setTimeout(() => setCopied((cur) => (cur === m.id ? null : cur)), 1500);
     } catch (e) {
       setError(errMsg(e));
     }
@@ -1489,11 +1449,7 @@ interface InboxRow extends InboxItem {
     if (council.topic.trim().length < 2 || council.busy) return;
     setCouncil((c) => ({ ...c, busy: true, result: null }));
     try {
-      const verdict = await runCouncil(
-        council.topic.trim(),
-        council.strategy,
-        3,
-      );
+      const verdict = await runCouncil(council.topic.trim(), council.strategy, 3);
       setCouncil((c) => ({ ...c, busy: false, result: verdict }));
     } catch (e) {
       setError(errMsg(e));
@@ -1527,7 +1483,6 @@ interface InboxRow extends InboxItem {
 
   const dayLabel = useCallback((at: string | null) => sharedDayLabel(at) ?? "", []);
 
-
   /** The quoted row a reply points at, or null when it was deleted/unknown. */
   const quoted = (m: ChatMsg): ChatMsg | null => {
     if (!m.replyTo) return null;
@@ -1550,21 +1505,11 @@ interface InboxRow extends InboxItem {
     // belongs to the platform: only a bare arrow moves roving focus, or the
     // same keypress would both move focus and open a conversation.
     if (!isPlainArrow(e)) return;
-    if (
-      e.key !== "ArrowDown" &&
-      e.key !== "ArrowUp" &&
-      e.key !== "Home" &&
-      e.key !== "End"
-    )
-      return;
-    const rows = convListRef.current?.querySelectorAll<HTMLButtonElement>(
-      "[data-conv-row]",
-    );
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+    const rows = convListRef.current?.querySelectorAll<HTMLButtonElement>("[data-conv-row]");
     if (!rows || rows.length === 0) return;
     e.preventDefault();
-    const here = Array.from(rows).indexOf(
-      document.activeElement as HTMLButtonElement,
-    );
+    const here = Array.from(rows).indexOf(document.activeElement as HTMLButtonElement);
     const target =
       here === -1
         ? e.key === "End"

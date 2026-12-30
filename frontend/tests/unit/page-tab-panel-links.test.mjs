@@ -117,7 +117,7 @@ test("the shared tab panel derives its accessible ids from the same base", () =>
   assert.match(sectionTabs, /import\s*\{ PageTabs, pageTabIds \} from "@\/components\/patterns"/);
   assert.match(
     sectionTabs,
-    /<SectionTabPanel key=\{item\.id\} id=\{item\.id\} active=\{props\.activeId === item\.id\} baseId=\{props\.baseId\}>/,
+    /<SectionTabPanel\s+key=\{item\.id\}\s+id=\{item\.id\}\s+active=\{props\.activeId === item\.id\}\s+baseId=\{props\.baseId\}\s*>/,
   );
   assert.match(panelFrame, /const ids = pageTabIds\(props\.baseId, props\.id\);/);
   assert.match(panelFrame, /id=\{ids\.panel\}/);

@@ -1,13 +1,11 @@
 "use client";
 
-import type React from "react";
-import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   Blocks,
+  ChevronRight,
   CircleDollarSign,
   CircleHelp,
-  ChevronRight,
   Cpu,
   Database,
   Gauge,
@@ -18,16 +16,22 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react";
-
-import { Badge } from "@/components/ui";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 import { LoadIndicator } from "@/components/common/LoadIndicator";
-import { type Probe, probeAll } from "@/lib/system";
-import { type Connectivity, connectivityView, fetchConnectivity, recheckConnectivity } from "@/lib/network";
+import { Badge } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import {
+  type Connectivity,
+  connectivityView,
+  fetchConnectivity,
+  recheckConnectivity,
+} from "@/lib/network";
+import { type Probe, probeAll } from "@/lib/system";
+import { fetchSystemVitals, type SystemVitals } from "@/lib/systemMonitor";
 import { followVisibility } from "@/lib/visibility";
 import { formatGiB } from "@/lib/vitals-format";
 import { type ConsoleStats, fetchConsoleStats, fetchOpsVersion } from "@/lib/workspace";
-import { type SystemVitals, fetchSystemVitals } from "@/lib/systemMonitor";
 
 /**
  * Live vitals for the whole workspace, sourced from the Gateway.
@@ -152,7 +156,10 @@ function compactNumber(n: number): string {
  *   reported** in words, because a bare dash next to the word "cost" reads as
  *   a measured zero.
  */
-export function costView(cost: number | null, currency: string | null): {
+export function costView(
+  cost: number | null,
+  currency: string | null,
+): {
   value: string;
   label: string;
   title: string;
@@ -270,7 +277,10 @@ function Cluster({
   const body = (
     <>
       {onOpen && (
-        <span className="self-stretch px-1.5 flex items-center text-muted-foreground/60 group-hover/cluster:text-foreground transition-colors" aria-hidden="true">
+        <span
+          className="self-stretch px-1.5 flex items-center text-muted-foreground/60 group-hover/cluster:text-foreground transition-colors"
+          aria-hidden="true"
+        >
           <ChevronRight className="size-3.5" />
         </span>
       )}
@@ -280,7 +290,11 @@ function Cluster({
 
   if (!onOpen) {
     return (
-      <fieldset aria-label={label} title={title} className="m-0 min-w-0 p-0 inline-flex items-stretch divide-x divide-border/60 rounded-xl border border-border/60 bg-card/40">
+      <fieldset
+        aria-label={label}
+        title={title}
+        className="m-0 min-w-0 p-0 inline-flex items-stretch divide-x divide-border/60 rounded-xl border border-border/60 bg-card/40"
+      >
         {body}
       </fieldset>
     );
@@ -438,7 +452,10 @@ function ConnectivityRetry({
   error: string | null;
 }) {
   return (
-    <span className="inline-flex items-center px-2 py-1" data-internet-retry={pending ? "in-flight" : "idle"}>
+    <span
+      className="inline-flex items-center px-2 py-1"
+      data-internet-retry={pending ? "in-flight" : "idle"}
+    >
       <button
         type="button"
         onClick={onRetry}
@@ -451,9 +468,14 @@ function ConnectivityRetry({
             ? `The last retry did not run: ${error}`
             : "Ask the backend to measure the link now, through the same probe its own poll loop uses. The backend also keeps retrying on its own schedule."
         }
-        aria-label={pending ? "Re-checking the internet connection" : "Retry the internet connection check"}
+        aria-label={
+          pending ? "Re-checking the internet connection" : "Retry the internet connection check"
+        }
       >
-        <RefreshCw className={`size-3 shrink-0 ${pending ? "animate-spin" : ""}`} aria-hidden="true" />
+        <RefreshCw
+          className={`size-3 shrink-0 ${pending ? "animate-spin" : ""}`}
+          aria-hidden="true"
+        />
         <span className="font-medium">{pending ? "Retrying…" : "Retry"}</span>
       </button>
       {error && (
@@ -493,7 +515,9 @@ export function VitalsStrip({
 }) {
   const s = vitals.stats;
   const host = vitals.host;
-  const subsystems = vitals.probes.filter((p) => (VITALS_SUBSYSTEM_KEYS as readonly string[]).includes(p.key));
+  const subsystems = vitals.probes.filter((p) =>
+    (VITALS_SUBSYSTEM_KEYS as readonly string[]).includes(p.key),
+  );
   const readyCount = subsystems.filter((p) => p.ok).length;
   // The subsurfaces that did NOT answer, carried up into the ratio's tooltip.
   // The per-subsystem chips used to render each reason in the row; they were
@@ -582,9 +606,18 @@ export function VitalsStrip({
             controls are never nested. A healthy row stays quiet: the server's
             "Connectivity confirmed." sentence is not repeated beside a green
             dot, the same rule every passing subsystem row follows. */}
-        <span className="inline-flex items-center" data-connectivity-state={vitals.connectivity?.state ?? "unmeasured"}>
+        <span
+          className="inline-flex items-center"
+          data-connectivity-state={vitals.connectivity?.state ?? "unmeasured"}
+        >
           <Metric
-            icon={link.tone === "red" || link.tone === "gray" ? <WifiOff className="size-3" /> : <Wifi className="size-3" />}
+            icon={
+              link.tone === "red" || link.tone === "gray" ? (
+                <WifiOff className="size-3" />
+              ) : (
+                <Wifi className="size-3" />
+              )
+            }
             value={link.value}
             label={link.label}
             emphasis={link.tone === "red"}
@@ -606,7 +639,11 @@ export function VitalsStrip({
             <Metric
               icon={<LoadIndicator variant="dot" percent={host.ram.percent} label="Host RAM" />}
               value={`${formatGiB(host.ram.used_mb)}/${formatGiB(host.ram.total_mb)}`}
-              label={host.ram.percent === null ? "RAM % not reported" : `RAM ${host.ram.percent.toFixed(0)}%`}
+              label={
+                host.ram.percent === null
+                  ? "RAM % not reported"
+                  : `RAM ${host.ram.percent.toFixed(0)}%`
+              }
               emphasis
               title={
                 host.ram.percent === null
@@ -632,7 +669,11 @@ export function VitalsStrip({
       </Cluster>
 
       {link.canRetry && onRetryConnectivity && (
-        <ConnectivityRetry onRetry={onRetryConnectivity} pending={rechecking} error={recheckError} />
+        <ConnectivityRetry
+          onRetry={onRetryConnectivity}
+          pending={rechecking}
+          error={recheckError}
+        />
       )}
 
       {/* ── Cluster 2 · how much work this workspace has done ───────────────── */}
@@ -647,8 +688,18 @@ export function VitalsStrip({
       >
         {s ? (
           <>
-            <Metric icon={<Activity className="size-3" />} value={compactNumber(s.runs)} label="runs" title={`${s.runs} runs recorded on this Gateway, from GET /api/console/stats (total_runs).`} />
-            <Metric icon={<Database className="size-3" />} value={compactNumber(s.threads)} label="chats" title={`${s.threads} conversations stored on this Gateway, from GET /api/console/stats (total_threads).`} />
+            <Metric
+              icon={<Activity className="size-3" />}
+              value={compactNumber(s.runs)}
+              label="runs"
+              title={`${s.runs} runs recorded on this Gateway, from GET /api/console/stats (total_runs).`}
+            />
+            <Metric
+              icon={<Database className="size-3" />}
+              value={compactNumber(s.threads)}
+              label="chats"
+              title={`${s.threads} conversations stored on this Gateway, from GET /api/console/stats (total_threads).`}
+            />
             <Metric
               icon={<Blocks className="size-3" />}
               value={s.agents === null ? "—" : compactNumber(s.agents)}
@@ -659,8 +710,18 @@ export function VitalsStrip({
                   : `${s.agents} custom agent profiles, from GET /api/console/stats (total_agents). Zero means none are defined; a failure to read it renders as "not reported" instead.`
               }
             />
-            <Metric icon={<Sigma className="size-3" />} value={compactNumber(s.tokens)} label="tokens" title={`${s.tokens} model tokens billed to this workspace, from GET /api/console/stats (total_tokens).`} />
-            <Metric icon={<CircleDollarSign className="size-3" />} value={cost.value} label={cost.label} title={cost.title} />
+            <Metric
+              icon={<Sigma className="size-3" />}
+              value={compactNumber(s.tokens)}
+              label="tokens"
+              title={`${s.tokens} model tokens billed to this workspace, from GET /api/console/stats (total_tokens).`}
+            />
+            <Metric
+              icon={<CircleDollarSign className="size-3" />}
+              value={cost.value}
+              label={cost.label}
+              title={cost.title}
+            />
           </>
         ) : (
           // One entry, but the tooltip enumerates each stat individually: a

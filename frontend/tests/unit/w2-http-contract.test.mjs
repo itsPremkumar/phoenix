@@ -27,13 +27,18 @@ test("the default ceiling and sentence are unchanged", () => {
 
 test("a timed-out read throws the exact sentence with status 0", async () => {
   restoreGlobals();
-  globalThis.__phoenixFetch__ = (_path, init) => new Promise((_resolve, reject) => {
-    init.signal.addEventListener("abort", () => reject(init.signal.reason ?? new Error("aborted")));
-  });
+  globalThis.__phoenixFetch__ = (_path, init) =>
+    new Promise((_resolve, reject) => {
+      init.signal.addEventListener("abort", () =>
+        reject(init.signal.reason ?? new Error("aborted")),
+      );
+    });
   await assert.rejects(
     get("/slow", 1200),
-    (error) => error instanceof ApiError && error.status === 0
-      && error.message === "Request timed out after 1s — the server may be busy.",
+    (error) =>
+      error instanceof ApiError &&
+      error.status === 0 &&
+      error.message === "Request timed out after 1s — the server may be busy.",
   );
   restoreGlobals();
 });
@@ -43,17 +48,32 @@ test("401 publishes the session event and errMsg keeps the verdict sentences", a
   const published = [];
   globalThis.window = { dispatchEvent: (event) => published.push(event) };
   globalThis.CustomEvent = class {
-    constructor(type, init) { this.type = type; this.detail = init?.detail; }
+    constructor(type, init) {
+      this.type = type;
+      this.detail = init?.detail;
+    }
   };
-  globalThis.__phoenixFetch__ = async () => new Response(JSON.stringify({ detail: "session rejected" }), { status: 401 });
+  globalThis.__phoenixFetch__ = async () =>
+    new Response(JSON.stringify({ detail: "session rejected" }), { status: 401 });
 
-  await assert.rejects(get("/private"), (error) =>
-    error instanceof ApiError && error.status === 401 && error.message === "Request failed (HTTP 401). session rejected");
+  await assert.rejects(
+    get("/private"),
+    (error) =>
+      error instanceof ApiError &&
+      error.status === 401 &&
+      error.message === "Request failed (HTTP 401). session rejected",
+  );
   assert.equal(published.length, 1);
   assert.equal(published[0].type, SESSION_EXPIRED_EVENT);
   assert.equal(published[0].detail.reason, "The backend rejected this browser session.");
-  assert.equal(errMsg(new ApiError(401, "x")), "Your session has expired — sign in again to continue.");
-  assert.equal(errMsg(new ApiError(403, "x")), "Not allowed — your account lacks permission for this action, or the feature is disabled.");
+  assert.equal(
+    errMsg(new ApiError(401, "x")),
+    "Your session has expired — sign in again to continue.",
+  );
+  assert.equal(
+    errMsg(new ApiError(403, "x")),
+    "Not allowed — your account lacks permission for this action, or the feature is disabled.",
+  );
   assert.equal(errMsg(new ApiError(404, "x")), "Not found — it may have been deleted.");
   assert.equal(errMsg(new ApiError(0, "Network error")), "Network error");
   assert.equal(errMsg("raw string"), "Something went wrong.");
@@ -73,9 +93,13 @@ test("success bodies are JSON when possible, verbatim text otherwise", async () 
 
 test("a transport failure is still 'Network error' with status 0", async () => {
   restoreGlobals();
-  globalThis.__phoenixFetch__ = async () => { throw new Error("socket gone"); };
-  await assert.rejects(req("/down"), (error) =>
-    error instanceof ApiError && error.status === 0 && error.message === "Network error");
+  globalThis.__phoenixFetch__ = async () => {
+    throw new Error("socket gone");
+  };
+  await assert.rejects(
+    req("/down"),
+    (error) => error instanceof ApiError && error.status === 0 && error.message === "Network error",
+  );
   restoreGlobals();
 });
 

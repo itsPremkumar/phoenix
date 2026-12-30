@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useFocusTrap, useScrollLock } from "@/lib/a11y";
 
 /**
@@ -11,13 +11,7 @@ import { useFocusTrap, useScrollLock } from "@/lib/a11y";
  * the keyboard paths. The press-origin guard ensures a drag that started inside
  * the dialog and ended on the backdrop does not close it.
  */
-export function PaletteBackdrop({
-  label,
-  onClose,
-}: {
-  label: string;
-  onClose: () => void;
-}) {
+export function PaletteBackdrop({ label, onClose }: { label: string; onClose: () => void }) {
   const pressedOnBackdrop = useRef(false);
   return (
     <button
@@ -38,10 +32,7 @@ export function PaletteBackdrop({
 }
 
 /** Focus the palette input on open (after the frame paints). */
-export function usePaletteInputFocus(
-  open: boolean,
-  inputRef: RefObject<HTMLInputElement | null>,
-) {
+export function usePaletteInputFocus(open: boolean, inputRef: RefObject<HTMLInputElement | null>) {
   useEffect(() => {
     if (!open) return;
     const frame = requestAnimationFrame(() => inputRef.current?.focus());

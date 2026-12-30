@@ -8,8 +8,8 @@
  * unreadable roster is `unavailable`, not an empty fleet.
  */
 import { useCallback, useMemo } from "react";
-import type { BotProfile } from "@/types/bots";
 import type { MentionAgent } from "@/lib/agent-mentions";
+import type { BotProfile } from "@/types/bots";
 
 export interface AgentMentionsOptions {
   /** The loaded roster. */
@@ -88,9 +88,7 @@ export function useAgentMentions({
     (handle: string) => {
       const target = bots.find((b) => b.name === handle);
       if (!target) {
-        flash(
-          `No agent named "${handle}" is in the roster, so the conversation was not switched.`,
-        );
+        flash(`No agent named "${handle}" is in the roster, so the conversation was not switched.`);
         return;
       }
       selectAgent(target);

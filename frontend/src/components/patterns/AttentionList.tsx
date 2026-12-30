@@ -1,5 +1,12 @@
+import {
+  AlertTriangle,
+  Bell,
+  Loader2,
+  type LucideIcon,
+  MessageSquare,
+  ShieldCheck,
+} from "lucide-react";
 import type * as React from "react";
-import { AlertTriangle, Bell, Loader2, MessageSquare, ShieldCheck, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface AttentionItem {
@@ -85,7 +92,10 @@ export function AttentionList({ items, onOpen, empty }: AttentionListProps): Rea
     <div data-slot="attention-list" className="flex flex-col gap-1">
       {ordered.length === 0 ? (
         empty ? (
-          <p data-slot="attention-list-empty" className="px-3 py-4 text-sm text-agent-ink-secondary">
+          <p
+            data-slot="attention-list-empty"
+            className="px-3 py-4 text-sm text-agent-ink-secondary"
+          >
             {empty}
           </p>
         ) : null

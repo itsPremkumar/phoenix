@@ -1,4 +1,4 @@
-import { get, send, asList, pick } from "./http";
+import { asList, get, pick, send } from "./http";
 
 // Benchmark client: preserved Gateway wire contract, served through the Phoenix relay.
 // Rust routes: crates/hosts/phoenix-api/src/routes/operations.rs (/api/benchmarks).
@@ -88,12 +88,12 @@ export async function listBenchmarkResults(limit = 50): Promise<BenchmarkCaseRes
 /** POST /api/benchmarks/suites/{name}/run — run a registered suite (404 when unknown). */
 export async function runBenchmarkSuite(
   name: string,
-  caseIds?: string[]
+  caseIds?: string[],
 ): Promise<BenchmarkRunReport> {
   const d = await send<Record<string, unknown>>(
     `/benchmarks/suites/${encodeURIComponent(name)}/run`,
     "POST",
-    caseIds ? { case_ids: caseIds } : {}
+    caseIds ? { case_ids: caseIds } : {},
   );
   return toRunReport(d ?? {});
 }

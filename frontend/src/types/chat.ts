@@ -7,8 +7,7 @@
  * a tool result is `ToolCallVerdict`; `sse-reducer.ts` translates one into the
  * other and is the single place that mapping lives.
  */
-export type ToolCallStatus =
-  "running" | "completed" | "failed" | "partial" | "error" | "unknown";
+export type ToolCallStatus = "running" | "completed" | "failed" | "partial" | "error" | "unknown";
 
 /**
  * Verdict vocabulary the backend writes onto a tool result, in precedence
@@ -23,9 +22,16 @@ export type ToolCallStatus =
  * status is absent/unrecognized resolves to `"unknown"` — never to `completed`.
  */
 export type ToolCallVerdict =
-  | "success" | "partial_success" | "error" | "failed" | "unknown"
+  | "success"
+  | "partial_success"
+  | "error"
+  | "failed"
+  | "unknown"
   // Rust tool statuses serialized verbatim by the agent / tool ledger.
-  | "completed" | "declined" | "denied" | "aborted";
+  | "completed"
+  | "declined"
+  | "denied"
+  | "aborted";
 
 export interface ToolCall {
   id: string;

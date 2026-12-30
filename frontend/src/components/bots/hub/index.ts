@@ -5,14 +5,14 @@ export { AgentHubCard } from "./AgentHubCard";
 export { AgentHubHeader } from "./AgentHubHeader";
 export { AgentHubSummary } from "./AgentHubSummary";
 export { AgentHubTabs } from "./AgentHubTabs";
-export { OwnershipCard } from "./OwnershipCard";
-export { SwarmMembershipCard } from "./SwarmMembershipCard";
+export type { HubTabId } from "./agent-hub-sections";
 export {
-  SECTION_TITLES,
-  TAB_SOURCES,
   buildAgentSummary,
   readableTimestamp,
+  SECTION_TITLES,
+  TAB_SOURCES,
   tabId,
   tabPanelId,
 } from "./agent-hub-sections";
-export type { HubTabId } from "./agent-hub-sections";
+export { OwnershipCard } from "./OwnershipCard";
+export { SwarmMembershipCard } from "./SwarmMembershipCard";

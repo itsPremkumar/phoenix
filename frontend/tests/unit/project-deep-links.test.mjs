@@ -32,6 +32,7 @@ function read(rel) {
 
 const chat = [
   read("ChatView.tsx"),
+  read("chat/WorkspaceSections.tsx"),
   read("chat/use-surface-requests.ts"),
   read("chat/use-navigation-wiring.ts"),
   read("chat/WorkspaceSections.tsx"),
@@ -94,7 +95,7 @@ test("the requested project is opened once, then acknowledged", () => {
   assert.match(
     section,
     /if \(!request\) return;/,
-    "a cleared request must be a no-op, not an open of project \"\"",
+    'a cleared request must be a no-op, not an open of project ""',
   );
   assert.match(
     section,
@@ -232,11 +233,7 @@ test("a project id in the URL is an entry point — the cross-route case", () =>
     /new URLSearchParams\(window\.location\.search\)/,
     "the shell reads the URL it deep-links from",
   );
-  assert.match(
-    chat,
-    /\.get\("project"\)/,
-    "the shell reads the parameter the bot page links with",
-  );
+  assert.match(chat, /\.get\("project"\)/, "the shell reads the parameter the bot page links with");
   assert.match(
     chat,
     /if \(projectId\) openProjectDetails\(projectId\)/,
@@ -250,16 +247,9 @@ test("a project id in the URL is an entry point — the cross-route case", () =>
   const declared = chat.indexOf("const openProjectDetails = ");
   const resolver = chat.indexOf("const applyUrlTargets = ");
   assert.notEqual(declared, -1, "the handler must exist");
-  assert.ok(
-    resolver > declared,
-    "the URL resolver must be declared after the handler it calls",
-  );
+  assert.ok(resolver > declared, "the URL resolver must be declared after the handler it calls");
   const resolverBody = chat.slice(resolver, chat.indexOf("useEffect(applyUrlTargets"));
-  assert.match(
-    resolverBody,
-    /\.get\("project"\)/,
-    "the resolver reads the project parameter",
-  );
+  assert.match(resolverBody, /\.get\("project"\)/, "the resolver reads the project parameter");
 });
 
 // ---------------------------------------- the third pass: navigation is not a mutation
@@ -322,17 +312,17 @@ test("a project row no longer offers Files — the Gateway has no project-scoped
     /\{!hideFiles && \(/,
     "the menu can withhold it",
   );
-  assert.doesNotMatch(rail, /onOpenView\("files"\)/, "no navigation path pretends files are project-scoped");
+  assert.doesNotMatch(
+    rail,
+    /onOpenView\("files"\)/,
+    "no navigation path pretends files are project-scoped",
+  );
 });
 
 test("a project's room can open the project it is bound to", () => {
   // The hub's Room shortcut lands here, so this is the way back: without it
   // the room names its project, can unlink it, and never opens it.
-  assert.match(
-    groupProfile,
-    /Open project read/,
-    "the group profile offers the project read",
-  );
+  assert.match(groupProfile, /Open project read/, "the group profile offers the project read");
   assert.match(groupProfile, /props\.onOpenProjectDetails\?\.\(projectId\)/);
   assert.match(
     messagesRoomView,
@@ -343,7 +333,7 @@ test("a project's room can open the project it is bound to", () => {
   // shell still supplies the same handler prop.
   assert.match(
     chat,
-    /<RegistrySection id="messages"[\s\S]{0,400}onOpenProjectDetails=\{openProjectDetails\}/,
+    /<RegistrySection\s+id="messages"[\s\S]{0,600}onOpenProjectDetails=\{openProjectDetails\}/,
     "the shell supplies it",
   );
 });

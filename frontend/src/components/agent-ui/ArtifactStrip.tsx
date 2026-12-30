@@ -13,14 +13,8 @@
  * as such rather than dumped.
  */
 
-import { useState, type ReactNode } from "react";
-import {
-  Braces,
-  FileText,
-  FileCode2,
-  Image as ImageIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { Braces, FileCode2, FileText, Image as ImageIcon, type LucideIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import type { ArtifactItem } from "@/types/chat";
 import { CopyButton, DisclosureChevron } from "./shared";
 
@@ -32,16 +26,10 @@ const PREVIEW_CAP_CHARS = 4000;
 
 function artifactIcon(type: string): LucideIcon {
   const t = type.toLowerCase();
-  if (
-    t === "image" ||
-    t.includes("png") ||
-    t.includes("jpg") ||
-    t.includes("svg")
-  )
+  if (t === "image" || t.includes("png") || t.includes("jpg") || t.includes("svg"))
     return ImageIcon;
   if (t.includes("json") || t === "code") return Braces;
-  if (["md", "txt", "document", "text"].some((k) => t.includes(k)))
-    return FileText;
+  if (["md", "txt", "document", "text"].some((k) => t.includes(k))) return FileText;
   return FileCode2;
 }
 
@@ -77,22 +65,22 @@ function ArtifactChip({ artifact }: { artifact: ArtifactItem }) {
           aria-expanded={open}
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-0.5 text-left hover:bg-muted/60 transition-colors"
         >
-        {renderArtifactIcon(artifact.type || artifact.name, "size-3.5 shrink-0 text-primary")}
-        <span className="shrink-0 rounded bg-primary/10 px-1.5 py-px text-[9px] font-semibold uppercase tracking-wider text-primary">
-          {artifact.type || "file"}
-        </span>
-        <code
-          className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/85"
-          title={artifact.name}
-        >
-          {artifact.name}
-        </code>
-        {isText && (
-          <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-            {artifact.content.length} chars
+          {renderArtifactIcon(artifact.type || artifact.name, "size-3.5 shrink-0 text-primary")}
+          <span className="shrink-0 rounded bg-primary/10 px-1.5 py-px text-[9px] font-semibold uppercase tracking-wider text-primary">
+            {artifact.type || "file"}
           </span>
-        )}
-        <DisclosureChevron open={open} />
+          <code
+            className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/85"
+            title={artifact.name}
+          >
+            {artifact.name}
+          </code>
+          {isText && (
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+              {artifact.content.length} chars
+            </span>
+          )}
+          <DisclosureChevron open={open} />
         </button>
         <CopyButton
           text={isText ? artifact.content : artifact.name}
@@ -124,8 +112,7 @@ export function ArtifactStrip({ artifacts }: ArtifactStripProps) {
       <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
         <FileText className="size-3" aria-hidden="true" />
         <span>
-          {artifacts.length} artifact{artifacts.length === 1 ? "" : "s"}{" "}
-          delivered
+          {artifacts.length} artifact{artifacts.length === 1 ? "" : "s"} delivered
         </span>
       </div>
       {artifacts.map((a) => (

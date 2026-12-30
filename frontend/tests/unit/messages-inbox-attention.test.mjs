@@ -11,16 +11,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  MESSAGES_MODULES,
-  MESSAGES_SECTION,
-  MESSAGES_VIEW,
-  compile,
-  moduleSource,
-} from "./messages-test-helpers.mjs";
-import {
   assertForbiddenScanDetectsProbes,
   assertNoForbiddenConstructs,
 } from "./messages-scaffold-helpers.mjs";
+import {
+  compile,
+  MESSAGES_MODULES,
+  MESSAGES_SECTION,
+  MESSAGES_VIEW,
+  moduleSource,
+} from "./messages-test-helpers.mjs";
 
 const SECTION = MESSAGES_SECTION;
 const MODULES = MESSAGES_MODULES;
@@ -110,9 +110,7 @@ test("each scope keeps only its family", () => {
     "group:atlas",
     "group:beacon",
   ]);
-  assert.deepEqual(ids(INBOX_ROWS.filter((row) => matchesScope(row, "direct"))), [
-    "dm:ada",
-  ]);
+  assert.deepEqual(ids(INBOX_ROWS.filter((row) => matchesScope(row, "direct"))), ["dm:ada"]);
   // A company-owned room is the Companies scope; a plain project room is
   // Projects. One room is never listed under both chip presses.
   assert.deepEqual(ids(INBOX_ROWS.filter((row) => matchesScope(row, "projects"))), [
@@ -121,9 +119,7 @@ test("each scope keeps only its family", () => {
   assert.deepEqual(ids(INBOX_ROWS.filter((row) => matchesScope(row, "companies"))), [
     "group:atlas",
   ]);
-  assert.deepEqual(ids(INBOX_ROWS.filter((row) => matchesScope(row, "archived"))), [
-    "group:old",
-  ]);
+  assert.deepEqual(ids(INBOX_ROWS.filter((row) => matchesScope(row, "archived"))), ["group:old"]);
   // Archived mail is in the archive, not the live inbox, so it is not counted
   // twice by All.
   assert.equal(
@@ -157,47 +153,33 @@ test("each filter keeps only its slice", () => {
     "dm:u-a",
   ]);
   // A->U is the same mailbox narrowed to mail an agent addressed to the user.
-  assert.deepEqual(ids(rows.filter((row) => matchesInboxFilter(row, "a2u", ME))), [
-    "dm:a-u",
-  ]);
+  assert.deepEqual(ids(rows.filter((row) => matchesInboxFilter(row, "a2u", ME))), ["dm:a-u"]);
   // Unread only counts a measured positive count; Needs you is the attention
   // family, and All keeps everything.
   assert.deepEqual(
     ids(
-      [item({ id: "dm:1", unread: 2 }), item({ id: "dm:2", unread: 0 }), item({ id: "dm:3", unread: null })].filter(
-        (row) => matchesInboxFilter(row, "unread", ME),
-      ),
+      [
+        item({ id: "dm:1", unread: 2 }),
+        item({ id: "dm:2", unread: 0 }),
+        item({ id: "dm:3", unread: null }),
+      ].filter((row) => matchesInboxFilter(row, "unread", ME)),
     ),
     ["dm:1"],
   );
   assert.equal(matchesInboxFilter(item({ id: "x" }), "all", ME), true);
   assert.equal(
-    matchesInboxFilter(
-      item({ messages: [msg({ kind: "question" })] }),
-      "needs-you",
-      ME,
-    ),
+    matchesInboxFilter(item({ messages: [msg({ kind: "question" })] }), "needs-you", ME),
     true,
   );
   assert.equal(matchesInboxFilter(item({ id: "y" }), "needs-you", ME), false);
 });
 
 test("the chip vocabulary is the six scopes and the five filters, in order", () => {
-  assert.deepEqual([...INBOX_SCOPES], [
-    "all",
-    "groups",
-    "direct",
-    "projects",
-    "companies",
-    "archived",
-  ]);
-  assert.deepEqual([...INBOX_FILTERS], [
-    "needs-you",
-    "unread",
-    "a2a",
-    "a2u",
-    "all",
-  ]);
+  assert.deepEqual(
+    [...INBOX_SCOPES],
+    ["all", "groups", "direct", "projects", "companies", "archived"],
+  );
+  assert.deepEqual([...INBOX_FILTERS], ["needs-you", "unread", "a2a", "a2u", "all"]);
 });
 
 test("the chip registry declares every chip once and exactly one shared All", () => {
@@ -226,13 +208,7 @@ test("the chip registry declares every chip once and exactly one shared All", ()
 /* -- 2. one attention model, in priority order ---------------------------- */
 
 test("attention order is approval > input > failure > running > unread", () => {
-  assert.deepEqual([...ATTENTION_ORDER], [
-    "approval",
-    "input",
-    "failure",
-    "running",
-    "unread",
-  ]);
+  assert.deepEqual([...ATTENTION_ORDER], ["approval", "input", "failure", "running", "unread"]);
   const approval = msg({ kind: "approval_request" });
   const input = msg({ kind: "question" });
   const failure = msg({ kind: "blocker" });
@@ -261,10 +237,7 @@ test("attention order is approval > input > failure > running > unread", () => {
 
   // Only the LAST live message asks something of you: an answered question
   // followed by an ordinary note is not still a question.
-  assert.equal(
-    attentionOf(item({ messages: [input, msg({ kind: "message" })] }), ME),
-    null,
-  );
+  assert.equal(attentionOf(item({ messages: [input, msg({ kind: "message" })] }), ME), null);
   // Your own message is not a request addressed to you.
   assert.equal(
     attentionOf(item({ messages: [msg({ sender: ME, to: "ada", kind: "question" })] }), ME),
@@ -321,23 +294,13 @@ test("sections are attention-ordered and a count is the array's own length", () 
   // The company binding wins the filing, so Companies is reachable for the
   // realistic row that carries both ids, and Projects keeps the plain one.
   assert.deepEqual(ids(byKey.projects?.rows ?? []), ["group:project"]);
-  assert.deepEqual(ids(byKey.companies?.rows ?? []), [
-    "group:company",
-    "group:atlas",
-  ]);
+  assert.deepEqual(ids(byKey.companies?.rows ?? []), ["group:company", "group:atlas"]);
   // The displayed order is the attention order, and empty sections render
   // nothing at all.
   const ordered = orderedSections(sections);
   assert.deepEqual(
     ordered.map((section) => section.key),
-    [
-      "needs-you",
-      "unread",
-      "direct",
-      "group-rooms",
-      "projects",
-      "companies",
-    ],
+    ["needs-you", "unread", "direct", "group-rooms", "projects", "companies"],
   );
   for (const section of ordered) assert.ok(section.rows.length > 0);
 });
@@ -398,8 +361,11 @@ test("A2A is collapsed by default and the disclosure expands it", () => {
   assert.match(LIST, /sectionIsOpen\(section, folded\)/);
   assert.match(LIST, /aria-expanded=\{sectionIsOpen\(section, folded\)\}/);
   assert.match(LIST, /aria-controls=\{sectionBodyId\(section\.key\)\}/);
-  assert.match(LIST, /<button[\s\S]{0,400}onClick=\{\(\) => setFolded/);
-  assert.equal(sectionHeadingId("agent-conversations"), "messages-inbox-agent-conversations-heading");
+  assert.match(LIST, /<button[\s\S]{0,400}onClick=\{\(\)\s*=>\s*setFolded/);
+  assert.equal(
+    sectionHeadingId("agent-conversations"),
+    "messages-inbox-agent-conversations-heading",
+  );
   assert.equal(sectionBodyId("agent-conversations"), "messages-inbox-agent-conversations-rows");
 });
 
@@ -416,11 +382,11 @@ test("a groups lens never hides the non-group sections, and is scoped", () => {
   );
   // While a lens re-lists the groups, the DM trays stay in the column.
   const remaining = orderedSections(withoutGroupRows(mixed));
-  assert.deepEqual(remaining.map((section) => section.key), ["unread", "direct"]);
   assert.deepEqual(
-    ids(remaining.flatMap((section) => section.rows)),
-    ["dm:unread", "dm:ada"],
+    remaining.map((section) => section.key),
+    ["unread", "direct"],
   );
+  assert.deepEqual(ids(remaining.flatMap((section) => section.rows)), ["dm:unread", "dm:ada"]);
   // Every lens reads the scoped rows: a Direct scope must not leave the
   // Working tab listing groups the scope hid.
   assert.match(LIST, /renderWorkingTab\(scopedGroupRows\)/);
@@ -437,13 +403,10 @@ test("a groups lens never hides the non-group sections, and is scoped", () => {
 test("the hidden summary agrees with the visible body", () => {
   // The body renders `scopedConvs`, so the printed count is measured against
   // it; the filter's intermediate count is named separately.
+  assert.match(LIST, /const hidden = hiddenSummary\(convs\.length, allConvs\.length\);/);
   assert.match(
     LIST,
-    /const hidden = hiddenSummary\(convs\.length, allConvs\.length\);/,
-  );
-  assert.match(
-    LIST,
-    /const scopedHidden = hiddenSummary\(\s*scopedConvs\.length,\s*allConvs\.length,\s*\);/,
+    /const scopedHidden = hiddenSummary\(\s*scopedConvs\.length,\s*allConvs\.length,?\s*\);/,
   );
   assert.match(LIST, /\{scopedHidden \?\? hidden\}/);
   assert.match(LIST, /left by the filter, before the scope/);
@@ -458,9 +421,7 @@ test("a company-owned room is reachable under Companies, not only Projects", () 
   });
   assert.equal(matchesScope(room, "companies"), true);
   assert.equal(matchesScope(room, "projects"), false);
-  const companies = inboxSections([room], ME).find(
-    (section) => section.key === "companies",
-  );
+  const companies = inboxSections([room], ME).find((section) => section.key === "companies");
   assert.ok(companies, "the Companies section holds the room");
   assert.deepEqual(ids(companies.rows), ["group:atlas"]);
 });

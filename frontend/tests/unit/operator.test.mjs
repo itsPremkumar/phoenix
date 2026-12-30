@@ -9,9 +9,10 @@
  * To prove these bite, reintroduce `userName = "MK"` as a default in
  * `ChatShellLanding.tsx` — the suite that reads the source (below) fails.
  */
-import test from "node:test";
+
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import test from "node:test";
 import { blankSourceComments } from "../support/source-comments.mjs";
 import { moduleUrl } from "../support/test-modules.mjs";
 
@@ -50,7 +51,11 @@ test("operatorInitials derives from the name and never returns a hardcoded pair"
 
 test("an empty or whitespace-only name is null, not a blank avatar", () => {
   for (const empty of ["", "   ", "\t\n"]) {
-    assert.equal(normalizeOperatorName(empty), null, `${JSON.stringify(empty)} must normalise to null`);
+    assert.equal(
+      normalizeOperatorName(empty),
+      null,
+      `${JSON.stringify(empty)} must normalise to null`,
+    );
     assert.equal(operatorInitials(empty), ANONYMOUS_INITIALS);
   }
   // And it must not read as "configured".
@@ -96,7 +101,11 @@ test("storage reads are safe without a window and writes report their outcome", 
   // node has no `window`; these must not throw, and must not invent a name.
   assert.equal(readOperatorName(), null);
   assert.equal(currentOperatorIdentity().name, null);
-  assert.equal(await writeOperatorName("Ada"), false, "a no-window write reports failure, not silent success");
+  assert.equal(
+    await writeOperatorName("Ada"),
+    false,
+    "a no-window write reports failure, not silent success",
+  );
 });
 
 test("the anonymous label is a role word, never a person", () => {
@@ -153,7 +162,11 @@ test("the developer's initials appear in no line of executable code", () => {
         }
       });
   }
-  assert.deepEqual(offenders, [], `the hardcoded initials are still in code: ${offenders.join(" | ")}`);
+  assert.deepEqual(
+    offenders,
+    [],
+    `the hardcoded initials are still in code: ${offenders.join(" | ")}`,
+  );
 });
 
 test("the comment stripper actually strips, so the pin above is not vacuous", () => {
@@ -170,7 +183,7 @@ test("the comment stripper actually strips, so the pin above is not vacuous", ()
   const stripped = blankSourceComments(sample);
   assert.ok(!stripped.includes("MK //"), "trailing comment not stripped");
   assert.ok(!stripped.includes("jsx"), "JSX block comment not stripped");
-  assert.ok(!stripped.includes('block'), "multi-line block comment not stripped");
+  assert.ok(!stripped.includes("block"), "multi-line block comment not stripped");
   assert.equal(stripped.split("\n").length, sample.split("\n").length, "line numbers must survive");
   // The real code line survives, which is what makes the pin meaningful.
   assert.ok(stripped.includes('const b = "MK";'), "code was stripped along with the comments");
@@ -192,7 +205,11 @@ test("the operator name is never defaulted to a literal in a prop signature", ()
         }
       });
   }
-  assert.deepEqual(offenders, [], `a name is still defaulted to a literal: ${offenders.join(" | ")}`);
+  assert.deepEqual(
+    offenders,
+    [],
+    `a name is still defaulted to a literal: ${offenders.join(" | ")}`,
+  );
 });
 
 test("the landing page derives its greeting through the shared helper", () => {
@@ -209,7 +226,10 @@ test("the landing page derives its greeting through the shared helper", () => {
 
 test("the top bar takes the identity from its caller and defaults to anonymous", () => {
   const source = read("components/chat-shell/WorkspaceTopBar.tsx");
-  assert.ok(source.includes("ANONYMOUS_INITIALS"), "the avatar must fall back to the anonymous glyph");
+  assert.ok(
+    source.includes("ANONYMOUS_INITIALS"),
+    "the avatar must fall back to the anonymous glyph",
+  );
   assert.ok(
     !/userName\s*=\s*["'][A-Za-z]/.test(source),
     "WorkspaceTopBar must not default userName to a literal name",

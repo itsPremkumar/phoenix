@@ -17,11 +17,7 @@ export type SseChannelStatus = "connecting" | "online" | "offline";
 
 /** The reconnect strategies the UI's streams actually use. */
 type SseReconnectPolicy =
-  | "ExplicitBackoff"
-  | "NativeAuto"
-  | "FetchNoReconnect"
-  | "RelayNoReconnect"
-  | "HeaderlessFetch";
+  "ExplicitBackoff" | "NativeAuto" | "FetchNoReconnect" | "RelayNoReconnect" | "HeaderlessFetch";
 
 interface SsePolicy {
   readonly reconnect: SseReconnectPolicy;
@@ -44,25 +40,46 @@ interface SsePolicy {
  */
 export const SSE_RECONNECT_POLICIES: Readonly<Record<SseReconnectPolicy, SsePolicy>> = {
   ExplicitBackoff: {
-    reconnect: "ExplicitBackoff", transport: "eventsource",
-    managedReconnect: true, closeOnError: true, refetchOnReopen: true, sendsHeaders: false,
-    initialBackoffMs: 1000, maxBackoffMs: 30_000,
+    reconnect: "ExplicitBackoff",
+    transport: "eventsource",
+    managedReconnect: true,
+    closeOnError: true,
+    refetchOnReopen: true,
+    sendsHeaders: false,
+    initialBackoffMs: 1000,
+    maxBackoffMs: 30_000,
   },
   NativeAuto: {
-    reconnect: "NativeAuto", transport: "eventsource",
-    managedReconnect: false, closeOnError: false, refetchOnReopen: false, sendsHeaders: false,
+    reconnect: "NativeAuto",
+    transport: "eventsource",
+    managedReconnect: false,
+    closeOnError: false,
+    refetchOnReopen: false,
+    sendsHeaders: false,
   },
   FetchNoReconnect: {
-    reconnect: "FetchNoReconnect", transport: "fetch",
-    managedReconnect: false, closeOnError: true, refetchOnReopen: false, sendsHeaders: true,
+    reconnect: "FetchNoReconnect",
+    transport: "fetch",
+    managedReconnect: false,
+    closeOnError: true,
+    refetchOnReopen: false,
+    sendsHeaders: true,
   },
   RelayNoReconnect: {
-    reconnect: "RelayNoReconnect", transport: "relay",
-    managedReconnect: false, closeOnError: true, refetchOnReopen: false, sendsHeaders: true,
+    reconnect: "RelayNoReconnect",
+    transport: "relay",
+    managedReconnect: false,
+    closeOnError: true,
+    refetchOnReopen: false,
+    sendsHeaders: true,
   },
   HeaderlessFetch: {
-    reconnect: "HeaderlessFetch", transport: "fetch",
-    managedReconnect: false, closeOnError: true, refetchOnReopen: false, sendsHeaders: false,
+    reconnect: "HeaderlessFetch",
+    transport: "fetch",
+    managedReconnect: false,
+    closeOnError: true,
+    refetchOnReopen: false,
+    sendsHeaders: false,
   },
 };
 
@@ -85,7 +102,10 @@ export interface SseContract {
  * (RelayNoReconnect). Neither reconnects — a resubscribe is an explicit caller
  * decision. HeaderlessFetch is the no-session-body-reading variant.
  */
-export const SSE_HEADER_BEARING_EXCEPTIONS = ["FetchNoReconnect", "RelayNoReconnect"] as const satisfies readonly SseReconnectPolicy[];
+export const SSE_HEADER_BEARING_EXCEPTIONS = [
+  "FetchNoReconnect",
+  "RelayNoReconnect",
+] as const satisfies readonly SseReconnectPolicy[];
 
 export interface SseChannelOptions {
   url: string;
@@ -115,7 +135,8 @@ function parseData(raw: unknown): unknown {
 
 /** Subscribe to a named-frame SSE channel. Returns an idempotent disposer. */
 export function subscribeSseChannel(options: SseChannelOptions): () => void {
-  const policy = SSE_RECONNECT_POLICIES[options.contract?.policy ?? options.policy ?? "ExplicitBackoff"];
+  const policy =
+    SSE_RECONNECT_POLICIES[options.contract?.policy ?? options.policy ?? "ExplicitBackoff"];
   const initial = options.initialBackoffMs ?? policy.initialBackoffMs ?? 1000;
   const ceiling = options.maxBackoffMs ?? policy.maxBackoffMs ?? 30_000;
   let source: EventSource | null = null;

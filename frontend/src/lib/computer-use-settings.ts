@@ -45,7 +45,9 @@ function firstText(row: Record<string, unknown>, keys: readonly string[]): strin
   return "";
 }
 
-export function computerUseOptions(report: ComputerUseReport | null | undefined): ComputerUseOptions {
+export function computerUseOptions(
+  report: ComputerUseReport | null | undefined,
+): ComputerUseOptions {
   const rows: readonly unknown[] = Array.isArray(report?.rows) ? report.rows : [];
   const row = rows.find((entry) => isRecord(entry) && entry["capability"] === "computer_use");
   if (!isRecord(row)) return { enabled: false, backend: null, platformNote: "", model: null };

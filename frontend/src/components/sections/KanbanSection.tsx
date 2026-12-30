@@ -1,100 +1,82 @@
 "use client";
 
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { BotOptionItems } from "@/components/common/EntityOptionItems";
 import {
-  hydrateKanbanCards,
-  loadCards,
-  saveCard,
-  deleteCard,
-  emptyCard,
-  mergeServerCards,
-  pushStatus,
-  boardStats,
-  COLUMNS,
-  type Card,
-  type CardStatus,
-  type Priority,
-} from "@/lib/kanban-board";
-import {
-  listPluginKanbanCards,
-  getPluginKanbanCard,
-  createPluginCard,
-  updatePluginCard,
-  deletePluginCard,
-  movePluginKanbanCard,
-  startCardWork,
-  stopCardWork,
-  logCardTime,
-  setCardDependencies,
-  getBoardWip,
-  boardMetricsHistory,
-  subscribeBoardEvents,
-  listRecurringCards,
-  createRecurringCard,
-  deleteRecurringCard,
-  instantiateRecurringCard,
-  cardIdentity,
-  dedupeCardsByIdentity,
-  applyServerBlockedReasons,
-  saveCardBlockedReason,
-  saveCardSyncFields,
-  describeBoardStream,
-  type CardSyncFields,
-  type KanbanMetricsSnapshot,
-  type RecurringCardDef,
-} from "@/lib/kanban";
-import { kanbanCardsToCsv } from "@/lib/kanban-export";
-import { OBJECT_URL_REVOKE_MS } from "@/lib/timings";
-import { EntityLink } from "@/components/common/EntityLink";
-import { listCompanies, type CompanySummary } from "@/lib/company";
-import { listProjects } from "@/lib/projects";
-import { uniqueFilterLabels } from "@/lib/kanban-filter-options";
-import {
-  companyForProject,
-  projectsForCompany,
-  projectFitsCompany,
-} from "@/lib/kanban-scope";
-import { botRosterLabel, collidingBotLabels } from "@/types/bots";
-import {
-  EmptyState,
-  ErrorBox,
-  Notice,
-  Btn,
-  Badge,
-  Field,
-  inputCls,
-  Modal,
-} from "@/components/ui";
-import {
-  PageHeader,
-  PageTabs,
-  SettingsCard,
-  StateBoundary,
-} from "@/components/patterns";
-import { followVisibility } from "@/lib/visibility";
-import { errMsg } from "@/lib/http";
-import { subscribeClock } from "@/lib/clock";
-import { isNoCompanyConfigured, serverReason } from "@/lib/server-reasons";
-import {
-  Plus,
-  Search,
-  RefreshCw,
   CalendarClock,
-  User,
   ChevronLeft,
   ChevronRight,
-  Trash2,
-  ExternalLink,
   Clock,
-  Timer,
-  Layers,
+  ExternalLink,
   GitBranch,
+  Layers,
   ListChecks,
   Play,
-  Square,
+  Plus,
   RadioTower,
+  RefreshCw,
+  Search,
+  Square,
+  Timer,
+  Trash2,
+  User,
 } from "lucide-react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { EntityLink } from "@/components/common/EntityLink";
+import { BotOptionItems } from "@/components/common/EntityOptionItems";
+import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
+import { Badge, Btn, EmptyState, ErrorBox, Field, inputCls, Modal, Notice } from "@/components/ui";
+import { subscribeClock } from "@/lib/clock";
+import { type CompanySummary, listCompanies } from "@/lib/company";
+import { errMsg } from "@/lib/http";
+import {
+  applyServerBlockedReasons,
+  boardMetricsHistory,
+  type CardSyncFields,
+  cardIdentity,
+  createPluginCard,
+  createRecurringCard,
+  dedupeCardsByIdentity,
+  deletePluginCard,
+  deleteRecurringCard,
+  describeBoardStream,
+  getBoardWip,
+  getPluginKanbanCard,
+  instantiateRecurringCard,
+  type KanbanMetricsSnapshot,
+  listPluginKanbanCards,
+  listRecurringCards,
+  logCardTime,
+  movePluginKanbanCard,
+  type RecurringCardDef,
+  saveCardBlockedReason,
+  saveCardSyncFields,
+  setCardDependencies,
+  startCardWork,
+  stopCardWork,
+  subscribeBoardEvents,
+  updatePluginCard,
+} from "@/lib/kanban";
+import {
+  boardStats,
+  type Card,
+  type CardStatus,
+  COLUMNS,
+  deleteCard,
+  emptyCard,
+  hydrateKanbanCards,
+  loadCards,
+  mergeServerCards,
+  type Priority,
+  pushStatus,
+  saveCard,
+} from "@/lib/kanban-board";
+import { kanbanCardsToCsv } from "@/lib/kanban-export";
+import { uniqueFilterLabels } from "@/lib/kanban-filter-options";
+import { companyForProject, projectFitsCompany, projectsForCompany } from "@/lib/kanban-scope";
+import { listProjects } from "@/lib/projects";
+import { isNoCompanyConfigured, serverReason } from "@/lib/server-reasons";
+import { OBJECT_URL_REVOKE_MS } from "@/lib/timings";
+import { followVisibility } from "@/lib/visibility";
+import { botRosterLabel, collidingBotLabels } from "@/types/bots";
 
 export interface BoardBot {
   name: string;
@@ -307,10 +289,7 @@ export function KanbanSection(props: {
         // merge does not model, and a fresh client must not show a blocked
         // card with no reason.
         setCards(
-          applyServerBlockedReasons(
-            dedupeCardsByIdentity(mergeServerCards(local, server)),
-            server,
-          ),
+          applyServerBlockedReasons(dedupeCardsByIdentity(mergeServerCards(local, server)), server),
         );
         // This read answered, so a banner from an older board read is now
         // resolved - cleared here, not up front, so a refresh that fails keeps
@@ -373,7 +352,8 @@ export function KanbanSection(props: {
   useEffect(() => {
     void loadRef.current(boardScope);
     const onRefresh = () => {
-      if (!editingRef.current && !interactionRef.current) void loadRef.current(boardScope, { refresh: true });
+      if (!editingRef.current && !interactionRef.current)
+        void loadRef.current(boardScope, { refresh: true });
     };
     window.addEventListener("phoenix:workspace-refresh", onRefresh);
     // The poll is cleared in a hidden window and catches up on show. An open
@@ -383,10 +363,7 @@ export function KanbanSection(props: {
         void loadRef.current(boardScope, { refresh: true });
       }
     };
-    const stopPoll = followVisibility(
-      () => window.setInterval(poll, 12000),
-      poll,
-    );
+    const stopPoll = followVisibility(() => window.setInterval(poll, 12000), poll);
     return () => {
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
       stopPoll();
@@ -406,27 +383,36 @@ export function KanbanSection(props: {
       window.setTimeout(() => {
         pending = false;
         lastReload = Date.now();
-        if (document.visibilityState === "visible" && !editingRef.current && !interactionRef.current) {
+        if (
+          document.visibilityState === "visible" &&
+          !editingRef.current &&
+          !interactionRef.current
+        ) {
           void loadRef.current(boardScope, { refresh: true });
         }
       }, wait);
     };
     streamStatusRef.current = "offline";
-    const close = subscribeBoardEvents(boardScope, reloadSoon, (status) => {
-      // The first report for this board - or a confirmed stream that dropped -
-      // starts a new measured attempt. Retries across the helper's backoff
-      // keep counting the same attempt.
-      if (
-        status === "connecting" &&
-        (streamAttemptRef.current !== boardScope || streamStatusRef.current === "online")
-      ) {
-        streamAttemptRef.current = boardScope;
-        setStreamStartedAt(Date.now());
-        setStreamClock(Date.now());
-      }
-      streamStatusRef.current = status;
-      setStreamStatus(status);
-    }, reloadSoon);
+    const close = subscribeBoardEvents(
+      boardScope,
+      reloadSoon,
+      (status) => {
+        // The first report for this board - or a confirmed stream that dropped -
+        // starts a new measured attempt. Retries across the helper's backoff
+        // keep counting the same attempt.
+        if (
+          status === "connecting" &&
+          (streamAttemptRef.current !== boardScope || streamStatusRef.current === "online")
+        ) {
+          streamAttemptRef.current = boardScope;
+          setStreamStartedAt(Date.now());
+          setStreamClock(Date.now());
+        }
+        streamStatusRef.current = status;
+        setStreamStatus(status);
+      },
+      reloadSoon,
+    );
     return () => {
       close();
       streamStatusRef.current = "offline";
@@ -481,9 +467,7 @@ export function KanbanSection(props: {
   }, [handledAssigneeRequest, onOpenAssigneeRequestHandled]);
 
   const botName = (name: string | null) =>
-    !name
-      ? "Unassigned"
-      : props.bots.find((b) => b.name === name)?.display_name || name;
+    !name ? "Unassigned" : props.bots.find((b) => b.name === name)?.display_name || name;
   const projectName = (c: Card) =>
     c.projectName ||
     projects.find((p) => p.id === c.projectId)?.name ||
@@ -497,17 +481,10 @@ export function KanbanSection(props: {
     const q = search.trim().toLowerCase();
     return cards.filter((c) => {
       if (botFilter !== "all" && (c.agent || "") !== botFilter) return false;
-      if (projectFilter !== "all" && (c.projectId || "") !== projectFilter)
-        return false;
-      if (companyFilter !== "all" && (cardCompany(c) || "") !== companyFilter)
-        return false;
-      if (priorityFilter !== "all" && c.priority !== priorityFilter)
-        return false;
-      if (
-        q &&
-        !`${c.title} ${c.description} ${c.evidence}`.toLowerCase().includes(q)
-      )
-        return false;
+      if (projectFilter !== "all" && (c.projectId || "") !== projectFilter) return false;
+      if (companyFilter !== "all" && (cardCompany(c) || "") !== companyFilter) return false;
+      if (priorityFilter !== "all" && c.priority !== priorityFilter) return false;
+      if (q && !`${c.title} ${c.description} ${c.evidence}`.toLowerCase().includes(q)) return false;
       return true;
     });
   }, [cards, search, botFilter, projectFilter, companyFilter, priorityFilter]);
@@ -565,8 +542,7 @@ export function KanbanSection(props: {
   }, [projects, companies, projectFilterLabels]);
 
   /** The active board's label, for the board region's accessible name. */
-  const activeBoardLabel =
-    boardChips.find((chip) => chip.id === boardScope)?.label ?? "Default";
+  const activeBoardLabel = boardChips.find((chip) => chip.id === boardScope)?.label ?? "Default";
 
   // Boards overview: one cheap read per known scope so the strip shows real
   // counts. Failures leave the chip countless rather than lying with a zero.
@@ -738,11 +714,7 @@ export function KanbanSection(props: {
     applyLocalCard(next, `${labelOf(prev)} → ${labelOf(to)}`);
     if (next.serverId) {
       try {
-        const version = await moveOnServer(
-          next,
-          to,
-          `${labelOf(prev)} → ${labelOf(to)}`,
-        );
+        const version = await moveOnServer(next, to, `${labelOf(prev)} → ${labelOf(to)}`);
         if (version) applyServerVersion(card, version);
         // A drag/arrow to Blocked must not leave the reason in the mirror
         // alone: the move route cannot carry it, so it is written after.
@@ -781,29 +753,23 @@ export function KanbanSection(props: {
   };
 
   const applyBulkScope = async () => {
-    const targets = cards.filter(
-      (c) => selectedIds.includes(cardIdentity(c)) && c.serverId,
-    );
+    const targets = cards.filter((c) => selectedIds.includes(cardIdentity(c)) && c.serverId);
     if (!targets.length) {
       setError("Select at least one server card first.");
       return;
     }
     const project =
-      bulkProject === "__unchanged__"
-        ? undefined
-        : bulkProject === ""
-          ? null
-          : bulkProject;
+      bulkProject === "__unchanged__" ? undefined : bulkProject === "" ? null : bulkProject;
     const company =
-      bulkCompany === "__unchanged__"
-        ? undefined
-        : bulkCompany === ""
-          ? null
-          : bulkCompany;
+      bulkCompany === "__unchanged__" ? undefined : bulkCompany === "" ? null : bulkCompany;
     const failed: string[] = [];
     for (const card of targets) {
       try {
-        const patch: { project_id?: string | null; project_name?: string | null; company_id?: string | null } = {};
+        const patch: {
+          project_id?: string | null;
+          project_name?: string | null;
+          company_id?: string | null;
+        } = {};
         if (project !== undefined) {
           patch.project_id = project;
           patch.project_name = project
@@ -1041,16 +1007,16 @@ export function KanbanSection(props: {
     // A failed preference write is reported and the row is put back: the store
     // rolled the delete back, so the board must not keep showing it gone.
     deleteCard(card.id, (reason) => {
-      setError(`Card was removed from the server but the local board could not be saved: ${reason}`);
+      setError(
+        `Card was removed from the server but the local board could not be saved: ${reason}`,
+      );
       setCards((current) =>
         current.some((c) => cardIdentity(c) === cardIdentity(card)) ? current : [card, ...current],
       );
     });
     // Drop the one card, not the board: `deleteCard` returns only the locally
     // persisted rows, which would also unmount every server card.
-    setCards((current) =>
-      current.filter((c) => cardIdentity(c) !== cardIdentity(card)),
-    );
+    setCards((current) => current.filter((c) => cardIdentity(c) !== cardIdentity(card)));
     setEditing(null);
   };
 
@@ -1119,13 +1085,10 @@ export function KanbanSection(props: {
     }
   };
 
-  const labelOf = (s: CardStatus) =>
-    COLUMNS.find((c) => c.id === s)?.label || s;
+  const labelOf = (s: CardStatus) => COLUMNS.find((c) => c.id === s)?.label || s;
 
   const overdue = (c: Card) =>
-    c.status !== "done" && c.deadline
-      ? new Date(c.deadline).getTime() < Date.now()
-      : false;
+    c.status !== "done" && c.deadline ? new Date(c.deadline).getTime() < Date.now() : false;
 
   /**
    * The live-stream handshake as measured, not assumed: what it is connecting
@@ -1183,9 +1146,7 @@ export function KanbanSection(props: {
               <div className="flex gap-2 text-xs">
                 <Badge tone="blue">{stats.total} cards</Badge>
                 <Badge tone="green">{stats.done} done</Badge>
-                {stats.blocked > 0 && (
-                  <Badge tone="amber">{stats.blocked} blocked</Badge>
-                )}
+                {stats.blocked > 0 && <Badge tone="amber">{stats.blocked} blocked</Badge>}
               </div>
               <Btn variant="ghost" onClick={() => void load()}>
                 <RefreshCw className="size-3.5" /> Refresh
@@ -1262,7 +1223,10 @@ export function KanbanSection(props: {
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div className="space-y-1">
-              <label htmlFor="board-search" className="text-xs font-semibold text-agent-ink-primary">
+              <label
+                htmlFor="board-search"
+                className="text-xs font-semibold text-agent-ink-primary"
+              >
                 Search
               </label>
               <div className="relative">
@@ -1315,7 +1279,10 @@ export function KanbanSection(props: {
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="board-agent-filter" className="text-xs font-semibold text-agent-ink-primary">
+              <label
+                htmlFor="board-agent-filter"
+                className="text-xs font-semibold text-agent-ink-primary"
+              >
                 Agent
               </label>
               <select
@@ -1336,7 +1303,10 @@ export function KanbanSection(props: {
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="board-company-filter" className="text-xs font-semibold text-agent-ink-primary">
+              <label
+                htmlFor="board-company-filter"
+                className="text-xs font-semibold text-agent-ink-primary"
+              >
                 Company
               </label>
               <select
@@ -1368,7 +1338,10 @@ export function KanbanSection(props: {
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="board-project-filter" className="text-xs font-semibold text-agent-ink-primary">
+              <label
+                htmlFor="board-project-filter"
+                className="text-xs font-semibold text-agent-ink-primary"
+              >
                 Project
               </label>
               <div className="flex items-center gap-1">
@@ -1400,8 +1373,8 @@ export function KanbanSection(props: {
                     projectFilter !== "" &&
                     !projects.some((p) => p.id === projectFilter) && (
                       <option value={projectFilter}>
-                        {cards.find((c) => c.projectId === projectFilter && c.projectName)?.projectName ||
-                          `project ${projectFilter}`}
+                        {cards.find((c) => c.projectId === projectFilter && c.projectName)
+                          ?.projectName || `project ${projectFilter}`}
                       </option>
                     )}
                 </select>
@@ -1424,7 +1397,10 @@ export function KanbanSection(props: {
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="board-priority-filter" className="text-xs font-semibold text-agent-ink-primary">
+              <label
+                htmlFor="board-priority-filter"
+                className="text-xs font-semibold text-agent-ink-primary"
+              >
                 Priority
               </label>
               <select
@@ -1443,7 +1419,10 @@ export function KanbanSection(props: {
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="board-groupby" className="text-xs font-semibold text-agent-ink-primary">
+              <label
+                htmlFor="board-groupby"
+                className="text-xs font-semibold text-agent-ink-primary"
+              >
                 Lanes
               </label>
               <select
@@ -1473,9 +1452,7 @@ export function KanbanSection(props: {
                   onChange={(e) => {
                     const to = e.target.value as CardStatus;
                     if (!to) return;
-                    const targets = cards.filter((c) =>
-                      selectedIds.includes(cardIdentity(c)),
-                    );
+                    const targets = cards.filter((c) => selectedIds.includes(cardIdentity(c)));
                     void (async () => {
                       const failed: string[] = [];
                       for (const card of targets) {
@@ -1551,7 +1528,8 @@ export function KanbanSection(props: {
               Cards
             </h2>
             <p className="text-xs text-agent-ink-secondary">
-              {filtered.length} shown across {COLUMNS.length} stages. Drag between columns, or use a card&apos;s arrows.
+              {filtered.length} shown across {COLUMNS.length} stages. Drag between columns, or use a
+              card&apos;s arrows.
             </p>
           </div>
           <div role="tabpanel" aria-label={`${activeBoardLabel} board`} className="min-w-0">
@@ -1600,13 +1578,13 @@ export function KanbanSection(props: {
             >
               <div className="w-full min-w-0 overflow-x-auto pb-4">
                 <div className="flex gap-3 items-start w-max min-w-full">
-          {COLUMNS.map((col) => {
-            const items = filtered.filter((c) => c.status === col.id);
-            const wipLimit = wip[col.id];
-            return (
-              <div
-                key={col.id}
-                /*
+                  {COLUMNS.map((col) => {
+                    const items = filtered.filter((c) => c.status === col.id);
+                    const wipLimit = wip[col.id];
+                    return (
+                      <div
+                        key={col.id}
+                        /*
                   The column is a composite drag-and-drop surface: it carries the
                   drop target and delegates the drag start/end of every card
                   inside it. `tree` is the ARIA widget for a collection of items
@@ -1614,158 +1592,172 @@ export function KanbanSection(props: {
                   so assistive tech can reach the surface; the per-card keyboard
                   path (Move back / Move forward) stays on the cards themselves.
                 */
-                role="tree"
-                aria-label={`${col.label} cards`}
-                tabIndex={-1}
-                onDragStart={(event) => {
-                  const target = event.target;
-                  const key = target instanceof Element ? target.closest("[data-card-key]")?.getAttribute("data-card-key") : null;
-                  if (!key) return;
-                  interactionRef.current = true;
-                  setDragId(key);
-                }}
-                onDragEnd={() => {
-                  setDragId(null);
-                  interactionRef.current = false;
-                }}
-                onDragOver={(e) => e.preventDefault()}
-                data-column-id={col.id}
-                onDrop={() => {
-                  if (dragId) {
-                    const card = cards.find((c) => cardIdentity(c) === dragId);
-                    if (card) void move(card, col.id);
-                    setDragId(null);
-                  }
-                }}
-                className={`w-56 shrink-0 rounded-2xl border bg-card/40 p-2.5 space-y-2 ${col.id === "blocked" ? "border-agent-status-attention/40" : col.id === "done" ? "border-agent-status-online/30" : "border-border/60"}`}
-              >
-                <div className="flex items-center gap-1.5 px-1">
-                  <p className="text-xs font-bold flex-1 min-w-0 truncate">{col.label}</p>
-                  <span
-                    className={`shrink-0 text-xs font-bold px-1.5 py-0.5 rounded-full ${wipLimit !== undefined && items.length >= wipLimit ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground"}`}
-                    title={wipLimit !== undefined ? `WIP limit ${wipLimit}` : undefined}
-                  >
-                    {items.length}
-                    {wipLimit !== undefined ? `/${wipLimit}` : ""}
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground px-1 -mt-1">
-                  {col.hint}
-                </p>
-                {items.map((c, cardIndex) => {
-                  const laneKey = laneKeyOf(c);
-                  const previousCard = items[cardIndex - 1];
-                  const showLane =
-                    laneKey !== null &&
-                    (previousCard === undefined || laneKeyOf(previousCard) !== laneKey);
-                  // One stable reference per durable card: a live re-read may
-                  // replace the row object (or its raw id) without changing
-                  // which card this is, and the key must not change with it.
-                  const identity = cardIdentity(c);
-                  return (
-                  <React.Fragment key={identity}>
-                  {showLane && (
-                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground/80 px-1 pt-1 truncate">
-                      {laneLabel(c)}
-                    </p>
-                  )}
-                  <article
-                    key={identity}
-                    data-card-id={c.id}
-                    data-card-key={identity}
-                    draggable
-                    className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all ${dragId === identity ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-agent-status-attention" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(identity) ? "ring-2 ring-primary/60" : ""}`}
-                  >
-                    {(
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setSelectedIds((prev) =>
-                            prev.includes(identity)
-                              ? prev.filter((id) => id !== identity)
-                              : [...prev, identity],
-                          );
+                        role="tree"
+                        aria-label={`${col.label} cards`}
+                        tabIndex={-1}
+                        onDragStart={(event) => {
+                          const target = event.target;
+                          const key =
+                            target instanceof Element
+                              ? target.closest("[data-card-key]")?.getAttribute("data-card-key")
+                              : null;
+                          if (!key) return;
+                          interactionRef.current = true;
+                          setDragId(key);
                         }}
-                        onKeyDown={(event) => event.stopPropagation()}
-                        onKeyUp={(event) => event.stopPropagation()}
-                        className="absolute top-2 right-2 z-10 rounded border border-border/60 bg-card p-0.5 text-xs hover:bg-muted cursor-pointer"
-                        title={selectedIds.includes(identity) ? "Remove from selection" : "Select for bulk move"}
-                        aria-label={selectedIds.includes(identity) ? "Deselect card" : "Select card"}
-                      >
-                        {selectedIds.includes(identity) ? "☑" : "☐"}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setEditing({ ...c });
-                      }}
-                      className="block w-full text-left text-xs font-semibold leading-snug hover:underline cursor-pointer"
-                    >
-                      {c.title || "(untitled)"}
-                    </button>
-                    <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                      <Badge tone={PRIORITY_TONE[c.priority]}>
-                        {c.priority}
-                      </Badge>
-                      {c.agent && (
-                        <EntityLink
-                          entity={{ kind: "bot", id: c.agent }}
-                          className="text-xs font-medium text-primary hover:underline"
-                          title={`Open ${botName(c.agent)}'s profile`}
-                          onClickCapture={(e) => e.stopPropagation()}
-                        >
-                          ◉ {botName(c.agent)}
-                        </EntityLink>
-                      )}
-                      {c.openSessionFor && (
-                        <span
-                          className="inline-flex items-center gap-0.5 text-xs font-medium text-agent-status-online"
-                          title={`A work timer is running (held by ${c.openSessionFor})`}
-                        >
-                          <Play className="size-2.5" /> {c.openSessionFor}
-                        </span>
-                      )}
-                      {c.timeSpentSeconds > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-xs text-muted-foreground" title="Logged work">
-                          <Clock className="size-2.5" /> {fmtDuration(c.timeSpentSeconds)}
-                        </span>
-                      )}
-                      {c.dependencies.length > 0 && (
-                        <span className="inline-flex items-center gap-0.5 text-xs text-muted-foreground" title="Depends on these cards">
-                          <GitBranch className="size-2.5" /> {c.dependencies.length}
-                        </span>
-                      )}
-                      {c.deadline && (
-                        <span
-                          className={`inline-flex items-center gap-0.5 text-xs ${overdue(c) ? "text-destructive font-medium" : "text-muted-foreground"}`}
-                          title={overdue(c) ? "Past its deadline" : "Deadline"}
-                        >
-                          <CalendarClock className="size-2.5" />
-                          {new Date(c.deadline).toLocaleDateString()}
-                        </span>
-                      )}
-                    </div>
-                    {cardCompany(c) && (
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          // The card itself opens the editor; this filters.
-                          event.stopPropagation();
-                          setCompanyFilter(cardCompany(c) || "all");
+                        onDragEnd={() => {
+                          setDragId(null);
+                          interactionRef.current = false;
                         }}
-                        onKeyDown={(event) => event.stopPropagation()}
-                        onKeyUp={(event) => event.stopPropagation()}
-                        className="block text-xs text-muted-foreground hover:text-primary mt-1 truncate w-full text-left cursor-pointer"
-                        title="Filter this board by company"
+                        onDragOver={(e) => e.preventDefault()}
+                        data-column-id={col.id}
+                        onDrop={() => {
+                          if (dragId) {
+                            const card = cards.find((c) => cardIdentity(c) === dragId);
+                            if (card) void move(card, col.id);
+                            setDragId(null);
+                          }
+                        }}
+                        className={`w-56 shrink-0 rounded-2xl border bg-card/40 p-2.5 space-y-2 ${col.id === "blocked" ? "border-agent-status-attention/40" : col.id === "done" ? "border-agent-status-online/30" : "border-border/60"}`}
                       >
-                        🏢 {companyName(cardCompany(c))}
-                      </button>
-                    )}
-                    {(c.projectId || c.projectName) && (
-                      /*
+                        <div className="flex items-center gap-1.5 px-1">
+                          <p className="text-xs font-bold flex-1 min-w-0 truncate">{col.label}</p>
+                          <span
+                            className={`shrink-0 text-xs font-bold px-1.5 py-0.5 rounded-full ${wipLimit !== undefined && items.length >= wipLimit ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground"}`}
+                            title={wipLimit !== undefined ? `WIP limit ${wipLimit}` : undefined}
+                          >
+                            {items.length}
+                            {wipLimit !== undefined ? `/${wipLimit}` : ""}
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted-foreground px-1 -mt-1">{col.hint}</p>
+                        {items.map((c, cardIndex) => {
+                          const laneKey = laneKeyOf(c);
+                          const previousCard = items[cardIndex - 1];
+                          const showLane =
+                            laneKey !== null &&
+                            (previousCard === undefined || laneKeyOf(previousCard) !== laneKey);
+                          // One stable reference per durable card: a live re-read may
+                          // replace the row object (or its raw id) without changing
+                          // which card this is, and the key must not change with it.
+                          const identity = cardIdentity(c);
+                          return (
+                            <React.Fragment key={identity}>
+                              {showLane && (
+                                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground/80 px-1 pt-1 truncate">
+                                  {laneLabel(c)}
+                                </p>
+                              )}
+                              <article
+                                key={identity}
+                                data-card-id={c.id}
+                                data-card-key={identity}
+                                draggable
+                                className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all ${dragId === identity ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-agent-status-attention" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(identity) ? "ring-2 ring-primary/60" : ""}`}
+                              >
+                                {
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      setSelectedIds((prev) =>
+                                        prev.includes(identity)
+                                          ? prev.filter((id) => id !== identity)
+                                          : [...prev, identity],
+                                      );
+                                    }}
+                                    onKeyDown={(event) => event.stopPropagation()}
+                                    onKeyUp={(event) => event.stopPropagation()}
+                                    className="absolute top-2 right-2 z-10 rounded border border-border/60 bg-card p-0.5 text-xs hover:bg-muted cursor-pointer"
+                                    title={
+                                      selectedIds.includes(identity)
+                                        ? "Remove from selection"
+                                        : "Select for bulk move"
+                                    }
+                                    aria-label={
+                                      selectedIds.includes(identity)
+                                        ? "Deselect card"
+                                        : "Select card"
+                                    }
+                                  >
+                                    {selectedIds.includes(identity) ? "☑" : "☐"}
+                                  </button>
+                                }
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setEditing({ ...c });
+                                  }}
+                                  className="block w-full text-left text-xs font-semibold leading-snug hover:underline cursor-pointer"
+                                >
+                                  {c.title || "(untitled)"}
+                                </button>
+                                <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                                  <Badge tone={PRIORITY_TONE[c.priority]}>{c.priority}</Badge>
+                                  {c.agent && (
+                                    <EntityLink
+                                      entity={{ kind: "bot", id: c.agent }}
+                                      className="text-xs font-medium text-primary hover:underline"
+                                      title={`Open ${botName(c.agent)}'s profile`}
+                                      onClickCapture={(e) => e.stopPropagation()}
+                                    >
+                                      ◉ {botName(c.agent)}
+                                    </EntityLink>
+                                  )}
+                                  {c.openSessionFor && (
+                                    <span
+                                      className="inline-flex items-center gap-0.5 text-xs font-medium text-agent-status-online"
+                                      title={`A work timer is running (held by ${c.openSessionFor})`}
+                                    >
+                                      <Play className="size-2.5" /> {c.openSessionFor}
+                                    </span>
+                                  )}
+                                  {c.timeSpentSeconds > 0 && (
+                                    <span
+                                      className="inline-flex items-center gap-0.5 text-xs text-muted-foreground"
+                                      title="Logged work"
+                                    >
+                                      <Clock className="size-2.5" />{" "}
+                                      {fmtDuration(c.timeSpentSeconds)}
+                                    </span>
+                                  )}
+                                  {c.dependencies.length > 0 && (
+                                    <span
+                                      className="inline-flex items-center gap-0.5 text-xs text-muted-foreground"
+                                      title="Depends on these cards"
+                                    >
+                                      <GitBranch className="size-2.5" /> {c.dependencies.length}
+                                    </span>
+                                  )}
+                                  {c.deadline && (
+                                    <span
+                                      className={`inline-flex items-center gap-0.5 text-xs ${overdue(c) ? "text-destructive font-medium" : "text-muted-foreground"}`}
+                                      title={overdue(c) ? "Past its deadline" : "Deadline"}
+                                    >
+                                      <CalendarClock className="size-2.5" />
+                                      {new Date(c.deadline).toLocaleDateString()}
+                                    </span>
+                                  )}
+                                </div>
+                                {cardCompany(c) && (
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      // The card itself opens the editor; this filters.
+                                      event.stopPropagation();
+                                      setCompanyFilter(cardCompany(c) || "all");
+                                    }}
+                                    onKeyDown={(event) => event.stopPropagation()}
+                                    onKeyUp={(event) => event.stopPropagation()}
+                                    className="block text-xs text-muted-foreground hover:text-primary mt-1 truncate w-full text-left cursor-pointer"
+                                    title="Filter this board by company"
+                                  >
+                                    🏢 {companyName(cardCompany(c))}
+                                  </button>
+                                )}
+                                {(c.projectId || c.projectName) &&
+                                  /*
                         The card's project label is inert text today: the board
                         names a project on every card, and "a project named
                         anywhere can be opened from there" — the filter already
@@ -1774,691 +1766,657 @@ export function KanbanSection(props: {
                         to open, and pointing at an empty query is worse than
                         not offering it.
                       */
-                      c.projectId && props.onOpenProjectDetails ? (
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            // The card itself opens the editor; this must not.
-                            event.stopPropagation();
-                            props.onOpenProjectDetails?.(c.projectId as string);
-                          }}
-                          /*
+                                  (c.projectId && props.onOpenProjectDetails ? (
+                                    <button
+                                      type="button"
+                                      onClick={(event) => {
+                                        // The card itself opens the editor; this must not.
+                                        event.stopPropagation();
+                                        props.onOpenProjectDetails?.(c.projectId as string);
+                                      }}
+                                      /*
                             A control inside the clickable card has to keep its
                             keypresses to itself: `onKeyDown` bubbles, so an
                             Enter pressed on this button would otherwise ALSO
                             run the card's own activation and open the editor
                             beside the project read.
                           */
-                          onKeyDown={(event) => event.stopPropagation()}
-                          onKeyUp={(event) => event.stopPropagation()}
-                          className="block text-xs text-muted-foreground hover:text-primary mt-1 truncate w-full text-left cursor-pointer"
-                          title={`Open this project's full read: crew, room, board, memory, skills and company`}
-                        >
-                          📁 {projectName(c)}
-                        </button>
-                      ) : (
-                        <p className="text-xs text-muted-foreground mt-1 truncate">📁 {projectName(c)}</p>
-                      )
-                    )}
-                    {c.status === "blocked" && c.blockedReason && (
-                      <p className="text-xs text-agent-status-attention mt-1 line-clamp-2">
-                        ⛔ {c.blockedReason}
-                      </p>
-                    )}
-                    {/* Progress is stored on the card. It is absent (not 0)
+                                      onKeyDown={(event) => event.stopPropagation()}
+                                      onKeyUp={(event) => event.stopPropagation()}
+                                      className="block text-xs text-muted-foreground hover:text-primary mt-1 truncate w-full text-left cursor-pointer"
+                                      title={`Open this project's full read: crew, room, board, memory, skills and company`}
+                                    >
+                                      📁 {projectName(c)}
+                                    </button>
+                                  ) : (
+                                    <p className="text-xs text-muted-foreground mt-1 truncate">
+                                      📁 {projectName(c)}
+                                    </p>
+                                  ))}
+                                {c.status === "blocked" && c.blockedReason && (
+                                  <p className="text-xs text-agent-status-attention mt-1 line-clamp-2">
+                                    ⛔ {c.blockedReason}
+                                  </p>
+                                )}
+                                {/* Progress is stored on the card. It is absent (not 0)
                         when nobody recorded it, so an unrecorded card says so
                         rather than drawing a measured "0%" bar. */}
-                    <div className="flex items-center gap-2 mt-2">
-                      {c.progress === null ? (
-                        <span className="text-xs text-muted-foreground">
-                          progress not recorded
-                        </span>
-                      ) : (
-                        <>
-                          <div
-                            className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden"
-                            title={`${c.progress}% complete — entered by you`}
-                          >
-                            <div
-                              className="h-full rounded-full bg-primary"
-                              style={{
-                                width: `${Math.min(100, Math.max(0, c.progress))}%`,
-                              }}
-                            />
-                          </div>
-                          <span className="text-xs font-mono text-muted-foreground">
-                            {c.progress}%
-                          </span>
-                        </>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1 mt-1.5">
-                      <span className="flex-1" />
-                      <button
-                        type="button"
-                        aria-label={`Move "${c.title || c.id}" back`}
-                        title={`Move "${c.title || c.id}" back`}
-                        disabled={busyCard === identity}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const i = COLUMNS.findIndex((x) => x.id === c.status);
-                          const previousColumn = COLUMNS[i - 1];
-                          if (i > 0 && previousColumn) void move(c, previousColumn.id);
-                        }}
-                        className="p-1 rounded hover:bg-muted text-muted-foreground disabled:opacity-30"
-                      >
-                        <ChevronLeft className="size-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Move "${c.title || c.id}" forward`}
-                        title={`Move "${c.title || c.id}" forward`}
-                        disabled={busyCard === identity}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const i = COLUMNS.findIndex((x) => x.id === c.status);
-                          const nextColumn = COLUMNS[i + 1];
-                          if (i < COLUMNS.length - 1 && nextColumn)
-                            void move(c, nextColumn.id);
-                        }}
-                        className="p-1 rounded hover:bg-muted text-muted-foreground disabled:opacity-30"
-                      >
-                        <ChevronRight className="size-3.5" aria-hidden="true" />
-                      </button>
-                      {busyCard === identity && (
-                        <span className="text-xs text-muted-foreground">
-                          saving…
-                        </span>
-                      )}
-                    </div>
-                  </article>
-                  </React.Fragment>
-                  );
-                })}
-                {items.length === 0 && (
-                  <p className="text-xs text-muted-foreground text-center py-3">
-                    Drop cards here
-                  </p>
-                )}
-              </div>
-            );
-                })}
+                                <div className="flex items-center gap-2 mt-2">
+                                  {c.progress === null ? (
+                                    <span className="text-xs text-muted-foreground">
+                                      progress not recorded
+                                    </span>
+                                  ) : (
+                                    <>
+                                      <div
+                                        className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden"
+                                        title={`${c.progress}% complete — entered by you`}
+                                      >
+                                        <div
+                                          className="h-full rounded-full bg-primary"
+                                          style={{
+                                            width: `${Math.min(100, Math.max(0, c.progress))}%`,
+                                          }}
+                                        />
+                                      </div>
+                                      <span className="text-xs font-mono text-muted-foreground">
+                                        {c.progress}%
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1 mt-1.5">
+                                  <span className="flex-1" />
+                                  <button
+                                    type="button"
+                                    aria-label={`Move "${c.title || c.id}" back`}
+                                    title={`Move "${c.title || c.id}" back`}
+                                    disabled={busyCard === identity}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const i = COLUMNS.findIndex((x) => x.id === c.status);
+                                      const previousColumn = COLUMNS[i - 1];
+                                      if (i > 0 && previousColumn) void move(c, previousColumn.id);
+                                    }}
+                                    className="p-1 rounded hover:bg-muted text-muted-foreground disabled:opacity-30"
+                                  >
+                                    <ChevronLeft className="size-3.5" aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Move "${c.title || c.id}" forward`}
+                                    title={`Move "${c.title || c.id}" forward`}
+                                    disabled={busyCard === identity}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const i = COLUMNS.findIndex((x) => x.id === c.status);
+                                      const nextColumn = COLUMNS[i + 1];
+                                      if (i < COLUMNS.length - 1 && nextColumn)
+                                        void move(c, nextColumn.id);
+                                    }}
+                                    className="p-1 rounded hover:bg-muted text-muted-foreground disabled:opacity-30"
+                                  >
+                                    <ChevronRight className="size-3.5" aria-hidden="true" />
+                                  </button>
+                                  {busyCard === identity && (
+                                    <span className="text-xs text-muted-foreground">saving…</span>
+                                  )}
+                                </div>
+                              </article>
+                            </React.Fragment>
+                          );
+                        })}
+                        {items.length === 0 && (
+                          <p className="text-xs text-muted-foreground text-center py-3">
+                            Drop cards here
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </StateBoundary>
           </div>
         </section>
 
-      {editing && (
-        <Modal
-          title="Edit task"
-          subtitle={
-            editing.serverId
-              ? "Mirrored from the server board, which owns this card's stage"
-              : undefined
-          }
-          className="max-w-2xl bg-card border-l border-border shadow-2xl h-full flex flex-col"
-          onClose={() => setEditing(null)}
-          footer={
-            <div className="flex items-center gap-2 w-full">
-              <Btn onClick={() => void saveEditing(editing)}>Save task</Btn>
-              <Btn variant="ghost" onClick={() => setEditing(null)}>
-                Cancel
-              </Btn>
-              <Btn variant="ghost" onClick={() => void duplicateCard(editing)}>
-                <Layers className="size-3.5" /> Duplicate
-              </Btn>
-              <span className="flex-1" />
-              {!editing.serverCompanyId && (
-                <Btn variant="danger" onClick={() => void removeEditing(editing)}>
-                  <Trash2 className="size-3.5" /> Delete
+        {editing && (
+          <Modal
+            title="Edit task"
+            subtitle={
+              editing.serverId
+                ? "Mirrored from the server board, which owns this card's stage"
+                : undefined
+            }
+            className="max-w-2xl bg-card border-l border-border shadow-2xl h-full flex flex-col"
+            onClose={() => setEditing(null)}
+            footer={
+              <div className="flex items-center gap-2 w-full">
+                <Btn onClick={() => void saveEditing(editing)}>Save task</Btn>
+                <Btn variant="ghost" onClick={() => setEditing(null)}>
+                  Cancel
                 </Btn>
-              )}
-            </div>
-          }
-        >
-          <div className="space-y-4">
-            <Field label="Title">
-              <input
-                value={editing?.title ?? ""}
-                onChange={(e) =>
-                  setEditing((prev) =>
-                    prev ? { ...prev, title: e.target.value } : prev,
-                  )
-                }
-                placeholder="What needs doing?"
-                className={`${inputCls} font-semibold`}
-              />
-            </Field>
-            <Field label="Description">
-              <textarea
-                value={editing?.description ?? ""}
-                onChange={(e) =>
-                  setEditing((prev) =>
-                    prev ? { ...prev, description: e.target.value } : prev,
-                  )
-                }
-                rows={3}
-                placeholder="Details, acceptance criteria…"
-                className={inputCls}
-              />
-            </Field>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <Field label="Stage">
-                {/*
+                <Btn variant="ghost" onClick={() => void duplicateCard(editing)}>
+                  <Layers className="size-3.5" /> Duplicate
+                </Btn>
+                <span className="flex-1" />
+                {!editing.serverCompanyId && (
+                  <Btn variant="danger" onClick={() => void removeEditing(editing)}>
+                    <Trash2 className="size-3.5" /> Delete
+                  </Btn>
+                )}
+              </div>
+            }
+          >
+            <div className="space-y-4">
+              <Field label="Title">
+                <input
+                  value={editing?.title ?? ""}
+                  onChange={(e) =>
+                    setEditing((prev) => (prev ? { ...prev, title: e.target.value } : prev))
+                  }
+                  placeholder="What needs doing?"
+                  className={`${inputCls} font-semibold`}
+                />
+              </Field>
+              <Field label="Description">
+                <textarea
+                  value={editing?.description ?? ""}
+                  onChange={(e) =>
+                    setEditing((prev) => (prev ? { ...prev, description: e.target.value } : prev))
+                  }
+                  rows={3}
+                  placeholder="Details, acceptance criteria…"
+                  className={inputCls}
+                />
+              </Field>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <Field label="Stage">
+                  {/*
                   A native select: Tab reaches it, arrow keys change it, and
                   the browser owns the popup. The options are limited to the
                   stages the card's board owner can actually hold, so a choice
                   that cannot persist is not offered in the first place.
                 */}
-                <select
-                  id="card-stage"
-                  name="stage"
-                  aria-label="Stage"
-                  value={editing?.status ?? ""}
-                  onChange={(e) =>
-                    setEditing((prev) =>
-                      prev
-                        ? { ...prev, status: e.target.value as Card["status"] }
-                        : prev,
-                    )
-                  }
-                  className={inputCls}
-                >
-                  {stageOptionsFor(editing).map((col) => (
-                    <option key={col.id} value={col.id}>
-                      {col.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Priority">
-                <select
-                  value={editing?.priority ?? ""}
-                  onChange={(e) =>
-                    setEditing((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            priority: e.target.value as Card["priority"],
-                          }
-                        : prev,
-                    )
-                  }
-                  className={inputCls}
-                >
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                  <option value="urgent">Urgent</option>
-                </select>
-              </Field>
-              <Field label="Agent">
-                <select
-                  value={editing?.agent ?? ""}
-                  onChange={(e) =>
-                    setEditing((prev) =>
-                      prev ? { ...prev, agent: e.target.value || null } : prev,
-                    )
-                  }
-                  className={inputCls}
-                >
-                  <option value="">Unassigned</option>
-                  <BotOptionItems bots={props.bots} />
-                </select>
-              </Field>
-              <Field label="Estimate (hours)" hint="The effort this card is expected to take.">
-                <input
-                  value={editing?.estimateHours ?? ""}
-                  onChange={(e) =>
-                    setEditing((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            estimateHours:
-                              e.target.value.trim() === "" ? null : Number(e.target.value),
-                          }
-                        : prev,
-                    )
-                  }
-                  inputMode="decimal"
-                  placeholder="e.g. 4"
-                  className={inputCls}
-                />
-              </Field>
-              {(() => {
-                // Company is derived from the project. The project dropdown
-                // only offers projects that fit the currently selected company,
-                // so the two controls can never disagree.
-                const scopeCompany =
-                  editing?.companyId ?? editing?.serverCompanyId ?? null;
-                const available = projectsForCompany(scopeCompany, projects);
-                const current = projects.find((p) => p.id === editing?.projectId);
-                const options =
-                  current && !available.some((p) => p.id === current.id)
-                    ? [current, ...available]
-                    : available;
-                const impliedCompany = companyForProject(
-                  editing?.projectId ?? null,
-                  projects,
-                );
-                return (
-                  <>
-                    <Field label="Company">
-                      <select
-                        value={scopeCompany ?? ""}
-                        onChange={(e) => {
-                          const next = e.target.value || null;
-                          setEditing((prev) => {
-                            if (!prev) return prev;
-                            const project = projects.find((p) => p.id === prev.projectId);
-                            const fits = projectFitsCompany(
-                              project?.companyId ?? null,
-                              next,
-                            );
-                            return {
-                              ...prev,
-                              companyId: next,
-                              // A project from another company cannot stay.
-                              projectId: fits ? prev.projectId : null,
-                              projectName: fits ? prev.projectName : "",
-                            };
-                          });
-                        }}
-                        className={inputCls}
-                      >
-                        <option value="">No company (standalone)</option>
-                        {companies.map((company) => (
-                          <option key={company.company_id} value={company.company_id}>
-                            {company.name}
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
-                    <Field
-                      label={
-                        scopeCompany
-                          ? `Project in ${companyName(scopeCompany)}`
-                          : "Project (standalone only)"
-                      }
-                    >
-                      <select
-                        value={editing?.projectId ?? ""}
-                        onChange={(e) => {
-                          const p = projects.find((x) => x.id === e.target.value);
-                          setEditing((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  projectId: e.target.value || null,
-                                  projectName: p ? p.name : "",
-                                  // Selecting a project auto-selects its company;
-                                  // a standalone project clears the company.
-                                  companyId: companyForProject(
-                                    e.target.value || null,
-                                    projects,
-                                  ),
-                                }
-                              : prev,
-                          );
-                        }}
-                        className={inputCls}
-                      >
-                        <option value="">No project</option>
-                        {options.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                            {p.companyId ? ` — ${companyName(p.companyId)}` : " — standalone"}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {impliedCompany
-                          ? `Company auto-filled from the project: ${companyName(impliedCompany)}.`
-                          : scopeCompany
-                            ? "Company-level task — no specific project."
-                            : "Standalone task — no company selected."}
-                      </p>
-                    </Field>
-                  </>
-                );
-              })()}
-            </div>
-            {editing?.serverId && (
-              <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-muted-foreground">
-                  <Timer className="size-3" /> Work time
-                  <span className="flex-1" />
-                  <span className="font-bold text-foreground normal-case">
-                    {fmtDuration(editing.timeSpentSeconds)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  {editing.openSessionFor ? (
-                    <Btn onClick={() => void stopWork(editing)}>
-                      <Square className="size-3.5" /> Stop timer
-                    </Btn>
-                  ) : (
-                    <Btn onClick={() => void startWork(editing)}>
-                      <Play className="size-3.5" /> Start timer
-                    </Btn>
-                  )}
-                  <input
-                    value={logMinutes}
-                    onChange={(e) => setLogMinutes(e.target.value)}
-                    inputMode="numeric"
-                    aria-label="Minutes to log"
-                    className={`${inputCls} !w-24`}
-                    placeholder="30"
-                  />
-                  <Btn variant="ghost" onClick={() => void logTime(editing)}>
-                    <Clock className="size-3.5" /> Log minutes
-                  </Btn>
-                </div>
-              </div>
-            )}
-
-            <Field
-              label="Add a comment"
-              hint="Saved to the card timeline when you press Save task."
-            >
-              <textarea
-                className={inputCls}
-                rows={2}
-                value={commentDraft}
-                onChange={(e) => setCommentDraft(e.target.value)}
-                placeholder="Leave a note for the team…"
-              />
-            </Field>
-
-            {editing && editing.history.length > 0 && (
-              <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-1">
-                <div className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-muted-foreground">
-                  <ListChecks className="size-3" /> Card timeline
-                </div>
-                <ol className="space-y-0.5">
-                  {[...editing.history].reverse().slice(0, 30).map((entry) => (
-                    <li key={`${entry.at ?? ""}-${entry.text}`} className="text-xs text-muted-foreground flex gap-2">
-                      <span className="shrink-0 tabular-nums">
-                        {entry.at ? new Date(entry.at).toLocaleString() : ""}
-                      </span>
-                      <span className="min-w-0">{entry.text}</span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <Field
-                label="Progress (%)"
-                hint="Percent complete, stored on the card (the server keeps it too)."
-              >
-                <div className="flex items-center gap-2">
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={editing?.progress ?? 0}
+                  <select
+                    id="card-stage"
+                    name="stage"
+                    aria-label="Stage"
+                    value={editing?.status ?? ""}
+                    onChange={(e) =>
+                      setEditing((prev) =>
+                        prev ? { ...prev, status: e.target.value as Card["status"] } : prev,
+                      )
+                    }
+                    className={inputCls}
+                  >
+                    {stageOptionsFor(editing).map((col) => (
+                      <option key={col.id} value={col.id}>
+                        {col.label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Priority">
+                  <select
+                    value={editing?.priority ?? ""}
                     onChange={(e) =>
                       setEditing((prev) =>
                         prev
-                          ? { ...prev, progress: Number(e.target.value) }
+                          ? {
+                              ...prev,
+                              priority: e.target.value as Card["priority"],
+                            }
                           : prev,
                       )
                     }
-                    className="flex-1"
-                    aria-label="Progress percent"
+                    className={inputCls}
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                    <option value="urgent">Urgent</option>
+                  </select>
+                </Field>
+                <Field label="Agent">
+                  <select
+                    value={editing?.agent ?? ""}
+                    onChange={(e) =>
+                      setEditing((prev) =>
+                        prev ? { ...prev, agent: e.target.value || null } : prev,
+                      )
+                    }
+                    className={inputCls}
+                  >
+                    <option value="">Unassigned</option>
+                    <BotOptionItems bots={props.bots} />
+                  </select>
+                </Field>
+                <Field label="Estimate (hours)" hint="The effort this card is expected to take.">
+                  <input
+                    value={editing?.estimateHours ?? ""}
+                    onChange={(e) =>
+                      setEditing((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              estimateHours:
+                                e.target.value.trim() === "" ? null : Number(e.target.value),
+                            }
+                          : prev,
+                      )
+                    }
+                    inputMode="decimal"
+                    placeholder="e.g. 4"
+                    className={inputCls}
                   />
-                  <span className="text-xs font-mono w-10 text-right">
-                    {editing?.progress === null ? "—" : `${editing.progress}%`}
-                  </span>
-                </div>
-              </Field>
-              <Field label="Deadline">
-                <input
-                  type="date"
-                  value={editing?.deadline ?? ""}
-                  onChange={(e) =>
-                    setEditing((prev) =>
-                      prev ? { ...prev, deadline: e.target.value } : prev,
-                    )
-                  }
-                  className={inputCls}
-                />
-              </Field>
-            </div>
-            {editing?.status === "blocked" && (
-              <Field label="What's blocking it? (required)">
-                <input
-                  value={editing.blockedReason ?? ""}
-                  onChange={(e) =>
-                    setEditing((prev) =>
-                      prev ? { ...prev, blockedReason: e.target.value } : prev,
-                    )
-                  }
-                  placeholder="Waiting on API keys…"
-                  className={`${inputCls} border-agent-status-attention/50`}
-                />
-              </Field>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <Field label="Depends on (one per line)">
-                <textarea
-                  value={editing?.dependencies.join("\n") ?? ""}
-                  onChange={(e) =>
-                    setEditing((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            dependencies: e.target.value
-                              .split("\n")
-                              .map((s) => s.trim())
-                              .filter(Boolean),
-                          }
-                        : prev,
-                    )
-                  }
-                  rows={2}
-                  placeholder="CARD-123&#10;API design"
-                  className={`${inputCls} font-mono text-xs`}
-                />
-              </Field>
-              <Field label="Files (one per line)">
-                <textarea
-                  value={editing?.files.join("\n") ?? ""}
-                  onChange={(e) =>
-                    setEditing((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            files: e.target.value
-                              .split("\n")
-                              .map((s) => s.trim())
-                              .filter(Boolean),
-                          }
-                        : prev,
-                    )
-                  }
-                  rows={2}
-                  placeholder="outputs/report.pdf&#10;backend/auth.py"
-                  className={`${inputCls} font-mono text-xs`}
-                />
-              </Field>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <Field label="Evidence of completion">
-                <textarea
-                  value={editing?.evidence ?? ""}
-                  onChange={(e) =>
-                    setEditing((prev) =>
-                      prev ? { ...prev, evidence: e.target.value } : prev,
-                    )
-                  }
-                  rows={2}
-                  placeholder="commit abc123, test report…"
-                  className={inputCls}
-                />
-              </Field>
-              <Field label="Tests">
-                <textarea
-                  value={editing?.tests ?? ""}
-                  onChange={(e) =>
-                    setEditing((prev) =>
-                      prev ? { ...prev, tests: e.target.value } : prev,
-                    )
-                  }
-                  rows={2}
-                  placeholder="pytest -q → 42 passed"
-                  className={inputCls}
-                />
-              </Field>
-            </div>
-            <Field
-              label="Acceptance criteria"
-              hint="Definition of done, stored on the card."
-            >
-              <textarea
-                value={editing?.acceptance ?? ""}
-                onChange={(e) =>
-                  setEditing((prev) =>
-                    prev ? { ...prev, acceptance: e.target.value } : prev,
-                  )
-                }
-                rows={2}
-                placeholder="What must be true for this to count as done?"
-                className={inputCls}
-              />
-            </Field>
-            <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
-              <User className="size-3" aria-hidden="true" />
-              Created{" "}
-              {editing?.createdAt
-                ? new Date(editing.createdAt).toLocaleString()
-                : ""}
-              {editing.serverId &&
-                " · mirrored from the server board, which owns this card's stage"}
-            </p>
-          </div>
-        </Modal>
-      )}
-      {recurringOpen && (
-        <Modal
-          title="Recurring cards"
-          subtitle="Definitions the server turns into fresh cards on their schedule"
-          onClose={() => setRecurringOpen(false)}
-          footer={
-            <div className="flex w-full items-center gap-2">
-              <Btn variant="ghost" onClick={() => setRecurringOpen(false)}>
-                Close
-              </Btn>
-            </div>
-          }
-        >
-          <div className="space-y-3">
-            <div className="flex items-end gap-2">
-              <Field label="Title">
-                <input
-                  className={inputCls}
-                  value={recurringDraft.title}
-                  onChange={(e) =>
-                    setRecurringDraft((d) => ({ ...d, title: e.target.value }))
-                  }
-                  placeholder="Weekly review"
-                />
-              </Field>
-              <Field label="Every (hours)">
-                <input
-                  className={inputCls}
-                  type="number"
-                  min={1}
-                  inputMode="numeric"
-                  value={recurringDraft.everySeconds / 3600}
-                  onChange={(e) =>
-                    setRecurringDraft((d) => ({
-                      ...d,
-                      everySeconds:
-                        Math.max(1, Number(e.target.value) || 1) * 3600,
-                    }))
-                  }
-                />
-              </Field>
-              <Btn
-                onClick={() =>
-                  void (async () => {
-                    if (!recurringDraft.title.trim()) {
-                      setError("A recurring card needs a title.");
-                      return;
-                    }
-                    try {
-                      await createRecurringCard(boardScope, {
-                        title: recurringDraft.title.trim(),
-                        everySeconds: recurringDraft.everySeconds,
-                      });
-                      setRecurringDraft({ title: "", everySeconds: 86400 });
-                      await loadRecurring();
-                    } catch (e) {
-                      setError(`Could not create recurring card: ${errMsg(e)}`);
-                    }
-                  })()
-                }
-              >
-                <Plus className="size-3.5" /> Add
-              </Btn>
-            </div>
-            {recurring.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No recurring definitions on this board yet.
-              </p>
-            ) : (
-              <ul className="divide-y divide-border/60 rounded-xl border border-border/60">
-                {recurring.map((def) => (
-                  <li key={def.id} className="flex items-center gap-2 p-2 text-sm">
-                    <span className="flex-1 truncate">{def.title}</span>
-                    <span className="text-xs text-muted-foreground">
-                      every{" "}
-                      {Math.round(
-                        Number(def.trigger["every_seconds"] ?? 0) / 3600,
-                      )}
-                      h
+                </Field>
+                {(() => {
+                  // Company is derived from the project. The project dropdown
+                  // only offers projects that fit the currently selected company,
+                  // so the two controls can never disagree.
+                  const scopeCompany = editing?.companyId ?? editing?.serverCompanyId ?? null;
+                  const available = projectsForCompany(scopeCompany, projects);
+                  const current = projects.find((p) => p.id === editing?.projectId);
+                  const options =
+                    current && !available.some((p) => p.id === current.id)
+                      ? [current, ...available]
+                      : available;
+                  const impliedCompany = companyForProject(editing?.projectId ?? null, projects);
+                  return (
+                    <>
+                      <Field label="Company">
+                        <select
+                          value={scopeCompany ?? ""}
+                          onChange={(e) => {
+                            const next = e.target.value || null;
+                            setEditing((prev) => {
+                              if (!prev) return prev;
+                              const project = projects.find((p) => p.id === prev.projectId);
+                              const fits = projectFitsCompany(project?.companyId ?? null, next);
+                              return {
+                                ...prev,
+                                companyId: next,
+                                // A project from another company cannot stay.
+                                projectId: fits ? prev.projectId : null,
+                                projectName: fits ? prev.projectName : "",
+                              };
+                            });
+                          }}
+                          className={inputCls}
+                        >
+                          <option value="">No company (standalone)</option>
+                          {companies.map((company) => (
+                            <option key={company.company_id} value={company.company_id}>
+                              {company.name}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field
+                        label={
+                          scopeCompany
+                            ? `Project in ${companyName(scopeCompany)}`
+                            : "Project (standalone only)"
+                        }
+                      >
+                        <select
+                          value={editing?.projectId ?? ""}
+                          onChange={(e) => {
+                            const p = projects.find((x) => x.id === e.target.value);
+                            setEditing((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    projectId: e.target.value || null,
+                                    projectName: p ? p.name : "",
+                                    // Selecting a project auto-selects its company;
+                                    // a standalone project clears the company.
+                                    companyId: companyForProject(e.target.value || null, projects),
+                                  }
+                                : prev,
+                            );
+                          }}
+                          className={inputCls}
+                        >
+                          <option value="">No project</option>
+                          {options.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                              {p.companyId ? ` — ${companyName(p.companyId)}` : " — standalone"}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {impliedCompany
+                            ? `Company auto-filled from the project: ${companyName(impliedCompany)}.`
+                            : scopeCompany
+                              ? "Company-level task — no specific project."
+                              : "Standalone task — no company selected."}
+                        </p>
+                      </Field>
+                    </>
+                  );
+                })()}
+              </div>
+              {editing?.serverId && (
+                <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-muted-foreground">
+                    <Timer className="size-3" /> Work time
+                    <span className="flex-1" />
+                    <span className="font-bold text-foreground normal-case">
+                      {fmtDuration(editing.timeSpentSeconds)}
                     </span>
-                    <Btn
-                      variant="ghost"
-                      onClick={() =>
-                        void (async () => {
-                          try {
-                            await instantiateRecurringCard(def.id, boardScope);
-                            await load(boardScope, { refresh: true });
-                          } catch (e) {
-                            setError(`Could not instantiate: ${errMsg(e)}`);
-                          }
-                        })()
-                      }
-                    >
-                      Run now
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {editing.openSessionFor ? (
+                      <Btn onClick={() => void stopWork(editing)}>
+                        <Square className="size-3.5" /> Stop timer
+                      </Btn>
+                    ) : (
+                      <Btn onClick={() => void startWork(editing)}>
+                        <Play className="size-3.5" /> Start timer
+                      </Btn>
+                    )}
+                    <input
+                      value={logMinutes}
+                      onChange={(e) => setLogMinutes(e.target.value)}
+                      inputMode="numeric"
+                      aria-label="Minutes to log"
+                      className={`${inputCls} !w-24`}
+                      placeholder="30"
+                    />
+                    <Btn variant="ghost" onClick={() => void logTime(editing)}>
+                      <Clock className="size-3.5" /> Log minutes
                     </Btn>
-                    <Btn
-                      variant="danger"
-                      onClick={() =>
-                        void (async () => {
-                          try {
-                            await deleteRecurringCard(def.id, boardScope);
-                            await loadRecurring();
-                          } catch (e) {
-                            setError(`Could not delete: ${errMsg(e)}`);
-                          }
-                        })()
+                  </div>
+                </div>
+              )}
+
+              <Field
+                label="Add a comment"
+                hint="Saved to the card timeline when you press Save task."
+              >
+                <textarea
+                  className={inputCls}
+                  rows={2}
+                  value={commentDraft}
+                  onChange={(e) => setCommentDraft(e.target.value)}
+                  placeholder="Leave a note for the team…"
+                />
+              </Field>
+
+              {editing && editing.history.length > 0 && (
+                <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-muted-foreground">
+                    <ListChecks className="size-3" /> Card timeline
+                  </div>
+                  <ol className="space-y-0.5">
+                    {[...editing.history]
+                      .reverse()
+                      .slice(0, 30)
+                      .map((entry) => (
+                        <li
+                          key={`${entry.at ?? ""}-${entry.text}`}
+                          className="text-xs text-muted-foreground flex gap-2"
+                        >
+                          <span className="shrink-0 tabular-nums">
+                            {entry.at ? new Date(entry.at).toLocaleString() : ""}
+                          </span>
+                          <span className="min-w-0">{entry.text}</span>
+                        </li>
+                      ))}
+                  </ol>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Field
+                  label="Progress (%)"
+                  hint="Percent complete, stored on the card (the server keeps it too)."
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={editing?.progress ?? 0}
+                      onChange={(e) =>
+                        setEditing((prev) =>
+                          prev ? { ...prev, progress: Number(e.target.value) } : prev,
+                        )
                       }
-                    >
-                      Delete
-                    </Btn>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </Modal>
-      )}
+                      className="flex-1"
+                      aria-label="Progress percent"
+                    />
+                    <span className="text-xs font-mono w-10 text-right">
+                      {editing?.progress === null ? "—" : `${editing.progress}%`}
+                    </span>
+                  </div>
+                </Field>
+                <Field label="Deadline">
+                  <input
+                    type="date"
+                    value={editing?.deadline ?? ""}
+                    onChange={(e) =>
+                      setEditing((prev) => (prev ? { ...prev, deadline: e.target.value } : prev))
+                    }
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+              {editing?.status === "blocked" && (
+                <Field label="What's blocking it? (required)">
+                  <input
+                    value={editing.blockedReason ?? ""}
+                    onChange={(e) =>
+                      setEditing((prev) =>
+                        prev ? { ...prev, blockedReason: e.target.value } : prev,
+                      )
+                    }
+                    placeholder="Waiting on API keys…"
+                    className={`${inputCls} border-agent-status-attention/50`}
+                  />
+                </Field>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Field label="Depends on (one per line)">
+                  <textarea
+                    value={editing?.dependencies.join("\n") ?? ""}
+                    onChange={(e) =>
+                      setEditing((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              dependencies: e.target.value
+                                .split("\n")
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                            }
+                          : prev,
+                      )
+                    }
+                    rows={2}
+                    placeholder="CARD-123&#10;API design"
+                    className={`${inputCls} font-mono text-xs`}
+                  />
+                </Field>
+                <Field label="Files (one per line)">
+                  <textarea
+                    value={editing?.files.join("\n") ?? ""}
+                    onChange={(e) =>
+                      setEditing((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              files: e.target.value
+                                .split("\n")
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                            }
+                          : prev,
+                      )
+                    }
+                    rows={2}
+                    placeholder="outputs/report.pdf&#10;backend/auth.py"
+                    className={`${inputCls} font-mono text-xs`}
+                  />
+                </Field>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Field label="Evidence of completion">
+                  <textarea
+                    value={editing?.evidence ?? ""}
+                    onChange={(e) =>
+                      setEditing((prev) => (prev ? { ...prev, evidence: e.target.value } : prev))
+                    }
+                    rows={2}
+                    placeholder="commit abc123, test report…"
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Tests">
+                  <textarea
+                    value={editing?.tests ?? ""}
+                    onChange={(e) =>
+                      setEditing((prev) => (prev ? { ...prev, tests: e.target.value } : prev))
+                    }
+                    rows={2}
+                    placeholder="pytest -q → 42 passed"
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+              <Field label="Acceptance criteria" hint="Definition of done, stored on the card.">
+                <textarea
+                  value={editing?.acceptance ?? ""}
+                  onChange={(e) =>
+                    setEditing((prev) => (prev ? { ...prev, acceptance: e.target.value } : prev))
+                  }
+                  rows={2}
+                  placeholder="What must be true for this to count as done?"
+                  className={inputCls}
+                />
+              </Field>
+              <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
+                <User className="size-3" aria-hidden="true" />
+                Created {editing?.createdAt ? new Date(editing.createdAt).toLocaleString() : ""}
+                {editing.serverId &&
+                  " · mirrored from the server board, which owns this card's stage"}
+              </p>
+            </div>
+          </Modal>
+        )}
+        {recurringOpen && (
+          <Modal
+            title="Recurring cards"
+            subtitle="Definitions the server turns into fresh cards on their schedule"
+            onClose={() => setRecurringOpen(false)}
+            footer={
+              <div className="flex w-full items-center gap-2">
+                <Btn variant="ghost" onClick={() => setRecurringOpen(false)}>
+                  Close
+                </Btn>
+              </div>
+            }
+          >
+            <div className="space-y-3">
+              <div className="flex items-end gap-2">
+                <Field label="Title">
+                  <input
+                    className={inputCls}
+                    value={recurringDraft.title}
+                    onChange={(e) => setRecurringDraft((d) => ({ ...d, title: e.target.value }))}
+                    placeholder="Weekly review"
+                  />
+                </Field>
+                <Field label="Every (hours)">
+                  <input
+                    className={inputCls}
+                    type="number"
+                    min={1}
+                    inputMode="numeric"
+                    value={recurringDraft.everySeconds / 3600}
+                    onChange={(e) =>
+                      setRecurringDraft((d) => ({
+                        ...d,
+                        everySeconds: Math.max(1, Number(e.target.value) || 1) * 3600,
+                      }))
+                    }
+                  />
+                </Field>
+                <Btn
+                  onClick={() =>
+                    void (async () => {
+                      if (!recurringDraft.title.trim()) {
+                        setError("A recurring card needs a title.");
+                        return;
+                      }
+                      try {
+                        await createRecurringCard(boardScope, {
+                          title: recurringDraft.title.trim(),
+                          everySeconds: recurringDraft.everySeconds,
+                        });
+                        setRecurringDraft({ title: "", everySeconds: 86400 });
+                        await loadRecurring();
+                      } catch (e) {
+                        setError(`Could not create recurring card: ${errMsg(e)}`);
+                      }
+                    })()
+                  }
+                >
+                  <Plus className="size-3.5" /> Add
+                </Btn>
+              </div>
+              {recurring.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No recurring definitions on this board yet.
+                </p>
+              ) : (
+                <ul className="divide-y divide-border/60 rounded-xl border border-border/60">
+                  {recurring.map((def) => (
+                    <li key={def.id} className="flex items-center gap-2 p-2 text-sm">
+                      <span className="flex-1 truncate">{def.title}</span>
+                      <span className="text-xs text-muted-foreground">
+                        every {Math.round(Number(def.trigger["every_seconds"] ?? 0) / 3600)}h
+                      </span>
+                      <Btn
+                        variant="ghost"
+                        onClick={() =>
+                          void (async () => {
+                            try {
+                              await instantiateRecurringCard(def.id, boardScope);
+                              await load(boardScope, { refresh: true });
+                            } catch (e) {
+                              setError(`Could not instantiate: ${errMsg(e)}`);
+                            }
+                          })()
+                        }
+                      >
+                        Run now
+                      </Btn>
+                      <Btn
+                        variant="danger"
+                        onClick={() =>
+                          void (async () => {
+                            try {
+                              await deleteRecurringCard(def.id, boardScope);
+                              await loadRecurring();
+                            } catch (e) {
+                              setError(`Could not delete: ${errMsg(e)}`);
+                            }
+                          })()
+                        }
+                      >
+                        Delete
+                      </Btn>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </Modal>
+        )}
       </div>
     </div>
   );
@@ -2482,7 +2440,5 @@ function stageOptionsFor(card: Card | null): typeof COLUMNS {
     "review",
     "done",
   ];
-  return COLUMNS.filter(
-    (column) => companyStages.includes(column.id) || column.id === card.status,
-  );
+  return COLUMNS.filter((column) => companyStages.includes(column.id) || column.id === card.status);
 }

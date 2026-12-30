@@ -46,9 +46,7 @@ export function healthDot(provider: Pick<FreeProviderHealth, "healthy">): string
  * a dash with no label is a number nobody can interpret.
  */
 export function latencyText(provider: Pick<FreeProviderHealth, "latencyMs">): string {
-  return provider.latencyMs === null
-    ? "not reported"
-    : `${provider.latencyMs.toFixed(1)} ms`;
+  return provider.latencyMs === null ? "not reported" : `${provider.latencyMs.toFixed(1)} ms`;
 }
 
 /**
@@ -58,9 +56,7 @@ export function latencyText(provider: Pick<FreeProviderHealth, "latencyMs">): st
  * `modelIds.length`, because the server sends a bounded prefix: counting the
  * array would turn "25 shown of 61" into a confident "25 models".
  */
-export function modelCountText(
-  provider: Pick<FreeProviderHealth, "modelCount">,
-): string {
+export function modelCountText(provider: Pick<FreeProviderHealth, "modelCount">): string {
   if (provider.modelCount === null) return "models not reported";
   return `${provider.modelCount} model${provider.modelCount === 1 ? "" : "s"}`;
 }
@@ -78,13 +74,9 @@ export function truncationText(
   provider: Pick<FreeProviderHealth, "modelIds" | "modelCount" | "modelsTruncated">,
 ): string | null {
   const truncated =
-    provider.modelsTruncated ||
-    (provider.modelCount ?? 0) > provider.modelIds.length;
+    provider.modelsTruncated || (provider.modelCount ?? 0) > provider.modelIds.length;
   if (!truncated) return null;
-  const total =
-    provider.modelCount === null
-      ? "an unreported number"
-      : String(provider.modelCount);
+  const total = provider.modelCount === null ? "an unreported number" : String(provider.modelCount);
   return `Showing ${provider.modelIds.length} of ${total} — the server sends a bounded prefix per provider.`;
 }
 

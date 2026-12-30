@@ -19,14 +19,20 @@ const section = readFileSync(
 test("a failed model-catalog read drops the count instead of printing 0", () => {
   assert.match(section, /tab\.id === "models" && !modelsLoading && !modelsUnavailable/);
   // The card heading is a count only when the read answered.
-  assert.match(section, /modelsLoading \|\| modelsUnavailable\s*\?\s*"Available Reasoning Models"\s*:\s*`Available Reasoning Models \(\$\{models\.length\}\)`/);
+  assert.match(
+    section,
+    /modelsLoading \|\| modelsUnavailable\s*\?\s*"Available Reasoning Models"\s*:\s*`Available Reasoning Models \(\$\{models\.length\}\)`/,
+  );
 });
 
 test("the empty catalog state is only for a read that answered", () => {
   assert.match(section, /empty=\{!modelsLoading && !modelsUnavailable && models\.length === 0\}/);
   // The failure is named as a failure, never as "the Gateway returned an empty
   // model catalog", and it does not claim the cards are builtins.
-  assert.match(section, /The model catalog could not be read from the Gateway, so the models it offers are unknown rather than none\./);
+  assert.match(
+    section,
+    /The model catalog could not be read from the Gateway, so the models it offers are unknown rather than none\./,
+  );
   assert.doesNotMatch(section, /The entries below are the builtin free models/);
 });
 
@@ -40,7 +46,10 @@ test("the instance card never prints 'vunknown', 'commit unknown' or 'update unk
   assert.doesNotMatch(card, /commit \$\{identity\?\.gitCommit \?\? "unknown"\}/);
   assert.doesNotMatch(card, /update \$\{updateState\}/);
   // The card is built from the shared not-reported word for each absent fact.
-  assert.match(card, /identity\?\.alphaVersion \? `v\$\{identity\.alphaVersion\}` : `version \$\{NOT_REPORTED\}`/);
+  assert.match(
+    card,
+    /identity\?\.alphaVersion\s*\? `v\$\{identity\.alphaVersion\}`\s*:\s*`version \$\{NOT_REPORTED\}`/,
+  );
   assert.match(card, /commit \$\{identity\?\.gitCommit \?\? NOT_REPORTED\}/);
   assert.match(card, /update \$\{updateState === "unknown" \? NOT_REPORTED : updateState\}/);
   assert.match(card, /identity\?\.agentId \?\? NOT_REPORTED/);

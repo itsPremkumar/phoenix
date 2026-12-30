@@ -29,11 +29,11 @@
 // regression. So the structural relationship is what this file pins, and the
 // comment above the call site carries the measurement that makes it matter.
 
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // The gallery markup and the bots client under test are the SHIPPED sources,
@@ -75,14 +75,21 @@ test("the fleet-health strip is gated on the loading flag", () => {
 test("the loading branch does not paint a number", () => {
   // The skeleton must be the loading branch's content: no digits, and an
   // accessible busy marker so the state is not purely visual.
-  const conditional = source.slice(source.indexOf("{isLoading ? ("), source.indexOf("<FleetHealthBar"));
+  const conditional = source.slice(
+    source.indexOf("{isLoading ? ("),
+    source.indexOf("<FleetHealthBar"),
+  );
   assert.ok(conditional.length > 0, "expected an isLoading branch before the strip");
   assert.doesNotMatch(
     conditional.replace(/length:\s*5/g, ""),
     />\s*\{\{?\s*(health|bots)\./,
     "the loading branch must not interpolate a fleet count",
   );
-  assert.match(conditional, /aria-busy="true"/, "the loading state must be announced, not only animated");
+  assert.match(
+    conditional,
+    /aria-busy="true"/,
+    "the loading state must be announced, not only animated",
+  );
 });
 
 test("the honesty reasoning is recorded at the call site", () => {

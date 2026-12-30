@@ -7,23 +7,23 @@
 // Wide viewports get the column; below `lg` the same body is a focus-trapped
 // Sheet (Escape closes, focus returns to the toggle that opened it).
 
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Info, X } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useRef } from "react";
 import { Sheet } from "@/components/primitives/overlays/Sheet";
 import { cn } from "@/lib/utils";
+import { ActivityPanel } from "./ActivityPanel";
 import {
   CONTEXT_RAIL_TABS,
+  type ContextTabId,
   contextPanelId,
   contextTabId,
   nextTabIndex,
-  type ContextTabId,
 } from "./context-rail";
-import { FOCUS_RING } from "./shared";
-import { MembersPanel } from "./MembersPanel";
-import { ActivityPanel } from "./ActivityPanel";
-import { PollsPanel } from "./PollsPanel";
-import { FilesPanel } from "./FilesPanel";
 import { DetailsPane } from "./DetailsPane";
+import { FilesPanel } from "./FilesPanel";
+import { MembersPanel } from "./MembersPanel";
+import { PollsPanel } from "./PollsPanel";
+import { FOCUS_RING } from "./shared";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 export function ContextRail(props: {
@@ -32,15 +32,7 @@ export function ContextRail(props: {
   onOpenProjectDetails?: ((projectId: string) => void) | undefined;
 }) {
   const { model } = props;
-  const {
-    avatarByName,
-    railTab,
-    railWide,
-    sel,
-    setRailTab,
-    setShowDetails,
-    showDetails,
-  } = model;
+  const { avatarByName, railTab, railWide, sel, setRailTab, setShowDetails, showDetails } = model;
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // The shell mounts the rail only for a conversation.
@@ -105,18 +97,10 @@ export function ContextRail(props: {
         <RailPanel id="members" activeTab={railTab} focusable>
           <MembersPanel model={model} avatars={avatarByName} />
         </RailPanel>
-        <RailPanel
-          id="activity"
-          activeTab={railTab}
-          focusable={sel.kind === "group"}
-        >
+        <RailPanel id="activity" activeTab={railTab} focusable={sel.kind === "group"}>
           <ActivityPanel model={model} />
         </RailPanel>
-        <RailPanel
-          id="polls"
-          activeTab={railTab}
-          focusable={sel.kind === "group"}
-        >
+        <RailPanel id="polls" activeTab={railTab} focusable={sel.kind === "group"}>
           <PollsPanel model={model} />
         </RailPanel>
         <RailPanel id="files" activeTab={railTab} focusable>

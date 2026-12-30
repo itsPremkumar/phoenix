@@ -1,5 +1,5 @@
 "use client";
-import { stampOr } from "@/lib/time";
+import { Play, Radar, ShieldAlert } from "lucide-react";
 
 // SupervisorSection — the Sentinel autonomy plane as the gateway really reports it.
 //
@@ -17,26 +17,27 @@ import { stampOr } from "@/lib/time";
 //     wrapper carries no counts of its own.
 //   * Reading the signal list fixes nothing, and the page never says it did.
 import React, { useState } from "react";
-import {
-  getSupervisorStatus,
-  getSentinelReports,
-  runSentinelPass,
-  getSentinelSignals,
-} from "@/lib/supervisor";
-import type {
-  SentinelReport,
-} from "@/lib/supervisor";
-import { severityTone } from "@/lib/sentinel";
-import { EmptyState, ErrorBox, Btn, Badge, SkeletonList } from "@/components/ui";
-import {
-  SettingsCard,
-  SettingsRow,
-  StateBoundary,
-} from "@/components/patterns";
+import { SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { Badge, Btn, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
-import { Play, ShieldAlert, Radar } from "lucide-react";
+import { severityTone } from "@/lib/sentinel";
+import type { SentinelReport } from "@/lib/supervisor";
+import {
+  getSentinelReports,
+  getSentinelSignals,
+  getSupervisorStatus,
+  runSentinelPass,
+} from "@/lib/supervisor";
+import { stampOr } from "@/lib/time";
 import { SectionTabPanels } from "./section-tabs";
-import { PassHistoryTableHead, PassStateBadge, SectionShell, useAsyncResource, useManualAsyncResource, useSectionTabs } from "./sentinelFormat";
+import {
+  PassHistoryTableHead,
+  PassStateBadge,
+  SectionShell,
+  useAsyncResource,
+  useManualAsyncResource,
+  useSectionTabs,
+} from "./sentinelFormat";
 
 /** A count the server did not report is unknown, never zero. */
 function fmtCount(value: number | null): string {
@@ -56,7 +57,15 @@ function fmtMoment(value: string | number | null): string {
 }
 
 /** One labelled figure. The child is the honesty note for an absent value. */
-function Metric({ label, value, children }: { label: string; value?: React.ReactNode; children?: React.ReactNode }) {
+function Metric({
+  label,
+  value,
+  children,
+}: {
+  label: string;
+  value?: React.ReactNode;
+  children?: React.ReactNode;
+}) {
   return (
     <div className="rounded-xl border border-agent-line-subtle bg-agent-surface px-3 py-2">
       <div className="text-xs uppercase tracking-wide text-agent-ink-tertiary">{label}</div>
@@ -79,8 +88,6 @@ const TAB_LABELS: Record<SupervisorTab, string> = {
 };
 
 const TAB_IDS: SupervisorTab[] = ["loops", "sentinel", "history", "signals"];
-
-
 
 export function SupervisorSection() {
   // One id base for the strip and its panels, so every tab controls the panel
@@ -133,7 +140,10 @@ function StatusPanel(_props: { refreshKey: number }) {
       {status ? (
         <div className="space-y-4">
           {error && (
-            <ErrorBox message={`Autonomy status could not be refreshed: ${error}`} onRetry={() => void load()} />
+            <ErrorBox
+              message={`Autonomy status could not be refreshed: ${error}`}
+              onRetry={() => void load()}
+            />
           )}
           <SettingsCard
             title="Sentinel state"
@@ -154,8 +164,9 @@ function StatusPanel(_props: { refreshKey: number }) {
                 <p>No Sentinel pass has been recorded yet.</p>
               ) : (
                 <p>
-                  Last pass <span className="font-mono">{status.last_run.id ?? "id not reported"}</span>{" "}
-                  at {fmtMoment(status.last_run.at)}: {fmtCount(status.last_run.signals)} signal(s).
+                  Last pass{" "}
+                  <span className="font-mono">{status.last_run.id ?? "id not reported"}</span> at{" "}
+                  {fmtMoment(status.last_run.at)}: {fmtCount(status.last_run.signals)} signal(s).
                 </p>
               )}
             </div>
@@ -200,7 +211,8 @@ function RunPanel(props: { onNotice: (m: string) => void; onRan: () => void }) {
             onClick={() => void runPass()}
             ariaLabel="Run pass: POST /api/autonomy/sentinel/run"
           >
-            <Play className="size-3.5" /> {running ? "Running…" : autoHeal ? "Run repair pass" : "Run observe pass"}
+            <Play className="size-3.5" />{" "}
+            {running ? "Running…" : autoHeal ? "Run repair pass" : "Run observe pass"}
           </Btn>
         </div>
       }
@@ -216,12 +228,15 @@ function RunPanel(props: { onNotice: (m: string) => void; onRan: () => void }) {
       </SettingsRow>
       <div className="space-y-3 py-3">
         <p className="text-xs text-agent-ink-secondary">
-          Safety model: a repair pass checkpoints, applies a bounded set of verified fixes (5 per run),
-          re-runs verification and reverts anything that comes back red; an unknown signal kind is
-          escalated, never guessed at.
+          Safety model: a repair pass checkpoints, applies a bounded set of verified fixes (5 per
+          run), re-runs verification and reverts anything that comes back red; an unknown signal
+          kind is escalated, never guessed at.
         </p>
         {runError && (
-          <ErrorBox message={`Sentinel pass failed: ${runError}`} onRetry={() => setRunError(null)} />
+          <ErrorBox
+            message={`Sentinel pass failed: ${runError}`}
+            onRetry={() => setRunError(null)}
+          />
         )}
       </div>
     </SettingsCard>
@@ -231,7 +246,11 @@ function RunPanel(props: { onNotice: (m: string) => void; onRan: () => void }) {
 /* ══ Durable pass history ══════════════════════════════════════════ */
 
 function HistoryPanel(_props: { refreshKey: number }) {
-  const { value: reports, error: historyError, load: loadHistory } = useAsyncResource(getSentinelReports, errMsg);
+  const {
+    value: reports,
+    error: historyError,
+    load: loadHistory,
+  } = useAsyncResource(getSentinelReports, errMsg);
 
   return (
     <SettingsCard
@@ -263,7 +282,9 @@ function HistoryPanel(_props: { refreshKey: number }) {
                   <PassHistoryTableHead />
                   <tbody>
                     {reports.reports.map((entry) => (
-                      <React.Fragment key={entry.id ?? `${entry.recorded_at ?? ""}-${entry.state ?? ""}`}>
+                      <React.Fragment
+                        key={entry.id ?? `${entry.recorded_at ?? ""}-${entry.state ?? ""}`}
+                      >
                         <tr className="border-t border-agent-line-subtle align-top">
                           <td className="py-1.5 pr-3">{fmtMoment(entry.recorded_at)}</td>
                           <td className="py-1.5 pr-3">
@@ -271,7 +292,9 @@ function HistoryPanel(_props: { refreshKey: number }) {
                           </td>
                           <td className="py-1.5 pr-3">{fmtMoment(entry.finished_at)}</td>
                           <td className="py-1.5 pr-3 tabular-nums">{fmtCount(entry.signals)}</td>
-                          <td className="py-1.5 pr-3 tabular-nums">{fmtCount(entry.escalations)}</td>
+                          <td className="py-1.5 pr-3 tabular-nums">
+                            {fmtCount(entry.escalations)}
+                          </td>
                           <td className="py-1.5 pr-3">
                             {Object.keys(entry.by_kind).length === 0 ? (
                               <span className="text-agent-ink-tertiary">none reported</span>
@@ -310,10 +333,14 @@ function HistoryPanel(_props: { refreshKey: number }) {
                           <tr className="border-t border-agent-line-subtle/60">
                             <td colSpan={7} className="py-1.5 pr-3 text-agent-ink-tertiary">
                               {entry.signal_ids.length > 0 && (
-                                <span className="font-mono">signals: {entry.signal_ids.join(", ")} </span>
+                                <span className="font-mono">
+                                  signals: {entry.signal_ids.join(", ")}{" "}
+                                </span>
                               )}
                               {entry.escalation_ids.length > 0 && (
-                                <span className="font-mono">escalations: {entry.escalation_ids.join(", ")}</span>
+                                <span className="font-mono">
+                                  escalations: {entry.escalation_ids.join(", ")}
+                                </span>
                               )}
                             </td>
                           </tr>
@@ -334,7 +361,12 @@ function HistoryPanel(_props: { refreshKey: number }) {
 /* ══ Persisted signals ═════════════════════════════════════════════ */
 
 function SignalsPanel() {
-  const { value: signals, error: signalsError, loading: loadingSignals, load: observeSignals } = useManualAsyncResource(getSentinelSignals, errMsg);
+  const {
+    value: signals,
+    error: signalsError,
+    loading: loadingSignals,
+    load: observeSignals,
+  } = useManualAsyncResource(getSentinelSignals, errMsg);
 
   return (
     <SettingsCard
@@ -350,7 +382,10 @@ function SignalsPanel() {
     >
       <div className="space-y-3 py-3">
         {signalsError && (
-          <ErrorBox message={`Signal read failed: ${signalsError}`} onRetry={() => void observeSignals()} />
+          <ErrorBox
+            message={`Signal read failed: ${signalsError}`}
+            onRetry={() => void observeSignals()}
+          />
         )}
         {signals && (
           <div className="space-y-1.5">
@@ -370,10 +405,14 @@ function SignalsPanel() {
                     className="rounded-lg border border-agent-line-subtle px-2 py-1.5"
                   >
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone={severityTone(s.severity)}>{s.severity ?? "severity not reported"}</Badge>
+                      <Badge tone={severityTone(s.severity)}>
+                        {s.severity ?? "severity not reported"}
+                      </Badge>
                       <span className="font-semibold">{s.kind ?? "kind not reported"}</span>
                       {s.state && <Badge tone="gray">{s.state}</Badge>}
-                      <span className="text-agent-ink-tertiary">{s.subject ?? "subject not reported"}</span>
+                      <span className="text-agent-ink-tertiary">
+                        {s.subject ?? "subject not reported"}
+                      </span>
                       <span className="text-agent-ink-tertiary">{fmtMoment(s.at)}</span>
                     </div>
                     <div>{s.detail ?? "No detail recorded for this signal."}</div>

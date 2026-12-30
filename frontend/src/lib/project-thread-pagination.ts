@@ -1,9 +1,7 @@
 export const PROJECT_THREAD_PAGE_SIZE = 500;
 
 /** Walk every project-thread page while preserving each caller's row projection. */
-export async function readProjectConversationPages<
-  T extends { thread_id: string },
->(
+export async function readProjectConversationPages<T extends { thread_id: string }>(
   readPage: (offset: number, limit: number) => Promise<readonly unknown[]>,
   mapRow: (entry: unknown, index: number) => T,
 ): Promise<T[]> {
@@ -39,7 +37,9 @@ export function projectConversationPageBoundary(
   const last = rows[rows.length - 1];
   const boundary = first && last ? `${first.thread_id}:${last.thread_id}` : "";
   if (rows.length === pageSize && boundary && boundary === previousBoundary) {
-    throw new Error("Project conversation pagination did not advance; stopped to avoid an endless loop.");
+    throw new Error(
+      "Project conversation pagination did not advance; stopped to avoid an endless loop.",
+    );
   }
   return boundary;
 }

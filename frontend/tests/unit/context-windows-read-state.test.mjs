@@ -13,5 +13,8 @@ test("the header reports the failure instead of an endless read", () => {
   assert.match(panel, /error\s*\?\s*"The context-window policy could not be read/);
   assert.match(panel, /windows === null\s*\?\s*"Reading the context-window policy…"/);
   // The old unconditional one-liner is gone.
-  assert.doesNotMatch(panel, /\{windows === null \? "Reading the context-window policy…" : windowSummaryText\(windows\)\}/);
+  assert.doesNotMatch(
+    panel,
+    /\{windows === null \? "Reading the context-window policy…" : windowSummaryText\(windows\)\}/,
+  );
 });

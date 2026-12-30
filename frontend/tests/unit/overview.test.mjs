@@ -10,7 +10,17 @@ import test from "node:test";
 const SRC = readFileSync(new URL("../../src/lib/overview.ts", import.meta.url), "utf8");
 
 test("overview reads every domain independently", () => {
-  for (const path of ["/bots", "/projects", "/workflows", "/skills", "/memory", "/scheduled-tasks", "/channels", "/agents", "/console/runs?limit=3"]) {
+  for (const path of [
+    "/bots",
+    "/projects",
+    "/workflows",
+    "/skills",
+    "/memory",
+    "/scheduled-tasks",
+    "/channels",
+    "/agents",
+    "/console/runs?limit=3",
+  ]) {
     assert.ok(SRC.includes(`"${path}"`), `overview reads ${path}`);
   }
   assert.match(SRC, /Promise\.all\(\[/, "domains are read concurrently");
@@ -34,7 +44,10 @@ test("unmeasured counts are null, not zero", () => {
 });
 
 test("the client uses only get (read-only atlas)", () => {
-  assert.match(SRC, /import \{ get, asList \} from "\.\/http"/);
+  const httpImport = SRC.match(/import\s*\{([^}]*)\}\s*from "\.\/http"/)?.[1];
+  assert.ok(httpImport, "the atlas uses the shared HTTP module");
+  assert.match(httpImport, /\bget\b/);
+  assert.match(httpImport, /\basList\b/);
   assert.doesNotMatch(SRC, /\bsend\s*\(/, "atlas performs no mutations");
 });
 
@@ -43,22 +56,33 @@ test("the atlas is deep-linkable: ChatView boots its view from the URL", () => {
   // so `?view=overview` (and the `?demo=1` sample flag the atlas reads) loaded
   // chat anyway and the atlas had no URL at all.
   const chatView = [
-  "../../src/components/ChatView.tsx",
-  // The URL-to-view resolution moved into the navigation hook with the split.
-  "../../src/components/chat/use-navigation-wiring.ts",
-]
-  .map((relative) => readFileSync(new URL(relative, import.meta.url), "utf8"))
-  .join("\n");
+    "../../src/components/ChatView.tsx",
+    // The URL-to-view resolution moved into the navigation hook with the split.
+    "../../src/components/chat/use-navigation-wiring.ts",
+  ]
+    .map((relative) => readFileSync(new URL(relative, import.meta.url), "utf8"))
+    .join("\n");
   assert.match(chatView, /workspaceViewFromSearch/, "ChatView reads the view from the URL");
-  assert.match(chatView, /window\.location\.search/, "the read happens client-side with an SSR guard");
-  assert.match(chatView, /typeof window === "undefined"/, "server rendering keeps the old chat default");
+  assert.match(
+    chatView,
+    /window\.location\.search/,
+    "the read happens client-side with an SSR guard",
+  );
+  assert.match(
+    chatView,
+    /typeof window === "undefined"/,
+    "server rendering keeps the old chat default",
+  );
 });
 
 test("the atlas is one click away from chat: the shared top bar links it", () => {
   // NavTabs only renders for non-chat views, so from the chat screen — where a
   // user lives — no tab could reach the atlas. The profile menu in the one
   // header every view shares now carries it beside System Monitor.
-  const topBar = readFileSync(new URL("../../src/components/chat-shell/WorkspaceTopBar.tsx", import.meta.url), "utf8");
+  const topBar = readFileSync(
+    new URL("../../src/components/chat-shell/WorkspaceTopBar.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(topBar, /onOpenView\("overview"\)/, "the top bar opens the overview");
   assert.match(topBar, /Overview atlas/, "the entry is labelled in words, not an icon alone");
 });

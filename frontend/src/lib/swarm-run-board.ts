@@ -13,7 +13,13 @@
  * same `swarmProgress`/`swarmProgressLabel` pair the Team Ops DAG uses.
  */
 
-import { isRestartRecoverable, isTerminalSwarmStatus, swarmProgress, swarmProgressLabel, type Swarm } from "@/lib/teamops";
+import {
+  isRestartRecoverable,
+  isTerminalSwarmStatus,
+  type Swarm,
+  swarmProgress,
+  swarmProgressLabel,
+} from "@/lib/teamops";
 
 export interface SwarmRunRow {
   id: string;

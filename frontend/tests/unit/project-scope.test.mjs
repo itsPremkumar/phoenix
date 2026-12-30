@@ -37,7 +37,10 @@ const apiClient = {
       this.status = status;
     }
   },
-  configuredFetchWithTimeout: () => (...args) => fetchHandler(...args),
+  configuredFetchWithTimeout:
+    () =>
+    (...args) =>
+      fetchHandler(...args),
 };
 
 const api = commonJsModule("api", {

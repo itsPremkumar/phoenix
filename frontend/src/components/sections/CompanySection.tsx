@@ -18,9 +18,6 @@
  *   - a disabled loop renders as disabled with the reason, not as idle.
  */
 
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ProjectOptionItems } from "@/components/common/EntityOptionItems";
 import {
   Archive,
   Bot,
@@ -34,66 +31,55 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
-
-import { Btn, EmptyState, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CompanyDirectoryCard } from "@/components/common/CompanyDirectoryCard";
+import { ProjectOptionItems } from "@/components/common/EntityOptionItems";
+import { CompanyBoardPanel } from "@/components/companies/CompanyBoardPanel";
+import { CompanyMessagesPanel } from "@/components/companies/CompanyMessagesPanel";
+import { CompanyOverviewPanel } from "@/components/companies/CompanyOverviewPanel";
+import { CompanySettingsPanel } from "@/components/companies/CompanySettingsPanel";
+import { CompanySummaryStrip, type SummaryFact } from "@/components/companies/CompanySummaryStrip";
+import {
+  ActionButton,
+  Chip,
+  CompanyCard,
+  CompanyReadState,
+  focusRing,
+  MeasuredCount,
+  StateDot,
+  Tile,
+} from "@/components/companies/company-state";
+import { CompanyTabPanel, CompanyTabs } from "@/components/companies/company-tabs";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import Link from "@/components/Link";
 import { MasterDetail } from "@/components/patterns/MasterDetail";
 import { PageHeader } from "@/components/patterns/PageHeader";
 import { PageTabs } from "@/components/patterns/PageTabs";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { CompanyDirectoryCard } from "@/components/common/CompanyDirectoryCard";
-import { serverReason } from "@/lib/server-reasons";
+import { Btn, EmptyState, ErrorBox, Field, inputCls, Notice } from "@/components/ui";
+import { CompanyWorkspacePanel } from "@/components/workspace/CompanyWorkspacePanel";
 import { optStr } from "@/lib/api-envelope";
+import type { CompanySummary, Employment, Overview } from "@/lib/company";
 import * as api from "@/lib/company";
 import { companyOsEntry } from "@/lib/company-directory";
 import { listProjects, type Project } from "@/lib/projects";
-import { botDetailUrl } from "@/lib/workspace-view";
-import Link from "@/components/Link";
-import type { CompanySummary, Employment, Overview } from "@/lib/company";
+import { serverReason } from "@/lib/server-reasons";
 import type {
   CompanyWorkspaceDestination,
   CompanyWorkspaceNavigationRequest,
   CompanyWorkspaceOpenRequest,
   CompanyWorkspaceTab,
 } from "@/lib/workspace-api";
-import { CompanyWorkspacePanel } from "@/components/workspace/CompanyWorkspacePanel";
+import { botDetailUrl } from "@/lib/workspace-view";
 import type { BotProfile } from "@/types/bots";
-
-import { CompanySummaryStrip, type SummaryFact } from "@/components/companies/CompanySummaryStrip";
-import { CompanyOverviewPanel } from "@/components/companies/CompanyOverviewPanel";
-import { CompanyBoardPanel } from "@/components/companies/CompanyBoardPanel";
-import { CompanyMessagesPanel } from "@/components/companies/CompanyMessagesPanel";
-import { CompanySettingsPanel } from "@/components/companies/CompanySettingsPanel";
-import {
-  ActionButton,
-  Chip,
-  CompanyCard,
-  CompanyReadState,
-  MeasuredCount,
-  StateDot,
-  Tile,
-  focusRing,
-} from "@/components/companies/company-state";
-import { CompanyTabPanel, CompanyTabs } from "@/components/companies/company-tabs";
 
 /** The hub's stable tab contract. */
 export type CompanyPanel =
-  | "overview"
-  | "workforce"
-  | "projects"
-  | "board"
-  | "messages"
-  | "settings";
+  "overview" | "workforce" | "projects" | "board" | "messages" | "settings";
 
 /** The panel ids the old eight-panel contract accepted from deep links. */
 type RequestPanel =
-  | "overview"
-  | "workforce"
-  | "work"
-  | "projects"
-  | "groups"
-  | "budget"
-  | "loop"
-  | "approvals";
+  "overview" | "workforce" | "work" | "projects" | "groups" | "budget" | "loop" | "approvals";
 
 const PANELS: Array<{ id: CompanyPanel; label: string }> = [
   { id: "overview", label: "Overview" },
@@ -215,7 +201,7 @@ export function CompanySection(props: {
       // company would hide the portfolio the operator just landed on.
       const wide =
         typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
-      setSelectedId((previous) => previous ?? (wide ? rows[0]?.company_id ?? null : null));
+      setSelectedId((previous) => previous ?? (wide ? (rows[0]?.company_id ?? null) : null));
     } catch (e) {
       setListError(reasonOf(e));
     } finally {
@@ -233,7 +219,12 @@ export function CompanySection(props: {
     setWorkspaceRegistryEmpty(count === 0);
   }, []);
 
-  if (!directoryChosen && workspaceRegistryEmpty && companies.length > 0 && directory !== "company-os") {
+  if (
+    !directoryChosen &&
+    workspaceRegistryEmpty &&
+    companies.length > 0 &&
+    directory !== "company-os"
+  ) {
     setDirectory("company-os");
   }
 
@@ -329,8 +320,7 @@ export function CompanySection(props: {
     await Promise.all([reloadDetail(), loadList()]);
   }, [loadList, reloadDetail]);
 
-  const selectedCompany =
-    companies.find((company) => company.company_id === selectedId) ?? null;
+  const selectedCompany = companies.find((company) => company.company_id === selectedId) ?? null;
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -352,7 +342,7 @@ export function CompanySection(props: {
     { label: "Projects", value: data?.metrics.project_count ?? null },
     {
       label: "Board tasks",
-      value: data?.work.reachable ? data.work.total_items ?? null : null,
+      value: data?.work.reachable ? (data.work.total_items ?? null) : null,
     },
   ];
 
@@ -365,7 +355,9 @@ export function CompanySection(props: {
       props.onOpenCompanyWorkspace({ companyId, destination, tab });
       return;
     }
-    setPanel(destination === "kanban" ? "board" : destination === "messages" ? "messages" : "projects");
+    setPanel(
+      destination === "kanban" ? "board" : destination === "messages" ? "messages" : "projects",
+    );
   };
 
   /**
@@ -376,8 +368,7 @@ export function CompanySection(props: {
    */
   const openCreate = () => {
     setListTab("new");
-    const wide =
-      typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
+    const wide = typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
     if (!wide) setSelectedId(null);
   };
 
@@ -436,7 +427,10 @@ export function CompanySection(props: {
               >
                 Company workspaces
               </ActionButton>
-              <ActionButton onClick={() => void refreshAll()} disabled={loadingList || summaryLoading}>
+              <ActionButton
+                onClick={() => void refreshAll()}
+                disabled={loadingList || summaryLoading}
+              >
                 <RefreshCw aria-hidden="true" className="size-3.5" /> Refresh
               </ActionButton>
               <ActionButton tone="primary" onClick={openCreate}>
@@ -475,89 +469,87 @@ export function CompanySection(props: {
                 ]}
               />
               <CompanyTabPanel label="Portfolio" active={listTab === "portfolio"}>
-              <Field label="Search companies" hint="Name, id, archetype or state.">
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Filter the portfolio…"
-                  className={inputCls}
-                />
-              </Field>
-              {query ? (
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs text-agent-ink-tertiary">
-                    {filtered.length} of {companies.length} companies
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setQuery("")}
-                    className={`rounded-lg px-2 py-1 text-xs font-semibold text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary ${focusRing}`}
-                  >
-                    Clear
-                  </button>
-                </div>
-              ) : null}
-              <CompanyReadState
-                what="the company list"
-                loading={loadingList}
-                error={listError}
-                onRetry={() => void loadList()}
-                empty={
-                  companies.length === 0 ? (
-                    <EmptyState
-                      title="No companies yet"
-                      hint="Create a company to propose its org chart, then assign Phoenix bot profiles and open a board you can run."
-                    />
-                  ) : null
-                }
-              >
-                {filtered.length === 0 ? (
-                  <EmptyState
-                    title="No companies match"
-                    hint="The portfolio is not empty; the search is just narrower than it."
-                    action={
-                      <Btn variant="ghost" onClick={() => setQuery("")}>
-                        Clear search
-                      </Btn>
-                    }
+                <Field label="Search companies" hint="Name, id, archetype or state.">
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Filter the portfolio…"
+                    className={inputCls}
                   />
-                ) : (
-                  <ul className="space-y-1.5" aria-label="Company portfolio">
-                    {filtered.map((company) => {
-                      const active = company.company_id === selectedId;
-                      const headcount =
-                        active && data ? data.metrics.headcount ?? null : null;
-                      return (
-                        <li
-                          key={company.company_id}
-                          aria-current={active ? "true" : undefined}
-                        >
-                          <CompanyDirectoryCard
-                            entry={companyOsEntry(company)}
-                            active={active}
-                            onSelect={() => {
-                              setSelectedId(company.company_id);
-                              setPanel("overview");
-                            }}
-                            icon={<Building2 aria-hidden="true" className="size-3.5" />}
-                            meta={
-                              <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-agent-ink-tertiary">
-                                <span className="inline-flex items-center gap-1">
-                                  <StateDot state={company.state} />
-                                  <MeasuredCount value={headcount} noun="people" size="sm" />
+                </Field>
+                {query ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-agent-ink-tertiary">
+                      {filtered.length} of {companies.length} companies
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setQuery("")}
+                      className={`rounded-lg px-2 py-1 text-xs font-semibold text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary ${focusRing}`}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                ) : null}
+                <CompanyReadState
+                  what="the company list"
+                  loading={loadingList}
+                  error={listError}
+                  onRetry={() => void loadList()}
+                  empty={
+                    companies.length === 0 ? (
+                      <EmptyState
+                        title="No companies yet"
+                        hint="Create a company to propose its org chart, then assign Phoenix bot profiles and open a board you can run."
+                      />
+                    ) : null
+                  }
+                >
+                  {filtered.length === 0 ? (
+                    <EmptyState
+                      title="No companies match"
+                      hint="The portfolio is not empty; the search is just narrower than it."
+                      action={
+                        <Btn variant="ghost" onClick={() => setQuery("")}>
+                          Clear search
+                        </Btn>
+                      }
+                    />
+                  ) : (
+                    <ul className="space-y-1.5" aria-label="Company portfolio">
+                      {filtered.map((company) => {
+                        const active = company.company_id === selectedId;
+                        const headcount = active && data ? (data.metrics.headcount ?? null) : null;
+                        return (
+                          <li key={company.company_id} aria-current={active ? "true" : undefined}>
+                            <CompanyDirectoryCard
+                              entry={companyOsEntry(company)}
+                              active={active}
+                              onSelect={() => {
+                                setSelectedId(company.company_id);
+                                setPanel("overview");
+                              }}
+                              icon={<Building2 aria-hidden="true" className="size-3.5" />}
+                              meta={
+                                <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-agent-ink-tertiary">
+                                  <span className="inline-flex items-center gap-1">
+                                    <StateDot state={company.state} />
+                                    <MeasuredCount value={headcount} noun="people" size="sm" />
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>
+                                    {company.charter?.mission ? "charter set" : "no charter"}
+                                  </span>
                                 </span>
-                                <span aria-hidden="true">·</span>
-                                <span>{company.charter?.mission ? "charter set" : "no charter"}</span>
-                              </span>
-                            }
-                          />
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </CompanyReadState>
+                              }
+                            />
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </CompanyReadState>
               </CompanyTabPanel>
               <CompanyTabPanel label="New company" active={listTab === "new"}>
                 {listTab === "new" ? (
@@ -613,7 +605,6 @@ export function CompanySection(props: {
             />
           }
         />
-
       </div>
     </div>
   );
@@ -631,7 +622,10 @@ export function CompanyWorkspaceRoute({
 }) {
   const labels: Record<CompanyWorkspaceDestination, { title: string; hint: string }> = {
     projects: { title: "Projects", hint: "Projects in the selected company workspace." },
-    kanban: { title: "Board", hint: "Company kanban board, filtered to the selected project when requested." },
+    kanban: {
+      title: "Board",
+      hint: "Company kanban board, filtered to the selected project when requested.",
+    },
     messages: { title: "Messages", hint: "Company group rooms and private bot conversations." },
   };
   const page = request?.destination ? labels[request.destination] : labels.projects;
@@ -727,13 +721,25 @@ function CompanyHub({
               {company.name || companyId}
             </h2>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <Chip tone={company.state === "active" ? "online" : company.state === "paused" ? "paused" : "neutral"}>
+              <Chip
+                tone={
+                  company.state === "active"
+                    ? "online"
+                    : company.state === "paused"
+                      ? "paused"
+                      : "neutral"
+                }
+              >
                 <StateDot state={company.state} />
                 {company.state || "unknown state"}
               </Chip>
               <Chip>{company.charter?.mission ? "charter set" : "no charter"}</Chip>
               <Chip>
-                {data ? <MeasuredCount value={data.metrics.headcount ?? null} noun="people" size="sm" /> : "headcount not reported"}
+                {data ? (
+                  <MeasuredCount value={data.metrics.headcount ?? null} noun="people" size="sm" />
+                ) : (
+                  "headcount not reported"
+                )}
               </Chip>
               <Chip>
                 {data
@@ -983,228 +989,232 @@ function WorkforcePanel({
         onChange={(id) => setView(id === "assign" ? "assign" : "roster")}
       />
       <CompanyTabPanel label="Roster" active={view === "roster"}>
-      <CompanyCard
-        title="Workforce"
-        hint="Employees grouped by unit, with their status, reporting line and bot profile."
-      >
-        {roster.missing_profile_count > 0 ? (
-          <Notice
-            message={`${roster.missing_profile_count} employee record(s) have no bot profile in the roster: ${roster.missing_profiles.join(", ")}. They exist on the org chart but cannot be dispatched.`}
-            tone="warn"
-          />
-        ) : null}
-        {err ? (
-          <CompanyReadState
-            what="the workforce change"
-            errorTitle="The workforce change was refused."
-            error={err}
-          />
-        ) : null}
+        <CompanyCard
+          title="Workforce"
+          hint="Employees grouped by unit, with their status, reporting line and bot profile."
+        >
+          {roster.missing_profile_count > 0 ? (
+            <Notice
+              message={`${roster.missing_profile_count} employee record(s) have no bot profile in the roster: ${roster.missing_profiles.join(", ")}. They exist on the org chart but cannot be dispatched.`}
+              tone="warn"
+            />
+          ) : null}
+          {err ? (
+            <CompanyReadState
+              what="the workforce change"
+              errorTitle="The workforce change was refused."
+              error={err}
+            />
+          ) : null}
 
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Tile
-            label="Employees"
-            value={<MeasuredCount value={roster.employment_count ?? null} />}
-            sub={
-              typeof roster.active_employment_count === "number"
-                ? `${roster.active_employment_count} active`
-                : "active count not reported"
-            }
-          />
-          <Tile
-            label="Missing profiles"
-            value={<MeasuredCount value={roster.missing_profile_count ?? null} />}
-          />
-          <Tile
-            label="Unassigned bots"
-            value={<MeasuredCount value={roster.unassigned_bot_count ?? null} />}
-            sub="in the roster, not in this company"
-          />
-          <Tile label="Units" value={<MeasuredCount value={data.company.units.length} />} />
-        </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Tile
+              label="Employees"
+              value={<MeasuredCount value={roster.employment_count ?? null} />}
+              sub={
+                typeof roster.active_employment_count === "number"
+                  ? `${roster.active_employment_count} active`
+                  : "active count not reported"
+              }
+            />
+            <Tile
+              label="Missing profiles"
+              value={<MeasuredCount value={roster.missing_profile_count ?? null} />}
+            />
+            <Tile
+              label="Unassigned bots"
+              value={<MeasuredCount value={roster.unassigned_bot_count ?? null} />}
+              sub="in the roster, not in this company"
+            />
+            <Tile label="Units" value={<MeasuredCount value={data.company.units.length} />} />
+          </div>
 
-        {data.company.employments.length === 0 ? (
-          <EmptyState
-            title="No employees yet"
-            hint="Create a bot profile through Bots, then assign it below."
-          />
-        ) : (
-          <div className="space-y-3">
-            {groups.map(([groupName, employments]) => (
-              <section key={groupName} className="space-y-1.5">
-                <h3 className="flex items-center gap-2 text-xs font-semibold text-agent-ink-secondary">
-                  {groupName}
-                  <span className="text-agent-ink-tertiary">{employments.length}</span>
-                </h3>
-                <ul className="space-y-1.5">
-                  {employments.map((e) => {
-                    const missing = roster.missing_profiles.some(
-                      (missingHandle) =>
-                        missingHandle.toLowerCase() === e.agent_handle.toLowerCase(),
-                    );
-                    return (
-                      <li
-                        key={e.employment_id || e.agent_handle}
-                        className="flex flex-wrap items-center gap-3 rounded-xl border border-agent-line-subtle p-3"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-                            <StateDot state={e.status} />
-                            {missing ? (
-                              <span title="This employee has no bot profile in the registry yet.">
-                                {e.agent_handle}
-                              </span>
-                            ) : (
-                              <Link
-                                href={botDetailUrl(e.agent_handle)}
-                                className="text-agent-accent-1 hover:underline"
-                                title={`Open ${e.agent_handle}'s full bot profile`}
+          {data.company.employments.length === 0 ? (
+            <EmptyState
+              title="No employees yet"
+              hint="Create a bot profile through Bots, then assign it below."
+            />
+          ) : (
+            <div className="space-y-3">
+              {groups.map(([groupName, employments]) => (
+                <section key={groupName} className="space-y-1.5">
+                  <h3 className="flex items-center gap-2 text-xs font-semibold text-agent-ink-secondary">
+                    {groupName}
+                    <span className="text-agent-ink-tertiary">{employments.length}</span>
+                  </h3>
+                  <ul className="space-y-1.5">
+                    {employments.map((e) => {
+                      const missing = roster.missing_profiles.some(
+                        (missingHandle) =>
+                          missingHandle.toLowerCase() === e.agent_handle.toLowerCase(),
+                      );
+                      return (
+                        <li
+                          key={e.employment_id || e.agent_handle}
+                          className="flex flex-wrap items-center gap-3 rounded-xl border border-agent-line-subtle p-3"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                              <StateDot state={e.status} />
+                              {missing ? (
+                                <span title="This employee has no bot profile in the registry yet.">
+                                  {e.agent_handle}
+                                </span>
+                              ) : (
+                                <Link
+                                  href={botDetailUrl(e.agent_handle)}
+                                  className="text-agent-accent-1 hover:underline"
+                                  title={`Open ${e.agent_handle}'s full bot profile`}
+                                >
+                                  {e.agent_handle}
+                                </Link>
+                              )}
+                              <Chip
+                                tone={
+                                  e.status === "active"
+                                    ? "online"
+                                    : e.status === "terminated"
+                                      ? "neutral"
+                                      : "attention"
+                                }
                               >
-                                {e.agent_handle}
-                              </Link>
+                                {e.employment_type}
+                              </Chip>
+                            </div>
+                            <p className="text-xs text-agent-ink-tertiary">
+                              reports to {e.reports_to_handle ?? "nobody"} · backup{" "}
+                              {e.backup_agent_handle ?? "none"}
+                            </p>
+                          </div>
+                          <div className="text-xs text-agent-ink-tertiary">
+                            score{" "}
+                            {e.performance_score === null ? (
+                              <Chip title="No performance measurement has been recorded.">
+                                not measured
+                              </Chip>
+                            ) : (
+                              String(e.performance_score)
                             )}
-                            <Chip
-                              tone={
-                                e.status === "active"
-                                  ? "online"
-                                  : e.status === "terminated"
-                                    ? "neutral"
-                                    : "attention"
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <ActionButton
+                              onClick={() =>
+                                setPendingAction({ kind: "promote", handle: e.agent_handle })
+                              }
+                              disabled={actionBusy}
+                              title={`Confirm before promoting ${e.agent_handle}`}
+                            >
+                              Promote
+                            </ActionButton>
+                            <ActionButton
+                              tone="danger"
+                              onClick={() =>
+                                setPendingAction({ kind: "terminate", handle: e.agent_handle })
+                              }
+                              disabled={actionBusy}
+                              title={`Confirm before terminating ${e.agent_handle}`}
+                            >
+                              Terminate
+                            </ActionButton>
+                          </div>
+                          {onOpenEmployeeBot ? (
+                            <ActionButton
+                              onClick={() => onOpenEmployeeBot(e.agent_handle)}
+                              disabled={missing}
+                              title={
+                                missing
+                                  ? "This employee has no bot profile in the registry yet."
+                                  : `Open ${e.agent_handle} in Bots`
                               }
                             >
-                              {e.employment_type}
-                            </Chip>
-                          </div>
-                          <p className="text-xs text-agent-ink-tertiary">
-                            reports to {e.reports_to_handle ?? "nobody"} · backup{" "}
-                            {e.backup_agent_handle ?? "none"}
-                          </p>
-                        </div>
-                        <div className="text-xs text-agent-ink-tertiary">
-                          score{" "}
-                          {e.performance_score === null ? (
-                            <Chip title="No performance measurement has been recorded.">
-                              not measured
-                            </Chip>
-                          ) : (
-                            String(e.performance_score)
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          <ActionButton
-                            onClick={() => setPendingAction({ kind: "promote", handle: e.agent_handle })}
-                            disabled={actionBusy}
-                            title={`Confirm before promoting ${e.agent_handle}`}
-                          >
-                            Promote
-                          </ActionButton>
-                          <ActionButton
-                            tone="danger"
-                            onClick={() => setPendingAction({ kind: "terminate", handle: e.agent_handle })}
-                            disabled={actionBusy}
-                            title={`Confirm before terminating ${e.agent_handle}`}
-                          >
-                            Terminate
-                          </ActionButton>
-                        </div>
-                        {onOpenEmployeeBot ? (
-                          <ActionButton
-                            onClick={() => onOpenEmployeeBot(e.agent_handle)}
-                            disabled={missing}
-                            title={
-                              missing
-                                ? "This employee has no bot profile in the registry yet."
-                                : `Open ${e.agent_handle} in Bots`
-                            }
-                          >
-                            <Bot aria-hidden="true" className="size-3.5" /> Bot profile
-                          </ActionButton>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            ))}
-          </div>
-        )}
-      </CompanyCard>
+                              <Bot aria-hidden="true" className="size-3.5" /> Bot profile
+                            </ActionButton>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+        </CompanyCard>
       </CompanyTabPanel>
 
       <CompanyTabPanel label="Assign a bot" active={view === "assign"}>
-      <CompanyCard
-        title="Assign an existing bot"
-        hint="The org chart proposes roles; a bot profile is created in Bots and assigned here."
-      >
-        <div className="grid gap-2 sm:grid-cols-3">
-          <Field label="Bot profile">
-            <select
-              value={handle}
-              onChange={(event) => setHandle(event.target.value)}
-              className={inputCls}
-              disabled={botsLoading || Boolean(botsError) || availableBots.length === 0}
-            >
-              <option value="">
-                {botsLoading
-                  ? "Loading bot profiles…"
-                  : botsError
-                    ? "Bot profiles unavailable"
-                    : "Select a bot"}
-              </option>
-              {availableBots.map((bot) => (
-                <option key={bot.name} value={bot.name}>
-                  {bot.display_name || bot.name} (@{bot.name})
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Role">
-            <input
-              value={role}
-              onChange={(event) => setRole(event.target.value)}
-              placeholder="Senior Data Engineer"
-              className={inputCls}
-            />
-          </Field>
-          <Field label="Unit">
-            <input
-              value={unit}
-              onChange={(event) => setUnit(event.target.value)}
-              placeholder="Engineering"
-              className={inputCls}
-            />
-          </Field>
-        </div>
-        <ActionButton
-          tone="primary"
-          onClick={() => void hire()}
-          disabled={busy || !handle || !role || !unit || Boolean(botsError)}
+        <CompanyCard
+          title="Assign an existing bot"
+          hint="The org chart proposes roles; a bot profile is created in Bots and assigned here."
         >
-          {busy ? (
-            <Loader2 aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
-          ) : (
-            <Plus aria-hidden="true" className="size-3.5" />
-          )}{" "}
-          Assign bot
-        </ActionButton>
-        {botsError ? (
-          <Notice message={`Bot profiles could not be loaded: ${botsError}`} tone="warn" />
-        ) : null}
-        {!botsLoading && !botsError && availableBots.length === 0 ? (
-          <p className="text-xs text-agent-ink-tertiary">
-            No unassigned bot profiles are available. Create one in Bots first.
-            {onOpenBots ? (
-              <button
-                type="button"
-                onClick={onOpenBots}
-                className={`ml-1 text-agent-accent-1 hover:underline ${focusRing}`}
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Field label="Bot profile">
+              <select
+                value={handle}
+                onChange={(event) => setHandle(event.target.value)}
+                className={inputCls}
+                disabled={botsLoading || Boolean(botsError) || availableBots.length === 0}
               >
-                Open Bots
-              </button>
-            ) : null}
-          </p>
-        ) : null}
-      </CompanyCard>
+                <option value="">
+                  {botsLoading
+                    ? "Loading bot profiles…"
+                    : botsError
+                      ? "Bot profiles unavailable"
+                      : "Select a bot"}
+                </option>
+                {availableBots.map((bot) => (
+                  <option key={bot.name} value={bot.name}>
+                    {bot.display_name || bot.name} (@{bot.name})
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Role">
+              <input
+                value={role}
+                onChange={(event) => setRole(event.target.value)}
+                placeholder="Senior Data Engineer"
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Unit">
+              <input
+                value={unit}
+                onChange={(event) => setUnit(event.target.value)}
+                placeholder="Engineering"
+                className={inputCls}
+              />
+            </Field>
+          </div>
+          <ActionButton
+            tone="primary"
+            onClick={() => void hire()}
+            disabled={busy || !handle || !role || !unit || Boolean(botsError)}
+          >
+            {busy ? (
+              <Loader2 aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+            ) : (
+              <Plus aria-hidden="true" className="size-3.5" />
+            )}{" "}
+            Assign bot
+          </ActionButton>
+          {botsError ? (
+            <Notice message={`Bot profiles could not be loaded: ${botsError}`} tone="warn" />
+          ) : null}
+          {!botsLoading && !botsError && availableBots.length === 0 ? (
+            <p className="text-xs text-agent-ink-tertiary">
+              No unassigned bot profiles are available. Create one in Bots first.
+              {onOpenBots ? (
+                <button
+                  type="button"
+                  onClick={onOpenBots}
+                  className={`ml-1 text-agent-accent-1 hover:underline ${focusRing}`}
+                >
+                  Open Bots
+                </button>
+              ) : null}
+            </p>
+          ) : null}
+        </CompanyCard>
       </CompanyTabPanel>
 
       <ConfirmDialog
@@ -1221,7 +1231,9 @@ function WorkforcePanel({
             ? "Termination marks the employment terminated, re-points its reporting lines and fails over its duties. It cannot be undone from here."
             : "Promotion raises this employee's rank in the org chart. It does not widen their authority grant."
         }
-        confirmLabel={pendingAction?.kind === "terminate" ? "Terminate employee" : "Promote employee"}
+        confirmLabel={
+          pendingAction?.kind === "terminate" ? "Terminate employee" : "Promote employee"
+        }
         destructive={pendingAction?.kind === "terminate"}
       />
     </div>
@@ -1473,7 +1485,9 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
         <Field label="Archetype" hint="Leave on auto to detect it from the mission.">
           <select
             value={archetype ?? "auto"}
-            onChange={(event) => setArchetype(event.target.value === "auto" ? null : event.target.value)}
+            onChange={(event) =>
+              setArchetype(event.target.value === "auto" ? null : event.target.value)
+            }
             className={inputCls}
           >
             <option value="auto">Detect automatically</option>
@@ -1520,8 +1534,16 @@ function NewCompanyForm({ onCreated }: { onCreated: () => Promise<void> }) {
           {Array.isArray(preview["employees"]) ? (
             <ul className="space-y-0.5 text-agent-ink-secondary">
               {(preview["employees"] as Array<Record<string, unknown>>).map((employee) => (
-                <li key={optStr(employee["handle"]) ?? optStr(employee["id"]) ?? optStr(employee["role"]) ?? JSON.stringify(employee)}>
-                  • {String(employee["handle"])} - {String(employee["role"])} ({String(employee["unit"])})
+                <li
+                  key={
+                    optStr(employee["handle"]) ??
+                    optStr(employee["id"]) ??
+                    optStr(employee["role"]) ??
+                    JSON.stringify(employee)
+                  }
+                >
+                  • {String(employee["handle"])} - {String(employee["role"])} (
+                  {String(employee["unit"])})
                 </li>
               ))}
             </ul>

@@ -10,11 +10,9 @@
  * a navigation and must not fill Back with tab changes. The rest of the query
  * (view, thread, project filters) is preserved.
  */
-import {
-  INSPECTOR_QUERY_PARAM,
-  parseInspectorTab,
-} from "@/lib/chat-experience";
+
 import type { ChatInspectorTab } from "@/components/chat/ChatInspector";
+import { INSPECTOR_QUERY_PARAM, parseInspectorTab } from "@/lib/chat-experience";
 
 /** The tab named by `search`, or null for an absent or retired value. */
 export function inspectorTabFromSearch(

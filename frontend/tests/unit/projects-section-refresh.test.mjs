@@ -12,8 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const section = read("../../src/components/sections/ProjectsSection.tsx");
 const detailPanel = read("../../src/components/projects/project-detail-panel.tsx");
 const crewPanel = read("../../src/components/projects/ProjectCrewPanel.tsx");
@@ -90,7 +89,11 @@ test("the empty crew text points at a control that actually exists", () => {
     /No agents are attached to this project yet\./,
     "the empty crew says what it measured",
   );
-  assert.match(crewPanel, /props\.onAddAgent &&/, "the action renders only where the host can perform it");
+  assert.match(
+    crewPanel,
+    /props\.onAddAgent &&/,
+    "the action renders only where the host can perform it",
+  );
   assert.match(
     detailPanel,
     /onAddAgent=\{\(\) => \{\s*setDetailTab\("crew"\);\s*staffing\.setAddAgentOpen\(true\);/,

@@ -21,38 +21,48 @@
 //    bearer credential into a public channel or make a private handoff
 //    needlessly manual.
 
+import {
+  Check,
+  Copy,
+  Link2,
+  QrCode,
+  RefreshCw,
+  ScanLine,
+  ShieldAlert,
+  Upload,
+  X,
+} from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
-import { Check, Copy, Link2, QrCode, RefreshCw, ScanLine, ShieldAlert, Upload, X } from "lucide-react";
-import { Badge, Btn, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
 import { PageTabs, pageTabIds } from "@/components/patterns";
-import { selectSectionTab } from "./section-helpers";
+import { Badge, Btn, ErrorBox, Field, inputCls, Notice } from "@/components/ui";
+import { errMsg } from "@/lib/http";
 import {
-  buildInvite,
-  pairPeer,
-  redeemInvite,
-  type Peer,
-  type PeerInvite,
-  type PeerNetworkStatus,
-} from "@/lib/peer-network";
-import {
+  describeExpiry,
   INVITE_PREFIX,
   InviteParseError,
-  describeExpiry,
   looksLikeInvite,
+  type ParsedInvite,
   parseInvite,
   redeemabilityProblem,
   unwrapPastedText,
-  type ParsedInvite,
 } from "@/lib/invite";
-import * as qr from "@/lib/qr-encode";
-import type { QrMatrix } from "@/lib/qr-encode";
+import {
+  buildInvite,
+  type Peer,
+  type PeerInvite,
+  type PeerNetworkStatus,
+  pairPeer,
+  redeemInvite,
+} from "@/lib/peer-network";
+import { endpoints } from "@/lib/phoenix/endpoints";
 import { canDecodeQr } from "@/lib/qr-decode-support";
+import type { QrMatrix } from "@/lib/qr-encode";
+import * as qr from "@/lib/qr-encode";
 import { isQrScanFrameDue } from "@/lib/qr-scan-loop";
 import { useCopyButton } from "@/lib/use-copy-button";
-import { errMsg } from "@/lib/http";
-import { endpoints } from "@/lib/phoenix/endpoints";
+import { selectSectionTab } from "./section-helpers";
 
 type Tab = "share" | "join";
 
@@ -101,10 +111,22 @@ export function PeerConnectPanel({ status, onConnected }: PeerConnectPanelProps)
         />
       )}
 
-      <div role="tabpanel" id={shareIds.panel} aria-labelledby={shareIds.tab} hidden={tab !== "share"} className="space-y-3">
+      <div
+        role="tabpanel"
+        id={shareIds.panel}
+        aria-labelledby={shareIds.tab}
+        hidden={tab !== "share"}
+        className="space-y-3"
+      >
         <ShareInvite enabled={enabled} />
       </div>
-      <div role="tabpanel" id={joinIds.panel} aria-labelledby={joinIds.tab} hidden={tab !== "join"} className="space-y-3">
+      <div
+        role="tabpanel"
+        id={joinIds.panel}
+        aria-labelledby={joinIds.tab}
+        hidden={tab !== "join"}
+        className="space-y-3"
+      >
         <JoinInvite enabled={enabled} onConnected={onConnected} />
       </div>
     </div>
@@ -127,21 +149,18 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
   const fullCopy = useCopyButton();
   const addressCopy = useCopyButton();
 
-  const load = useCallback(
-    async (includeSecret: boolean) => {
-      setBusy(true);
-      try {
-        setInvite(await buildInvite({ includeSecret }));
-        setError(null);
-      } catch (cause) {
-        setError(errMsg(cause));
-        setInvite(null);
-      } finally {
-        setBusy(false);
-      }
-    },
-    [],
-  );
+  const load = useCallback(async (includeSecret: boolean) => {
+    setBusy(true);
+    try {
+      setInvite(await buildInvite({ includeSecret }));
+      setError(null);
+    } catch (cause) {
+      setError(errMsg(cause));
+      setInvite(null);
+    } finally {
+      setBusy(false);
+    }
+  }, []);
 
   // Minting consumes an invite number, so this runs once per mount of the panel
   // rather than on every render. A full invite and an address-only string are two
@@ -211,8 +230,9 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
               Your connection string
             </div>
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              One string carries your address{invite?.includes_pairing_code ? " and pairing code" : ""}. Send it to your
-              friend over any channel you trust.
+              One string carries your address
+              {invite?.includes_pairing_code ? " and pairing code" : ""}. Send it to your friend
+              over any channel you trust.
             </p>
           </div>
           {invite?.includes_pairing_code ? (
@@ -237,7 +257,11 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <Btn onClick={() => void fullCopy.copy(invite.invite)} disabled={fullCopy.busy} ariaLabel="Copy the full connection string">
+              <Btn
+                onClick={() => void fullCopy.copy(invite.invite)}
+                disabled={fullCopy.busy}
+                ariaLabel="Copy the full connection string"
+              >
                 {fullCopy.copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
                 {fullCopy.copied ? "Copied" : "Copy invite"}
               </Btn>
@@ -247,14 +271,27 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
                 disabled={busy || addressBusy || addressCopy.busy}
                 ariaLabel="Copy the connection address without the pairing code"
               >
-                {addressCopy.copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                {addressCopy.copied ? (
+                  <Check className="size-3.5" />
+                ) : (
+                  <Copy className="size-3.5" />
+                )}
                 {addressCopy.copied ? "Copied" : "Copy address only"}
               </Btn>
-              <Btn variant="ghost" onClick={() => void load(true)} disabled={busy} ariaLabel="Mint a fresh connection string">
+              <Btn
+                variant="ghost"
+                onClick={() => void load(true)}
+                disabled={busy}
+                ariaLabel="Mint a fresh connection string"
+              >
                 <RefreshCw className={`size-3.5 ${busy ? "animate-spin" : ""}`} />
                 Renew
               </Btn>
-              <Btn variant="ghost" onClick={() => setShowQr((value) => !value)} disabled={!invite.invite}>
+              <Btn
+                variant="ghost"
+                onClick={() => setShowQr((value) => !value)}
+                disabled={!invite.invite}
+              >
                 <QrCode className="size-3.5" />
                 {showQr ? "Hide QR" : "Show QR"}
               </Btn>
@@ -283,11 +320,17 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
             )}
 
             {fullCopy.failed && (
-              <Notice tone="warn" message="The browser blocked clipboard access. Select the text above and copy it manually." />
+              <Notice
+                tone="warn"
+                message="The browser blocked clipboard access. Select the text above and copy it manually."
+              />
             )}
             {addressCopy.failed && addressInvite && (
               <>
-                <Notice tone="warn" message="The browser blocked clipboard access. Select the address below and copy it manually." />
+                <Notice
+                  tone="warn"
+                  message="The browser blocked clipboard access. Select the address below and copy it manually."
+                />
                 <div className="rounded-lg bg-muted/60 px-2.5 py-2 font-mono text-[11px] break-all select-all">
                   {addressInvite}
                 </div>
@@ -318,10 +361,14 @@ function ShareInvite({ enabled }: { enabled: boolean }) {
           {matrix ? (
             <QrView matrix={matrix} />
           ) : (
-            <Notice tone="warn" message="This connection string is too long to render as a QR code. Copy the text above instead." />
+            <Notice
+              tone="warn"
+              message="This connection string is too long to render as a QR code. Copy the text above instead."
+            />
           )}
           <p className="text-[11px] text-muted-foreground mt-2">
-            Your friend pastes this text with <span className="font-medium">Add a friend</span>. It works once.
+            Your friend pastes this text with <span className="font-medium">Add a friend</span>. It
+            works once.
           </p>
         </div>
       )}
@@ -356,7 +403,13 @@ function QrView({ matrix }: { matrix: QrMatrix }) {
 /* Join                                                                */
 /* ------------------------------------------------------------------ */
 
-function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (peer: Peer | null) => void }) {
+function JoinInvite({
+  enabled,
+  onConnected,
+}: {
+  enabled: boolean;
+  onConnected: (peer: Peer | null) => void;
+}) {
   const [raw, setRaw] = useState("");
   const [parsed, setParsed] = useState<ParsedInvite | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -378,7 +431,10 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
     setBusy(true);
     setError(null);
     try {
-      const peer = await pairPeer({ endpoint: manualEndpoint.trim(), pairing_code: manualCode.trim() });
+      const peer = await pairPeer({
+        endpoint: manualEndpoint.trim(),
+        pairing_code: manualCode.trim(),
+      });
       setNotice(`Connected to ${peer.name || peer.agent_id}.`);
       setManualEndpoint("");
       setManualCode("");
@@ -407,7 +463,11 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
       setParsed(null);
       // A refusal names its field. Anything else is reported as itself rather
       // than flattened into "invalid", which would hide a bug in this mirror.
-      setParseError(cause instanceof InviteParseError ? cause.message : `could not read that string: ${errMsg(cause)}`);
+      setParseError(
+        cause instanceof InviteParseError
+          ? cause.message
+          : `could not read that string: ${errMsg(cause)}`,
+      );
     }
   }, []);
 
@@ -416,7 +476,9 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
     setBusy(true);
     setError(null);
     try {
-      const result = await redeemInvite(parsed.pairing_code ? unwrapPastedText(raw) : unwrapPastedText(raw));
+      const result = await redeemInvite(
+        parsed.pairing_code ? unwrapPastedText(raw) : unwrapPastedText(raw),
+      );
       setNotice(result.note);
       setRaw("");
       setParsed(null);
@@ -477,15 +539,20 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
               Paste your friend's connection string
             </div>
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              Paste the <span className="font-mono">{INVITE_PREFIX}…</span> string your friend copied, or type the
-              address and code by hand below.
+              Paste the <span className="font-mono">{INVITE_PREFIX}…</span> string your friend
+              copied, or type the address and code by hand below.
             </p>
           </div>
 
           <details className="rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2">
-            <summary className="cursor-pointer text-[11px] font-semibold">Enter the address and code by hand</summary>
+            <summary className="cursor-pointer text-[11px] font-semibold">
+              Enter the address and code by hand
+            </summary>
             <div className="mt-2 space-y-2">
-              <Field label="Gateway endpoint" hint={`For example http://host:${endpoints.peer_hints}`}>
+              <Field
+                label="Gateway endpoint"
+                hint={`For example http://host:${endpoints.peer_hints}`}
+              >
                 <input
                   className={inputCls}
                   value={manualEndpoint}
@@ -506,7 +573,9 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
               <Btn
                 variant="ghost"
                 onClick={() => void pairManually()}
-                disabled={!enabled || busy || !manualEndpoint.trim() || manualCode.trim().length < 16}
+                disabled={
+                  !enabled || busy || !manualEndpoint.trim() || manualCode.trim().length < 16
+                }
               >
                 <Link2 className="size-3.5" />
                 Pair with these details
@@ -573,8 +642,12 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
           <div className="rounded-lg border border-border/70 bg-muted/40 px-2.5 py-2 space-y-1">
             <div className="text-[11px] font-semibold">About to connect to</div>
             <div className="text-xs font-medium">{parsed.name || parsed.agent_id}</div>
-            <div className="text-[11px] text-muted-foreground font-mono break-all">{parsed.agent_id}</div>
-            <div className="text-[11px] text-muted-foreground font-mono break-all">{parsed.url}</div>
+            <div className="text-[11px] text-muted-foreground font-mono break-all">
+              {parsed.agent_id}
+            </div>
+            <div className="text-[11px] text-muted-foreground font-mono break-all">
+              {parsed.url}
+            </div>
             <div className="flex items-center gap-2 flex-wrap text-[11px] text-muted-foreground">
               <span>{describeExpiry(parsed.expires_at)}</span>
               {parsed.epoch !== null && <span>· invite #{parsed.epoch}</span>}
@@ -592,11 +665,22 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
         ) : null}
 
         <div className="flex items-center gap-2">
-          <Btn onClick={() => void connect()} disabled={!enabled || busy || !parsed || problem !== null}>
+          <Btn
+            onClick={() => void connect()}
+            disabled={!enabled || busy || !parsed || problem !== null}
+          >
             {busy ? "Connecting…" : "Connect"}
           </Btn>
           {parsed && (
-            <Btn variant="ghost" onClick={() => { setRaw(""); setParsed(null); setParseError(null); }} ariaLabel="Clear the pasted string">
+            <Btn
+              variant="ghost"
+              onClick={() => {
+                setRaw("");
+                setParsed(null);
+                setParseError(null);
+              }}
+              ariaLabel="Clear the pasted string"
+            >
               <X className="size-3.5" />
               Clear
             </Btn>
@@ -607,8 +691,9 @@ function JoinInvite({ enabled, onConnected }: { enabled: boolean; onConnected: (
       <div className="rounded-xl border border-border/70 bg-card/50 px-3 py-2.5 text-[11px] text-muted-foreground flex items-start gap-2">
         <ShieldAlert className="size-3.5 shrink-0 mt-0.5" />
         <span>
-          Connecting registers a peer that can send messages into this Phoenix installation. It does not let that peer run anything here
-          or spend this installation&apos;s budget — those stay off until you grant them.
+          Connecting registers a peer that can send messages into this Phoenix installation. It does
+          not let that peer run anything here or spend this installation&apos;s budget — those stay
+          off until you grant them.
         </span>
       </div>
 
@@ -642,7 +727,9 @@ async function decodeImageFile(
     const { decodeQrFromImageFile } = await import("@/lib/qr-decode");
     const text = await decodeQrFromImageFile(file);
     if (!text) {
-      setParseError("No QR code was found in that image. A screenshot of the whole code, including its white border, works best.");
+      setParseError(
+        "No QR code was found in that image. A screenshot of the whole code, including its white border, works best.",
+      );
       return;
     }
     inspect(text);
@@ -690,7 +777,9 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
           );
           return;
         }
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" },
+        });
         if (cancelled) {
           stream.getTracks().forEach((track) => {
             track.stop();
@@ -708,7 +797,9 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
         const context = canvas?.getContext("2d", { willReadFrequently: true });
         if (!canvas || !context) {
           setStarting(false);
-          setError("This browser could not provide a canvas for camera scanning. Use “Choose a screenshot” instead.");
+          setError(
+            "This browser could not provide a canvas for camera scanning. Use “Choose a screenshot” instead.",
+          );
           stream?.getTracks().forEach((track) => {
             track.stop();
           });
@@ -718,7 +809,8 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
           if (cancelled) return;
           const now = performance.now();
           if (
-            video.readyState >= 2 && video.videoWidth > 0 &&
+            video.readyState >= 2 &&
+            video.videoWidth > 0 &&
             isQrScanFrameDue(now, lastDecodeAt)
           ) {
             lastDecodeAt = now;
@@ -728,7 +820,9 @@ function QrScanner(props: { onClose: () => void; onDecoded: (text: string) => vo
             }
             context.drawImage(video, 0, 0, canvas.width, canvas.height);
             try {
-              const text = await decodeQrFromImageData(context.getImageData(0, 0, canvas.width, canvas.height));
+              const text = await decodeQrFromImageData(
+                context.getImageData(0, 0, canvas.width, canvas.height),
+              );
               if (cancelled) return;
               if (text) {
                 stream?.getTracks().forEach((track) => {

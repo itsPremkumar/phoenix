@@ -13,8 +13,8 @@
  * strip renders nothing for it.
  */
 
+import { BookOpen, Bot, Files, Globe, Search, Terminal } from "lucide-react";
 import type React from "react";
-import { Files, Terminal, Search, BookOpen, Globe, Bot } from "lucide-react";
 import { summarizeTurnWork } from "@/lib/agent-ui";
 import type { ToolCall } from "@/types/chat";
 

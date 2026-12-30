@@ -33,8 +33,14 @@ test("the sweep reads the whole component tree", () => {
 });
 
 test("no 10px type anywhere in the component tree", () => {
-  const offenders = files.filter(([, source]) => source.includes("text-[10px]")).map(([file]) => file);
-  assert.deepEqual(offenders, [], `text-[10px] is banned; use the 11px token scale: ${offenders.join(", ")}`);
+  const offenders = files
+    .filter(([, source]) => source.includes("text-[10px]"))
+    .map(([file]) => file);
+  assert.deepEqual(
+    offenders,
+    [],
+    `text-[10px] is banned; use the 11px token scale: ${offenders.join(", ")}`,
+  );
 });
 
 // Ratchet baseline (2026-12-12): the native confirms still in the tree. Each
@@ -58,7 +64,11 @@ test("window.confirm never increases beyond the ratchet baseline", () => {
     if (allowed === undefined) problems.push(`${file}: ${count} (new file)`);
     else if (count > allowed) problems.push(`${file}: ${count} > baseline ${allowed}`);
   }
-  assert.deepEqual(problems, [], `use ConfirmDialog instead of window.confirm: ${problems.join(", ")}`);
+  assert.deepEqual(
+    problems,
+    [],
+    `use ConfirmDialog instead of window.confirm: ${problems.join(", ")}`,
+  );
 });
 
 // Ratchet baseline (2026-12-12): the suppressed checks that already existed,

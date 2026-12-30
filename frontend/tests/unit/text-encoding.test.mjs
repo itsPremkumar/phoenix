@@ -27,7 +27,7 @@
 // Pure Node test (node --test src/lib/text-encoding.test.mjs): reads files from
 // disk only. No network, no browser, no build step.
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -36,9 +36,8 @@ const SRC = fileURLToPath(new URL("../../src/", import.meta.url));
 
 // cp1252 differs from latin1 only in 0x80-0x9F.
 const CP1252_HIGH = [
-  0x20ac, 0x0081, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
-  0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008d, 0x017d, 0x008f,
-  0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+  0x20ac, 0x0081, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039,
+  0x0152, 0x008d, 0x017d, 0x008f, 0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
   0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178,
 ];
 
@@ -54,7 +53,9 @@ function cp1252Byte(ch) {
 /** Build the mojibake a UTF-8 char turns into when decoded as cp1252. */
 function corrupt(ch) {
   return [...Buffer.from(ch, "utf8")]
-    .map((b) => (b < 0x80 || b >= 0xa0 ? String.fromCharCode(b) : String.fromCharCode(CP1252_HIGH[b - 0x80])))
+    .map((b) =>
+      b < 0x80 || b >= 0xa0 ? String.fromCharCode(b) : String.fromCharCode(CP1252_HIGH[b - 0x80]),
+    )
     .join("");
 }
 
@@ -127,17 +128,35 @@ test("the source walk actually finds the frontend tree", () => {
 test("the detector recognises real mojibake and spares legitimate text", () => {
   // Note: \u{...}, not Python's \U........ — "\U0001F464" is just "U0001F464" in JS.
   for (const good of ["\u2192", "\u2014", "\u2026", "\u26d4", "\u{1F464}", "\u{1F4C1}"]) {
-    assert.equal(unMojibake(corrupt(good)), good, `round-trip failed for U+${good.codePointAt(0).toString(16)}`);
+    assert.equal(
+      unMojibake(corrupt(good)),
+      good,
+      `round-trip failed for U+${good.codePointAt(0).toString(16)}`,
+    );
   }
-  for (const clean of ["\u2026", "caf\u00e9", "\u65e5\u672c\u8a9e", "\u2192", "\u201cquoted\u201d", "\u2014"]) {
-    assert.equal(unMojibake(clean), null, `false positive on U+${clean.codePointAt(0).toString(16)}`);
+  for (const clean of [
+    "\u2026",
+    "caf\u00e9",
+    "\u65e5\u672c\u8a9e",
+    "\u2192",
+    "\u201cquoted\u201d",
+    "\u2014",
+  ]) {
+    assert.equal(
+      unMojibake(clean),
+      null,
+      `false positive on U+${clean.codePointAt(0).toString(16)}`,
+    );
   }
   // Two mojibake runs separated by ASCII still repair as one byte sequence.
   assert.equal(unMojibake(`${corrupt("\u2192")} ${corrupt("\u2192")}`), "\u2192 \u2192");
   // ...and the line scanner splits them so each site is reported on its own.
   const split = nonAsciiRuns(`a ${corrupt("\u2192")} b ${corrupt("\u2192")} c`);
   assert.equal(split.length, 2);
-  assert.deepEqual(split.map((r) => unMojibake(r.run)), ["\u2192", "\u2192"]);
+  assert.deepEqual(
+    split.map((r) => unMojibake(r.run)),
+    ["\u2192", "\u2192"],
+  );
 });
 
 test("no frontend source file contains UTF-8 decoded as cp1252", () => {
@@ -169,7 +188,9 @@ test("the kanban board stores and renders real characters, not mojibake", () => 
 
   // The move still writes its history note through the local card store;
   // `applyLocalCard` is the wrapper that also keeps the rest of the board.
-  const history = src.match(/applyLocalCard\(next, `\$\{labelOf\(prev\)\}(.+?)\$\{labelOf\(to\)\}`\)/);
+  const history = src.match(
+    /applyLocalCard\(next, `\$\{labelOf\(prev\)\}(.+?)\$\{labelOf\(to\)\}`\)/,
+  );
   assert.ok(history, "the status-move history note must still be written");
   assert.equal(
     history[1].trim(),
@@ -177,8 +198,15 @@ test("the kanban board stores and renders real characters, not mojibake", () => 
     `card history note must separate the two columns with U+2192, found ${JSON.stringify(history[1])}`,
   );
 
-  for (const [what, ch] of [["agent avatar", "\u{1F464}"], ["project folder", "\u{1F4C1}"], ["blocked sign", "\u26d4"]]) {
-    assert.ok(src.includes(ch), `the ${what} (U+${ch.codePointAt(0).toString(16)}) must be present`);
+  for (const [what, ch] of [
+    ["agent avatar", "\u{1F464}"],
+    ["project folder", "\u{1F4C1}"],
+    ["blocked sign", "\u26d4"],
+  ]) {
+    assert.ok(
+      src.includes(ch),
+      `the ${what} (U+${ch.codePointAt(0).toString(16)}) must be present`,
+    );
   }
   assert.match(src, /placeholder="pytest -q \u2192 42 passed"/);
 
@@ -189,7 +217,11 @@ test("the kanban board stores and renders real characters, not mojibake", () => 
       if (unMojibake(run)) stillBroken.push(`${i + 1}:${start + 1} ${JSON.stringify(run)}`);
     }
   }
-  assert.deepEqual(stillBroken, [], `KanbanSection.tsx still has mojibake: ${stillBroken.join(", ")}`);
+  assert.deepEqual(
+    stillBroken,
+    [],
+    `KanbanSection.tsx still has mojibake: ${stillBroken.join(", ")}`,
+  );
 });
 
 test("no frontend source file contains C0 control characters", () => {
@@ -229,9 +261,17 @@ test("source files are read as UTF-8 without a BOM surprise", () => {
   // it breaks bundlers and inflates the first identifier.
   const offenders = allSourceFiles
     .filter((f) => /\.(ts|tsx|mjs|js)$/.test(f))
-    .filter((f) => readFileSync(f).subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])))
+    .filter((f) =>
+      readFileSync(f)
+        .subarray(0, 3)
+        .equals(Buffer.from([0xef, 0xbb, 0xbf])),
+    )
     .map((f) => relative(SRC, f));
-  assert.deepEqual(offenders, [], `unexpected UTF-8 BOM (sep=${JSON.stringify(sep)}): ${offenders.join(", ")}`);
+  assert.deepEqual(
+    offenders,
+    [],
+    `unexpected UTF-8 BOM (sep=${JSON.stringify(sep)}): ${offenders.join(", ")}`,
+  );
 });
 
 // ── Typographic debris: an unpaired curly quote ────────────────────────────
@@ -277,7 +317,11 @@ function unbalancedQuoteLines(file) {
 test("the unpaired-quote detector recognises a stray quote and spares a real one", () => {
   // Balanced prose is not flagged, on both sides of the pair.
   const tmpBalanced = join(SRC, "lib", ".tmp-balanced-probe.ts");
-  writeFileSync(tmpBalanced, `const a = \`He said \u201chello\u201d loudly\`;\nconst b = 1;\n`, "utf8");
+  writeFileSync(
+    tmpBalanced,
+    `const a = \`He said \u201chello\u201d loudly\`;\nconst b = 1;\n`,
+    "utf8",
+  );
   try {
     assert.deepEqual(unbalancedQuoteLines(tmpBalanced), [], "a balanced pair must not be reported");
   } finally {
@@ -285,11 +329,18 @@ test("the unpaired-quote detector recognises a stray quote and spares a real one
   }
 
   // The two shapes that are the whole point: a stray close, and a stray open.
-  writeFileSync(tmpBalanced, `const a = "reason \u201d because";\nconst b = "\u201c lead in";\n`, "utf8");
+  writeFileSync(
+    tmpBalanced,
+    `const a = "reason \u201d because";\nconst b = "\u201c lead in";\n`,
+    "utf8",
+  );
   try {
     const hits = unbalancedQuoteLines(tmpBalanced);
     assert.equal(hits.length, 2, `expected both stray lines, got ${JSON.stringify(hits)}`);
-    assert.deepEqual(hits.map((h) => h.close), [1, 0]);
+    assert.deepEqual(
+      hits.map((h) => h.close),
+      [1, 0],
+    );
   } finally {
     unlinkSync(tmpBalanced);
   }
@@ -297,8 +348,16 @@ test("the unpaired-quote detector recognises a stray quote and spares a real one
   // And the speech.ts exemption is a real predicate, not a blanket pass.
   const allowed = UNPAIRED_QUOTE_ALLOWED.get(join("lib", "speech.ts"));
   assert.ok(allowed, "the speech.ts exemption must exist");
-  assert.equal(allowed('const p = /[.!?"\u201d\u2019)}\\]]+/g;'), true, "regex char class must be allowed");
-  assert.equal(allowed('const s = "reason \u201d because";'), false, "a stray quote must NOT be allowed");
+  assert.equal(
+    allowed('const p = /[.!?"\u201d\u2019)}\\]]+/g;'),
+    true,
+    "regex char class must be allowed",
+  );
+  assert.equal(
+    allowed('const s = "reason \u201d because";'),
+    false,
+    "a stray quote must NOT be allowed",
+  );
 });
 
 test("no frontend source file leaves a curly double quote unpaired", () => {
@@ -341,7 +400,9 @@ test("the kanban card footer renders no value rather than a stray quote", () => 
   // used to render a literal U+201D straight into the card footer.
   const src = readFileSync(join(SRC, "components", "sections", "KanbanSection.tsx"), "utf8");
 
-  const footer = src.match(/Created\{" "\}\s*\{editing\?\.createdAt\s*\? new Date\(editing\.createdAt\)\.toLocaleString\(\)\s*: (.*?)\}/);
+  const footer = src.match(
+    /Created\s+\{editing\?\.createdAt\s*\? new Date\(editing\.createdAt\)\.toLocaleString\(\)\s*: (.*?)\}/,
+  );
   assert.ok(footer, "the card footer must still render the created timestamp");
   assert.equal(
     footer[1].trim(),

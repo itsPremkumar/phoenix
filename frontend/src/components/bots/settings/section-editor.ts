@@ -20,17 +20,16 @@
  */
 
 import { useCallback, useMemo, useState } from "react";
-
-import { errMsg } from "@/lib/http";
-import { useAsyncRead } from "@/lib/use-async-read";
-import type { AsyncRead } from "@/lib/use-async-read";
 import {
   type BotSettingEntry,
   type BotSettingSection,
-  type SectionValueMap,
   fetchBotSetting,
+  type SectionValueMap,
   saveBotSetting,
 } from "@/lib/bot-settings";
+import { errMsg } from "@/lib/http";
+import type { AsyncRead } from "@/lib/use-async-read";
+import { useAsyncRead } from "@/lib/use-async-read";
 
 /** Structural equality for the scalar/list values settings carry. */
 function sameSettingValue(a: unknown, b: unknown): boolean {
@@ -75,7 +74,10 @@ export interface SectionEditor<S extends BotSettingSection> {
   /** The last server-confirmed entry (read, or the PUT's answer). */
   entry: BotSettingEntry<S> | null;
   draft: Partial<SectionValueMap[S]>;
-  setField<K extends keyof SectionValueMap[S]>(key: K, value: SectionValueMap[S][K] | undefined): void;
+  setField<K extends keyof SectionValueMap[S]>(
+    key: K,
+    value: SectionValueMap[S][K] | undefined,
+  ): void;
   /** The minimal PUT body: only fields that differ from the server's value. */
   dirtyFields: Partial<SectionValueMap[S]>;
   dirty: boolean;

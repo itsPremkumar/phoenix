@@ -56,11 +56,7 @@ test("every long list imports the one virtualizer and configures it", () => {
       /estimateSize: \(\) => [A-Z_]+/,
       `${name} must estimate a row height from a named constant`,
     );
-    assert.match(
-      source,
-      /overscan: [A-Z_]+/,
-      `${name} must keep rows mounted around the viewport`,
-    );
+    assert.match(source, /overscan: [A-Z_]+/, `${name} must keep rows mounted around the viewport`);
   }
 });
 
@@ -108,7 +104,10 @@ test("no component opens a second scroll region", () => {
   // The two lists mounted inside someone else's scroller find it by walking
   // up, rather than assuming it is their immediate parent.
   for (const source of [SIDEBAR, SUBAGENTS]) {
-    assert.match(source, /import \{ useScrollParent \} from "@\/components\/hooks\/use-scroll-parent"/);
+    assert.match(
+      source,
+      /import \{ useScrollParent \} from "@\/components\/hooks\/use-scroll-parent"/,
+    );
     assert.match(source, /useScrollParent\(/);
   }
   assert.match(SCROLL_PARENT, /window\.getComputedStyle\(node\)\.overflowY/);

@@ -30,10 +30,10 @@ const ALWAYS_VALID = new Set(["off", "auto"]);
 const PREFIXES = ["type:", "category:"] as const;
 
 import {
-  reportPreferenceWriteFailure,
   readServerPreference,
-  writeServerPreference,
+  reportPreferenceWriteFailure,
   type StorageLike,
+  writeServerPreference,
 } from "./preferences";
 
 export type { StorageLike };
@@ -53,7 +53,8 @@ let delegationHydrated = false;
  * agree with the store again and name the reason, instead of leaving the
  * optimistic choice on screen to be lost silently on the next reload.
  */
-export const DELEGATION_PREFERENCE_WRITE_FAILED_EVENT = "phoenix:delegation-preference-write-failed";
+export const DELEGATION_PREFERENCE_WRITE_FAILED_EVENT =
+  "phoenix:delegation-preference-write-failed";
 
 export interface DelegationWriteFailure {
   /** The Gateway's own reason for refusing the write. */
@@ -158,9 +159,13 @@ export function reconcileDelegationMode(
   // `off`/`auto` are mode kinds rather than catalog rows, so they only need to
   // survive if the catalog has actually rendered them.
   if (ALWAYS_VALID.has(stored)) {
-    return set.has(stored) ? { mode: stored, restored: true } : { mode: DEFAULT_DELEGATION_MODE, restored: false };
+    return set.has(stored)
+      ? { mode: stored, restored: true }
+      : { mode: DEFAULT_DELEGATION_MODE, restored: false };
   }
-  return set.has(stored) ? { mode: stored, restored: true } : { mode: DEFAULT_DELEGATION_MODE, restored: false };
+  return set.has(stored)
+    ? { mode: stored, restored: true }
+    : { mode: DEFAULT_DELEGATION_MODE, restored: false };
 }
 
 /** Read the stored mode. Never throws; unreadable storage reads as "none". */
@@ -181,7 +186,10 @@ export function readStoredDelegationMode(storage: StorageLike | null | undefined
  * "nothing was chosen" state distinguishable from "off was chosen" for anything
  * that ever wants to know whether an operator has an opinion yet.
  */
-export function storeDelegationMode(storage: StorageLike | null | undefined, mode: string): boolean {
+export function storeDelegationMode(
+  storage: StorageLike | null | undefined,
+  mode: string,
+): boolean {
   if (!storage || !isDelegationModeShape(mode)) return false;
   try {
     if (mode === DEFAULT_DELEGATION_MODE) storage.removeItem(DELEGATION_MODE_STORAGE_KEY);

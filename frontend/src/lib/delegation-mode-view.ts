@@ -66,14 +66,75 @@ export interface DelegationGroup {
  * exactly one of these words.
  */
 const DANGLING = new Set([
-  "and", "or", "but", "nor", "the", "a", "an", "with", "of", "to", "in", "on",
-  "for", "at", "by", "from", "as", "into", "per", "via", "that", "which", "is",
-  "are", "was", "were", "be", "been", "than", "then", "over", "under",
-  "there", "here", "where", "when", "while", "whose", "whom", "after",
-  "before", "during", "about", "against", "between", "through", "without",
-  "within", "upon", "onto", "off", "out", "up", "down", "again", "also",
-  "such", "both", "each", "any", "all", "its", "their", "our", "your", "his",
-  "her", "my", "so",
+  "and",
+  "or",
+  "but",
+  "nor",
+  "the",
+  "a",
+  "an",
+  "with",
+  "of",
+  "to",
+  "in",
+  "on",
+  "for",
+  "at",
+  "by",
+  "from",
+  "as",
+  "into",
+  "per",
+  "via",
+  "that",
+  "which",
+  "is",
+  "are",
+  "was",
+  "were",
+  "be",
+  "been",
+  "than",
+  "then",
+  "over",
+  "under",
+  "there",
+  "here",
+  "where",
+  "when",
+  "while",
+  "whose",
+  "whom",
+  "after",
+  "before",
+  "during",
+  "about",
+  "against",
+  "between",
+  "through",
+  "without",
+  "within",
+  "upon",
+  "onto",
+  "off",
+  "out",
+  "up",
+  "down",
+  "again",
+  "also",
+  "such",
+  "both",
+  "each",
+  "any",
+  "all",
+  "its",
+  "their",
+  "our",
+  "your",
+  "his",
+  "her",
+  "my",
+  "so",
 ]);
 
 /**
@@ -189,7 +250,12 @@ const ROW_HINT_MAX = 64;
 
 /** The worker catalog, grouped by the source the server reported. */
 function workerGroups(
-  choices: Array<{ name: string; displayName?: string | null; description?: string | null; source?: string }> | null,
+  choices: Array<{
+    name: string;
+    displayName?: string | null;
+    description?: string | null;
+    source?: string;
+  }> | null,
 ): DelegationGroup[] {
   if (!choices || choices.length === 0) return [];
   const bySource = new Map<string, DelegationOption[]>();
@@ -230,7 +296,12 @@ function workerGroups(
  * apart.
  */
 export function buildDelegationGroups(input: {
-  choices: Array<{ name: string; displayName?: string | null; description?: string | null; source?: string }> | null;
+  choices: Array<{
+    name: string;
+    displayName?: string | null;
+    description?: string | null;
+    source?: string;
+  }> | null;
   error?: string | null;
 }): DelegationGroup[] {
   const groups = [...modeGroups(), ...presetGroups(), ...workerGroups(input.choices)];
@@ -258,7 +329,8 @@ export function buildDelegationGroups(input: {
           value: "",
           label: "No named workers reported",
           hint: "the server returned an empty catalog",
-          detail: "The Gateway reported no named subagent workers. Delegation modes and intent presets are still available.",
+          detail:
+            "The Gateway reported no named subagent workers. Delegation modes and intent presets are still available.",
         },
       ],
     });

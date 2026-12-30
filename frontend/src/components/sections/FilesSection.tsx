@@ -1,32 +1,21 @@
 "use client";
 
+import { Download, Eye, RefreshCw, Trash2, Upload } from "lucide-react";
+import { useCallback, useState } from "react";
 import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { useReadMutationFeedback } from "@/components/hooks/use-read-mutation-feedback";
-import { useCallback, useState } from "react";
+import { PageHeader, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { Btn, EmptyState, ErrorBox, Modal, SkeletonList } from "@/components/ui";
 import {
-  listUploads,
-  uploadFiles,
-  deleteUpload,
   artifactUrl,
+  deleteUpload,
+  listUploads,
   previewArtifact,
   type UploadedFile,
+  uploadFiles,
 } from "@/lib/files";
-import {
-  EmptyState,
-  ErrorBox,
-  Btn,
-  Modal,
-  SkeletonList,
-} from "@/components/ui";
-import {
-  PageHeader,
-  SettingsCard,
-  SettingsRow,
-  StateBoundary,
-} from "@/components/patterns";
 import { errMsg } from "@/lib/http";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { Upload, Trash2, Download, Eye, RefreshCw } from "lucide-react";
 
 function fmtSize(n: number): string {
   if (!n) return "—";
@@ -43,11 +32,18 @@ const ROW_ACTION_DELETE = `${ROW_ACTION} hover:text-agent-status-error`;
 
 export function FilesSection(props: { threadId: string | null }) {
   const [files, setFiles] = useState<UploadedFile[]>([]);
-  const [loading, setLoading, listError, setListError, actionError, setActionError, notice, setNotice] = useReadMutationFeedback(false);
+  const [
+    loading,
+    setLoading,
+    listError,
+    setListError,
+    actionError,
+    setActionError,
+    notice,
+    setNotice,
+  ] = useReadMutationFeedback(false);
   const [uploading, setUploading] = useState(false);
-  const [preview, setPreview] = useState<{ name: string; text: string } | null>(
-    null,
-  );
+  const [preview, setPreview] = useState<{ name: string; text: string } | null>(null);
   /** The file staged for deletion; the ConfirmDialog owns the decision. */
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
@@ -76,16 +72,13 @@ export function FilesSection(props: { threadId: string | null }) {
   useInitialLoad(load);
 
   const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!props.threadId || !e.target.files || e.target.files.length === 0)
-      return;
+    if (!props.threadId || !e.target.files || e.target.files.length === 0) return;
     setUploading(true);
     setActionError(null);
     try {
       const added = await uploadFiles(props.threadId, e.target.files);
       setFiles((prev) => [...added, ...prev]);
-      setNotice(
-        `${added.length} file(s) uploaded. The agent can now read them.`,
-      );
+      setNotice(`${added.length} file(s) uploaded. The agent can now read them.`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
@@ -138,8 +131,7 @@ export function FilesSection(props: { threadId: string | null }) {
                 <RefreshCw className="size-3.5" /> Refresh
               </Btn>
               <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-primary text-primary-foreground hover:opacity-95 cursor-pointer">
-                <Upload className="size-3.5" />{" "}
-                {uploading ? "Uploading…" : "Upload files"}
+                <Upload className="size-3.5" /> {uploading ? "Uploading…" : "Upload files"}
                 <input
                   type="file"
                   multiple
@@ -184,9 +176,7 @@ export function FilesSection(props: { threadId: string | null }) {
                     <SettingsRow
                       key={f.name}
                       label={f.name}
-                      description={`${fmtSize(f.size)}${
-                        f.type ? ` • ${f.type}` : ""
-                      }`}
+                      description={`${fmtSize(f.size)}${f.type ? ` • ${f.type}` : ""}`}
                     >
                       <div className="flex items-center gap-1">
                         <button
@@ -200,11 +190,7 @@ export function FilesSection(props: { threadId: string | null }) {
                         <a
                           href={
                             props.threadId
-                              ? artifactUrl(
-                                  props.threadId,
-                                  `outputs/${f.name}`,
-                                  true,
-                                )
+                              ? artifactUrl(props.threadId, `outputs/${f.name}`, true)
                               : "#"
                           }
                           className={ROW_ACTION_NEUTRAL}
@@ -230,10 +216,7 @@ export function FilesSection(props: { threadId: string | null }) {
         )}
 
         {preview && (
-          <Modal
-            title={`Preview ${preview.name}`}
-            onClose={() => setPreview(null)}
-          >
+          <Modal title={`Preview ${preview.name}`} onClose={() => setPreview(null)}>
             <div className="flex-1 overflow-auto p-4">
               <pre className="whitespace-pre-wrap font-mono text-xs">
                 {preview.text.slice(0, 50000)}

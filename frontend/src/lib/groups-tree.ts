@@ -206,7 +206,9 @@ export function buildTree(
   return roots
     .map((id) => build(id, 0, new Set()))
     .filter((e): e is TreeEntry => e !== null)
-    .sort((a, b) => (a.node.scope?.path ?? a.node.name).localeCompare(b.node.scope?.path ?? b.node.name));
+    .sort((a, b) =>
+      (a.node.scope?.path ?? a.node.name).localeCompare(b.node.scope?.path ?? b.node.name),
+    );
 }
 
 /** Flatten a tree in render order, respecting collapsed branches. */
@@ -252,7 +254,10 @@ export function visibleTreeNodes(
  * of deleting it.
  */
 export function subtreeRooms(entries: TreeEntry[], roomId: string): string[] {
-  const collect = (entry: TreeEntry): string[] => [entry.node.name, ...entry.children.flatMap(collect)];
+  const collect = (entry: TreeEntry): string[] => [
+    entry.node.name,
+    ...entry.children.flatMap(collect),
+  ];
   const walk = (list: TreeEntry[]): string[] => {
     for (const entry of list) {
       if (entry.node.room_id === roomId) return collect(entry);
@@ -274,7 +279,10 @@ export function subtreeRooms(entries: TreeEntry[], roomId: string): string[] {
  * Both counts, always. A room that has never had its roster read says so, and
  * an unread roster is never rendered as "nobody is here".
  */
-export function membershipHeadline(roster: RoomRoster | null | undefined, error?: string | null): string {
+export function membershipHeadline(
+  roster: RoomRoster | null | undefined,
+  error?: string | null,
+): string {
   if (error) return "Roster could not be read";
   if (!roster) return "Roster not read yet";
   if (roster.direct_count === roster.effective_count) {
@@ -303,7 +311,10 @@ export function breadcrumbText(chain: Breadcrumb[], current: string): string {
  * parent's roster projected here. Flattening them into one list is exactly how
  * a nested roster stops making sense.
  */
-export function rosterBuckets(roster: RoomRoster | null, namesOf: (id: string) => string): {
+export function rosterBuckets(
+  roster: RoomRoster | null,
+  namesOf: (id: string) => string,
+): {
   direct: Array<{ name: string; via: string | null }>;
   inherited: Array<{ name: string; via: string }>;
   ruleMatched: Array<{ name: string; rule: string | null }>;

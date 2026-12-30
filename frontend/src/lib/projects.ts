@@ -1,9 +1,9 @@
-import { roomMessageCount } from "./comm";
 import { asRecord } from "./api-envelope";
-import { readProjectConversationPages } from "./project-thread-pagination";
+import { roomMessageCount } from "./comm";
 import { SEED_BLANK_TEMPLATE, SEED_PROJECT_TEMPLATES } from "./generated/project-templates";
 import { get, pick, req, send } from "./http";
 import { projectRooms } from "./project-hub";
+import { readProjectConversationPages } from "./project-thread-pagination";
 
 export interface Project {
   id: string;
@@ -54,7 +54,8 @@ function toProject(p: Record<string, unknown>): Project {
     // panel painted an emerald dot on it. The empty string is the honest
     // absence, and `projectStatusText` renders it as "status not reported".
     status: String(pick(p, ["status"], "")),
-    company_id: typeof p["company_id"] === "string" && p["company_id"].trim() ? p["company_id"].trim() : null,
+    company_id:
+      typeof p["company_id"] === "string" && p["company_id"].trim() ? p["company_id"].trim() : null,
     folder: typeof p["folder"] === "string" && p["folder"].trim() ? p["folder"].trim() : null,
     created_at: String(pick(p, ["created_at"], "")),
     updated_at: String(pick(p, ["updated_at"], "")),
@@ -79,7 +80,8 @@ export function projectWorkspaceFolder(
 
 export async function listProjects(): Promise<Project[]> {
   const data = await get<unknown>("/projects");
-  if (Array.isArray(data)) return data.map((project) => toProject(project as Record<string, unknown>));
+  if (Array.isArray(data))
+    return data.map((project) => toProject(project as Record<string, unknown>));
   if (data && typeof data === "object") {
     // Three envelopes reach this function: the contract's `{projects}`, the
     // runtime's own `{data: [...]}`, and a bare array. Reading only the first two
@@ -135,7 +137,11 @@ export async function updateProject(
     folder?: string | null;
   },
 ): Promise<Project> {
-  const d = await send<Record<string, unknown>>(`/projects/${encodeURIComponent(id)}`, "PATCH", patch);
+  const d = await send<Record<string, unknown>>(
+    `/projects/${encodeURIComponent(id)}`,
+    "PATCH",
+    patch,
+  );
   return toProject(d);
 }
 
@@ -221,7 +227,9 @@ export async function projectThreads(id: string): Promise<ProjectThread[]> {
   return readProjectConversationPages(
     async (offset, limit) => {
       const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-      const data = await get<unknown>(`/projects/${encodeURIComponent(id)}/threads?${query.toString()}`);
+      const data = await get<unknown>(
+        `/projects/${encodeURIComponent(id)}/threads?${query.toString()}`,
+      );
       const list = Array.isArray(data)
         ? data
         : data && typeof data === "object"
@@ -229,7 +237,8 @@ export async function projectThreads(id: string): Promise<ProjectThread[]> {
               .map((key) => (data as Record<string, unknown>)[key])
               .find(Array.isArray)
           : undefined;
-      if (!Array.isArray(list)) throw new Error("The server returned an unreadable project conversation list.");
+      if (!Array.isArray(list))
+        throw new Error("The server returned an unreadable project conversation list.");
       return list;
     },
     (thread) => {
@@ -275,13 +284,16 @@ export function conversationAgentLabel(botName: string | null | undefined): stri
  * `null`/absent means the server reported no count - rendered as the honest
  * unknown, never as `0`, which is a measured empty conversation.
  */
-export function conversationMessageCountLabel(
-  count: number | null | undefined,
-): string {
+export function conversationMessageCountLabel(count: number | null | undefined): string {
   if (count === null || count === undefined) return "count not reported";
   return `${count} message${count === 1 ? "" : "s"}`;
 }
 
+/**
+ * Validate one presence row. A row without a bot name is unusable for
+ * membership management, so it is rejected instead of rendered as an
+ * unnamed member that the user could never remove.
+ */
 type ProjectMemberActivity = Pick<
   ProjectMember,
   "role_in_project" | "status" | "current_task_id" | "blocked_reason" | "last_activity"
@@ -307,11 +319,6 @@ function projectMemberActivity(
   };
 }
 
-/**
- * Validate one presence row. A row without a bot name is unusable for
- * membership management, so it is rejected instead of rendered as an
- * unnamed member that the user could never remove.
- */
 function toProjectMember(row: unknown, projectId: string): ProjectMember {
   if (!row || typeof row !== "object") {
     throw new Error("The server returned an invalid project team row.");
@@ -324,7 +331,10 @@ function toProjectMember(row: unknown, projectId: string): ProjectMember {
   const activity = projectMemberActivity(record, ["status"], ["last_activity"]);
   const { last_activity, ...memberDetails } = activity;
   return {
-    project_id: typeof record["project_id"] === "string" && record["project_id"] ? record["project_id"] : projectId,
+    project_id:
+      typeof record["project_id"] === "string" && record["project_id"]
+        ? record["project_id"]
+        : projectId,
     bot_name: botName,
     ...memberDetails,
     joined_at: String(pick(record, ["joined_at"], "")),
@@ -340,7 +350,8 @@ export async function listProjectAgents(
   const data = signal
     ? await req<{ members?: unknown }>(path, { signal })
     : await get<{ members?: unknown }>(path);
-  if (!Array.isArray(data.members)) throw new Error("The server returned an unreadable project team.");
+  if (!Array.isArray(data.members))
+    throw new Error("The server returned an unreadable project team.");
   return data.members.map((row) => toProjectMember(row, projectId));
 }
 
@@ -352,7 +363,7 @@ export async function confirmProjectAgents(
 ): Promise<ProjectMember[]> {
   const members = await listProjectAgents(projectId);
   const roster = new Set(members.map((member) => member.bot_name));
-  const missing = expected.filter((name) => (roster.has(name) !== present));
+  const missing = expected.filter((name) => roster.has(name) !== present);
   if (missing.length > 0) {
     throw new Error(
       present
@@ -372,7 +383,10 @@ export async function attachProjectAgents(
 }
 
 export async function detachProjectAgent(projectId: string, botName: string): Promise<unknown> {
-  return send(`/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(botName)}`, "DELETE");
+  return send(
+    `/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(botName)}`,
+    "DELETE",
+  );
 }
 
 /**
@@ -560,7 +574,13 @@ export interface CrewView {
  * reports a mode this build does not know, the form adds it as an option so a
  * newer server's setting is never silently rewritten to a known value.
  */
-export const ORCHESTRATION_MODES = ["mention", "moderated", "quorum", "parallel", "round_robin"] as const;
+export const ORCHESTRATION_MODES = [
+  "mention",
+  "moderated",
+  "quorum",
+  "parallel",
+  "round_robin",
+] as const;
 export const MENTION_POLICIES = ["strict", "advisory"] as const;
 export const CONFLICT_POLICIES = ["block", "vote", "moderator"] as const;
 export const LOCK_POLICIES = ["advisory", "strict"] as const;
@@ -624,7 +644,8 @@ function toCrewRoom(value: unknown): CrewRoom | null {
   return {
     name: String(pick(record, ["name"], "")),
     mode: String(pick(record, ["mode"], "unknown")),
-    moderator: typeof record["moderator"] === "string" && record["moderator"] ? record["moderator"] : null,
+    moderator:
+      typeof record["moderator"] === "string" && record["moderator"] ? record["moderator"] : null,
     members: Array.isArray(record["members"]) ? record["members"].map((m) => String(m)) : [],
     message_count: typeof record["message_count"] === "number" ? record["message_count"] : 0,
     parked: record["parked"] === true,
@@ -653,7 +674,8 @@ function toCollaboration(value: unknown): CollaborationSettings {
     typeof record[key] === "number" ? (record[key] as number) : fallback;
   return {
     orchestration_mode: mode,
-    moderator: typeof record["moderator"] === "string" && record["moderator"] ? record["moderator"] : null,
+    moderator:
+      typeof record["moderator"] === "string" && record["moderator"] ? record["moderator"] : null,
     max_concurrent_speakers: int("max_concurrent_speakers", 3),
     mention_policy: String(pick(record, ["mention_policy"], "strict")),
     auto_handoff: record["auto_handoff"] !== false,
@@ -699,11 +721,12 @@ function toCrewView(value: unknown, fallbackProjectId?: string): CrewView {
       record["shared_memory"] && typeof record["shared_memory"] === "object"
         ? (record["shared_memory"] as Record<string, unknown>)
         : {},
-    state: record["state"] && typeof record["state"] === "object" ? (record["state"] as Record<string, unknown>) : {},
+    state:
+      record["state"] && typeof record["state"] === "object"
+        ? (record["state"] as Record<string, unknown>)
+        : {},
     active_locks: Array.isArray(record["active_locks"])
-      ? record["active_locks"]
-          .map(toCrewLock)
-          .filter((lock): lock is CrewLock => lock !== null)
+      ? record["active_locks"].map(toCrewLock).filter((lock): lock is CrewLock => lock !== null)
       : [],
     recent_events: Array.isArray(record["recent_events"])
       ? (record["recent_events"] as Array<Record<string, unknown>>)
@@ -770,7 +793,11 @@ export async function getCrew(projectId: string): Promise<CrewView> {
 
 /** Does this body carry actual crew member rows? */
 function hasCrewRows(record: Record<string, unknown>): boolean {
-  return Array.isArray(record["members"]) || Array.isArray(record["data"]) || Array.isArray(record["crew"]);
+  return (
+    Array.isArray(record["members"]) ||
+    Array.isArray(record["data"]) ||
+    Array.isArray(record["crew"])
+  );
 }
 
 /**
@@ -919,7 +946,9 @@ export async function getProjectMemory(projectId: string): Promise<ProjectMemory
   }
   const pending: Record<string, Array<Record<string, unknown>>> = {};
   if (record["pending_mentions"] && typeof record["pending_mentions"] === "object") {
-    for (const [bot, items] of Object.entries(record["pending_mentions"] as Record<string, unknown>)) {
+    for (const [bot, items] of Object.entries(
+      record["pending_mentions"] as Record<string, unknown>,
+    )) {
       if (Array.isArray(items)) pending[bot] = items as Array<Record<string, unknown>>;
     }
   }

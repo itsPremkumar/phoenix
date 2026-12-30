@@ -1,26 +1,20 @@
-import type { JSX } from "react";
 import {
   Activity,
   CalendarClock,
   Inbox,
+  type LucideIcon,
   MessagesSquare,
   Play,
   Plus,
   Settings,
   Users,
-  type LucideIcon,
 } from "lucide-react";
+import type { JSX } from "react";
 import { cn } from "@/lib/utils";
 
 /** The destinations the local rail offers. */
 export type AgentsWorkspaceDestination =
-  | "inbox"
-  | "agents"
-  | "group-chats"
-  | "routines"
-  | "runs"
-  | "fleet"
-  | "settings";
+  "inbox" | "agents" | "group-chats" | "routines" | "runs" | "fleet" | "settings";
 
 /**
  * Visible names, owned here so the rail and the stage that names the active
@@ -96,7 +90,9 @@ export function AgentsWorkspaceRail(props: AgentsWorkspaceRailProps): JSX.Elemen
             )}
           >
             <Icon aria-hidden="true" className="size-4" />
-            <span className="text-center leading-tight">{AGENTS_DESTINATION_LABELS[destination]}</span>
+            <span className="text-center leading-tight">
+              {AGENTS_DESTINATION_LABELS[destination]}
+            </span>
           </button>
         );
       })}

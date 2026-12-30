@@ -59,11 +59,7 @@ export function revealEarlier(start: number, chunk: number = CHUNK): number {
 }
 
 /** Lower the start so `index` is rendered; a null index changes nothing. */
-export function ensureIndexVisible(
-  start: number,
-  index: number | null,
-  total: number,
-): number {
+export function ensureIndexVisible(start: number, index: number | null, total: number): number {
   const clamped = clampStart(start, total);
   return index === null ? clamped : Math.min(clamped, Math.max(0, index));
 }

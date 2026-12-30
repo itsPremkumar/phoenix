@@ -22,7 +22,11 @@ import {
  */
 
 function load(dependencies = {}) {
-  return instantiateCommonJsFile("../../src/lib/bot-routines.ts", import.meta.url, requireStub(dependencies));
+  return instantiateCommonJsFile(
+    "../../src/lib/bot-routines.ts",
+    import.meta.url,
+    requireStub(dependencies),
+  );
 }
 
 const {
@@ -92,7 +96,11 @@ test("a routine whose task is gone reports task null, with its task_id intact", 
 });
 
 test("a failed joined task read surfaces the server's own words", () => {
-  const routine = normalizeBotRoutine({ ...ROUTINE, task: null, task_error: "task read failed: db down" });
+  const routine = normalizeBotRoutine({
+    ...ROUTINE,
+    task: null,
+    task_error: "task read failed: db down",
+  });
   assert.equal(routine.task_error, "task read failed: db down");
 });
 
@@ -137,15 +145,24 @@ test("normalizeRoutineTask returns null for anything that is not a record", () =
 test("routineScheduleLine prefers the stored label and derives from the spec otherwise", () => {
   assert.equal(routineScheduleLine(normalizeBotRoutine(ROUTINE)), "every 600s");
   assert.equal(
-    routineScheduleLine(normalizeBotRoutine({ schedule_type: "cron", schedule_spec: { cron: "*/5 * * * *" } })),
+    routineScheduleLine(
+      normalizeBotRoutine({ schedule_type: "cron", schedule_spec: { cron: "*/5 * * * *" } }),
+    ),
     "cron: */5 * * * *",
   );
   assert.equal(
-    routineScheduleLine(normalizeBotRoutine({ schedule_type: "interval", schedule_spec: { every_seconds: 30 } })),
+    routineScheduleLine(
+      normalizeBotRoutine({ schedule_type: "interval", schedule_spec: { every_seconds: 30 } }),
+    ),
     "every 30s",
   );
   assert.equal(
-    routineScheduleLine(normalizeBotRoutine({ schedule_type: "once", schedule_spec: { run_at: "2026-11-01T09:00:00Z" } })),
+    routineScheduleLine(
+      normalizeBotRoutine({
+        schedule_type: "once",
+        schedule_spec: { run_at: "2026-11-01T09:00:00Z" },
+      }),
+    ),
     "once at 2026-11-01T09:00:00Z",
   );
 });
@@ -153,7 +170,10 @@ test("routineScheduleLine prefers the stored label and derives from the spec oth
 test("routineScheduleLine falls back to the verbatim schedule_type, else null", () => {
   // A newer Gateway's schedule type is real state; the page shows the word it
   // sent rather than "not reported".
-  assert.equal(routineScheduleLine(normalizeBotRoutine({ schedule_type: "lunar-cycle" })), "lunar-cycle");
+  assert.equal(
+    routineScheduleLine(normalizeBotRoutine({ schedule_type: "lunar-cycle" })),
+    "lunar-cycle",
+  );
   assert.equal(routineScheduleLine(normalizeBotRoutine({})), null);
 });
 
@@ -162,9 +182,18 @@ test("deletionNote renders each task-retirement outcome the server can send", ()
     deletionNote({ routine: "standup", removed: true, task_deletion: "deleted" }),
     "Removed standup and retired its scheduled task.",
   );
-  assert.match(deletionNote({ routine: "standup", removed: true, task_deletion: "not_found" }), /already gone/);
-  assert.match(deletionNote({ routine: "standup", removed: true, task_deletion: "no_task_recorded" }), /No scheduled task/);
-  assert.match(deletionNote({ routine: "standup", removed: true, task_deletion: "owner_not_recorded" }), /left in place/);
+  assert.match(
+    deletionNote({ routine: "standup", removed: true, task_deletion: "not_found" }),
+    /already gone/,
+  );
+  assert.match(
+    deletionNote({ routine: "standup", removed: true, task_deletion: "no_task_recorded" }),
+    /No scheduled task/,
+  );
+  assert.match(
+    deletionNote({ routine: "standup", removed: true, task_deletion: "owner_not_recorded" }),
+    /left in place/,
+  );
 });
 
 test("deletionNote passes an unknown task_deletion word through verbatim", () => {
@@ -216,7 +245,12 @@ test("getBotRoutine reads the single routine route and maps the flat record", as
   const client = loadWithHttp(http);
   const routine = await client.getBotRoutine("quill", "standup");
   assert.deepEqual(calls, [
-    { method: "GET", path: "/bots/quill/routines/standup", payload: undefined, timeoutMs: undefined },
+    {
+      method: "GET",
+      path: "/bots/quill/routines/standup",
+      payload: undefined,
+      timeoutMs: undefined,
+    },
   ]);
   assert.deepEqual(routine.steps, ["collect", "summarize"]);
   assert.equal(routine.state, "active");
@@ -235,7 +269,10 @@ test("getBotRoutine tolerates {routine} and {data} envelopes and encodes both id
 test("getBotRoutine refuses an unreadable answer instead of inventing a routine", async () => {
   for (const answer of [null, "routine", 7, []]) {
     const { http } = recordingHttp(() => answer);
-    await assert.rejects(loadWithHttp(http).getBotRoutine("quill", "standup"), /unreadable routine/i);
+    await assert.rejects(
+      loadWithHttp(http).getBotRoutine("quill", "standup"),
+      /unreadable routine/i,
+    );
   }
 });
 

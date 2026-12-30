@@ -72,7 +72,10 @@ test("an unreported task count invents neither a number nor a board total", () =
 });
 
 test("a success rate with no runs is unknown, never 0%", () => {
-  const rate = byLabel(summary({ successRatePercent: 0, performanceBasis: "no_runs" }), "Success rate");
+  const rate = byLabel(
+    summary({ successRatePercent: 0, performanceBasis: "no_runs" }),
+    "Success rate",
+  );
   assert.equal(rate.value, "no runs yet");
   assert.notEqual(rate.value, "0%");
 });
@@ -120,7 +123,10 @@ test("an explicit toggle beats the configured default in both directions", () =>
 });
 
 test("the collapsed summary never claims values it does not show", () => {
-  assert.match(disclosure.disclosureSummary(disclosure.initialDisclosure(false)), /not configured/i);
+  assert.match(
+    disclosure.disclosureSummary(disclosure.initialDisclosure(false)),
+    /not configured/i,
+  );
   assert.match(disclosure.disclosureSummary(disclosure.initialDisclosure(true)), /configured/i);
 });
 
@@ -142,7 +148,7 @@ test("the header offers the way back to the roster and keeps Open chat", () => {
 
 test("role and department are labelled metadata, not status chips", () => {
   assert.match(header, /Role <span/);
-  assert.match(header, /Department <span/);
+  assert.match(header, /Department(?:\s*\{\s*" "\s*\})?\s*<span/);
   // They no longer share the state row with the lifecycle badge.
   const stateRow = header.slice(header.indexOf("BotStatusBadge"), header.indexOf("Role <span"));
   assert.doesNotMatch(stateRow, /bot\.role|bot\.department/);
@@ -165,7 +171,10 @@ test("the General form shows the profile's known values and says where to set th
   assert.match(generalForm, /From the bot profile/);
   assert.match(generalForm, /Not set\. Use this field to set it\./);
   // The page passes the profile it already read down to the shell.
-  assert.match(view, /<BotSettingsPanel[\s\S]*?profile=\{bot\}[\s\S]*?profileKnown=\{profile\?\.state === "ok"\}/);
+  assert.match(
+    view,
+    /<BotSettingsPanel[\s\S]*?profile=\{bot\}[\s\S]*?profileKnown=\{profile\?\.state === "ok"\}/,
+  );
 });
 
 test("the model editor body only renders when the disclosure is expanded", () => {
@@ -176,7 +185,10 @@ test("the model editor body only renders when the disclosure is expanded", () =>
   // is not in the DOM at all (live: 8,629 options, ~266k characters).
   const bodyAt = modelPanel.indexOf('id="bot-model-config-body"');
   const catalogueAt = modelPanel.indexOf("knownModels.map");
-  assert.ok(bodyAt !== -1 && catalogueAt > bodyAt, "the model picker must sit inside the collapsed body");
+  assert.ok(
+    bodyAt !== -1 && catalogueAt > bodyAt,
+    "the model picker must sit inside the collapsed body",
+  );
 });
 
 test("the model panel still exposes every control once expanded", () => {

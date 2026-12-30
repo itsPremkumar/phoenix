@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
-const { concurrencyOptionsForTotal, concurrencyForTotal } = await import(moduleUrl("subagent-capacity"));
+const { concurrencyOptionsForTotal, concurrencyForTotal } = await import(
+  moduleUrl("subagent-capacity")
+);
 
 test("concurrency options never exceed the selected total delegation cap", () => {
   for (const total of [3, 6, 10, 15, 20, 30, 50]) {

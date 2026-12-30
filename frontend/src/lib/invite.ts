@@ -106,7 +106,9 @@ export function parseInvite(value: string): ParsedInvite {
     if (text.toLowerCase().startsWith(INVITE_PREFIX)) {
       throw new InviteParseError("the connection string is missing its '?' query part");
     }
-    throw new InviteParseError(`must start with '${INVITE_PREFIX}?' — this does not look like a Phoenix connection string`);
+    throw new InviteParseError(
+      `must start with '${INVITE_PREFIX}?' — this does not look like a Phoenix connection string`,
+    );
   }
 
   const query = text.slice(text.indexOf("?") + 1);
@@ -134,12 +136,16 @@ export function parseInvite(value: string): ParsedInvite {
 
   const version = seen.get("v") ?? "";
   if (version !== INVITE_VERSION) {
-    fail("v", `unsupported connection-string version ${version || "(missing)"}; Phoenix speaks version ${INVITE_VERSION}`);
+    fail(
+      "v",
+      `unsupported connection-string version ${version || "(missing)"}; Phoenix speaks version ${INVITE_VERSION}`,
+    );
   }
 
   const agentId = seen.get("a") ?? "";
   if (!agentId) fail("a", "is required");
-  if (!AGENT_ID.test(agentId)) fail("a", "must be 1-128 characters using letters, digits, '_', '.', ':', or '-'");
+  if (!AGENT_ID.test(agentId))
+    fail("a", "must be 1-128 characters using letters, digits, '_', '.', ':', or '-'");
 
   const url = seen.get("u") ?? "";
   if (!url) fail("u", "is required");
@@ -204,7 +210,8 @@ export function describeExpiry(expiresAt: number | null, nowMs: number = Date.no
   const seconds = Math.round(expiresAt - nowMs / 1000);
   const magnitude = Math.abs(seconds);
   const unit = magnitude < 90 ? "seconds" : magnitude < 5400 ? "minutes" : "hours";
-  const amount = unit === "seconds" ? magnitude : Math.round(magnitude / (unit === "minutes" ? 60 : 3600));
+  const amount =
+    unit === "seconds" ? magnitude : Math.round(magnitude / (unit === "minutes" ? 60 : 3600));
   if (amount < 1) return seconds >= 0 ? "expires now" : "expired";
   return seconds >= 0 ? `expires in ${amount} ${unit}` : `expired ${amount} ${unit} ago`;
 }

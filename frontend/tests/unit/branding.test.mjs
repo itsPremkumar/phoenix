@@ -11,7 +11,10 @@ async function loadModule(path) {
   const { outputText } = ts.transpileModule(await source(path), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   });
-  const resolved = outputText.replace(/from "@\/lib\/generated\/protocol"/g, `from "${moduleUrl("generated/protocol")}"`);
+  const resolved = outputText.replace(
+    /from "@\/lib\/generated\/protocol"/g,
+    `from "${moduleUrl("generated/protocol")}"`,
+  );
   return import(`data:text/javascript;base64,${Buffer.from(resolved).toString("base64")}`);
 }
 
@@ -190,7 +193,8 @@ function _createFakeIndexedDB() {
       for (const name of names) this.record(name); // fail on an unknown store, like the real API
       const transaction = new FakeTransaction(names);
       transaction.objectStore = (name) => {
-        if (!transaction.names.includes(name)) throw new Error(`Store "${name}" is not in this transaction`);
+        if (!transaction.names.includes(name))
+          throw new Error(`Store "${name}" is not in this transaction`);
         return new FakeObjectStore(transaction, this.record(name));
       };
       return transaction;
@@ -257,10 +261,16 @@ test("metadata and visible UI consume centralized branding", async () => {
   const document = documentBranding(shell, branding);
   assert.ok(document.includes(`<title>${branding.name}</title>`));
   assert.ok(document.includes(`<meta name="description" content="${branding.description}" />`));
-  assert.ok(document.includes('src="/src/main.tsx"'), "the real application entrypoint remains mounted");
+  assert.ok(
+    document.includes('src="/src/main.tsx"'),
+    "the real application entrypoint remains mounted",
+  );
   const config = await readFile(new URL("../../vite.config.ts", import.meta.url), "utf8");
   assert.ok(config.includes('import { branding } from "./src/lib/branding";'));
-  assert.match(config, /transformIndexHtml\(html\)\s*\{\s*return documentBranding\(html, branding\)/);
+  assert.match(
+    config,
+    /transformIndexHtml\(html\)\s*\{\s*return documentBranding\(html, branding\)/,
+  );
   const consumers = {
     // The empty-chat intro sentence was deliberately trimmed in favor of one
     // greeting (fd56871: "one identity, one greeting, and the composer"), so
@@ -274,20 +284,25 @@ test("metadata and visible UI consume centralized branding", async () => {
   for (const [path, references] of Object.entries(consumers)) {
     const text = await source(path);
     assert.ok(text.includes('import { branding } from "@/lib/branding";'), path);
-    for (const reference of references) assert.ok(text.includes(reference), `${path}: ${reference}`);
+    for (const reference of references)
+      assert.ok(text.includes(reference), `${path}: ${reference}`);
   }
 });
 
 test("Vite document metadata escapes markup and replaces rather than duplicates descriptions", () => {
-  const shell = '<html><head><title>Old</title><meta name="description" content="Old" /></head><body></body></html>';
-  const document = documentBranding(shell, { name: '<script>bad</script>', description: '" onload="bad' });
-  assert.ok(document.includes('<title>&lt;script&gt;bad&lt;/script&gt;</title>'));
+  const shell =
+    '<html><head><title>Old</title><meta name="description" content="Old" /></head><body></body></html>';
+  const document = documentBranding(shell, {
+    name: "<script>bad</script>",
+    description: '" onload="bad',
+  });
+  assert.ok(document.includes("<title>&lt;script&gt;bad&lt;/script&gt;</title>"));
   assert.ok(document.includes('content="&quot; onload=&quot;bad"'));
   assert.equal(document.match(/name="description"/g).length, 1);
   const literal = documentBranding(shell, { name: "$& title", description: "$& description" });
   assert.ok(literal.includes("<title>$&amp; title</title>"));
   assert.ok(literal.includes('content="$&amp; description"'));
-  assert.throws(() => documentBranding('<body></body>', branding), /title and head/);
+  assert.throws(() => documentBranding("<body></body>", branding), /title and head/);
 });
 
 test("chat history storage key, content and export identity work properly", async () => {
@@ -295,14 +310,19 @@ test("chat history storage key, content and export identity work properly", asyn
     app: "alpha-chat-history",
     version: 1,
     threads: [{ thread_id: "alpha-thread", title: "Alpha conversation" }],
-    messages: { "alpha-thread": [{ id: "alpha-message", role: "assistant", content: "Alpha saved message" }] },
+    messages: {
+      "alpha-thread": [{ id: "alpha-message", role: "assistant", content: "Alpha saved message" }],
+    },
     meta: { "alpha-thread": { botName: "lead_agent", goal: null } },
   };
 
   await history.clearLocalStore();
   assert.deepEqual((await history.loadStore()).threads, []);
 
-  assert.deepEqual(await history.importStoreJson(JSON.stringify(fixture)), { threads: 1, messages: 1 });
+  assert.deepEqual(await history.importStoreJson(JSON.stringify(fixture)), {
+    threads: 1,
+    messages: 1,
+  });
 
   const exported = JSON.parse(await history.exportStoreJson());
   assert.equal(exported.app, fixture.app);
@@ -314,7 +334,10 @@ test("chat history storage key, content and export identity work properly", asyn
   assert.deepEqual([importedThread], fixture.threads);
   assert.deepEqual(exported.messages, fixture.messages);
   assert.deepEqual(exported.meta, fixture.meta);
-  assert.deepEqual(await history.importStoreJson(JSON.stringify(exported)), { threads: 0, messages: 0 });
+  assert.deepEqual(await history.importStoreJson(JSON.stringify(exported)), {
+    threads: 0,
+    messages: 0,
+  });
 });
 
 test("invalid history reports a neutral error", async () => {

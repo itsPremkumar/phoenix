@@ -15,15 +15,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const require = createRequire(import.meta.url);
 const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const dataUrl = (code) =>
-  `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
+const dataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
 const transpile = (source, extra = {}) =>
   ts.transpileModule(source, {
     compilerOptions: {
@@ -40,9 +39,7 @@ const stripComments = (source) =>
 // ui.tsx imports browser focus/scroll helpers; server-side tests do not
 // exercise those effects, so they get explicit no-op hooks rather than an
 // unresolved `@/lib/a11y` alias inside a data: module.
-const a11yUrl = dataUrl(
-  "export function useFocusTrap() {} export function useScrollLock() {}",
-);
+const a11yUrl = dataUrl("export function useFocusTrap() {} export function useScrollLock() {}");
 // ui.tsx renders the shared tab pill from primitives/Tabs; this suite only
 // reads the reported/configured helpers, so the import only has to resolve.
 const tabsUrl = dataUrl(
@@ -106,7 +103,7 @@ test("Settings: wake word is configuration, threshold and armed-by-default are r
 });
 
 test("Settings: an unreported follow-up-suggestions flag is not 'Unknown'", () => {
-  assert.match(SETTINGS, /suggestionsState === false \? "Off by server" : NOT_REPORTED/);
+  assert.match(SETTINGS, /suggestionsState === false\s*\? "Off by server"\s*:\s*NOT_REPORTED/);
 });
 
 test("Settings: failed actions render through ErrorBox, not a success-toned notice", () => {
@@ -185,7 +182,10 @@ const SHELL = {
 test("the shell's icon-only controls all carry an accessible name", () => {
   const rail = SHELL["AppRail.tsx"];
   // The collapse control names its action and its state.
-  assert.match(rail, /aria-label=\{collapsed \? "Expand the navigation" : "Collapse the navigation"\}/);
+  assert.match(
+    rail,
+    /aria-label=\{collapsed \? "Expand the navigation" : "Collapse the navigation"\}/,
+  );
   // A rail row is icon-only below md / when collapsed, and keeps its label.
   assert.match(rail, /aria-label=\{iconOnly \? entry\.label : undefined\}/);
   // The badge dot is decoration, not a control, and says so.
@@ -240,7 +240,11 @@ test("the touched files keep the house rules", () => {
     "sections/SystemSection.tsx": SYSTEM,
   })) {
     const body = stripComments(source);
-    assert.doesNotMatch(body, /@ts-ignore|@ts-expect-error|eslint-disable/, `${file}: no suppressed check`);
+    assert.doesNotMatch(
+      body,
+      /@ts-ignore|@ts-expect-error|eslint-disable/,
+      `${file}: no suppressed check`,
+    );
     assert.doesNotMatch(body, /\bas\s+any\b|\bas\s+unknown\s+as\b/, `${file}: no any cast`);
   }
 });

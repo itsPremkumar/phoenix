@@ -18,14 +18,21 @@ export interface ToolbarProps extends React.HTMLAttributes<HTMLDivElement> {
  */
 export function Toolbar({ start, end, className, children, ...rest }: ToolbarProps) {
   return (
-    <div data-slot="toolbar" className={cn("flex flex-wrap items-center gap-2", className)} {...rest}>
+    <div
+      data-slot="toolbar"
+      className={cn("flex flex-wrap items-center gap-2", className)}
+      {...rest}
+    >
       {start !== undefined && start !== null ? (
         <div data-slot="toolbar-start" className="flex flex-wrap items-center gap-2">
           {start}
         </div>
       ) : null}
       {children !== undefined && children !== null ? (
-        <div data-slot="toolbar-content" className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <div
+          data-slot="toolbar-content"
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
+        >
           {children}
         </div>
       ) : null}

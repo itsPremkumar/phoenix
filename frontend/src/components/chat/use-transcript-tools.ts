@@ -7,8 +7,8 @@
  * it to the clipboard and the browser's download mechanism.
  */
 import { useState } from "react";
-import { exportFilename, exportTranscript } from "@/lib/transcript-export";
 import { COPIED_FEEDBACK_MS, OBJECT_URL_REVOKE_MS } from "@/lib/timings";
+import { exportFilename, exportTranscript } from "@/lib/transcript-export";
 import type { ChatMessage } from "@/types/chat";
 
 export interface TranscriptTools {

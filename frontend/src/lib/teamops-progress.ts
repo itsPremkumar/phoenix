@@ -31,12 +31,16 @@ export interface SwarmProgressView {
   fraction: number | null;
 }
 
-export function swarmProgressView(progress: SwarmProgressInput | null | undefined): SwarmProgressView {
+export function swarmProgressView(
+  progress: SwarmProgressInput | null | undefined,
+): SwarmProgressView {
   const total = progress?.total;
   const completed = progress?.completed;
   const measurable =
-    typeof total === "number" && Number.isFinite(total) &&
-    typeof completed === "number" && Number.isFinite(completed);
+    typeof total === "number" &&
+    Number.isFinite(total) &&
+    typeof completed === "number" &&
+    Number.isFinite(completed);
   if (!measurable) {
     return { label: "task progress not reported by the server", fraction: null };
   }

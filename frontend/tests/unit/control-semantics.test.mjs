@@ -18,11 +18,11 @@
 // `src/lib/*.test.mjs`, reading files from disk. No network, no browser, no
 // build step.
 
-import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // The markup under test is the SHIPPED component source, not a tests-local
@@ -67,7 +67,11 @@ test("a custom dropdown trigger is a focusable, named control", () => {
   // The composer names its persistent scope chip, the chat header names the
   // active conversation scope, and project row menus name their actions.
   // They share the same computed accessible name across both trigger branches.
-  assert.match(branch, /aria-label=\{triggerName\}/, "the custom trigger must use its computed name");
+  assert.match(
+    branch,
+    /aria-label=\{triggerName\}/,
+    "the custom trigger must use its computed name",
+  );
   assert.match(
     src,
     /const triggerName = scopeOnly\s*\?\s*`Composer project: \$\{project \? projectName : "No project"\}`\s*:\s*showConversationProjectPicker\s*\?\s*`Conversation project: \$\{projectName\}`\s*:\s*`Project options for \$\{projectName\}`/,

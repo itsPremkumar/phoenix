@@ -9,29 +9,27 @@
  * returns only the send function, so the shell keeps one copy of the
  * transcript, the selection and the run refs.
  */
-import type { ChatMessage } from "@/types/chat";
+
+import { describeRunFailure } from "@/components/chat/send-failure";
+import type {
+  SendMessageCallOptions,
+  SendMessageOptions,
+  SendMessageWiring,
+} from "@/components/chat/send-message-types";
+import { buildRunStreamBody } from "@/components/chat/send-run-request";
+import { applyReplaySupersede, createRunSession } from "@/components/chat/send-run-session";
+import { dispatchSwarm } from "@/components/chat/send-swarm";
+import { admitDraftThread } from "@/components/chat/send-thread-admission";
 import { autoTriggerCommand } from "@/lib/api";
-import { apiFetch, ApiClientError } from "@/lib/api-client";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
+import { touchBot } from "@/lib/bots";
 import { consumeChatStream } from "@/lib/chat-stream";
 import { createFrameBatcher } from "@/lib/frame-batch";
 import { appendLocalMessages } from "@/lib/history-store";
 import { newIdempotencyKey, sendIdempotent } from "@/lib/idempotency";
 import { cancelSpeech } from "@/lib/speech";
 import { emptyTodoPlan } from "@/lib/sse-reducer";
-import { touchBot } from "@/lib/bots";
-import type {
-  SendMessageCallOptions,
-  SendMessageOptions,
-  SendMessageWiring,
-} from "@/components/chat/send-message-types";
-import { admitDraftThread } from "@/components/chat/send-thread-admission";
-import { buildRunStreamBody } from "@/components/chat/send-run-request";
-import {
-  applyReplaySupersede,
-  createRunSession,
-} from "@/components/chat/send-run-session";
-import { dispatchSwarm } from "@/components/chat/send-swarm";
-import { describeRunFailure } from "@/components/chat/send-failure";
+import type { ChatMessage } from "@/types/chat";
 
 export function useSendMessage({
   activeThreadId,
@@ -105,10 +103,8 @@ export function useSendMessage({
     const content = text.trim();
     // Ref is deliberately synchronous: two voice callbacks can arrive before
     // React has committed isLoading=true, and a second run must still be blocked.
-    const runLock =
-      typeof activeRunRef !== "undefined" ? activeRunRef : { current: false };
-    const stopQueuedSpeech =
-      typeof cancelSpeech === "function" ? cancelSpeech : () => undefined;
+    const runLock = typeof activeRunRef !== "undefined" ? activeRunRef : { current: false };
+    const stopQueuedSpeech = typeof cancelSpeech === "function" ? cancelSpeech : () => undefined;
     if (!content || isLoading || runLock.current) return false;
     runLock.current = true;
     // Claim a run generation. Any user navigation bumps it, after which this
@@ -144,21 +140,20 @@ export function useSendMessage({
     lastByteAtRef.current = Date.now();
     updateLion("thinking", "Paw-sing the request...");
 
-    const { threadId, admissionError: threadAdmissionError } =
-      await admitDraftThread({
-        activeThreadId,
-        threads,
-        pendingProjectId,
-        activeBot,
-        content,
-        draftProjectScope,
-        localThreadMetaRef,
-        persistLocalHistory,
-        flash,
-        setThreads,
-        setActiveThreadId,
-        setPendingProjectId,
-      });
+    const { threadId, admissionError: threadAdmissionError } = await admitDraftThread({
+      activeThreadId,
+      threads,
+      pendingProjectId,
+      activeBot,
+      content,
+      draftProjectScope,
+      localThreadMetaRef,
+      persistLocalHistory,
+      flash,
+      setThreads,
+      setActiveThreadId,
+      setPendingProjectId,
+    });
     const tid = threadId;
     const replay = options.replay;
     const supersededMessages = applyReplaySupersede({
@@ -312,8 +307,7 @@ export function useSendMessage({
       const result = await consumeChatStream(res, {
         threadId: tid,
         signal: controller.signal,
-        onUpdate: (partial, runId) =>
-          streamBatch.push(() => updateStream(partial, runId)),
+        onUpdate: (partial, runId) => streamBatch.push(() => updateStream(partial, runId)),
         onTasks: (tasks) => {
           // A run that outlived its conversation must not repaint the thread
           // the user opened next.
@@ -343,9 +337,7 @@ export function useSendMessage({
         },
         onEvent: (event) => {
           if (event.type === "replay-gap")
-            flash(
-              "Some streamed events could not be replayed. This response is incomplete.",
-            );
+            flash("Some streamed events could not be replayed. This response is incomplete.");
         },
       }).finally(() => {
         // End, error and abort all leave one frame's worth of folded state in

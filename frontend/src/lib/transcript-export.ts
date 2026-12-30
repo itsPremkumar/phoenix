@@ -34,9 +34,7 @@ export function exportToolCall(
   index: number,
 ): string {
   const lines: string[] = [];
-  const status = call.status
-    ? (STATUS_WORDS[call.status] ?? call.status)
-    : "no result reported";
+  const status = call.status ? (STATUS_WORDS[call.status] ?? call.status) : "no result reported";
   lines.push(`**${index + 1}. ${call.name || "unnamed tool"}** — ${status}`);
   if (call.args && Object.keys(call.args).length > 0) {
     lines.push("```json");
@@ -57,12 +55,7 @@ export function exportToolCall(
 
 /** One message as Markdown. Empty sections are omitted. */
 export function exportMessage(message: ChatMessage): string {
-  const who =
-    message.role === "user"
-      ? "You"
-      : message.role === "assistant"
-        ? "Phoenix"
-        : "System";
+  const who = message.role === "user" ? "You" : message.role === "assistant" ? "Phoenix" : "System";
   const when = message.createdAt ? ` (${message.createdAt})` : "";
   const lines: string[] = [`## ${who}${when}`, ""];
 
@@ -78,12 +71,7 @@ export function exportMessage(message: ChatMessage): string {
     lines.push("Plan:");
     lines.push("");
     for (const todo of message.todos) {
-      const box =
-        todo.status === "completed"
-          ? "x"
-          : todo.status === "cancelled"
-            ? "~"
-            : " ";
+      const box = todo.status === "completed" ? "x" : todo.status === "cancelled" ? "~" : " ";
       lines.push(`- [${box}] ${todo.content}`);
     }
     lines.push("");
@@ -113,13 +101,9 @@ export function exportMessage(message: ChatMessage): string {
  * An empty list yields a document that says so rather than an
  * empty file that reads as a failed export.
  */
-export function exportTranscript(
-  messages: ChatMessage[],
-  title?: string,
-): string {
+export function exportTranscript(messages: ChatMessage[], title?: string): string {
   const heading = `# ${title || "Conversation export"}`;
-  if (messages.length === 0)
-    return `${heading}\n\n_No messages in this conversation._\n`;
+  if (messages.length === 0) return `${heading}\n\n_No messages in this conversation._\n`;
   const bodies = messages.map(exportMessage);
   return `${heading}\n\n---\n\n${bodies.join("\n\n---\n\n")}\n`;
 }

@@ -1,29 +1,29 @@
 "use client";
 
 import {
-  Plus,
+  Brain,
   FileText,
   ListTodo,
-  Brain,
-  PanelRight,
-  SlidersHorizontal,
   MessageSquare,
+  PanelRight,
+  Plus,
+  SlidersHorizontal,
 } from "lucide-react";
-import { type BotProfile, botDisplayName } from "@/types/bots";
-import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
-import type { Project } from "@/lib/projects";
-import { botDetailUrl, type WorkspaceView } from "@/lib/workspace-view";
-import { dedupeBots } from "@/lib/chat-shell";
-import { PresenceDot } from "./Honest";
-import { BotDropdownMenu } from "./BotDropdownMenu";
-import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
 import {
   BotIdentityAvatar,
   BotIdentityName,
   ChatBreadcrumb,
   resolveHeaderPresence,
 } from "@/components/chat/ChatBreadcrumb";
+import { dedupeBots } from "@/lib/chat-shell";
+import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+import type { Project } from "@/lib/projects";
+import { botDetailUrl, type WorkspaceView } from "@/lib/workspace-view";
+import { type BotProfile, botDisplayName } from "@/types/bots";
 import type { Thread } from "@/types/chat";
+import { BotDropdownMenu } from "./BotDropdownMenu";
+import { PresenceDot } from "./Honest";
+import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
 
 export type WorkspaceContextTab = "conversation" | "files" | "tasks" | "knowledge" | "agent";
 

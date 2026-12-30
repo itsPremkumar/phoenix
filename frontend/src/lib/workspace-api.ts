@@ -148,7 +148,13 @@ export interface CompanyAnalytics {
   average_cycle_hours: number;
   wip_breaches: string[];
   automation_runs: number;
-  workload: { bot_id: string; name: string; active_cards: number; capacity: number; percent: number }[];
+  workload: {
+    bot_id: string;
+    name: string;
+    active_cards: number;
+    capacity: number;
+    percent: number;
+  }[];
   balance: number;
 }
 
@@ -197,17 +203,14 @@ export function createWorkspaceApi(options: ApiOptions = {}) {
       ),
 
     deleteCompany: async (company: string): Promise<{ deleted: boolean; company: string }> =>
-      call(
-        `${PLUGIN}/companies/${encode(company)}`,
-        { method: "DELETE" },
-        options,
-      ),
+      call(`${PLUGIN}/companies/${encode(company)}`, { method: "DELETE" }, options),
 
     workspace: async (company: string): Promise<WorkspaceView> =>
       call(`${PLUGIN}/companies/${encode(company)}/workspace`, {}, options),
 
     bots: async (company: string): Promise<Bot[]> =>
-      (await call<{ bots: Bot[] }>(`${PLUGIN}/companies/${encode(company)}/bots`, {}, options)).bots,
+      (await call<{ bots: Bot[] }>(`${PLUGIN}/companies/${encode(company)}/bots`, {}, options))
+        .bots,
 
     projects: async (company: string): Promise<Project[]> =>
       (
@@ -267,17 +270,25 @@ export function createWorkspaceApi(options: ApiOptions = {}) {
       ).card,
 
     rooms: async (company: string): Promise<CompanyRoom[]> =>
-      (await call<{ rooms: CompanyRoom[] }>(`${PLUGIN}/companies/${encode(company)}/rooms`, {}, options)).rooms,
+      (
+        await call<{ rooms: CompanyRoom[] }>(
+          `${PLUGIN}/companies/${encode(company)}/rooms`,
+          {},
+          options,
+        )
+      ).rooms,
 
     readRoom: async (company: string, room: string): Promise<CompanyRoom> =>
       call(`${PLUGIN}/companies/${encode(company)}/rooms/${encode(room)}`, {}, options),
 
     directRoom: async (company: string, bot: string): Promise<CompanyRoom> =>
-      (await call<{ room: CompanyRoom }>(
-        `${PLUGIN}/companies/${encode(company)}/direct/${encode(bot)}`,
-        { method: "POST", body: "{}" },
-        options,
-      )).room,
+      (
+        await call<{ room: CompanyRoom }>(
+          `${PLUGIN}/companies/${encode(company)}/direct/${encode(bot)}`,
+          { method: "POST", body: "{}" },
+          options,
+        )
+      ).room,
 
     postMessage: async (company: string, room: string, content: string, sender?: string) =>
       call(

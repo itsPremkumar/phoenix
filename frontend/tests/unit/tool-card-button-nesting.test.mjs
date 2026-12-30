@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import ts from "@typescript/typescript6";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -28,7 +28,11 @@ function nestedInteractiveElements(sourceFile, parentTags = [], found = []) {
       for (const child of node.children) visit(child, nextTags);
       return;
     }
-    if (ts.isJsxSelfClosingElement(node) && tagName(node) === "CopyButton" && tags.includes("button")) {
+    if (
+      ts.isJsxSelfClosingElement(node) &&
+      tagName(node) === "CopyButton" &&
+      tags.includes("button")
+    ) {
       found.push("<CopyButton /> inside <button>");
       return;
     }
@@ -45,7 +49,13 @@ test("agent tool cards never nest interactive copy controls inside disclosure bu
   for (const name of files) {
     const path = join(componentDir, name);
     const source = readFileSync(path, "utf8");
-    const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const sourceFile = ts.createSourceFile(
+      path,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
     for (const violation of nestedInteractiveElements(sourceFile)) {
       violations.push(`${name}: ${violation}`);
     }

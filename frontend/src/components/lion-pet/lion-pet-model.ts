@@ -132,8 +132,24 @@ export const LION_PET_KEEPOUT_GAP = 12;
  * A gap of 0 counts as clear, so a pet resting exactly against an edge is not
  * treated as covering it.
  */
-export function lionPetOverlaps(a: LionPetRect, b: LionPetRect, gap = LION_PET_KEEPOUT_GAP): boolean {
-  return a.left < b.right + gap && b.left < a.right + gap && a.top < b.bottom + gap && b.top < a.bottom + gap;
+export function lionPetOverlaps(
+  a: LionPetRect,
+  b: LionPetRect,
+  gap = LION_PET_KEEPOUT_GAP,
+): boolean {
+  return (
+    a.left < b.right + gap &&
+    b.left < a.right + gap &&
+    a.top < b.bottom + gap &&
+    b.top < a.bottom + gap
+  );
+}
+
+function normalizeKeepOutRects(
+  keepOut: LionPetRect | readonly LionPetRect[] | null,
+): readonly LionPetRect[] {
+  if (keepOut == null) return [];
+  return Array.isArray(keepOut) ? (keepOut as readonly LionPetRect[]) : [keepOut as LionPetRect];
 }
 
 /**
@@ -152,13 +168,6 @@ export function lionPetOverlaps(a: LionPetRect, b: LionPetRect, gap = LION_PET_K
  * requested offset is returned unchanged: this narrows where the pet may roam, it
  * never hides it, and never invents a position the caller did not ask for.
  */
-function normalizeKeepOutRects(
-  keepOut: LionPetRect | readonly LionPetRect[] | null,
-): readonly LionPetRect[] {
-  if (keepOut == null) return [];
-  return Array.isArray(keepOut) ? (keepOut as readonly LionPetRect[]) : [keepOut as LionPetRect];
-}
-
 /**
  * The placement that keeps the companion clear of every keep-out region.
  *
@@ -188,7 +197,16 @@ export function resolveLionPetPlacement(args: {
   keepOut: LionPetRect | readonly LionPetRect[] | null;
   gap?: number;
 }): { right: number; bottom: number } | null {
-  const { desiredRight, desiredBottom, petWidth, petHeight, viewportWidth, viewportHeight, keepOut, gap } = args;
+  const {
+    desiredRight,
+    desiredBottom,
+    petWidth,
+    petHeight,
+    viewportWidth,
+    viewportHeight,
+    keepOut,
+    gap,
+  } = args;
   const keepOuts = normalizeKeepOutRects(keepOut);
   if (keepOuts.length === 0 || viewportWidth <= 0 || viewportHeight <= 0) {
     return { right: Math.max(0, desiredRight), bottom: Math.max(0, desiredBottom) };
@@ -211,7 +229,14 @@ export function resolveLionPetPlacement(args: {
   }
 
   // Nearest-first horizontal sweep at the requested height.
-  const horizontalRight = nearestClearRight(startRight, startBottom, maxRight, rectFor, keepOuts, gap);
+  const horizontalRight = nearestClearRight(
+    startRight,
+    startBottom,
+    maxRight,
+    rectFor,
+    keepOuts,
+    gap,
+  );
   if (horizontalRight !== null) return { right: horizontalRight, bottom: startBottom };
 
   // No horizontal slot at this height: try the nearest free vertical edge of
@@ -279,7 +304,16 @@ export function resolveLionPetSafeRight(args: {
   keepOut: LionPetRect | readonly LionPetRect[] | null;
   gap?: number;
 }): number {
-  const { desiredRight, petWidth, petHeight, viewportWidth, viewportHeight, petBottom, keepOut, gap } = args;
+  const {
+    desiredRight,
+    petWidth,
+    petHeight,
+    viewportWidth,
+    viewportHeight,
+    petBottom,
+    keepOut,
+    gap,
+  } = args;
   const keepOuts = normalizeKeepOutRects(keepOut);
   if (keepOuts.length === 0 || viewportWidth <= 0) return desiredRight;
 
@@ -343,7 +377,11 @@ export function findLionPetKeepOuts(
 }
 
 /** True when a pet rect overlaps ANY keep-out region by more than the gap. */
-export function lionPetOverlapsAny(pet: LionPetRect, keepOuts: readonly LionPetRect[], gap = LION_PET_KEEPOUT_GAP): boolean {
+export function lionPetOverlapsAny(
+  pet: LionPetRect,
+  keepOuts: readonly LionPetRect[],
+  gap = LION_PET_KEEPOUT_GAP,
+): boolean {
   return keepOuts.some((region) => lionPetOverlaps(pet, region, gap));
 }
 
@@ -397,21 +435,23 @@ export function getLionSkin(value: unknown): LionSkin {
 }
 
 export function clampLionPetScale(value: unknown): number {
-  const numeric = typeof value === "number"
-    ? value
-    : typeof value === "string" && value.trim()
-      ? Number(value)
-      : NaN;
+  const numeric =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim()
+        ? Number(value)
+        : NaN;
   if (!Number.isFinite(numeric)) return DEFAULT_LION_PET_SETTINGS.scale;
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.round(numeric * 100) / 100));
 }
 
 function clampPosition(value: unknown, fallback: number): number {
-  const numeric = typeof value === "number"
-    ? value
-    : typeof value === "string" && value.trim()
-      ? Number(value)
-      : NaN;
+  const numeric =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim()
+        ? Number(value)
+        : NaN;
   if (!Number.isFinite(numeric)) return fallback;
   return Math.min(96, Math.max(0, Math.round(numeric * 10) / 10));
 }
@@ -421,7 +461,8 @@ export function normalizeLionPetSettings(value: unknown): LionPetSettings {
     return { ...DEFAULT_LION_PET_SETTINGS, position: { ...DEFAULT_LION_PET_SETTINGS.position } };
   }
   const candidate = value as Partial<LionPetSettings>;
-  const position = candidate.position && typeof candidate.position === "object" ? candidate.position : {};
+  const position =
+    candidate.position && typeof candidate.position === "object" ? candidate.position : {};
   return {
     visible: candidate.visible !== false,
     scale: clampLionPetScale(candidate.scale),
@@ -430,23 +471,37 @@ export function normalizeLionPetSettings(value: unknown): LionPetSettings {
     autonomousActions: candidate.autonomousActions !== false,
     skin: isLionSkinId(candidate.skin) ? candidate.skin : DEFAULT_LION_PET_SETTINGS.skin,
     position: {
-      right: clampPosition((position as Partial<LionPetPosition>).right, DEFAULT_LION_PET_SETTINGS.position.right),
-      bottom: clampPosition((position as Partial<LionPetPosition>).bottom, DEFAULT_LION_PET_SETTINGS.position.bottom),
+      right: clampPosition(
+        (position as Partial<LionPetPosition>).right,
+        DEFAULT_LION_PET_SETTINGS.position.right,
+      ),
+      bottom: clampPosition(
+        (position as Partial<LionPetPosition>).bottom,
+        DEFAULT_LION_PET_SETTINGS.position.bottom,
+      ),
     },
   };
 }
 
-export function readLionPetSettings(storage: Pick<Storage, "getItem"> | null | undefined): LionPetSettings {
-  if (!storage) return { ...DEFAULT_LION_PET_SETTINGS, position: { ...DEFAULT_LION_PET_SETTINGS.position } };
+export function readLionPetSettings(
+  storage: Pick<Storage, "getItem"> | null | undefined,
+): LionPetSettings {
+  if (!storage)
+    return { ...DEFAULT_LION_PET_SETTINGS, position: { ...DEFAULT_LION_PET_SETTINGS.position } };
   try {
     const raw = storage.getItem(LION_PET_STORAGE_KEY);
-    return raw ? normalizeLionPetSettings(JSON.parse(raw)) : { ...DEFAULT_LION_PET_SETTINGS, position: { ...DEFAULT_LION_PET_SETTINGS.position } };
+    return raw
+      ? normalizeLionPetSettings(JSON.parse(raw))
+      : { ...DEFAULT_LION_PET_SETTINGS, position: { ...DEFAULT_LION_PET_SETTINGS.position } };
   } catch {
     return { ...DEFAULT_LION_PET_SETTINGS, position: { ...DEFAULT_LION_PET_SETTINGS.position } };
   }
 }
 
-export function writeLionPetSettings(storage: Pick<Storage, "setItem"> | null | undefined, settings: LionPetSettings): void {
+export function writeLionPetSettings(
+  storage: Pick<Storage, "setItem"> | null | undefined,
+  settings: LionPetSettings,
+): void {
   if (!storage) return;
   try {
     storage.setItem(LION_PET_STORAGE_KEY, JSON.stringify(normalizeLionPetSettings(settings)));

@@ -14,12 +14,7 @@ import { get, send } from "./http";
  */
 
 type ProactiveCandidateStatus =
-  | "proposed"
-  | "accepted"
-  | "dismissed"
-  | "snoozed"
-  | "completed"
-  | "expired";
+  "proposed" | "accepted" | "dismissed" | "snoozed" | "completed" | "expired";
 
 export type ProactiveCandidateStatusFilter = "all" | ProactiveCandidateStatus;
 
@@ -352,7 +347,10 @@ export async function deleteGoalTask(goalId: string, taskId: string): Promise<vo
   if (envelope["deleted"] === false) throw new Error("The server did not delete the task.");
   const echoedGoal = typeof envelope["goal_id"] === "string" ? envelope["goal_id"] : null;
   const echoedTask = typeof envelope["task_id"] === "string" ? envelope["task_id"] : null;
-  if ((echoedGoal !== null && echoedGoal !== goalId) || (echoedTask !== null && echoedTask !== taskId)) {
+  if (
+    (echoedGoal !== null && echoedGoal !== goalId) ||
+    (echoedTask !== null && echoedTask !== taskId)
+  ) {
     throw new Error("The server answered for a different task; refresh before retrying.");
   }
   if (envelope["deleted"] !== undefined && envelope["deleted"] !== true) {
@@ -480,12 +478,7 @@ export interface ProactiveEngineStatus {
 
 /** AutonomyLevel serializes with its Rust variant names (mandate.rs). */
 type ProactiveAutonomyLevel =
-  | "L0Observe"
-  | "L1Inform"
-  | "L2Recommend"
-  | "L3Prepare"
-  | "L4BoundedExecute"
-  | "L5WorkflowMandate";
+  "L0Observe" | "L1Inform" | "L2Recommend" | "L3Prepare" | "L4BoundedExecute" | "L5WorkflowMandate";
 
 /** One ladder move exactly as `TrustEvent` serializes (trust.rs). */
 interface ProactiveTrustEvent {
@@ -520,12 +513,7 @@ interface ProactiveInsight {
 }
 
 type ProactiveSuggestionStatus =
-  | "pending"
-  | "approved"
-  | "rejected"
-  | "snoozed"
-  | "executed"
-  | "ignored";
+  "pending" | "approved" | "rejected" | "snoozed" | "executed" | "ignored";
 
 /**
  * One inbox card exactly as `SuggestionCard` serializes (inbox.rs): the
@@ -628,12 +616,20 @@ export async function fetchProactiveEngineStatus(): Promise<ProactiveEngineStatu
 function normalizeConfig(raw: Record<string, unknown>): ProactiveEngineConfig {
   return {
     enabled: raw["enabled"] === true,
-    judgment_mode: (raw["judgment"] ?? raw["judgment_mode"] ?? "heuristic") as ProactiveJudgmentMode,
+    judgment_mode: (raw["judgment"] ??
+      raw["judgment_mode"] ??
+      "heuristic") as ProactiveJudgmentMode,
     autonomous_mode: (raw["autonomous_mode"] ?? "off") as ProactiveAutonomousMode,
-    max_suggestions_per_hour: Number(raw["max_items_per_day"] ?? raw["max_suggestions_per_hour"] ?? 0),
+    max_suggestions_per_hour: Number(
+      raw["max_items_per_day"] ?? raw["max_suggestions_per_hour"] ?? 0,
+    ),
     cooldown_minutes: Number(raw["min_gap_minutes"] ?? raw["cooldown_minutes"] ?? 0),
-    model_calls_per_tick: Number(raw["model_calls_per_tick_cap"] ?? raw["model_calls_per_tick"] ?? 0),
-    ...(raw["policy_version"] !== undefined ? { policy_version: Number(raw["policy_version"]) } : {}),
+    model_calls_per_tick: Number(
+      raw["model_calls_per_tick_cap"] ?? raw["model_calls_per_tick"] ?? 0,
+    ),
+    ...(raw["policy_version"] !== undefined
+      ? { policy_version: Number(raw["policy_version"]) }
+      : {}),
     ...(Array.isArray(raw["admission"]) ? { admission: admissionRules(raw["admission"]) } : {}),
     __raw: raw,
   };
@@ -691,9 +687,7 @@ export async function fetchProactiveTrust(): Promise<ProactiveTrustSnapshot> {
 
 export async function fetchProactiveInsights(): Promise<ProactiveInsight[]> {
   // This route answers {insights, count}, not the {data} envelope `rows` reads.
-  const payload = await get<{ insights?: ProactiveInsight[] }>(
-    `${PROACTIVE_PLUGIN_BASE}/insights`,
-  );
+  const payload = await get<{ insights?: ProactiveInsight[] }>(`${PROACTIVE_PLUGIN_BASE}/insights`);
   return Array.isArray(payload?.insights) ? payload.insights : [];
 }
 
@@ -769,4 +763,3 @@ export async function triggerProactiveTick(input: {
 export async function fetchSuperagentOverview(): Promise<SuperagentOverview | null> {
   return await get<SuperagentOverview>(`${SUPERAGENT_PLUGIN_BASE}/overview`);
 }
-

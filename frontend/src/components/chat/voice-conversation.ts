@@ -13,8 +13,9 @@
  * `lib/speech`; this module only decides when a voice turn starts, stops or
  * resumes.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+
 import type { Dispatch, SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cancelSpeech } from "@/lib/speech";
 import type { WorkspaceView } from "@/lib/workspace-view";
 
@@ -111,8 +112,7 @@ export function useVoiceConversation({
     if (previousScope !== null && previousScope !== nextScope) {
       const previousView = previousScope.split(":", 1)[0];
       const nextView = nextScope.split(":", 1)[0];
-      const localThreadRemap =
-        turnRef.current && previousView === "chat" && nextView === "chat";
+      const localThreadRemap = turnRef.current && previousView === "chat" && nextView === "chat";
       if (!localThreadRemap) {
         resetTurn({ abort: true, disable: true, clearTurnActive: false, cancel: true });
       }
@@ -155,9 +155,7 @@ export function useVoiceConversation({
     try {
       await sendMessage(content, { voiceTurn: true });
     } catch (error) {
-      flash(
-        `Voice turn failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      flash(`Voice turn failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       turnRef.current = false;
       if (generation === turnGenerationRef.current) {

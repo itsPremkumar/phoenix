@@ -1,7 +1,15 @@
-import { get } from "./http";
 import { asRecord, first, text } from "./api-envelope";
+import { get } from "./http";
 import { readProjectConversationPages } from "./project-thread-pagination";
-import type { CrewMember, CrewRoom, Project, ProjectMemory, ProjectThread, TranscriptDigest, TranscriptMessage } from "./projects";
+import type {
+  CrewMember,
+  CrewRoom,
+  Project,
+  ProjectMemory,
+  ProjectThread,
+  TranscriptDigest,
+  TranscriptMessage,
+} from "./projects";
 
 /**
  * The full end-to-end read of ONE project.
@@ -30,9 +38,7 @@ import type { CrewMember, CrewRoom, Project, ProjectMemory, ProjectThread, Trans
  * view already owns.
  */
 
-export type InspectorSection<T> =
-  | { status: "ok"; data: T }
-  | { status: "error"; error: string };
+export type InspectorSection<T> = { status: "ok"; data: T } | { status: "error"; error: string };
 
 const enc = (id: string): string => encodeURIComponent(id);
 
@@ -219,7 +225,11 @@ async function fetchState(projectId: string): Promise<ProjectStateDigest> {
     open_risks: (Array.isArray(record["open_risks"]) ? record["open_risks"] : []).map((risk) =>
       typeof risk === "string"
         ? risk
-        : text(asRecord(risk)?.["description"] ?? asRecord(risk)?.["title"] ?? asRecord(risk)?.["risk"]),
+        : text(
+            asRecord(risk)?.["description"] ??
+              asRecord(risk)?.["title"] ??
+              asRecord(risk)?.["risk"],
+          ),
     ),
   };
 }
@@ -313,7 +323,11 @@ function toCollaboration(value: unknown): CollaborationSettings {
   // `orchestration_mode` is never defaulted: it is the one field the settings
   // form keys its options off, so an absent mode is an unreadable envelope
   // rather than a silent "moderated".
-  if (!record || typeof record["orchestration_mode"] !== "string" || !record["orchestration_mode"]) {
+  if (
+    !record ||
+    typeof record["orchestration_mode"] !== "string" ||
+    !record["orchestration_mode"]
+  ) {
     throw new Error("The server returned collaboration settings without an orchestration mode.");
   }
   return {
@@ -382,12 +396,14 @@ async function fetchConversations(projectId: string): Promise<ProjectConversatio
       // The Rust route answers {"data":[...]}; the pre-port gateway answered a
       // bare array. Accept both, exactly like the canonical projects client.
       const list = Array.isArray(body) ? body : first<unknown>(body, ["threads", "data"]);
-      if (!Array.isArray(list)) throw new Error("The server returned an unreadable project conversation list.");
+      if (!Array.isArray(list))
+        throw new Error("The server returned an unreadable project conversation list.");
       return list;
     },
     (entry, index) => {
       const record = asRecord(entry);
-      if (!record) throw new Error(`The server returned an unreadable conversation at position ${index + 1}.`);
+      if (!record)
+        throw new Error(`The server returned an unreadable conversation at position ${index + 1}.`);
       const threadId = str(record, "thread_id") ?? str(record, "id");
       if (!threadId) throw new Error("The server returned a project conversation without an id.");
       return {
@@ -501,7 +517,8 @@ async function fetchConstitution(projectId: string): Promise<ProjectConstitution
   return {
     // The route answers with the stored constitution itself; an explicit
     // `present` flag is only read from an older envelope that had no value.
-    present: stored === undefined ? bool(record, "present") : markdown !== null && markdown.length > 0,
+    present:
+      stored === undefined ? bool(record, "present") : markdown !== null && markdown.length > 0,
     markdown,
     sha16: str(record, "sha16"),
     updated_at: str(record, "updated_at") ?? "",
@@ -586,21 +603,23 @@ async function fetchEvents(projectId: string, bounded = true): Promise<ProjectEv
   const body = await get<unknown>(`/projects/${enc(projectId)}/events${query}`);
   const record = asRecord(body);
   if (!record) throw new Error("The server returned an unreadable event feed.");
-  return collection(record, "events")
-    .map((row, index) => ({
-      id: str(row, "id") ?? str(row, "event_id") ?? `event-${index}`,
-      seq: num(row, "seq"),
-      // The row calls it `kind`; `type` is the older envelope's name.
-      type: str(row, "kind") ?? str(row, "type") ?? "",
-      actor: str(row, "actor") ?? "",
-      message: str(row, "message"),
-      created_at: str(row, "created_at") ?? "",
-      payload: asRecord(row["payload"]),
-    }))
-    // Newest first, because the point of a feed is what just happened. An
-    // undated row sorts last rather than first, so a row the server did not
-    // date cannot displace a real recent event.
-    .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+  return (
+    collection(record, "events")
+      .map((row, index) => ({
+        id: str(row, "id") ?? str(row, "event_id") ?? `event-${index}`,
+        seq: num(row, "seq"),
+        // The row calls it `kind`; `type` is the older envelope's name.
+        type: str(row, "kind") ?? str(row, "type") ?? "",
+        actor: str(row, "actor") ?? "",
+        message: str(row, "message"),
+        created_at: str(row, "created_at") ?? "",
+        payload: asRecord(row["payload"]),
+      }))
+      // Newest first, because the point of a feed is what just happened. An
+      // undated row sorts last rather than first, so a row the server did not
+      // date cannot displace a real recent event.
+      .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""))
+  );
 }
 
 export function readProjectEvents(projectId: string): Promise<ProjectEvent[]> {
@@ -841,7 +860,14 @@ export interface WarRoomContract {
 export interface WarRoomLivingSpec {
   title: string;
   updated_at: string;
-  sections: Array<{ section_key: string; title: string; content: string; last_author_bot: string; version: number | null; updated_at: string }>;
+  sections: Array<{
+    section_key: string;
+    title: string;
+    content: string;
+    last_author_bot: string;
+    version: number | null;
+    updated_at: string;
+  }>;
 }
 
 /**
@@ -855,7 +881,10 @@ export interface WarRoomCostSummary {
   current_spend_24h: number | null;
   budget_utilized_ratio: number | null;
   /** Per-bot token/cost split, keyed by bot name. */
-  bot_breakdown: Record<string, { input_tokens: number | null; output_tokens: number | null; cost_usd: number | null }>;
+  bot_breakdown: Record<
+    string,
+    { input_tokens: number | null; output_tokens: number | null; cost_usd: number | null }
+  >;
 }
 
 export interface WarRoomStandup {
@@ -865,7 +894,12 @@ export interface WarRoomStandup {
   executive_summary: string;
   active_bots: string[];
   blockers: string[];
-  stagnant_alerts: Array<{ task_id: string; assignee_bot: string; minutes_inactive: number | null; recommendation: string }>;
+  stagnant_alerts: Array<{
+    task_id: string;
+    assignee_bot: string;
+    minutes_inactive: number | null;
+    recommendation: string;
+  }>;
 }
 
 export interface WarRoomLeaderboardEntry {
@@ -1025,24 +1059,28 @@ async function fetchWarRoom(projectId: string): Promise<WarRoomAggregate> {
       assignee_bot: str(row, "assignee_bot") ?? "",
       verifier_bot: str(row, "verifier_bot"),
       status: str(row, "status") ?? "",
-      evidence_count: Array.isArray(row["evidence_receipts"]) ? row["evidence_receipts"].length : null,
+      evidence_count: Array.isArray(row["evidence_receipts"])
+        ? row["evidence_receipts"].length
+        : null,
       created_at: str(row, "created_at") ?? "",
     })),
     living_spec: livingSpecRecord
       ? {
           title: str(livingSpecRecord, "title") ?? "",
           updated_at: str(livingSpecRecord, "updated_at") ?? "",
-          sections: Object.entries(asRecord(livingSpecRecord["sections"]) ?? {}).map(([key, value]) => {
-            const section = asRecord(value) ?? {};
-            return {
-              section_key: str(section, "section_key") ?? key,
-              title: str(section, "title") ?? "",
-              content: str(section, "content") ?? "",
-              last_author_bot: str(section, "last_author_bot") ?? "",
-              version: num(section, "version"),
-              updated_at: str(section, "updated_at") ?? "",
-            };
-          }),
+          sections: Object.entries(asRecord(livingSpecRecord["sections"]) ?? {}).map(
+            ([key, value]) => {
+              const section = asRecord(value) ?? {};
+              return {
+                section_key: str(section, "section_key") ?? key,
+                title: str(section, "title") ?? "",
+                content: str(section, "content") ?? "",
+                last_author_bot: str(section, "last_author_bot") ?? "",
+                version: num(section, "version"),
+                updated_at: str(section, "updated_at") ?? "",
+              };
+            },
+          ),
         }
       : null,
     cost_summary: costRecord
@@ -1274,7 +1312,9 @@ async function fetchPerpetual(projectId: string): Promise<PerpetualStatus> {
     active_goal: asRecord(record["active_goal"]),
     goals: Array.isArray(record["all_goals"]) ? record["all_goals"].length : null,
     tasks: Array.isArray(record["tasks"]) ? record["tasks"].length : null,
-    stagnation_incidents: Array.isArray(record["stagnation_incidents"]) ? record["stagnation_incidents"].length : null,
+    stagnation_incidents: Array.isArray(record["stagnation_incidents"])
+      ? record["stagnation_incidents"].length
+      : null,
     latest_consolidation: asRecord(record["latest_consolidation"]),
   };
 }
@@ -1306,7 +1346,9 @@ export interface ProjectInspection {
 }
 
 /** Section name -> its own section, used for the partial-read disclosure. */
-export function inspectionSections(inspection: ProjectInspection): Array<[string, InspectorSection<unknown>]> {
+export function inspectionSections(
+  inspection: ProjectInspection,
+): Array<[string, InspectorSection<unknown>]> {
   return [
     ["identity", inspection.record],
     ["state", inspection.state],
@@ -1337,7 +1379,10 @@ export function inspectionSections(inspection: ProjectInspection): Array<[string
  * legitimately returns fewer sections, and that is shown as what the role can
  * see rather than as missing data.
  */
-export async function inspectProject(projectId: string, botRole = "worker"): Promise<ProjectInspection> {
+export async function inspectProject(
+  projectId: string,
+  botRole = "worker",
+): Promise<ProjectInspection> {
   const [
     record,
     state,

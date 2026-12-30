@@ -236,7 +236,13 @@ export interface ModelConfigDraft {
 const KNOWN_CONFIG_KEYS = new Set(["primary", "fallbacks", "sampling", "counsel", "mixture"]);
 
 /** Server defaults, mirrored so "unchanged" can be detected without a diff. */
-const DEFAULT_COUNSEL: CounselDraft = { enabled: false, members: [], rounds: 1, quorum: 0, effort: "" };
+const DEFAULT_COUNSEL: CounselDraft = {
+  enabled: false,
+  members: [],
+  rounds: 1,
+  quorum: 0,
+  effort: "",
+};
 const DEFAULT_MIXTURE: MixtureDraft = {
   enabled: false,
   references: [],
@@ -258,7 +264,9 @@ export function emptyDraft(): ModelConfigDraft {
 
 const asString = (value: unknown): string => (typeof value === "string" ? value : "");
 const asStringList = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.trim() !== "") : [];
+  Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string" && v.trim() !== "")
+    : [];
 const asInt = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : fallback;
 
@@ -312,11 +320,13 @@ export function configToDraft(config: unknown): ModelConfigDraft {
   draft.fallbacks = toRows(asStringList(rec["fallbacks"]));
 
   if (rec["sampling"] && typeof rec["sampling"] === "object" && !Array.isArray(rec["sampling"])) {
-    draft.sampling = Object.entries(rec["sampling"] as Record<string, unknown>).map(([key, value]) => ({
-      id: newRowId(),
-      key,
-      value: formatSamplingValue(value),
-    }));
+    draft.sampling = Object.entries(rec["sampling"] as Record<string, unknown>).map(
+      ([key, value]) => ({
+        id: newRowId(),
+        key,
+        value: formatSamplingValue(value),
+      }),
+    );
   }
 
   const counsel = rec["counsel"];
@@ -388,7 +398,13 @@ export function draftToConfig(draft: ModelConfigDraft): Record<string, unknown> 
   }
 
   const m = draft.mixture;
-  if (m.enabled || m.references.length || m.aggregator.trim() || m.strategy !== "parallel" || m.max_workers !== 4) {
+  if (
+    m.enabled ||
+    m.references.length ||
+    m.aggregator.trim() ||
+    m.strategy !== "parallel" ||
+    m.max_workers !== 4
+  ) {
     config["mixture"] = {
       enabled: m.enabled,
       references: m.references.map((row) => row.value.trim()).filter(Boolean),
@@ -438,7 +454,11 @@ interface ModelConfigClient {
   preview(
     name: string,
     config: Record<string, unknown>,
-    context?: { request_model?: string | null; bot_model?: string | null; custom_agent_model?: string | null },
+    context?: {
+      request_model?: string | null;
+      bot_model?: string | null;
+      custom_agent_model?: string | null;
+    },
   ): Promise<ModelConfigPreview>;
 }
 
@@ -454,12 +474,16 @@ function expectEnvelope(body: unknown, where: string): Record<string, unknown> {
 
 function toView(body: unknown): BotModelConfigView {
   const rec = expectEnvelope(body, "the model configuration");
-  const resolved = isRecord(rec["resolved"]) ? (rec["resolved"] as unknown as ResolvedModelConfig) : null;
+  const resolved = isRecord(rec["resolved"])
+    ? (rec["resolved"] as unknown as ResolvedModelConfig)
+    : null;
   if (!resolved || !isRecord(resolved.plan)) {
     throw new Error("The Gateway returned a model configuration without a resolved plan.");
   }
   const issues = Array.isArray(rec["issues"]) ? rec["issues"].filter(isIssue) : [];
-  const known = Array.isArray(rec["known_models"]) ? rec["known_models"].filter((m): m is string => typeof m === "string") : null;
+  const known = Array.isArray(rec["known_models"])
+    ? rec["known_models"].filter((m): m is string => typeof m === "string")
+    : null;
   return {
     name: typeof rec["name"] === "string" ? rec["name"] : "",
     model: typeof rec["model"] === "string" ? rec["model"] : null,
@@ -473,7 +497,9 @@ function toView(body: unknown): BotModelConfigView {
 
 function toPreview(body: unknown): ModelConfigPreview {
   const rec = expectEnvelope(body, "the preview");
-  const resolved = isRecord(rec["resolved"]) ? (rec["resolved"] as unknown as ResolvedModelConfig) : null;
+  const resolved = isRecord(rec["resolved"])
+    ? (rec["resolved"] as unknown as ResolvedModelConfig)
+    : null;
   if (!resolved || !isRecord(resolved.plan)) {
     throw new Error("The Gateway returned a preview without a resolved plan.");
   }
@@ -498,7 +524,12 @@ export function createModelConfigClient(options: ModelConfigClientOptions = {}):
   const path = (name: string, suffix = "") => `/bots/${encodeURIComponent(name)}${suffix}`;
 
   /** Run one call, converting a captured 422 into a typed validation error. */
-  async function call<T>(method: string, relative: string, parse: (body: unknown) => T, init: RequestInit = {}): Promise<T> {
+  async function call<T>(
+    method: string,
+    relative: string,
+    parse: (body: unknown) => T,
+    init: RequestInit = {},
+  ): Promise<T> {
     const url = apiUrl(relative, base);
     try {
       const response = await request(relative, { ...init, method });
@@ -507,7 +538,11 @@ export function createModelConfigClient(options: ModelConfigClientOptions = {}):
       const body = capture.take(method, url);
       const issues = issuesFromBody(body);
       if (issues.length) {
-        throw new ModelConfigValidationError(messageFromBody(body) || "", issues, err instanceof ApiClientError ? err.status : 422);
+        throw new ModelConfigValidationError(
+          messageFromBody(body) || "",
+          issues,
+          err instanceof ApiClientError ? err.status : 422,
+        );
       }
       throw err;
     }
@@ -542,7 +577,10 @@ export function fetchBotModelConfig(name: string): Promise<BotModelConfigView> {
   return modelConfigClient.get(name);
 }
 
-export function saveBotModelConfig(name: string, config: Record<string, unknown>): Promise<BotModelConfigView> {
+export function saveBotModelConfig(
+  name: string,
+  config: Record<string, unknown>,
+): Promise<BotModelConfigView> {
   return modelConfigClient.put(name, config);
 }
 
@@ -553,7 +591,11 @@ export function clearBotModelConfig(name: string): Promise<ModelConfigClearResul
 export function previewBotModelConfig(
   name: string,
   config: Record<string, unknown>,
-  context?: { request_model?: string | null; bot_model?: string | null; custom_agent_model?: string | null },
+  context?: {
+    request_model?: string | null;
+    bot_model?: string | null;
+    custom_agent_model?: string | null;
+  },
 ): Promise<ModelConfigPreview> {
   return modelConfigClient.preview(name, config, context);
 }

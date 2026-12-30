@@ -1,28 +1,36 @@
 "use client";
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useNoticeTimer } from "@/lib/use-notice";
-import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
-
-import React, { useCallback, useState } from "react";
 import {
+  Lock,
+  MessagesSquare,
+  Radio,
+  RefreshCw,
+  Settings2,
+  ShieldAlert,
+  UserPlus,
+  Users,
+} from "lucide-react";
+import React, { useCallback, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
+import Link from "@/components/Link";
+import { PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { Badge, Btn, ErrorBox, inputCls, Notice } from "@/components/ui";
+import { text } from "@/lib/api-envelope";
+import { errMsg } from "@/lib/http";
+import {
+  CONFLICT_POLICIES,
+  type CollaborationPatch,
+  type CollaborationSettings,
+  type CrewView,
   getCrew,
   getProjectMemory,
-  updateCollaboration,
-  type CollaborationSettings,
-  type CollaborationPatch,
-  type CrewView,
-  type ProjectMemory,
-  ORCHESTRATION_MODES,
-  MENTION_POLICIES,
-  CONFLICT_POLICIES,
   LOCK_POLICIES,
+  MENTION_POLICIES,
+  ORCHESTRATION_MODES,
+  type ProjectMemory,
+  updateCollaboration,
 } from "@/lib/projects";
-import { errMsg } from "@/lib/http";
-import { text } from "@/lib/api-envelope";
-import { Badge, Btn, ErrorBox, Notice, inputCls } from "@/components/ui";
-import { PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
-import { Radio, Users, MessagesSquare, Settings2, ShieldAlert, RefreshCw, Lock, UserPlus } from "lucide-react";
-import Link from "@/components/Link";
+import { useNoticeTimer } from "@/lib/use-notice";
 
 /**
  * The crew inspector for one project: who is on it, whether they share a room,
@@ -189,7 +197,12 @@ export function ProjectCrewPanel(props: {
           <Users className="size-3.5 text-primary" /> Project crew
         </h2>
         <div className="ml-auto flex items-center gap-2 flex-wrap">
-          <Btn variant="ghost" onClick={() => void load()} disabled={loading} title="Re-read the crew from the Gateway">
+          <Btn
+            variant="ghost"
+            onClick={() => void load()}
+            disabled={loading}
+            title="Re-read the crew from the Gateway"
+          >
             <RefreshCw className="size-3.5" /> {loading ? "Reading…" : "Refresh"}
           </Btn>
           <Btn variant="ghost" onClick={() => setShowSettings((v) => !v)}>
@@ -234,10 +247,13 @@ export function ProjectCrewPanel(props: {
                   {room ? (
                     <div className="flex items-center gap-2 flex-wrap text-xs">
                       <span className="font-medium">{room.name || "Unnamed room"}</span>
-                      <Badge tone={room.parked ? "amber" : "green"}>{room.parked ? "parked" : "active"}</Badge>
+                      <Badge tone={room.parked ? "amber" : "green"}>
+                        {room.parked ? "parked" : "active"}
+                      </Badge>
                       <Badge tone="blue">{room.mode}</Badge>
                       <span className="text-muted-foreground">
-                        {room.members.length} member{room.members.length === 1 ? "" : "s"} · {room.message_count} message
+                        {room.members.length} member{room.members.length === 1 ? "" : "s"} ·{" "}
+                        {room.message_count} message
                         {room.message_count === 1 ? "" : "s"}
                       </span>
                       <span className="text-muted-foreground">
@@ -300,11 +316,22 @@ export function ProjectCrewPanel(props: {
                               {member.current_task_id ? ` · on ${member.current_task_id}` : ""}
                             </span>
                           </span>
-                          <Badge tone={member.status === "active" ? "green" : member.status === "blocked" ? "red" : "gray"}>
+                          <Badge
+                            tone={
+                              member.status === "active"
+                                ? "green"
+                                : member.status === "blocked"
+                                  ? "red"
+                                  : "gray"
+                            }
+                          >
                             {member.status}
                           </Badge>
                           {member.blocked_reason && (
-                            <span className="text-xs text-destructive inline-flex items-center gap-1" title={member.blocked_reason}>
+                            <span
+                              className="text-xs text-destructive inline-flex items-center gap-1"
+                              title={member.blocked_reason}
+                            >
                               <ShieldAlert className="size-3" /> blocked
                             </span>
                           )}
@@ -320,11 +347,17 @@ export function ProjectCrewPanel(props: {
                     className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-1.5"
                   >
                     <h3 className="text-xs font-semibold inline-flex items-center gap-1.5">
-                      <Lock className="size-3.5 text-primary" /> Active locks ({crew.active_locks.length})
+                      <Lock className="size-3.5 text-primary" /> Active locks (
+                      {crew.active_locks.length})
                     </h3>
                     {crew.active_locks.map((held) => (
-                      <p key={`${held.resource ?? ""}-${held.holder ?? ""}`} className="text-xs text-muted-foreground">
-                        <span className="font-mono break-all">{held.resource || "resource not reported"}</span>
+                      <p
+                        key={`${held.resource ?? ""}-${held.holder ?? ""}`}
+                        className="text-xs text-muted-foreground"
+                      >
+                        <span className="font-mono break-all">
+                          {held.resource || "resource not reported"}
+                        </span>
                         {" — by "}
                         {held.holder ?? "holder not reported"}
                       </p>
@@ -343,7 +376,10 @@ export function ProjectCrewPanel(props: {
                         const actor = text(event["actor"], "system");
                         const detail = event["detail"] ? JSON.stringify(event["detail"]) : "";
                         return (
-                          <p key={`${type}-${actor}-${detail}`} className="text-xs text-muted-foreground font-mono">
+                          <p
+                            key={`${type}-${actor}-${detail}`}
+                            className="text-xs text-muted-foreground font-mono"
+                          >
                             {type} · {actor}
                             {detail ? ` · ${detail.slice(0, 120)}` : ""}
                           </p>
@@ -374,7 +410,10 @@ export function ProjectCrewPanel(props: {
                 saving={saving}
                 onChange={setDraft}
                 onSave={() => void save()}
-                onCancel={() => { setDraft(crew.collaboration); setShowSettings(false); }}
+                onCancel={() => {
+                  setDraft(crew.collaboration);
+                  setShowSettings(false);
+                }}
               />
             )}
           </div>
@@ -399,8 +438,13 @@ function MemoryRowsSection(props: {
 }) {
   const ariaLabel = props.ariaLabel ?? props.label;
   return (
-    <section aria-label={ariaLabel} className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5">
-      <h3 className="text-xs font-semibold">{props.label} ({props.count})</h3>
+    <section
+      aria-label={ariaLabel}
+      className="rounded-xl border border-border/60 bg-card p-3 space-y-1.5"
+    >
+      <h3 className="text-xs font-semibold">
+        {props.label} ({props.count})
+      </h3>
       {props.rows.map((row) => {
         const { key, label } = memoryRowLabel(row, props.keys);
         return (
@@ -422,7 +466,9 @@ function MemoryPanel(props: {
 }) {
   const memory = props.memory;
   const briefs = memory ? Object.entries(memory.member_briefs) : [];
-  const pending = memory ? Object.entries(memory.pending_mentions).filter(([, items]) => items.length > 0) : [];
+  const pending = memory
+    ? Object.entries(memory.pending_mentions).filter(([, items]) => items.length > 0)
+    : [];
 
   return (
     <StateBoundary
@@ -445,7 +491,9 @@ function MemoryPanel(props: {
             <div className="rounded-xl border border-border/60 bg-card px-3 py-2">
               <p className="text-xs text-muted-foreground">Constitution</p>
               <p className="text-xs mt-0.5 font-mono">
-                {memory.constitution_hash && memory.constitution_hash !== "none" ? memory.constitution_hash : "none"}
+                {memory.constitution_hash && memory.constitution_hash !== "none"
+                  ? memory.constitution_hash
+                  : "none"}
               </p>
             </div>
           </div>
@@ -467,7 +515,8 @@ function MemoryPanel(props: {
               <p className="text-xs text-muted-foreground">
                 The server did not report a transcript digest for this project.
               </p>
-            ) : memory.transcript_digest.messages.length === 0 && !memory.transcript_digest.summary ? (
+            ) : memory.transcript_digest.messages.length === 0 &&
+              !memory.transcript_digest.summary ? (
               <p className="text-xs text-muted-foreground">
                 No group transcript yet — the crew has not held a room conversation.
               </p>
@@ -635,7 +684,10 @@ function CollaborationForm(props: {
         onChange={(value) => set("orchestration_mode", value)}
       />
 
-      <SettingsRow label="Moderator" description="Leave empty to let the server pick the architect, else the first member.">
+      <SettingsRow
+        label="Moderator"
+        description="Leave empty to let the server pick the architect, else the first member."
+      >
         <select
           value={props.draft.moderator || ""}
           onChange={(e) => set("moderator", e.target.value || null)}
@@ -649,9 +701,12 @@ function CollaborationForm(props: {
             </option>
           ))}
           {/* A moderator the roster no longer lists must stay visible. */}
-          {props.draft.moderator && !props.crew.members.some((m) => m.bot_name === props.draft.moderator) && (
-            <option value={props.draft.moderator}>{props.draft.moderator} (not on the crew)</option>
-          )}
+          {props.draft.moderator &&
+            !props.crew.members.some((m) => m.bot_name === props.draft.moderator) && (
+              <option value={props.draft.moderator}>
+                {props.draft.moderator} (not on the crew)
+              </option>
+            )}
         </select>
       </SettingsRow>
 
@@ -723,7 +778,9 @@ function CollaborationForm(props: {
       </div>
       <p className="text-xs text-muted-foreground py-3">
         Saved to this project&apos;s own coordination policy
-        {props.crew.room ? " and re-applied to its group room." : ". A group room is created once the crew has 2 agents."}
+        {props.crew.room
+          ? " and re-applied to its group room."
+          : ". A group room is created once the crew has 2 agents."}
       </p>
     </SettingsCard>
   );

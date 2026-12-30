@@ -69,15 +69,11 @@ export function Section(props: {
               <h2 className={headingClass}>{props.title}</h2>
             )}
             {props.hint && (
-              <p className="text-xs text-muted-foreground mt-0.5 max-w-2xl">
-                {props.hint}
-              </p>
+              <p className="text-xs text-muted-foreground mt-0.5 max-w-2xl">{props.hint}</p>
             )}
           </div>
           {props.actions && (
-            <div className="flex items-center gap-2 flex-wrap">
-              {props.actions}
-            </div>
+            <div className="flex items-center gap-2 flex-wrap">{props.actions}</div>
           )}
         </div>
         {props.children}
@@ -116,10 +112,7 @@ export function PageCrumb(props: {
   onOpenParent: () => void;
 }) {
   return (
-    <nav
-      aria-label="Breadcrumb"
-      className="flex min-w-0 items-center gap-2 text-xs"
-    >
+    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-xs">
       <button
         type="button"
         onClick={props.onOpenParent}
@@ -134,22 +127,12 @@ export function PageCrumb(props: {
   );
 }
 
-export function StatCard(props: {
-  label: string;
-  value: string;
-  sub?: string | undefined;
-}) {
+export function StatCard(props: { label: string; value: string; sub?: string | undefined }) {
   return (
     <div className="rounded-xl border border-border/60 bg-card px-3 py-2.5">
-      <div className="text-sm font-bold leading-tight break-words">
-        {props.value}
-      </div>
-      <div className="text-xs text-muted-foreground mt-1">
-        {props.label}
-      </div>
-      {props.sub && (
-        <div className="text-xs text-muted-foreground">{props.sub}</div>
-      )}
+      <div className="text-sm font-bold leading-tight break-words">{props.value}</div>
+      <div className="text-xs text-muted-foreground mt-1">{props.label}</div>
+      {props.sub && <div className="text-xs text-muted-foreground">{props.sub}</div>}
     </div>
   );
 }
@@ -173,23 +156,26 @@ export function EmptyState(props: {
     <div className="rounded-2xl border border-dashed border-border/70 bg-card/50 px-6 py-10 text-center">
       <p className="text-sm font-medium">{props.title}</p>
       {props.hint && (
-        <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-          {props.hint}
-        </p>
+        <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">{props.hint}</p>
       )}
-      {props.action && (
-        <div className="mt-3 flex justify-center">{props.action}</div>
-      )}
+      {props.action && <div className="mt-3 flex justify-center">{props.action}</div>}
     </div>
   );
 }
 
-export function ErrorBox(props: { message: string; onRetry?: (() => void) | undefined; onDismiss?: (() => void) | undefined }) {
+export function ErrorBox(props: {
+  message: string;
+  onRetry?: (() => void) | undefined;
+  onDismiss?: (() => void) | undefined;
+}) {
   return (
     // `role="alert"` is an assertive live region: a failure that arrives after
     // the read (a retry, a late rejection) is announced instead of silently
     // repainting a box the screen reader already passed.
-    <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-xs flex items-center gap-2 flex-wrap">
+    <div
+      role="alert"
+      className="rounded-xl border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-xs flex items-center gap-2 flex-wrap"
+    >
       <span className="flex-1 min-w-40">{props.message}</span>
       {props.onRetry && (
         <button
@@ -237,10 +223,7 @@ export function Notice(props: { message: string; tone?: NoticeTone | undefined }
         ? "border-agent-status-attention/40 bg-agent-status-attention/5 text-agent-status-attention"
         : "border-border/70 bg-muted/40 text-muted-foreground";
   return (
-    <div
-      className={`rounded-xl border px-3 py-2.5 text-xs ${style}`}
-      data-notice-tone={tone}
-    >
+    <div className={`rounded-xl border px-3 py-2.5 text-xs ${style}`} data-notice-tone={tone}>
       {props.message}
     </div>
   );
@@ -354,7 +337,16 @@ export function Btn(props: {
    * colour alone is unreadable to a screen reader and to colour-blind users,
    * so the visual variant and this attribute travel together.
    */
-  ariaCurrent?: boolean | "false" | "true" | "page" | "step" | "location" | "date" | "time" | undefined;
+  ariaCurrent?:
+    | boolean
+    | "false"
+    | "true"
+    | "page"
+    | "step"
+    | "location"
+    | "date"
+    | "time"
+    | undefined;
   className?: string | undefined;
 }) {
   const base =
@@ -385,8 +377,7 @@ export function Btn(props: {
 
 export function Badge(props: {
   children: React.ReactNode;
-  tone?:
-    "green" | "amber" | "gray" | "blue" | "purple" | "cyan" | "red" | "indigo" | undefined;
+  tone?: "green" | "amber" | "gray" | "blue" | "purple" | "cyan" | "red" | "indigo" | undefined;
   /**
    * Native tooltip. Added so a status chip can carry the *reason* it is in that
    * state — required for the honesty pattern where "not reported" must be
@@ -537,9 +528,7 @@ export function SelectableGroup(props: {
     child: React.ReactNode,
   ): child is React.ReactElement<{ selected?: boolean; tabIndex?: number }> =>
     React.isValidElement(child);
-  const selectedIndex = items.findIndex(
-    (child) => isCard(child) && child.props.selected === true,
-  );
+  const selectedIndex = items.findIndex((child) => isCard(child) && child.props.selected === true);
   const tabStop = selectedIndex === -1 ? 0 : selectedIndex;
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -566,11 +555,15 @@ export function SelectableGroup(props: {
   // WAI-ARIA radio-group pattern keeps the single Tab stop on the checked
   // radio (roving tabindex below).
   return (
-    <div role="radiogroup" tabIndex={-1} aria-label={props.label} className={props.className} onKeyDown={onKeyDown}>
+    <div
+      role="radiogroup"
+      tabIndex={-1}
+      aria-label={props.label}
+      className={props.className}
+      onKeyDown={onKeyDown}
+    >
       {items.map((child, index) =>
-        isCard(child)
-          ? React.cloneElement(child, { tabIndex: index === tabStop ? 0 : -1 })
-          : child,
+        isCard(child) ? React.cloneElement(child, { tabIndex: index === tabStop ? 0 : -1 }) : child,
       )}
     </div>
   );
@@ -651,9 +644,7 @@ export function Modal(props: {
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-semibold truncate">{props.title}</h2>
             {props.subtitle && (
-              <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                {props.subtitle}
-              </p>
+              <p className="text-xs text-muted-foreground mt-0.5 truncate">{props.subtitle}</p>
             )}
           </div>
           <button
@@ -673,9 +664,7 @@ export function Modal(props: {
             </Btn>
           </div>
         ) : props.footer ? (
-          <div className="p-4 px-6 border-t border-border/60 shrink-0 bg-card">
-            {props.footer}
-          </div>
+          <div className="p-4 px-6 border-t border-border/60 shrink-0 bg-card">{props.footer}</div>
         ) : null}
       </div>
     </dialog>
@@ -786,9 +775,7 @@ export function UnavailableNotice(props: {
       className="rounded-xl border border-agent-status-attention/40 bg-agent-status-attention/5 px-3 py-2.5 text-xs space-y-1.5"
       data-unavailable-what={props.what}
     >
-      <p className="font-medium text-agent-status-attention">
-        Could not read {props.what}.
-      </p>
+      <p className="font-medium text-agent-status-attention">Could not read {props.what}.</p>
       {/* A failed read is never rendered as an empty list: an empty list means
           the server said there is nothing, and this means the opposite. */}
       <p className="text-muted-foreground">
@@ -949,7 +936,7 @@ export function nextSubTabId(
   };
 
   const found = tabs.findIndex((tab) => tab.id === activeId);
-  const from = Math.max(found , 0);
+  const from = Math.max(found, 0);
   switch (key) {
     case "ArrowRight":
       return findEnabled(from + 1, 1);
@@ -990,13 +977,15 @@ type SubTabsName =
  * skipped. The consumer owns the matching `tabpanel`; see {@link subTabIds}
  * for the id convention.
  */
-export function SubTabs(props: {
-  value: string;
-  onChange: (v: string) => void;
-  tabs: TabItem[];
-  /** Base id for the tab/panel pairs; defaults to a generated one. */
-  id?: string;
-} & SubTabsName) {
+export function SubTabs(
+  props: {
+    value: string;
+    onChange: (v: string) => void;
+    tabs: TabItem[];
+    /** Base id for the tab/panel pairs; defaults to a generated one. */
+    id?: string;
+  } & SubTabsName,
+) {
   const generatedId = React.useId();
   const baseId = props.id ?? generatedId;
   const ariaLabel = props.ariaLabel ?? props["aria-label"];
@@ -1061,7 +1050,12 @@ export function SubTabs(props: {
  * `ProjectInspectorSection` and `WorkforceSection` have different props and
  * are not this component.
  */
-export function Panel(props: { title: string; icon: React.ReactNode; children: React.ReactNode; aside?: React.ReactNode }) {
+export function Panel(props: {
+  title: string;
+  icon: React.ReactNode;
+  children: React.ReactNode;
+  aside?: React.ReactNode;
+}) {
   return (
     <section className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">

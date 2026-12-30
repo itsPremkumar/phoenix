@@ -26,10 +26,10 @@ import { pluginCatalogueFailure } from "@/lib/bot-hub-reads";
 import {
   fetchPluginsSettings,
   mergeNames,
+  type PluginsSettings,
   savePluginsSettings,
   selectionDiff,
   toggleSelection,
-  type PluginsSettings,
 } from "@/lib/bot-tools-settings";
 import {
   FilteredSelectionList,
@@ -109,7 +109,10 @@ export function PluginsPanel({
   };
 
   return (
-    <section className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4" data-panel="plugins">
+    <section
+      className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4"
+      data-panel="plugins"
+    >
       <SettingsPanelHeader
         title="Plugins"
         description="Plugins this bot may use. A plugin the Gateway did not report is never assumed enabled."
@@ -125,7 +128,9 @@ export function PluginsPanel({
       )}
 
       {catalogueLoading && (
-        <p className="text-xs text-muted-foreground">Reading the installation&apos;s plugin catalogue…</p>
+        <p className="text-xs text-muted-foreground">
+          Reading the installation&apos;s plugin catalogue…
+        </p>
       )}
 
       {catalogueError !== null && (

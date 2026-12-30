@@ -30,10 +30,8 @@
  * restored from history renders no duration, never `0s`.
  */
 
-import { useEffect, useState } from "react";
 import { Wrench } from "lucide-react";
-import { subscribeClock } from "@/lib/clock";
-import type { ToolCall } from "@/types/chat";
+import { useEffect, useState } from "react";
 import type { ToolTiming } from "@/lib/activity";
 import { formatDuration, openTiming, settleTiming } from "@/lib/activity";
 import {
@@ -44,14 +42,16 @@ import {
   isSearchTool,
   isTerminalTool,
 } from "@/lib/agent-ui";
-import { TerminalBlock } from "./TerminalBlock";
-import { FileWriteBlock } from "./FileWriteBlock";
-import { SearchResultsBlock } from "./SearchResultsBlock";
+import { subscribeClock } from "@/lib/clock";
+import type { ToolCall } from "@/types/chat";
 import { BrowserBlock } from "./BrowserBlock";
+import { FileWriteBlock } from "./FileWriteBlock";
 import { ReadBlock } from "./ReadBlock";
+import { SearchResultsBlock } from "./SearchResultsBlock";
+import { DisclosureChevron } from "./shared";
+import { TerminalBlock } from "./TerminalBlock";
 import { ToolCallCard } from "./ToolCallCard";
 import { TurnSummaryStrip } from "./TurnSummaryStrip";
-import { DisclosureChevron } from "./shared";
 
 interface AgentToolBlocksProps {
   toolCalls: ToolCall[];
@@ -59,10 +59,7 @@ interface AgentToolBlocksProps {
   live?: boolean;
 }
 
-export function AgentToolBlocks({
-  toolCalls,
-  live = false,
-}: AgentToolBlocksProps) {
+export function AgentToolBlocks({ toolCalls, live = false }: AgentToolBlocksProps) {
   const [timings, setTimings] = useState<Record<string, ToolTiming>>({});
   const [now, setNow] = useState(() => Date.now());
   // The inputs the timing table was last folded from. The fold runs during
@@ -97,12 +94,11 @@ export function AgentToolBlocks({
   const [othersOpenChoice, setOthersOpenChoice] = useState<boolean | null>(null);
 
   const running = live ? toolCalls.filter((call) => !call.status).length : 0;
-  const openWork = live && toolCalls.some(
-    (call) =>
-      call.id &&
-      timings[call.id]?.end === undefined &&
-      timings[call.id]?.observedRunning,
-  );
+  const openWork =
+    live &&
+    toolCalls.some(
+      (call) => call.id && timings[call.id]?.end === undefined && timings[call.id]?.observedRunning,
+    );
 
   // The "other tools" receipt folds open while generic work is
   // running; collapses back once every call reports. An explicit
@@ -120,8 +116,7 @@ export function AgentToolBlocks({
 
   if (toolCalls.length === 0) return null;
 
-  const durationOf = (call: ToolCall) =>
-    call.id ? formatDuration(timings[call.id], now) : "";
+  const durationOf = (call: ToolCall) => (call.id ? formatDuration(timings[call.id], now) : "");
 
   const terminalCalls: ToolCall[] = [];
   const fileCalls: ToolCall[] = [];
@@ -149,12 +144,7 @@ export function AgentToolBlocks({
     <div className="my-2 space-y-1" data-agent-tool-blocks>
       <TurnSummaryStrip toolCalls={toolCalls} />
       {terminalCalls.map((call) => (
-        <TerminalBlock
-          key={call.id}
-          toolCall={call}
-          inFlight={live}
-          duration={durationOf(call)}
-        />
+        <TerminalBlock key={call.id} toolCall={call} inFlight={live} duration={durationOf(call)} />
       ))}
 
       {fileCalls.map((call) => (
@@ -162,9 +152,7 @@ export function AgentToolBlocks({
           key={call.id}
           toolCall={call}
           inFlight={live}
-          variant={
-            classifyTool(call.name) === "file-edit" ? "file-edit" : "file-write"
-          }
+          variant={classifyTool(call.name) === "file-edit" ? "file-edit" : "file-write"}
           duration={durationOf(call)}
         />
       ))}
@@ -227,9 +215,7 @@ function OtherToolGroup({
   live: boolean;
 }) {
   const unreported = calls.filter((call) => !call.status).length;
-  const uniqueNames = calls
-    .map((c) => c.name)
-    .filter((v, i, a) => a.indexOf(v) === i);
+  const uniqueNames = calls.map((c) => c.name).filter((v, i, a) => a.indexOf(v) === i);
   const names = uniqueNames.slice(0, 3).join(", ");
   const extra = uniqueNames.length - 3;
 
@@ -253,7 +239,9 @@ function OtherToolGroup({
           </span>
         )}
         {unreported > 0 && (
-          <span className={`shrink-0 text-[11px] font-medium ${live ? "text-sky-500" : "text-muted-foreground"}`}>
+          <span
+            className={`shrink-0 text-[11px] font-medium ${live ? "text-sky-500" : "text-muted-foreground"}`}
+          >
             {unreported} {live ? "running" : "without result"}
           </span>
         )}

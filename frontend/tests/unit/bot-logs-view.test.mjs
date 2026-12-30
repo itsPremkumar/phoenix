@@ -62,7 +62,11 @@ test("a missing field stays absent instead of taking a plausible default", () =>
 
 test("an unrecognized level is 'unknown', never guessed from its spelling", () => {
   for (const level of ["TRACE", "verbose", "WARNING", "fatal", 3, null, { name: "warn" }]) {
-    assert.equal(lines({ lines: [{ level }] })[0].level, "unknown", `level ${JSON.stringify(level)}`);
+    assert.equal(
+      lines({ lines: [{ level }] })[0].level,
+      "unknown",
+      `level ${JSON.stringify(level)}`,
+    );
   }
   assert.equal(lines({ lines: [{ level: "Warn" }] })[0].level, "warn");
   assert.equal(lines({ lines: [{ level: "ERROR" }] })[0].level, "error");
@@ -81,7 +85,9 @@ test("plausible alternative keys are not silently read as the contract fields", 
   // `component` and a msg is not `message`: reading them would render fields
   // the Gateway never reported under the contract's names.
   const [line] = lines({
-    lines: [{ timestamp: "2026-12-01T00:00:00Z", severity: "error", source: "agent", msg: "boom", id: 7 }],
+    lines: [
+      { timestamp: "2026-12-01T00:00:00Z", severity: "error", source: "agent", msg: "boom", id: 7 },
+    ],
   });
   assert.deepEqual(line, {
     at: "not reported",
@@ -92,7 +98,15 @@ test("plausible alternative keys are not silently read as the contract fields", 
 });
 
 test("a non-array lines value is an empty page, not a crash", () => {
-  for (const body of [null, undefined, 42, "lines", { lines: "nope" }, { lines: {} }, { lines: null }]) {
+  for (const body of [
+    null,
+    undefined,
+    42,
+    "lines",
+    { lines: "nope" },
+    { lines: {} },
+    { lines: null },
+  ]) {
     assert.deepEqual(page(body).lines, [], `body ${JSON.stringify(body)}`);
     assert.equal(page(body).available, true);
   }
@@ -114,7 +128,11 @@ test("non-object rows are skipped; a string row is its own message", () => {
 test("next_cursor is the server's string or null, never a coerced value", () => {
   assert.equal(page({ lines: [], next_cursor: "c1" }).next_cursor, "c1");
   for (const cursor of ["", "   ", 5, null, {}, []]) {
-    assert.equal(page({ lines: [], next_cursor: cursor }).next_cursor, null, `cursor ${JSON.stringify(cursor)}`);
+    assert.equal(
+      page({ lines: [], next_cursor: cursor }).next_cursor,
+      null,
+      `cursor ${JSON.stringify(cursor)}`,
+    );
   }
 });
 
@@ -136,43 +154,80 @@ test("level ranks order debug < info < warn < error, and unknown has no rank", (
 });
 
 test("a level filter keeps that rank and above; ALL keeps everything", () => {
-  assert.deepEqual(logs.filterLogLines(sample, { level: "ALL", component: "", search: "" }).map((l) => l.level), [
-    "debug", "info", "warn", "error", "unknown",
-  ]);
-  assert.deepEqual(logs.filterLogLines(sample, { level: "WARN", component: "", search: "" }).map((l) => l.level), [
-    "warn", "error",
-  ]);
+  assert.deepEqual(
+    logs.filterLogLines(sample, { level: "ALL", component: "", search: "" }).map((l) => l.level),
+    ["debug", "info", "warn", "error", "unknown"],
+  );
+  assert.deepEqual(
+    logs.filterLogLines(sample, { level: "WARN", component: "", search: "" }).map((l) => l.level),
+    ["warn", "error"],
+  );
   // An unknown level is not claimed to be at or above any rank.
-  assert.deepEqual(logs.filterLogLines(sample, { level: "DEBUG", component: "", search: "" }).map((l) => l.level), [
-    "debug", "info", "warn", "error",
-  ]);
+  assert.deepEqual(
+    logs.filterLogLines(sample, { level: "DEBUG", component: "", search: "" }).map((l) => l.level),
+    ["debug", "info", "warn", "error"],
+  );
 });
 
 test("search is case-insensitive over the reported fields", () => {
-  assert.deepEqual(logs.filterLogLines(sample, { level: "ALL", component: "", search: "DISK" }).map((l) => l.at), ["t3", "t4"]);
-  assert.deepEqual(logs.filterLogLines(sample, { level: "ALL", component: "", search: "gateway" }).map((l) => l.at), ["t1", "t2"]);
-  assert.deepEqual(logs.filterLogLines(sample, { level: "ALL", component: "", search: "error" }).map((l) => l.at), ["t4"]);
-  assert.deepEqual(logs.filterLogLines(sample, { level: "ALL", component: "", search: "  " }).length, 5);
-  assert.deepEqual(logs.filterLogLines(sample, { level: "ALL", component: "", search: "no-such-text" }), []);
+  assert.deepEqual(
+    logs.filterLogLines(sample, { level: "ALL", component: "", search: "DISK" }).map((l) => l.at),
+    ["t3", "t4"],
+  );
+  assert.deepEqual(
+    logs
+      .filterLogLines(sample, { level: "ALL", component: "", search: "gateway" })
+      .map((l) => l.at),
+    ["t1", "t2"],
+  );
+  assert.deepEqual(
+    logs.filterLogLines(sample, { level: "ALL", component: "", search: "error" }).map((l) => l.at),
+    ["t4"],
+  );
+  assert.deepEqual(
+    logs.filterLogLines(sample, { level: "ALL", component: "", search: "  " }).length,
+    5,
+  );
+  assert.deepEqual(
+    logs.filterLogLines(sample, { level: "ALL", component: "", search: "no-such-text" }),
+    [],
+  );
 });
 
 test("the component filter is exact and case-insensitive, and never matches an absent component", () => {
-  assert.deepEqual(logs.filterLogLines(sample, { level: "ALL", component: "AGENT", search: "" }).map((l) => l.at), ["t3", "t4"]);
-  assert.deepEqual(logs.filterLogLines(sample, { level: "ALL", component: "gate", search: "" }).map((l) => l.at), []);
-  assert.deepEqual(logs.filterLogLines(sample, { level: "ALL", component: "gateway", search: "" }).map((l) => l.at), ["t1", "t2"]);
+  assert.deepEqual(
+    logs.filterLogLines(sample, { level: "ALL", component: "AGENT", search: "" }).map((l) => l.at),
+    ["t3", "t4"],
+  );
+  assert.deepEqual(
+    logs.filterLogLines(sample, { level: "ALL", component: "gate", search: "" }).map((l) => l.at),
+    [],
+  );
+  assert.deepEqual(
+    logs
+      .filterLogLines(sample, { level: "ALL", component: "gateway", search: "" })
+      .map((l) => l.at),
+    ["t1", "t2"],
+  );
   assert.equal(logs.matchesComponent(null, "gateway"), false);
   assert.equal(logs.matchesComponent(null, "  "), true);
 });
 
 test("filters compose and keep the input order", () => {
   const out = logs.filterLogLines(sample, { level: "WARN", component: "agent", search: "disk" });
-  assert.deepEqual(out.map((l) => l.at), ["t3", "t4"]);
+  assert.deepEqual(
+    out.map((l) => l.at),
+    ["t3", "t4"],
+  );
 });
 
 /* ── Tail merging: dedupe by cursor, never by guessed content ──────────── */
 
 test("merging the same cursor twice is a no-op", () => {
-  const first = logs.mergeLogTail(logs.emptyLogTail(), { lines: sample.slice(0, 2), next_cursor: "c1" });
+  const first = logs.mergeLogTail(logs.emptyLogTail(), {
+    lines: sample.slice(0, 2),
+    next_cursor: "c1",
+  });
   assert.equal(first.lines.length, 2);
   assert.equal(first.cursor, "c1");
   const again = logs.mergeLogTail(first, { lines: sample.slice(0, 2), next_cursor: "c1" });
@@ -180,7 +235,10 @@ test("merging the same cursor twice is a no-op", () => {
 });
 
 test("a new cursor appends, and a page without a cursor keeps the last known cursor", () => {
-  const first = logs.mergeLogTail(logs.emptyLogTail(), { lines: sample.slice(0, 2), next_cursor: "c1" });
+  const first = logs.mergeLogTail(logs.emptyLogTail(), {
+    lines: sample.slice(0, 2),
+    next_cursor: "c1",
+  });
   const second = logs.mergeLogTail(first, { lines: sample.slice(2, 3), next_cursor: "c2" });
   assert.equal(second.lines.length, 3);
   assert.equal(second.cursor, "c2");
@@ -220,7 +278,9 @@ test("fetchBotLogs parses the answer through the tolerant parser", async () => {
     next_cursor: "c9",
   }));
   const parsed = await logs.fetchBotLogs("quill");
-  assert.deepEqual(parsed.lines, [{ at: "t1", level: "warn", component: "agent", message: "slow" }]);
+  assert.deepEqual(parsed.lines, [
+    { at: "t1", level: "warn", component: "agent", message: "slow" },
+  ]);
   assert.equal(parsed.next_cursor, "c9");
 });
 
@@ -230,7 +290,10 @@ test("a 404 is the honest unavailable state with no fabricated lines", async () 
   });
   const parsed = await logs.fetchBotLogs("quill");
   assert.deepEqual(parsed, { available: false, lines: [], next_cursor: null });
-  assert.equal(logs.logsUnavailableNotice(parsed), "Per-bot logs are not reported by this Gateway.");
+  assert.equal(
+    logs.logsUnavailableNotice(parsed),
+    "Per-bot logs are not reported by this Gateway.",
+  );
   assert.equal(logs.logsUnavailableNotice({ available: true, lines: [], next_cursor: null }), null);
 });
 
@@ -259,10 +322,16 @@ test("the panel offers the requested level and limit choices", () => {
   assert.match(panel, /BOT_LOG_LEVEL_FILTERS/);
   assert.match(panel, /BOT_LOG_LIMITS/);
   for (const level of ["ALL", "DEBUG", "INFO", "WARN", "ERROR"]) {
-    assert.match(readFileSync(new URL("../../src/lib/bot-logs.ts", import.meta.url), "utf8"), new RegExp(`"${level}"`));
+    assert.match(
+      readFileSync(new URL("../../src/lib/bot-logs.ts", import.meta.url), "utf8"),
+      new RegExp(`"${level}"`),
+    );
   }
   for (const limit of ["50", "100", "200", "500"]) {
-    assert.match(readFileSync(new URL("../../src/lib/bot-logs.ts", import.meta.url), "utf8"), new RegExp(`\\b${limit}\\b`));
+    assert.match(
+      readFileSync(new URL("../../src/lib/bot-logs.ts", import.meta.url), "utf8"),
+      new RegExp(`\\b${limit}\\b`),
+    );
   }
 });
 

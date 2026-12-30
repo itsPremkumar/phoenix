@@ -11,12 +11,12 @@
 //   GET /api/channels/providers -> {"enabled":false,"providers":[]}
 //   GET /api/channels -> 10 channels, all {enabled:false, running:false}
 import assert from "node:assert/strict";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { lucideReactUrl as lucide } from "../support/lucide-entry.mjs";
-import { readFileSync, writeFileSync, rmSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
+import { lucideReactUrl as lucide } from "../support/lucide-entry.mjs";
 import { confirmDialogStubUrl, initialLoadStubUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
@@ -24,7 +24,9 @@ const resolve = (s) => pathToFileURL(require.resolve(s)).href;
 const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const transpile = (src, extra = {}) =>
-  ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra } }).outputText;
+  ts.transpileModule(src, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra },
+  }).outputText;
 const load = (code) => import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
 // BotOpsSection mounts ConfirmDialog but these markup checks never open it;
 // the shared stub keeps its props contract without react-dom or the a11y hooks.
@@ -62,7 +64,9 @@ function stub(name, source) {
   return pathToFileURL(file).href;
 }
 
-const httpStubUrl = stub("http", `
+const httpStubUrl = stub(
+  "http",
+  `
 let live = null;
 export function __set(v) { live = v; }
 export async function get(p) { if (p === "/channels") return live.channels; if (p === "/channels/providers") return live.providers; return {}; }
@@ -70,7 +74,8 @@ export async function send() { return {}; }
 export function asList(b, k) { if (Array.isArray(b)) return b; for (const x of k) if (b && Array.isArray(b[x])) return b[x]; return []; }
 export function pick(o, k, f) { for (const x of k) if (o && o[x] !== undefined && o[x] !== null) return o[x]; return f; }
 export function errMsg(e) { return e instanceof Error ? e.message : String(e); }
-`);
+`,
+);
 
 // UI primitives import browser focus/scroll helpers. Server-rendered markup
 // tests do not exercise those effects, so supply explicit no-op hooks rather
@@ -99,10 +104,7 @@ const tabsStubUrl = stub(
 // The visibility-aware poll is real code with its own timer suite
 // (visibility.test.mjs); this markup harness only needs the binding to link,
 // so the section's import points at the real module rather than a copy.
-const visibilityStubUrl = stub(
-  "visibility",
-  transpile(read("../../src/lib/visibility.ts")),
-);
+const visibilityStubUrl = stub("visibility", transpile(read("../../src/lib/visibility.ts")));
 const patternsStubUrl = stub(
   "patterns",
   `
@@ -152,14 +154,18 @@ export function SkeletonList(props) { return h("div", { "aria-busy": "true", "da
 );
 const sectionReadBoundaryUrl = stub(
   "section-read-boundary",
-  transpile(read("../../src/components/sections/SectionReadBoundary.tsx"), { jsx: ts.JsxEmit.ReactJSX })
+  transpile(read("../../src/components/sections/SectionReadBoundary.tsx"), {
+    jsx: ts.JsxEmit.ReactJSX,
+  })
     .replace(/from "react\/jsx-runtime"/g, `from "${resolve("react/jsx-runtime")}"`)
     .replace(/from "react"/g, `from "${resolve("react")}"`)
     .replace(/from "@\/components\/patterns"/g, `from "${patternsStubUrl}"`)
     .replace(/from "@\/components\/ui"/g, `from "${sectionReadBoundaryUiUrl}"`),
 );
 
-const teamopsStubUrl = stub("teamops", `
+const teamopsStubUrl = stub(
+  "teamops",
+  `
 export async function orgChart() { return {}; }
 export async function fleetHealth() { return {}; }
 export async function killSwitchState() { return globalThis.__kill; }
@@ -170,38 +176,60 @@ export async function handoffTask() {}
 export async function matchBots() { return []; }
 export async function orgEvents() { return []; }
 export function startGroupRun() {}
-`);
+`,
+);
 
-const botsStubUrl = stub("bots", `
+const botsStubUrl = stub(
+  "bots",
+  `
 export const totalRuns = () => 0;
 export const completedRuns = () => null;
 export const failedRuns = () => null;
 export const computeFleetHealth = () => ({});
-`);
+`,
+);
 
-const timeStubUrl = stub("time", `
+const timeStubUrl = stub(
+  "time",
+  `
 export const absoluteStamp = () => "—";
 export const isRecent = () => false;
 export const PRESENCE_WINDOW_SECONDS = 90;
 export const relTime = () => "no activity recorded";
-`);
+`,
+);
 
-const projectsStubUrl = stub("projects", `export async function createProject() { return { id: "p1" }; }`);
-const apiClientStubUrl = stub("api-client", `
+const projectsStubUrl = stub(
+  "projects",
+  `export async function createProject() { return { id: "p1" }; }`,
+);
+const apiClientStubUrl = stub(
+  "api-client",
+  `
 export class ApiClientError extends Error {}
 export async function apiFetch() { return { ok: true, status: 200, json: async () => ({}) }; }
-`);
+`,
+);
 const sectionHelpersUrl = stub(
   "section-helpers",
   transpile(read("../../src/components/sections/section-helpers.ts"))
     .replace(/from "@\/lib\/http"/g, `from "${httpStubUrl}"`)
-    .replace(/from "\.\/section-tabs"/g, `from "${stub("section-tabs", "export function pickSectionTab(items, id) { return items.find((item) => item.id === id)?.id ?? null; }")}"`),
+    .replace(
+      /from "\.\/section-tabs"/g,
+      `from "${stub("section-tabs", "export function pickSectionTab(items, id) { return items.find((item) => item.id === id)?.id ?? null; }")}"`,
+    ),
 );
-const typesBotsStubUrl = stub("types-bots", `
+const typesBotsStubUrl = stub(
+  "types-bots",
+  `
 export const botDisplayName = (b) => b.display_name || b.name;
 export const botInitials = () => "?";
-`);
-const typesChatStubUrl = stub("types-chat", `export const BotProfile = undefined; export const FleetHealth = undefined;`);
+`,
+);
+const typesChatStubUrl = stub(
+  "types-chat",
+  `export const BotProfile = undefined; export const FleetHealth = undefined;`,
+);
 
 function loadComponent(rel, extraRewrites = {}) {
   let code = transpile(read(rel), { jsx: ts.JsxEmit.ReactJSX });
@@ -252,14 +280,25 @@ function loadComponent(rel, extraRewrites = {}) {
       // dies with ERR_MODULE_NOT_FOUND before any assertion runs.
       .replace(/from "@\/lib\/a11y"/g, `from "${a11yStubUrl}"`)
       .replace(/from "\.\/primitives\/Tabs"/g, `from "${tabsStubUrl}"`)
-      .replace(/from "@\/lib\/utils"/g, JSON.stringify(stub("utils", `
+      .replace(
+        /from "@\/lib\/utils"/g,
+        JSON.stringify(
+          stub(
+            "utils",
+            `
 export function cn(...parts) { return parts.filter(Boolean).join(" "); }
-`)));
+`,
+          ),
+        ),
+      );
     const { writeFileSync: ws } = require("node:fs");
     const uiFile = here("../../src/lib/__render_stub_ui.mjs");
     ws(uiFile, uiCode, "utf8");
     STUBS.set("ui", pathToFileURL(uiFile).href);
-    code = code.replace(new RegExp(uiUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"), pathToFileURL(uiFile).href);
+    code = code.replace(
+      new RegExp(uiUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"),
+      pathToFileURL(uiFile).href,
+    );
   }
   return load(code);
 }
@@ -269,7 +308,10 @@ export function cn(...parts) { return parts.filter(Boolean).join(" "); }
 // resolves, and so the same instance is shared with the assertions below.
 const channelsUrl = stub(
   "channels",
-  transpile(read("../../src/lib/channels.ts")).replace(/from\s+"\.\/http"/, `from "${httpStubUrl}"`),
+  transpile(read("../../src/lib/channels.ts")).replace(
+    /from\s+"\.\/http"/,
+    `from "${httpStubUrl}"`,
+  ),
 );
 const channelsMod = await import(channelsUrl);
 
@@ -277,10 +319,15 @@ const httpMod = await import(httpStubUrl);
 const _teamopsMod = await import(teamopsStubUrl);
 const seed = (payload) => httpMod.__set(payload);
 
-const { ChannelsSection } = await loadComponent("../../src/components/sections/ChannelsSection.tsx", {
-  'from "@/lib/channels"': `from "${channelsUrl}"`,
-});
-const { BotOpsSection, killSwitchView } = await loadComponent("../../src/components/sections/BotOpsSection.tsx");
+const { ChannelsSection } = await loadComponent(
+  "../../src/components/sections/ChannelsSection.tsx",
+  {
+    'from "@/lib/channels"': `from "${channelsUrl}"`,
+  },
+);
+const { BotOpsSection, killSwitchView } = await loadComponent(
+  "../../src/components/sections/BotOpsSection.tsx",
+);
 
 // Kept as well as the `exit` hook: this removes the stubs as soon as the suite
 // finishes (so a later file in the same run cannot accidentally resolve one),
@@ -294,7 +341,8 @@ test.after(removeStubs);
 // is still mounted to prove it wires the function into the markup.
 // Module scope: a component defined inside renderKillCard would be a new
 // component type on every call, destroying the subtree instead of updating it.
-const Badge = ({ tone, children }) => createElement("span", { "data-tone": tone ?? "default" }, children);
+const Badge = ({ tone, children }) =>
+  createElement("span", { "data-tone": tone ?? "default" }, children);
 
 const renderKillCard = async (kill) => {
   const view = killSwitchView(kill);
@@ -314,7 +362,11 @@ test("the mounted section renders the pure view rather than a hardcoded branch",
   // Proves killSwitchView is the single source the JSX reads.
   const src = read("../../src/components/sections/BotOpsSection.tsx");
   assert.match(src, /const killView = killSwitchView\(kill\)/);
-  assert.doesNotMatch(src, /kill\.active \? "is ENGAGED/, "the wording must come from killSwitchView");
+  assert.doesNotMatch(
+    src,
+    /kill\.active \? "is ENGAGED/,
+    "the wording must come from killSwitchView",
+  );
   assert.match(src, /\{killView\.heading\}/);
   assert.match(src, /tone=\{killView\.tone\}/);
   assert.ok(typeof BotOpsSection === "function", "the section still mounts");
@@ -323,11 +375,24 @@ test("the mounted section renders the pure view rather than a hardcoded branch",
 test("an unknown stop state never renders the word 'running' or a green badge", async () => {
   // This is the exact claim the old code could not make: it always read
   // `active: false`, so a green "running" badge was painted from a constant.
-  const markup = await renderKillCard({ active: null, detail: "", reason: null, paused_count: null });
+  const markup = await renderKillCard({
+    active: null,
+    detail: "",
+    reason: null,
+    paused_count: null,
+  });
   assert.match(markup, /state unknown/);
-  assert.doesNotMatch(markup, />running</, "an unknown stop must not be presented as a running team");
+  assert.doesNotMatch(
+    markup,
+    />running</,
+    "an unknown stop must not be presented as a running team",
+  );
   assert.doesNotMatch(markup, /team working normally/);
-  assert.doesNotMatch(markup, /data-tone="green"/, "an unknown stop must never wear the green badge");
+  assert.doesNotMatch(
+    markup,
+    /data-tone="green"/,
+    "an unknown stop must never wear the green badge",
+  );
   assert.match(markup, /cannot say whether the team is halted/);
 });
 
@@ -340,7 +405,12 @@ test("a confirmed OFF stop does say the team is working, in green", async () => 
 });
 
 test("an ENGAGED stop renders as stopped and names the server's reason", async () => {
-  const markup = await renderKillCard({ active: true, detail: "", reason: "operator halt", paused_count: 18 });
+  const markup = await renderKillCard({
+    active: true,
+    detail: "",
+    reason: "operator halt",
+    paused_count: 18,
+  });
   assert.match(markup, /is ENGAGED/);
   assert.match(markup, /stopped/);
   assert.match(markup, /operator halt/);
@@ -354,7 +424,11 @@ test("the three states produce three different cards", async () => {
     renderKillCard({ active: false, detail: "", reason: null, paused_count: 0 }),
     renderKillCard({ active: true, detail: "", reason: "x", paused_count: 1 }),
   ]);
-  assert.equal(new Set([unknown, off, on]).size, 3, "unknown / off / engaged must be visually distinct");
+  assert.equal(
+    new Set([unknown, off, on]).size,
+    3,
+    "unknown / off / engaged must be visually distinct",
+  );
 });
 
 /* ══ 2. The channels tab, rendered against the real client ═══════════════ */
@@ -369,9 +443,20 @@ const renderChannels = async (payload) => {
 // skeleton, and it must never assert a channel count or a running claim.
 test("the channels tab's pre-load markup claims nothing about channels", async () => {
   seed({ channels: LIVE_CHANNELS, providers: { enabled: false, providers: [] } });
-  const markup = await renderChannels({ channels: LIVE_CHANNELS, providers: { enabled: false, providers: [] } });
-  assert.doesNotMatch(markup, /Running channels/, "a claim about running channels must not precede the read");
-  assert.doesNotMatch(markup, />off</, "no per-channel badge may be painted before the read resolves");
+  const markup = await renderChannels({
+    channels: LIVE_CHANNELS,
+    providers: { enabled: false, providers: [] },
+  });
+  assert.doesNotMatch(
+    markup,
+    /Running channels/,
+    "a claim about running channels must not precede the read",
+  );
+  assert.doesNotMatch(
+    markup,
+    />off</,
+    "no per-channel badge may be painted before the read resolves",
+  );
 });
 
 /* ══ 2. The channels tab, as markup ═══════════════════════════════════ */
@@ -379,8 +464,18 @@ test("the channels tab's pre-load markup claims nothing about channels", async (
 const LIVE_CHANNELS = {
   service_running: true,
   channels: Object.fromEntries(
-    ["buzz", "dingtalk", "discord", "feishu", "github", "signal", "slack", "telegram", "wechat", "wecom"]
-      .map((n) => [n, { enabled: false, running: false }]),
+    [
+      "buzz",
+      "dingtalk",
+      "discord",
+      "feishu",
+      "github",
+      "signal",
+      "slack",
+      "telegram",
+      "wechat",
+      "wecom",
+    ].map((n) => [n, { enabled: false, running: false }]),
   ),
 };
 

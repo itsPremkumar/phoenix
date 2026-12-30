@@ -16,11 +16,8 @@
  * an empty list renders nothing at all.
  */
 
-import {
-  Bot,
-  Network,
-} from "lucide-react";
-import { subagentStatusView, type SubagentTaskListProps } from "./subagent-status";
+import { Bot, Network } from "lucide-react";
+import { type SubagentTaskListProps, subagentStatusView } from "./subagent-status";
 
 export function SwarmBoard({ tasks }: SubagentTaskListProps) {
   if (tasks.length < 2) return null;
@@ -28,10 +25,7 @@ export function SwarmBoard({ tasks }: SubagentTaskListProps) {
   const done = tasks.filter((t) => t.status !== "running").length;
 
   return (
-    <div
-      className="my-2 rounded-lg border border-border/60 bg-muted/20 p-2.5"
-      data-swarm-board
-    >
+    <div className="my-2 rounded-lg border border-border/60 bg-muted/20 p-2.5" data-swarm-board>
       <div className="mb-2 flex items-center gap-1.5 px-1 text-[11px] font-medium text-muted-foreground">
         <Network className="size-3.5" aria-hidden="true" />
         <span>
@@ -43,10 +37,7 @@ export function SwarmBoard({ tasks }: SubagentTaskListProps) {
 
       {/* Spine + parallel columns */}
       <div className="relative">
-        <div
-          className="absolute left-2 top-0 h-full w-px bg-border/70"
-          aria-hidden="true"
-        />
+        <div className="absolute left-2 top-0 h-full w-px bg-border/70" aria-hidden="true" />
         <div className="space-y-1.5">
           {tasks.map((task) => {
             const view = subagentStatusView(task.status, "done");
@@ -74,10 +65,7 @@ export function SwarmBoard({ tasks }: SubagentTaskListProps) {
                   className={`size-3 shrink-0 ${view.className} ${task.status === "running" ? "animate-spin" : ""}`}
                   aria-hidden="true"
                 />
-                <Bot
-                  className="size-3 shrink-0 text-muted-foreground/60"
-                  aria-hidden="true"
-                />
+                <Bot className="size-3 shrink-0 text-muted-foreground/60" aria-hidden="true" />
                 <span
                   className="min-w-0 flex-1 truncate text-[11px] text-foreground/85"
                   title={task.description || "Subagent"}
@@ -89,9 +77,7 @@ export function SwarmBoard({ tasks }: SubagentTaskListProps) {
                     {task.modelName}
                   </span>
                 )}
-                <span
-                  className={`shrink-0 text-[9px] font-medium ${view.className}`}
-                >
+                <span className={`shrink-0 text-[9px] font-medium ${view.className}`}>
                   {view.label}
                 </span>
               </div>

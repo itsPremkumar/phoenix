@@ -1,5 +1,5 @@
-import type * as React from "react";
 import { Building2, Hash } from "lucide-react";
+import type * as React from "react";
 import { Badge } from "@/components/ui";
 import { projectStatusText, projectStatusTone } from "@/lib/chat-shell";
 
@@ -41,7 +41,10 @@ export function ProjectDetailHeader(props: ProjectDetailHeaderProps): React.Reac
             <Badge tone={props.shapeTone} title={props.shapeTitle}>
               {props.shapeLabel}
             </Badge>
-            <Badge tone={projectStatusTone(props.status)} title={`status: ${projectStatusText(props.status)}`}>
+            <Badge
+              tone={projectStatusTone(props.status)}
+              title={`status: ${projectStatusText(props.status)}`}
+            >
               {projectStatusText(props.status)}
             </Badge>
             {props.companyLabel ? (

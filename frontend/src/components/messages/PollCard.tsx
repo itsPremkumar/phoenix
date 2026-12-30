@@ -13,7 +13,7 @@ import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { Badge, Btn } from "@/components/ui";
 import { OPERATOR, type RoomPoll } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
-import { pollCardView, type PollOptionRow } from "./poll-card";
+import { type PollOptionRow, pollCardView } from "./poll-card";
 
 export function PollCard(props: {
   poll: RoomPoll;
@@ -51,9 +51,7 @@ export function PollCard(props: {
       className={`rounded-xl border border-border/60 bg-card/50 p-3 space-y-2 ${props.className ?? ""}`}
     >
       <header className="flex items-start gap-2">
-        <p className="min-w-0 flex-1 text-xs font-bold break-words">
-          {props.poll.question}
-        </p>
+        <p className="min-w-0 flex-1 text-xs font-bold break-words">{props.poll.question}</p>
         <Badge tone={view.open ? "blue" : "gray"}>{view.status}</Badge>
       </header>
 
@@ -109,19 +107,11 @@ export function PollCard(props: {
         </span>
         <span className="flex-1" />
         {view.open && (
-          <Btn
-            variant="ghost"
-            disabled={busy}
-            onClick={() => setConfirmClose(true)}
-          >
+          <Btn variant="ghost" disabled={busy} onClick={() => setConfirmClose(true)}>
             Close poll
           </Btn>
         )}
-        {!view.open && (
-          <span className="text-xs text-muted-foreground">
-            Closed - results only
-          </span>
-        )}
+        {!view.open && <span className="text-xs text-muted-foreground">Closed - results only</span>}
       </footer>
 
       <ConfirmDialog
@@ -147,20 +137,14 @@ function PollOptionBody({ row }: { row: PollOptionRow }) {
       <span className="flex items-baseline justify-between gap-2 text-xs">
         <span className="min-w-0 truncate">
           {row.label}
-          {row.mine && (
-            <span className="ml-1 font-semibold text-primary">your vote</span>
-          )}
+          {row.mine && <span className="ml-1 font-semibold text-primary">your vote</span>}
         </span>
         <span className="shrink-0 text-muted-foreground">
           <span data-poll-count={row.count}>{row.count}</span> ·{" "}
           <span data-poll-percent={row.percent}>{row.percent}%</span>
         </span>
       </span>
-      <span
-        data-poll-bar
-        className="mt-1 block h-1.5 rounded-full bg-muted"
-        aria-hidden="true"
-      >
+      <span data-poll-bar className="mt-1 block h-1.5 rounded-full bg-muted" aria-hidden="true">
         <span
           className={`block h-full rounded-full ${
             row.mine ? "bg-agent-status-online" : "bg-primary"

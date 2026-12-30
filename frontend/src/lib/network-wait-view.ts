@@ -102,7 +102,10 @@ function isOpen(wait: ThreadNetworkWait): boolean {
  * client-computed "5m 22s" an hour later would be this browser's arithmetic
  * presented as the runtime's.
  */
-export function networkWaitBubble(wait: ThreadNetworkWait, opts: { unbounded: boolean | null; nowMs: number }): NetworkWaitBubble {
+export function networkWaitBubble(
+  wait: ThreadNetworkWait,
+  opts: { unbounded: boolean | null; nowMs: number },
+): NetworkWaitBubble {
   const { unbounded, nowMs } = opts;
   const lostAt = formatClock(wait.first_waited_at);
 
@@ -111,11 +114,12 @@ export function networkWaitBubble(wait: ThreadNetworkWait, opts: { unbounded: bo
       id: wait.wait_id,
       kind: "waiting",
       title: "Connectivity lost",
-      detail: unbounded === true
-        ? "I'm waiting for the internet to come back. Nothing was lost — I'll pick this up automatically as soon as it does, for as long as it takes."
-        : unbounded === false
-          ? "I'm waiting for the internet to come back and will resume automatically. This deployment gives up after a set number of attempts."
-          : "I'm waiting for the internet to come back and will resume automatically. This deployment has not reported whether it will give up after a set number of attempts.",
+      detail:
+        unbounded === true
+          ? "I'm waiting for the internet to come back. Nothing was lost — I'll pick this up automatically as soon as it does, for as long as it takes."
+          : unbounded === false
+            ? "I'm waiting for the internet to come back and will resume automatically. This deployment gives up after a set number of attempts."
+            : "I'm waiting for the internet to come back and will resume automatically. This deployment has not reported whether it will give up after a set number of attempts.",
       lostAt,
       backAt: null,
       waited: liveElapsed(wait.first_waited_at, nowMs),
@@ -133,10 +137,9 @@ export function networkWaitBubble(wait: ThreadNetworkWait, opts: { unbounded: bo
       id: wait.wait_id,
       kind: "gave_up",
       title: "Waiting stopped",
-      detail:
-        wait.last_error
-          ? `Waiting for the internet stopped after this session ran out of resume attempts: ${wait.last_error}`
-          : "Waiting for the internet stopped after this session ran out of resume attempts.",
+      detail: wait.last_error
+        ? `Waiting for the internet stopped after this session ran out of resume attempts: ${wait.last_error}`
+        : "Waiting for the internet stopped after this session ran out of resume attempts.",
       lostAt,
       backAt: formatClock(wait.terminal_at),
       waited: null,
@@ -154,7 +157,9 @@ export function networkWaitBubble(wait: ThreadNetworkWait, opts: { unbounded: bo
   // rather than being snapped to a word this build never sent.
   const endedAt = formatClock(wait.terminal_at);
   const waited = settledDuration(wait);
-  const resumeNote = wait.resumed_from_run_id ? "Picking up where I left off." : "The wait ended; the run was not relaunched.";
+  const resumeNote = wait.resumed_from_run_id
+    ? "Picking up where I left off."
+    : "The wait ended; the run was not relaunched.";
   return {
     id: wait.wait_id,
     kind: "resumed",
@@ -242,7 +247,8 @@ export function networkWaitTimeline(
         // The server's own reason. `detail` is the explanatory sentence it sent
         // for exactly this deployment shape; falling back to a generic line
         // would discard the one fact that tells an operator what to fix.
-        detail: data.detail || data.reason || "This process does not record per-thread outage timelines.",
+        detail:
+          data.detail || data.reason || "This process does not record per-thread outage timelines.",
         lostAt: null,
         backAt: null,
         waited: null,

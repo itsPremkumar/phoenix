@@ -3,14 +3,25 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 
-const source = readFileSync(new URL("../../src/components/lion-pet/lion-pet-model.ts", import.meta.url), "utf8");
+const source = readFileSync(
+  new URL("../../src/components/lion-pet/lion-pet-model.ts", import.meta.url),
+  "utf8",
+);
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 });
-const pet = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const pet = await import(
+  `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`
+);
 
-const componentSource = readFileSync(new URL("../../src/components/lion-pet/LionPet.tsx", import.meta.url), "utf8");
-const styleSource = readFileSync(new URL("../../src/components/lion-pet/lion-pet.css", import.meta.url), "utf8");
+const componentSource = readFileSync(
+  new URL("../../src/components/lion-pet/LionPet.tsx", import.meta.url),
+  "utf8",
+);
+const styleSource = readFileSync(
+  new URL("../../src/components/lion-pet/lion-pet.css", import.meta.url),
+  "utf8",
+);
 const chatSource = [
   readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
   readFileSync(new URL("../../src/components/chat/use-send-message.ts", import.meta.url), "utf8"),
@@ -18,13 +29,25 @@ const chatSource = [
   // send-path split; the same regexes now read it there.
   readFileSync(new URL("../../src/components/chat/send-run-session.ts", import.meta.url), "utf8"),
 ].join("\n");
-const navHeaderSource = readFileSync(new URL("../../src/components/chat/WorkspaceNavHeader.tsx", import.meta.url), "utf8");
-const inspectorColumnSource = readFileSync(new URL("../../src/components/chat/ChatInspectorColumn.tsx", import.meta.url), "utf8");
+const navHeaderSource = readFileSync(
+  new URL("../../src/components/chat/WorkspaceNavHeader.tsx", import.meta.url),
+  "utf8",
+);
+const inspectorColumnSource = readFileSync(
+  new URL("../../src/components/chat/ChatInspectorColumn.tsx", import.meta.url),
+  "utf8",
+);
 
 test("companion hit area follows its responsive shell size", () => {
   assert.match(styleSource, /\.lion-pet-hit-area\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;/s);
-  assert.match(styleSource, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.lion-pet-shell\s*\{[^}]*width:\s*min\(132px,\s*32vw\)/);
-  assert.match(styleSource, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.lion-pet-bubble\s*\{[^}]*max-width:\s*min\(180px,\s*calc\(100vw - 32px\)\)/);
+  assert.match(
+    styleSource,
+    /@media\s*\(max-width:\s*640px\)[\s\S]*?\.lion-pet-shell\s*\{[^}]*width:\s*min\(132px,\s*32vw\)/,
+  );
+  assert.match(
+    styleSource,
+    /@media\s*\(max-width:\s*640px\)[\s\S]*?\.lion-pet-bubble\s*\{[^}]*max-width:\s*min\(180px,\s*calc\(100vw - 32px\)\)/,
+  );
 });
 
 test("lion settings are bounded and local-first", () => {
@@ -56,8 +79,19 @@ test("lion state messages are friendly and do not require prompt content", () =>
   assert.equal(pet.lionPetActionMessage("jump"), "Up, up, and over the next task.");
   assert.equal(pet.lionPetActionMessage("hunt"), "I am studying the problem from every angle.");
   assert.deepEqual(pet.LION_PET_ACTIONS, [
-    "idle", "walk", "run", "jump", "roar", "pounce", "play", "sleep", "stretch",
-    "prowl", "hunt", "shake", "spin",
+    "idle",
+    "walk",
+    "run",
+    "jump",
+    "roar",
+    "pounce",
+    "play",
+    "sleep",
+    "stretch",
+    "prowl",
+    "hunt",
+    "shake",
+    "spin",
   ]);
   assert.equal(pet.isLionSkinId("midnight"), true);
   assert.equal(pet.isLionSkinId("not-a-skin"), false);
@@ -116,7 +150,10 @@ test("the pet is a fixed, local companion without a remote asset URL", () => {
 });
 
 test("stored companion positions are corrected after browser settings hydrate", () => {
-  assert.match(componentSource, /if \(!hydrated \|\| !shell \|\| !settings\.visible \|\| settings\.desktopOverlay\) return/);
+  assert.match(
+    componentSource,
+    /if \(!hydrated \|\| !shell \|\| !settings\.visible \|\| settings\.desktopOverlay\) return/,
+  );
   assert.match(componentSource, /\}, \[hydrated, settings\.visible, settings\.desktopOverlay\]\);/);
 });
 
@@ -159,7 +196,11 @@ test("a pet sitting on the composer is moved off it", () => {
     top: 797 - 187 - 193,
     bottom: 797 - 187,
   });
-  assert.equal(pet.lionPetOverlaps(rect(safe), composer), false, `still overlapping at right=${safe}`);
+  assert.equal(
+    pet.lionPetOverlaps(rect(safe), composer),
+    false,
+    `still overlapping at right=${safe}`,
+  );
 });
 
 test("a pet already clear is left exactly where it is", () => {
@@ -172,7 +213,11 @@ test("a pet already clear is left exactly where it is", () => {
     petBottom: 12,
     keepOut: { left: 279, right: 889, top: 494, bottom: 530 },
   });
-  assert.equal(out, 12, "a clear position must not be nudged - that would make the pet drift on every resize");
+  assert.equal(
+    out,
+    12,
+    "a clear position must not be nudged - that would make the pet drift on every resize",
+  );
 });
 
 test("the companion moves below a full-width workspace header instead of obscuring navigation", () => {
@@ -199,8 +244,14 @@ test("the companion moves below a full-width workspace header instead of obscuri
 });
 
 test("global, project, and section navigation headers are companion keep-outs", () => {
-  const topBar = readFileSync(new URL("../../src/components/chat-shell/WorkspaceTopBar.tsx", import.meta.url), "utf8");
-  const contextHeader = readFileSync(new URL("../../src/components/chat-shell/ProjectContextHeader.tsx", import.meta.url), "utf8");
+  const topBar = readFileSync(
+    new URL("../../src/components/chat-shell/WorkspaceTopBar.tsx", import.meta.url),
+    "utf8",
+  );
+  const contextHeader = readFileSync(
+    new URL("../../src/components/chat-shell/ProjectContextHeader.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(topBar, /<header[^>]*data-lion-pet-keepout/);
   assert.match(contextHeader, /data-shell="project-context"[^>]*data-lion-pet-keepout/);
   assert.match(chatSource, /\{view !== "chat" && \(\s*<WorkspaceNavHeader/);
@@ -215,7 +266,7 @@ test("the companion yields to the transcript so it cannot cover answers", () => 
   );
   assert.match(
     inspectorColumnSource,
-    /<aside data-lion-pet-keepout="" className="w-80 shrink-0 h-full hidden lg:block overflow-hidden">\s*<ProjectDetailPanel/,
+    /<aside\s+data-lion-pet-keepout=""\s+className="w-80 shrink-0 h-full hidden lg:block overflow-hidden"\s*>\s*<ProjectDetailPanel/,
     "the project inspector must be measured so it cannot cover project controls",
   );
 });
@@ -230,7 +281,14 @@ test("no keep-out, or no viewport, leaves the requested position untouched", () 
     petBottom: 100,
   };
   assert.equal(pet.resolveLionPetSafeRight({ ...base, keepOut: null }), 400);
-  assert.equal(pet.resolveLionPetSafeRight({ ...base, viewportWidth: 0, keepOut: { left: 0, right: 10, top: 0, bottom: 10 } }), 400);
+  assert.equal(
+    pet.resolveLionPetSafeRight({
+      ...base,
+      viewportWidth: 0,
+      keepOut: { left: 0, right: 10, top: 0, bottom: 10 },
+    }),
+    400,
+  );
 });
 
 test("an unreachable keep-out does not hide the pet", () => {
@@ -264,16 +322,24 @@ test("the safe offset never leaves the viewport", () => {
 });
 
 test("the keep-out element is the composer, and every path that moves the pet goes through the guard", () => {
-  const composerSource = readFileSync(new URL("../../src/components/Composer.tsx", import.meta.url), "utf8");
-  assert.match(composerSource, /data-lion-pet-keepout/, "the composer must be marked as a keep-out region");
+  const composerSource = readFileSync(
+    new URL("../../src/components/Composer.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    composerSource,
+    /data-lion-pet-keepout/,
+    "the composer must be marked as a keep-out region",
+  );
 
   // Travel commit, drag, and mount/resize must each be corrected - a single
   // guarded path still lets the other two park the pet on the input. The mount
   // path uses the two-axis resolver because the horizontal sweep alone cannot
   // clear the real layout; the other two stay horizontal so a drag or a wander
   // never teleports the pet vertically.
-  const guarded = (componentSource.match(/resolveLionPetSafeRight\(/g) || []).length
-    + (componentSource.match(/resolveLionPetPlacement\(/g) || []).length;
+  const guarded =
+    (componentSource.match(/resolveLionPetSafeRight\(/g) || []).length +
+    (componentSource.match(/resolveLionPetPlacement\(/g) || []).length;
   assert.equal(guarded, 3, `expected travel, drag and mount correction, found ${guarded}`);
   assert.match(componentSource, /findLionPetKeepOuts\(document\)/);
   assert.match(componentSource, /addEventListener\("resize"/);
@@ -289,15 +355,30 @@ test("the drag measures layout once at drag start and writes once per frame", ()
     componentSource.indexOf("const onPointerUp"),
   );
   assert.ok(drag.includes("const onPointerMove"), "expected both drag handlers");
-  assert.match(drag, /keepOut: findLionPetKeepOuts\(document\),/, "drag start snapshots the keep-out rects");
+  assert.match(
+    drag,
+    /keepOut: findLionPetKeepOuts\(document\),/,
+    "drag start snapshots the keep-out rects",
+  );
   const move = drag.slice(drag.indexOf("const onPointerMove"));
-  assert.doesNotMatch(move, /getBoundingClientRect\(/, "a rect read per pointermove forces a reflow per move");
-  assert.doesNotMatch(move, /findLionPetKeepOuts\(/, "keep-outs are measured at drag start, not per move");
+  assert.doesNotMatch(
+    move,
+    /getBoundingClientRect\(/,
+    "a rect read per pointermove forces a reflow per move",
+  );
+  assert.doesNotMatch(
+    move,
+    /findLionPetKeepOuts\(/,
+    "keep-outs are measured at drag start, not per move",
+  );
   assert.match(move, /requestAnimationFrame\(/, "the position write is coalesced into one frame");
 });
 
 test("the companion's resize listener is passive and coalesced into one frame", () => {
-  assert.match(componentSource, /window\.addEventListener\("resize", scheduleNudge, \{ passive: true \}\)/);
+  assert.match(
+    componentSource,
+    /window\.addEventListener\("resize", scheduleNudge, \{ passive: true \}\)/,
+  );
   assert.match(componentSource, /window\.removeEventListener\("resize", scheduleNudge\)/);
   assert.match(componentSource, /nudgeFrame = requestAnimationFrame\(/);
 });
@@ -312,7 +393,16 @@ test("the companion's resize listener is passive and coalesced into one frame", 
  * copy.
  */
 test("an open dialog is a keep-out region", () => {
-  const dialog = { getBoundingClientRect: () => ({ left: 464, right: 912, top: 0, bottom: 670, width: 448, height: 670 }) };
+  const dialog = {
+    getBoundingClientRect: () => ({
+      left: 464,
+      right: 912,
+      top: 0,
+      bottom: 670,
+      width: 448,
+      height: 670,
+    }),
+  };
   const doc = {
     // No marked element: this is the drawer case, not the composer/sidebar case.
     querySelector: () => null,
@@ -338,15 +428,37 @@ test("an open dialog is a keep-out region", () => {
     top: 670 - 227 - 193,
     bottom: 670 - 227,
   });
-  assert.equal(pet.lionPetOverlaps(petRect(safe), rects[0]), false, `still inside the drawer at right=${safe}`);
+  assert.equal(
+    pet.lionPetOverlaps(petRect(safe), rects[0]),
+    false,
+    `still inside the drawer at right=${safe}`,
+  );
 });
 
 test("every keep-out counts, not just the first", () => {
   // The composer and the sidebar footer are two separate regions and the pet
   // must clear BOTH. A single-rect keep-out silently ignored the second, which
   // is how the pet ended up on top of Backup and Restore.
-  const composer = { getBoundingClientRect: () => ({ left: 268, right: 988, top: 483, bottom: 651, width: 720, height: 168 }) };
-  const sidebar = { getBoundingClientRect: () => ({ left: 0, right: 307, top: 560, bottom: 670, width: 307, height: 110 }) };
+  const composer = {
+    getBoundingClientRect: () => ({
+      left: 268,
+      right: 988,
+      top: 483,
+      bottom: 651,
+      width: 720,
+      height: 168,
+    }),
+  };
+  const sidebar = {
+    getBoundingClientRect: () => ({
+      left: 0,
+      right: 307,
+      top: 560,
+      bottom: 670,
+      width: 307,
+      height: 110,
+    }),
+  };
   const doc = {
     querySelector: () => null,
     querySelectorAll: (sel) => (String(sel).includes("role") ? [] : [composer, sidebar]),
@@ -357,14 +469,23 @@ test("every keep-out counts, not just the first", () => {
   // Sweep every reachable offset and require a position clear of both.
   let cleared = 0;
   for (let right = 0; right <= 912 - 190; right += 1) {
-    const rect = { left: 912 - right - 190, right: 912 - right, top: 670 - 227 - 193, bottom: 670 - 227 };
+    const rect = {
+      left: 912 - right - 190,
+      right: 912 - right,
+      top: 670 - 227 - 193,
+      bottom: 670 - 227,
+    };
     if (!pet.lionPetOverlapsAny(rect, rects)) cleared += 1;
   }
   assert.ok(cleared > 0, "there is no position clear of both regions, so the guard cannot help");
 
   // The helper the guard uses must agree with that count.
   const bad = { left: 10, right: 200, top: 580, bottom: 700 };
-  assert.equal(pet.lionPetOverlapsAny(bad, rects), true, "the sidebar region alone must be enough to disqualify");
+  assert.equal(
+    pet.lionPetOverlapsAny(bad, rects),
+    true,
+    "the sidebar region alone must be enough to disqualify",
+  );
 });
 
 test("an absent or unlaid-out region contributes nothing", () => {
@@ -372,7 +493,18 @@ test("an absent or unlaid-out region contributes nothing", () => {
   assert.deepEqual(pet.findLionPetKeepOuts({ querySelectorAll: () => [] }), []);
   // A collapsed element is not a region, and must not pin the pet in a corner.
   const collapsed = pet.findLionPetKeepOuts({
-    querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }) }],
+    querySelectorAll: () => [
+      {
+        getBoundingClientRect: () => ({
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          width: 0,
+          height: 0,
+        }),
+      },
+    ],
   });
   assert.deepEqual(collapsed, []);
 });
@@ -387,29 +519,66 @@ test("a single rect is still accepted, and a null keep-out changes nothing", () 
     petBottom: 187,
   };
   const one = { left: 279, right: 889, top: 494, bottom: 530 };
-  assert.equal(pet.resolveLionPetSafeRight({ ...base, keepOut: one }), pet.resolveLionPetSafeRight({ ...base, keepOut: [one] }));
+  assert.equal(
+    pet.resolveLionPetSafeRight({ ...base, keepOut: one }),
+    pet.resolveLionPetSafeRight({ ...base, keepOut: [one] }),
+  );
   assert.equal(pet.resolveLionPetSafeRight({ ...base, keepOut: null }), 400);
-  assert.equal(pet.resolveLionPetSafeRight({ ...base, keepOut: [] }), 400, "an empty list is no region at all");
+  assert.equal(
+    pet.resolveLionPetSafeRight({ ...base, keepOut: [] }),
+    400,
+    "an empty list is no region at all",
+  );
 });
 
 test("the component notices a drawer opening, and a drawer has dialog semantics", () => {
   // A ResizeObserver on the composer never fires when a drawer opens: the
   // drawer appears without the composer changing size. Without this the pet
   // stays inside the panel until something else happens to resize the composer.
-  assert.match(componentSource, /new MutationObserver\(/, "opening a drawer must re-check the pet's position");
+  assert.match(
+    componentSource,
+    /new MutationObserver\(/,
+    "opening a drawer must re-check the pet's position",
+  );
   assert.match(componentSource, /mutations\.observe\(/);
-  assert.match(componentSource, /mutations\?\.disconnect\(\)/, "and the observer must be torn down");
-  assert.match(componentSource, /keepOutSelector = '\[data-lion-pet-keepout\], \[role="dialog"\], \[aria-modal="true"\], dialog\[open\]'/);
+  assert.match(
+    componentSource,
+    /mutations\?\.disconnect\(\)/,
+    "and the observer must be torn down",
+  );
+  assert.match(
+    componentSource,
+    /keepOutSelector\s*=\s*'\[data-lion-pet-keepout\], \[role="dialog"\], \[aria-modal="true"\], dialog\[open\]'/,
+  );
   assert.match(componentSource, /observedKeepOuts = new Set<Element>\(\)/);
-  assert.match(componentSource, /observer\?\.unobserve\(element\)/, "removed regions must leave the resize observer");
-  assert.match(componentSource, /observer\?\.observe\(element\)/, "every newly discovered region must be observed");
-  assert.match(componentSource, /syncObservedKeepOuts\(\);\s+nudgeClear\(\);/, "DOM changes must reconcile regions before rechecking placement");
-  assert.match(componentSource, /petShell\.contains\(target\)/, "companion-owned mutations must not trigger a correction loop");
+  assert.match(
+    componentSource,
+    /observer\?\.unobserve\(element\)/,
+    "removed regions must leave the resize observer",
+  );
+  assert.match(
+    componentSource,
+    /observer\?\.observe\(element\)/,
+    "every newly discovered region must be observed",
+  );
+  assert.match(
+    componentSource,
+    /syncObservedKeepOuts\(\);\s+nudgeClear\(\);/,
+    "DOM changes must reconcile regions before rechecking placement",
+  );
+  assert.match(
+    componentSource,
+    /petShell\.contains\(target\)/,
+    "companion-owned mutations must not trigger a correction loop",
+  );
 
   // The bot panel is a native <dialog open> now: the element carries the
   // dialog role itself, so nothing has to hand-roll it, and the companion's
   // keep-out selector still matches it through aria-modal.
-  const panel = readFileSync(new URL("../../src/components/bots/BotDetailPanel.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(
+    new URL("../../src/components/bots/BotDetailPanel.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(panel, /<dialog\b[^>]*\sopen\b/, "the bot detail drawer is a native dialog");
   assert.doesNotMatch(panel, /role="dialog"/, "the native element already carries the role");
   assert.match(panel, /aria-modal="true"/);
@@ -420,16 +589,29 @@ test("the component notices a drawer opening, and a drawer has dialog semantics"
 test("the sidebar footer is a keep-out, so Backup and Restore stay clickable", () => {
   // Live hit-test: the pet's rect intersected both buttons. They move the whole
   // conversation archive, so being unclickable is not cosmetic.
-  const sidebar = readFileSync(new URL("../../src/components/ThreadSidebar.tsx", import.meta.url), "utf8");
-  assert.match(sidebar, /data-lion-pet-keepout/, "the sidebar footer must be marked as a keep-out region");
+  const sidebar = readFileSync(
+    new URL("../../src/components/ThreadSidebar.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    sidebar,
+    /data-lion-pet-keepout/,
+    "the sidebar footer must be marked as a keep-out region",
+  );
   assert.match(sidebar, /Backup/, "the marked footer is the one holding Backup");
   assert.match(sidebar, /Restore/, "and Restore");
 });
 
 test("the bot profile and new-conversation controls are companion keep-outs", () => {
-  const rail = readFileSync(new URL("../../src/components/chat-shell/BotWorkspaceRail.tsx", import.meta.url), "utf8");
+  const rail = readFileSync(
+    new URL("../../src/components/chat-shell/BotWorkspaceRail.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(rail, /<section data-lion-pet-keepout="" className="p-3 bg-card\/30 space-y-2">/);
-  assert.match(rail, /data-lion-pet-keepout=""\s+className="p-3 space-y-1\.5"\s+aria-label="Standalone conversations"/);
+  assert.match(
+    rail,
+    /data-lion-pet-keepout=""\s+className="p-3 space-y-1\.5"\s+aria-label="Standalone conversations"/,
+  );
   // `findLionPetKeepOuts()` selects on the attribute alone, so what matters is
   // that the project list still carries the marker beside its identity — the
   // class is layout, and pinning it here would bar the sidebar from ever

@@ -21,8 +21,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const nav = read("../../src/components/NavTabs.tsx");
 const views = read("../../src/lib/workspace-view.ts");
@@ -47,9 +46,9 @@ const registryBlock = views.slice(
   views.indexOf("export const VIEW_REGISTRY"),
   views.indexOf("] as const"),
 );
-const registryEntries = [...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g)].map(
-  (m) => ({ id: m[1], chunk: m[2] }),
-);
+const registryEntries = [
+  ...registryBlock.matchAll(/\bid: "([a-z][a-z-]*)",([\s\S]*?)(?=\bid: "[a-z][a-z-]*",|\s*$)/g),
+].map((m) => ({ id: m[1], chunk: m[2] }));
 const entryFor = (id) => registryEntries.find((e) => e.id === id);
 function tabOrderOf(id) {
   const entry = entryFor(id);
@@ -62,11 +61,7 @@ function tabOrderOf(id) {
 test("Projects is a top-level tab, not something behind More Views", () => {
   const entry = entryFor("projects");
   assert.ok(entry, "projects still declares a registry tab entry");
-  assert.match(
-    entry.chunk,
-    /isPrimary: true/,
-    "the Projects tab must be in the primary row",
-  );
+  assert.match(entry.chunk, /isPrimary: true/, "the Projects tab must be in the primary row");
   // A `projects` tab that was primary AND still listed in the dropdown would
   // render twice; the registry is the single source for both surfaces.
   assert.equal(
@@ -86,7 +81,8 @@ test("Projects sits between the Bots and Board tabs", () => {
     .filter((e) => /isPrimary: true/.test(e.chunk))
     .sort(
       (a, b) =>
-        Number(a.chunk.match(/tabOrder: (\d+)/)?.[1]) - Number(b.chunk.match(/tabOrder: (\d+)/)?.[1]),
+        Number(a.chunk.match(/tabOrder: (\d+)/)?.[1]) -
+        Number(b.chunk.match(/tabOrder: (\d+)/)?.[1]),
     )
     .map((e) => e.id);
   assert.deepEqual(
@@ -115,12 +111,12 @@ test("the Projects tab is registered in all three places a view must be", () => 
   // in `dynamic(...)` and renders this bespoke branch through the map.
   assert.match(
     sectionLoaders,
-    /import\("@\/components\/sections\/ProjectsSection"\)\.then\(\(m\) => \(\{ default: m\.ProjectsSection \}\)\)/,
+    /import\("@\/components\/sections\/ProjectsSection"\)\.then\(\(m\) => \(\{\s*default: m\.ProjectsSection,?\s*\}\)\)/,
   );
   assert.match(chatView, /SECTION_LOADERS\[entry\.id\]/);
   assert.match(chatView, /dynamic\(load/);
   assert.match(chatView, /view === "projects"/);
-  assert.match(chatView, /<RegistrySection id="projects"/);
+  assert.match(chatView, /<RegistrySection\s+id="projects"/);
 });
 
 // ---------------------------------------------------------------- the listing
@@ -129,19 +125,13 @@ test("the tab badge counts real projects, not the bot roster", () => {
   // The Bots tab already shows a badge from `bots.length`. Projects must show
   // its own count from the project list, so an empty installation reads 0
   // projects rather than inheriting a bot count.
-  assert.match(
-    chatView,
-    /badge=\{\{ bots: bots\.length[^}]*projects: projects\.length/,
-  );
+  assert.match(chatView, /badge=\{\{ bots: bots\.length[^}]*projects: projects\.length/);
 });
 
 test("single-agent and team-crew projects are distinguished from the roster", () => {
   // The distinction is the server's, not a guess from the name: the crew service
   // provisions a shared room at the SECOND member, so >=2 is a crew.
-  assert.match(
-    projectsSection,
-    /type ProjectShape = "crew" \| "solo" \| "empty" \| "unknown"/,
-  );
+  assert.match(projectsSection, /type ProjectShape = "crew" \| "solo" \| "empty" \| "unknown"/);
   assert.match(projectsSection, /members\.length === 1 \? "solo" : "crew"/);
   // And the unreadable case is its own state: a failed roster read must never be
   // painted as a deliberately single-agent project.
@@ -264,10 +254,7 @@ test("the deep surface is handed the project that was opened", () => {
   // The Workforce view owns the mutating controls and keeps its own picker that
   // defaults to the first project, so "Live controls" must select this project
   // rather than merely switching views.
-  assert.match(
-    projectsSection,
-    /onOpenLiveProject=\{props\.onOpenLiveProject\}/,
-  );
+  assert.match(projectsSection, /onOpenLiveProject=\{props\.onOpenLiveProject\}/);
   assert.match(chatView, /setFocusedProjectId\(projectId\)/);
   assert.match(
     inspector,
@@ -330,20 +317,13 @@ test("the inspector covers the whole project end to end", () => {
     "MetaCompilerPanel",
     "PerpetualPanel",
   ]) {
-    assert.match(
-      inspector,
-      new RegExp(`function ${piece}\\b`),
-      `${piece} is missing`,
-    );
+    assert.match(inspector, new RegExp(`function ${piece}\\b`), `${piece} is missing`);
   }
 });
 
 test("a conversation in the drill-down opens in the chat view", () => {
   assert.match(projectsSection, /onOpenThread=\{props\.onOpenThread\}/);
-  assert.match(
-    inspector,
-    /onClick=\{\(\) => props\.onOpenThread\(t\.thread_id\)\}/,
-  );
+  assert.match(inspector, /onClick=\{\(\) => props\.onOpenThread\(t\.thread_id\)\}/);
 });
 
 test("the inspector is read-only and never claims to mutate", () => {
@@ -352,10 +332,7 @@ test("the inspector is read-only and never claims to mutate", () => {
   // `errMsg` is the only thing it takes from lib/http — never `send`, which is
   // the only write helper the transport exposes.
   assert.match(inspector, /import \{ errMsg \} from "@\/lib\/http"/);
-  assert.doesNotMatch(
-    inspector,
-    /import \{[^}]*\bsend\b[^}]*\} from "@\/lib\/http"/,
-  );
+  assert.doesNotMatch(inspector, /import \{[^}]*\bsend\b[^}]*\} from "@\/lib\/http"/);
   assert.doesNotMatch(inspector, /\bsend\s*[(<]/);
   assert.doesNotMatch(inspector, /method:\s*"(POST|PATCH|PUT|DELETE)"/);
 });
@@ -368,10 +345,7 @@ test("the inspector never paints an unread or unknown value as a healthy one", (
   // `last_verified: null` is never verified.
   assert.match(inspector, /never verified/);
   // The kill switch is tri-state; an unreported state cannot wear the "off" green.
-  assert.match(
-    inspector,
-    /active === true \? "red" : active === false \? "green" : "gray"/,
-  );
+  assert.match(inspector, /active === true \? "red" : active === false \? "green" : "gray"/);
   assert.match(inspector, /unknown — not a healthy/);
   // A failed section is named with the server's reason, and a partial read is
   // disclosed up front rather than presenting itself as the whole project.
@@ -393,10 +367,7 @@ test("the three room states stay distinguishable in the drill-down", () => {
   // Absent (solo), parked, and unreadable are opposite claims about the same
   // field. The client rejects on unreadable; the panel shows the other two.
   assert.match(inspector, /room\.parked === true/, "parked is its own state");
-  assert.match(
-    inspector,
-    /No room yet — a shared room opens once this project has 2 agents/,
-  );
+  assert.match(inspector, /No room yet — a shared room opens once this project has 2 agents/);
   assert.match(
     inspector,
     /parked: not reported/,
@@ -407,14 +378,8 @@ test("the three room states stay distinguishable in the drill-down", () => {
 test("a refresh in flight disables itself", () => {
   // The inspector re-reads seventeen routes; a double-click must not open two
   // reads of every one of them.
-  assert.match(
-    inspector,
-    /const \[refreshing, setRefreshing\] = useState\(false\)/,
-  );
-  assert.match(
-    inspector,
-    /onClick=\{\(\) => void load\(\)\} disabled=\{refreshing\}/,
-  );
+  assert.match(inspector, /const \[refreshing, setRefreshing\] = useState\(false\)/);
+  assert.match(inspector, /onClick=\{\(\) => void load\(\)\} disabled=\{refreshing\}/);
   assert.match(inspector, /finally \{[\s\S]{0,120}setRefreshing\(false\)/);
 });
 

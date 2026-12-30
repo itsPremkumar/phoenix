@@ -76,7 +76,8 @@ function row(raw: Record<string, unknown>): ContextWindowRow {
     reservedTokens: num(raw["reserved_tokens"]),
     clamped: bool(raw["clamped"]),
     reason: str(raw["reason"], "not_reported"),
-    escalationCandidate: typeof raw["escalation_candidate"] === "string" ? raw["escalation_candidate"] : null,
+    escalationCandidate:
+      typeof raw["escalation_candidate"] === "string" ? raw["escalation_candidate"] : null,
   };
 }
 
@@ -104,7 +105,9 @@ export function toContextWindows(payload: unknown): ContextWindows {
     reported: p["reported"] === true,
     reason: str(p["reason"], "not_reported"),
     // `null` is "the Gateway sent no list", which is distinct from `[]`.
-    models: Array.isArray(rawModels) ? rawModels.map((m) => row((m ?? {}) as Record<string, unknown>)) : null,
+    models: Array.isArray(rawModels)
+      ? rawModels.map((m) => row((m ?? {}) as Record<string, unknown>))
+      : null,
     escalationEnabled: bool(p["escalation_enabled"]),
     notes,
   };
@@ -174,7 +177,8 @@ export interface ModelWindowView {
  */
 export function modelWindowView(r: ContextWindowRow): ModelWindowView {
   const declared = r.declaredInputWindow;
-  const reservedText = r.reservedTokens === null ? "not reported" : r.reservedTokens.toLocaleString();
+  const reservedText =
+    r.reservedTokens === null ? "not reported" : r.reservedTokens.toLocaleString();
   if (declared === null) {
     return {
       name: r.name,
@@ -190,7 +194,8 @@ export function modelWindowView(r: ContextWindowRow): ModelWindowView {
   return {
     name: r.name,
     declaredText: declared.toLocaleString(),
-    usableText: r.usableInputWindow === null ? "not reported" : r.usableInputWindow.toLocaleString(),
+    usableText:
+      r.usableInputWindow === null ? "not reported" : r.usableInputWindow.toLocaleString(),
     reservedText,
     // No larger-window comparison is sent by either envelope today, so a
     // missing candidate is "not reported" - never "none larger declared",
@@ -211,6 +216,7 @@ export function windowSummaryText(windows: ContextWindows): string {
   const total = windows.models.length;
   const undeclared = windows.models.filter((m) => m.declaredInputWindow === null).length;
   if (total === 0) return "this deployment declares no models";
-  if (undeclared === 0) return `${total} model${total === 1 ? "" : "s"}, all declaring a context window`;
+  if (undeclared === 0)
+    return `${total} model${total === 1 ? "" : "s"}, all declaring a context window`;
   return `${total - undeclared} of ${total} models declare a context window`;
 }

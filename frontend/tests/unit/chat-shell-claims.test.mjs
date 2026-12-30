@@ -25,10 +25,7 @@ const { conversationListClaim, pluralCount } = await import(
   })
 );
 
-const PANEL = new URL(
-  "../../src/components/chat-shell/ProjectDetailPanel.tsx",
-  import.meta.url
-);
+const PANEL = new URL("../../src/components/chat-shell/ProjectDetailPanel.tsx", import.meta.url);
 
 test("a failed conversation read is an error, never an empty project", () => {
   // THE DEFECT. The Overview strip tested `rows.length === 0` before the
@@ -36,31 +33,22 @@ test("a failed conversation read is an error, never an empty project", () => {
   // - a claim about the project that nothing measured.
   assert.equal(
     conversationListClaim({ loading: false, error: "Gateway unreachable", count: 0 }),
-    "error"
+    "error",
   );
 });
 
 test("a read still in flight is loading, not empty", () => {
-  assert.equal(
-    conversationListClaim({ loading: true, error: null, count: 0 }),
-    "loading"
-  );
+  assert.equal(conversationListClaim({ loading: true, error: null, count: 0 }), "loading");
   // An error outranks a concurrent loading flag: the failure is the fact.
   assert.equal(
     conversationListClaim({ loading: true, error: "Gateway unreachable", count: 0 }),
-    "error"
+    "error",
   );
 });
 
 test("only a readable, finished read may claim empty; rows otherwise", () => {
-  assert.equal(
-    conversationListClaim({ loading: false, error: null, count: 0 }),
-    "empty"
-  );
-  assert.equal(
-    conversationListClaim({ loading: false, error: null, count: 3 }),
-    "rows"
-  );
+  assert.equal(conversationListClaim({ loading: false, error: null, count: 0 }), "empty");
+  assert.equal(conversationListClaim({ loading: false, error: null, count: 3 }), "rows");
 });
 
 test("the panel routes both conversation lists through the one claim", () => {
@@ -69,22 +57,22 @@ test("the panel routes both conversation lists through the one claim", () => {
   assert.equal(
     calls.length,
     1,
-    "one claim is derived once and shared, so the two lists cannot disagree"
+    "one claim is derived once and shared, so the two lists cannot disagree",
   );
   assert.equal(
     (panel.match(/conversationClaim === "error"/g) ?? []).length,
     2,
-    "both the Overview strip and the Conversations tab render the error branch"
+    "both the Overview strip and the Conversations tab render the error branch",
   );
   assert.doesNotMatch(
     panel,
     /loadingThreads && threads === null \? \(\s*<SkeletonList/,
-    "neither list may branch on loading/emptiness before asking the helper"
+    "neither list may branch on loading/emptiness before asking the helper",
   );
   assert.doesNotMatch(
     panel,
     /threadsError \? \(\s*<Failed/,
-    "the error branch is the helper's, not an ad-hoc ternary in one list"
+    "the error branch is the helper's, not an ad-hoc ternary in one list",
   );
 });
 
@@ -97,7 +85,7 @@ test("a project switch hides the previous rows and an older read cannot overwrit
   assert.equal(
     (panel.match(/threadsSeq\.current === token/g) ?? []).length,
     2,
-    "both the success and the failure branch are guarded"
+    "both the success and the failure branch are guarded",
   );
   // The rows are keyed by the project that read them, so a switch shows the
   // loading claim immediately instead of the previous project's conversations.
@@ -117,11 +105,11 @@ test("counted nouns are singular at one and plural otherwise", () => {
 test("the project menu renders readable counts without another header selector", () => {
   const header = readFileSync(
     new URL("../../src/components/chat/ChatHeader.tsx", import.meta.url),
-    "utf8"
+    "utf8",
   );
   const menu = readFileSync(
     new URL("../../src/components/chat-shell/ProjectDropdownMenu.tsx", import.meta.url),
-    "utf8"
+    "utf8",
   );
   assert.match(menu, /pluralCount\(threadCount, "chat"\)/);
   assert.doesNotMatch(header, /pluralCount|projectThreadCount|ProjectDropdownMenu/);

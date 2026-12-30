@@ -41,20 +41,80 @@ const {
 
 /** The words a shortened label must never end on. Mirrors the module's own set. */
 const DANGLING_WORDS = new Set([
-  "and", "or", "but", "nor", "the", "a", "an", "with", "of", "to", "in", "on",
-  "for", "at", "by", "from", "as", "into", "per", "via", "that", "which", "is",
-  "are", "was", "were", "be", "been", "than", "then", "over", "under",
-  "there", "here", "where", "when", "while", "whose", "whom", "after",
-  "before", "during", "about", "against", "between", "through", "without",
-  "within", "upon", "onto", "off", "out", "up", "down", "again", "also",
-  "such", "both", "each", "any", "all", "its", "their", "our", "your", "his",
-  "her", "my", "so",
+  "and",
+  "or",
+  "but",
+  "nor",
+  "the",
+  "a",
+  "an",
+  "with",
+  "of",
+  "to",
+  "in",
+  "on",
+  "for",
+  "at",
+  "by",
+  "from",
+  "as",
+  "into",
+  "per",
+  "via",
+  "that",
+  "which",
+  "is",
+  "are",
+  "was",
+  "were",
+  "be",
+  "been",
+  "than",
+  "then",
+  "over",
+  "under",
+  "there",
+  "here",
+  "where",
+  "when",
+  "while",
+  "whose",
+  "whom",
+  "after",
+  "before",
+  "during",
+  "about",
+  "against",
+  "between",
+  "through",
+  "without",
+  "within",
+  "upon",
+  "onto",
+  "off",
+  "out",
+  "up",
+  "down",
+  "again",
+  "also",
+  "such",
+  "both",
+  "each",
+  "any",
+  "all",
+  "its",
+  "their",
+  "our",
+  "your",
+  "his",
+  "her",
+  "my",
+  "so",
 ]);
 
 const ids = (groups) => groups.map((g) => g.id);
 const values = (groups) => groups.flatMap((g) => g.options.map((o) => o.value));
-const groupOf = (groups, value) =>
-  groups.find((g) => g.options.some((o) => o.value === value));
+const groupOf = (groups, value) => groups.find((g) => g.options.some((o) => o.value === value));
 
 /** Catalog rows shaped like `SubagentDef` after the composer's filter. */
 const catalog = [
@@ -78,7 +138,8 @@ const catalog = [
   {
     name: "general-purpose",
     displayName: null,
-    description: "A capable agent for bounded exploration and action when there is clear direction.",
+    description:
+      "A capable agent for bounded exploration and action when there is clear direction.",
     source: "builtin",
   },
   { name: "bash", displayName: "bash", description: "", source: "builtin" },
@@ -122,7 +183,10 @@ test("a fragment hanging off an unclosed bracket is dropped, not cut", () => {
   );
   assert.ok(!out.includes("verdict"), `orphaned bracket fragment survived: ${JSON.stringify(out)}`);
   assert.ok(!/\(\s*…/.test(out), `a dangling opener must not survive: ${JSON.stringify(out)}`);
-  assert.equal(out, "Autonomous patch gatekeeper with API, type, regression, and convention checks…");
+  assert.equal(
+    out,
+    "Autonomous patch gatekeeper with API, type, regression, and convention checks…",
+  );
 });
 
 test("a balanced bracket inside a sentence is kept", () => {
@@ -232,7 +296,8 @@ test("an unknown source string from a newer Gateway is preserved verbatim", () =
 // ---------------------------------------------------------------------------
 
 test("quick's budget is quoted because config.example.yaml states it", () => {
-  const quick = buildDelegationGroups({ choices: null }).find((g) => g.id === "intent")
+  const quick = buildDelegationGroups({ choices: null })
+    .find((g) => g.id === "intent")
     .options.find((o) => o.value === "category:quick");
   assert.match(quick.hint, /15 turns/);
   assert.match(quick.hint, /2 min/);
@@ -318,19 +383,31 @@ test("a cut label never ends on a dangling connective", () => {
   // which reads as a broken sentence and carries less than stopping a word
   // earlier. Every real catalog cut landed on one of these words.
   assert.equal(
-    firstSentence("Autonomous patch gatekeeper with API, type, regression, and convention checks.", 64),
+    firstSentence(
+      "Autonomous patch gatekeeper with API, type, regression, and convention checks.",
+      64,
+    ),
     "Autonomous patch gatekeeper with API, type, regression…",
   );
   assert.equal(
-    firstSentence("Command execution specialist for bounded shell workflows with clear delegation benefit.", 64),
+    firstSentence(
+      "Command execution specialist for bounded shell workflows with clear delegation benefit.",
+      64,
+    ),
     "Command execution specialist for bounded shell workflows…",
   );
   assert.equal(
-    firstSentence("Autonomous root-cause analysis with fault localization and candidate patch synthesis.", 64),
+    firstSentence(
+      "Autonomous root-cause analysis with fault localization and candidate patch synthesis.",
+      64,
+    ),
     "Autonomous root-cause analysis with fault localization…",
   );
   assert.equal(
-    firstSentence("A capable agent for bounded exploration and action when there is clear delegation benefit.", 64),
+    firstSentence(
+      "A capable agent for bounded exploration and action when there is clear delegation benefit.",
+      64,
+    ),
     "A capable agent for bounded exploration and action…",
   );
   for (const description of [
@@ -358,7 +435,9 @@ test("a worker with no reported description is labelled unreported, not filled i
 });
 
 test("every option carries a non-empty label and hint", () => {
-  for (const option of buildDelegationGroups({ choices: catalog, error: "x" }).flatMap((g) => g.options)) {
+  for (const option of buildDelegationGroups({ choices: catalog, error: "x" }).flatMap(
+    (g) => g.options,
+  )) {
     assert.ok(option.label.trim().length > 0, `empty label for ${option.value}`);
     assert.ok(option.hint.trim().length > 0, `empty hint for ${option.value}`);
   }

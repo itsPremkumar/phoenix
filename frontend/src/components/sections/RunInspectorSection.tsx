@@ -1,7 +1,5 @@
 "use client";
 
-import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Boxes,
@@ -17,24 +15,28 @@ import {
   Search,
   Terminal,
 } from "lucide-react";
-import { EmptyState, ErrorBox, Badge, Btn, SkeletonList, Panel, inputCls } from "@/components/ui";
+import type React from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader, PageTabs, StateBoundary } from "@/components/patterns";
+import { toolStatusView } from "@/components/ToolPill";
+import { Badge, Btn, EmptyState, ErrorBox, inputCls, Panel, SkeletonList } from "@/components/ui";
+import { bandLabel, bandTone } from "@/lib/context-window";
 import { errMsg } from "@/lib/http";
-import { applyRunFilter, parseRunInspectorHash, runInspectorHash, runPermalink } from "@/lib/runs-inspector-picker";
-import { absoluteStamp, clockTime } from "@/lib/time";
 import { stringifyPayload } from "@/lib/json-preview";
+import { formatTokenCount } from "@/lib/runs";
 import {
+  type ArtifactArchiveManifest,
   artifactsFrom,
+  type DeliveryReceipt,
   delegationsForRun,
   deliveryFrom,
   fetchArtifactArchiveManifest,
-  fetchRecentRuns,
   fetchOlderRuns,
+  fetchRecentRuns,
   fetchRunRecord,
-  fetchRunVerification,
-  recheckRunVerification,
   fetchRunTimeline,
   fetchRunTranscript,
+  fetchRunVerification,
   fetchThreadDelegations,
   fetchThreadTokenUsage,
   fetchWorkspaceChangesForRun,
@@ -43,29 +45,32 @@ import {
   isActive,
   isTerminalDelegation,
   isTerminalSuccess,
-  runFailureFrom,
-  servingModelsFrom,
-  toolCallsFrom,
-  transcriptPrompts,
-  type ArtifactArchiveManifest,
-  type DeliveryReceipt,
   type RunArtifact,
   type RunDelegation,
   type RunFailureReport,
   type RunRecord,
   type RunVerification,
+  recheckRunVerification,
+  runFailureFrom,
   type ServingModelReport,
+  servingModelsFrom,
   type ThreadTokenUsage,
   type Timeline,
   type ToolCallRecord,
   type Transcript,
+  toolCallsFrom,
+  transcriptPrompts,
   type WorkspaceChanges,
 } from "@/lib/runs-inspector";
-import { formatTokenCount } from "@/lib/runs";
-import { bandLabel, bandTone } from "@/lib/context-window";
-import { toolStatusView } from "@/components/ToolPill";
-import { RunInspectorTimeline } from "./RunInspectorTimeline";
+import {
+  applyRunFilter,
+  parseRunInspectorHash,
+  runInspectorHash,
+  runPermalink,
+} from "@/lib/runs-inspector-picker";
+import { absoluteStamp, clockTime } from "@/lib/time";
 import type { ToolCall } from "@/types/chat";
+import { RunInspectorTimeline } from "./RunInspectorTimeline";
 
 /** Tone -> Tailwind class, mirroring the panel's own palette. */
 function pressureToneClass(band: string): string {
@@ -95,8 +100,20 @@ type Tone = "green" | "amber" | "gray" | "blue" | "purple" | "cyan" | "red" | "i
 function statusTone(status: string | null): Tone {
   if (status === null) return "gray";
   if (isTerminalSuccess(status)) return "green";
-  if (status === "running" || status === "pending" || status === "queued" || status === "in_progress") return "blue";
-  if (status === "error" || status === "failed" || status === "timed_out" || status === "interrupted") return "red";
+  if (
+    status === "running" ||
+    status === "pending" ||
+    status === "queued" ||
+    status === "in_progress"
+  )
+    return "blue";
+  if (
+    status === "error" ||
+    status === "failed" ||
+    status === "timed_out" ||
+    status === "interrupted"
+  )
+    return "red";
   return "gray";
 }
 
@@ -175,7 +192,9 @@ function Json(props: { value: unknown; label: string; maxChars?: number }) {
   const limit = props.maxChars ?? 4000;
   const body = stringifyPayload(props.value);
   if (body === null) {
-    return <p className="text-[11px] italic text-muted-foreground">{props.label} could not be read.</p>;
+    return (
+      <p className="text-[11px] italic text-muted-foreground">{props.label} could not be read.</p>
+    );
   }
   const truncated = body.length > limit;
   return (
@@ -227,12 +246,15 @@ export function RunStatusPanel(props: {
   const { record } = props;
   const active = isActive(record.status);
   const serving: ServingModelReport = props.serving ?? { models: null, differsFromRecord: false };
-  const servingLabel = serving.models === null ? null : serving.models.map((entry) => entry.model).join(", ");
+  const servingLabel =
+    serving.models === null ? null : serving.models.map((entry) => entry.model).join(", ");
   return (
     <Panel
       title="Terminal status"
       icon={<Gauge className="size-4 text-primary" />}
-      aside={<Badge tone={statusTone(record.status)}>{record.status ?? "status not reported"}</Badge>}
+      aside={
+        <Badge tone={statusTone(record.status)}>{record.status ?? "status not reported"}</Badge>
+      }
     >
       {props.error ? (
         <ErrorBox
@@ -261,8 +283,17 @@ export function RunStatusPanel(props: {
           title="response_metadata.model_name, as the provider reported it on this run's own model responses"
         />
         <Measured label="assistant" value={record.assistant_id} title="from the run record" />
-        <Measured label="trace id" value={record.trace_id} title="metadata.alpha_trace_id on the run record" />
-        <Measured label="created" value={record.created_at} render={(v) => stamp(v)} title="run record created_at" />
+        <Measured
+          label="trace id"
+          value={record.trace_id}
+          title="metadata.alpha_trace_id on the run record"
+        />
+        <Measured
+          label="created"
+          value={record.created_at}
+          render={(v) => stamp(v)}
+          title="run record created_at"
+        />
         <Measured
           label="last updated"
           value={record.updated_at}
@@ -279,8 +310,8 @@ export function RunStatusPanel(props: {
       {serving.differsFromRecord && serving.models !== null ? (
         <p className="text-[11px] text-muted-foreground">
           Those are two different names for two different things.{" "}
-          <span className="font-mono">{record.model}</span> is the configured Phoenix model this run asked for; the
-          model that produced its answers reported itself as{" "}
+          <span className="font-mono">{record.model}</span> is the configured Phoenix model this run
+          asked for; the model that produced its answers reported itself as{" "}
           {serving.models.map((entry) => entry.model).join(", ")}.
         </p>
       ) : null}
@@ -311,22 +342,32 @@ export function RunStatusPanel(props: {
               title="metadata.error_type — the exception class, which is what actually stopped the run"
             />
             <Measured label="severity" value={props.failure.severity} title="metadata.severity" />
-            <Measured label="suggested recovery" value={props.failure.recovery} title="metadata.recovery" />
+            <Measured
+              label="suggested recovery"
+              value={props.failure.recovery}
+              title="metadata.recovery"
+            />
           </div>
           {props.failure.message ? (
             <p className="text-[11px] text-muted-foreground">
               The wording attached to that code, verbatim:{" "}
-              <span className="font-mono text-foreground">&ldquo;{props.failure.message}&rdquo;</span>
+              <span className="font-mono text-foreground">
+                &ldquo;{props.failure.message}&rdquo;
+              </span>
             </p>
           ) : null}
-          {props.failure.code && props.failure.errorType && props.failure.code !== props.failure.errorType ? (
+          {props.failure.code &&
+          props.failure.errorType &&
+          props.failure.code !== props.failure.errorType ? (
             <p className="text-[11px] text-agent-status-attention">
-              One code covers several causes, so its wording is not a statement about this run. The exception that
-              actually stopped it was <span className="font-mono">{props.failure.errorType}</span> — read the type,
-              not the code&apos;s message, to know what happened. For example{" "}
+              One code covers several causes, so its wording is not a statement about this run. The
+              exception that actually stopped it was{" "}
+              <span className="font-mono">{props.failure.errorType}</span> — read the type, not the
+              code&apos;s message, to know what happened. For example{" "}
               <span className="font-mono">RUN_QUOTA_EXCEEDED</span> also claims{" "}
-              <span className="font-mono">RecursionLimit</span>, so a run that hit LangGraph&apos;s step limit is
-              reported as &ldquo;a run or token budget for this thread is exhausted&rdquo; when no budget was touched.
+              <span className="font-mono">RecursionLimit</span>, so a run that hit LangGraph&apos;s
+              step limit is reported as &ldquo;a run or token budget for this thread is
+              exhausted&rdquo; when no budget was touched.
             </p>
           ) : null}
           {props.failure.detail ? (
@@ -394,9 +435,15 @@ function transcriptReadState(transcript: Transcript | null, error: string | null
 }
 
 /** The submitted prompt(s) and the final answer, in the order they happened. */
-function ConversationPanel(props: { record: RunRecord; transcript: Transcript | null; error: string | null }) {
-  const prompts = props.transcript ? transcriptPrompts(props.transcript) : [];
-  const answer = props.transcript ? finalAnswer(props.transcript) : null;
+function ConversationPanel(props: {
+  record: RunRecord;
+  transcript: Transcript | null;
+  error: string | null;
+}) {
+  const transcript = props.transcript;
+  const prompts = transcript ? transcriptPrompts(transcript) : [];
+  const answer = transcript ? finalAnswer(transcript) : null;
+  const readState = transcriptReadState(transcript, props.error);
   return (
     <Panel title="Prompt and answer" icon={<MessagesSquare className="size-4 text-primary" />}>
       <div className="space-y-3">
@@ -409,19 +456,28 @@ function ConversationPanel(props: { record: RunRecord; transcript: Transcript | 
                 : "The run record's input is not in a readable message form, so it is not shown here."}
             </p>
           ) : props.record.input.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">The run was created with an empty message list.</p>
+            <p className="text-[11px] text-muted-foreground">
+              The run was created with an empty message list.
+            </p>
           ) : (
             <div className="space-y-1.5">
               {props.record.input.map((message) => (
-                <div key={`${message.role ?? ""}-${message.text ?? ""}`} className="rounded-xl border border-border/60 bg-muted/20 px-3 py-2">
+                <div
+                  key={`${message.role ?? ""}-${message.text ?? ""}`}
+                  className="rounded-xl border border-border/60 bg-muted/20 px-3 py-2"
+                >
                   <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                     <Badge tone="gray">{message.role ?? "role not reported"}</Badge>
                     <span>as submitted with the run</span>
                   </div>
                   {message.text !== null && message.text !== "" ? (
-                    <p className="text-[12px] mt-1.5 whitespace-pre-wrap break-words">{message.text}</p>
+                    <p className="text-[12px] mt-1.5 whitespace-pre-wrap break-words">
+                      {message.text}
+                    </p>
                   ) : (
-                    <p className="text-[11px] italic text-muted-foreground mt-1.5">This message carries no readable text.</p>
+                    <p className="text-[11px] italic text-muted-foreground mt-1.5">
+                      This message carries no readable text.
+                    </p>
                   )}
                 </div>
               ))}
@@ -431,56 +487,61 @@ function ConversationPanel(props: { record: RunRecord; transcript: Transcript | 
 
         <div className="space-y-1.5">
           <p className="text-[11px] font-semibold">
-            The user&rsquo;s {prompts.length === 1 ? "prompt" : `prompts (${prompts.length})`} as the run recorded them
+            The user&rsquo;s {prompts.length === 1 ? "prompt" : `prompts (${prompts.length})`} as
+            the run recorded them
           </p>
-          {props.error || props.transcript === null ? (
-            transcriptReadState(props.transcript, props.error)
-          ) : (
-            <TranscriptBlock entries={prompts} empty="The Gateway recorded no human input event for this run." />
+          {readState ?? (
+            <TranscriptBlock
+              entries={prompts}
+              empty="The Gateway recorded no human input event for this run."
+            />
           )}
         </div>
 
         <div className="space-y-1.5">
           <p className="text-[11px] font-semibold">The final answer</p>
-          {props.error || props.transcript === null ? (
-            transcriptReadState(props.transcript, props.error)
-          ) : answer === null ? (
-            <p className="text-[11px] text-muted-foreground">
-              {props.transcript.entries.length === 0
-                ? "The Gateway recorded no messages for this run."
-                : "The run recorded assistant steps, but none of them carries answer text."}
-            </p>
-          ) : (
-            <div className="rounded-xl border border-border/60 bg-muted/20 px-3 py-2">
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                <span className="font-mono">{answer.eventType}</span>
-                {answer.seq !== null && <span className="font-mono">seq {answer.seq}</span>}
-                {answer.model && <span className="font-mono">{answer.model}</span>}
-                <span className="ml-auto font-mono" title={stamp(answer.createdAt)}>
-                  {shortTime(answer.createdAt)}
-                </span>
+          {readState ??
+            (answer === null ? (
+              <p className="text-[11px] text-muted-foreground">
+                {transcript?.entries.length === 0
+                  ? "The Gateway recorded no messages for this run."
+                  : "The run recorded assistant steps, but none of them carries answer text."}
+              </p>
+            ) : (
+              <div className="rounded-xl border border-border/60 bg-muted/20 px-3 py-2">
+                <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                  <span className="font-mono">{answer.eventType}</span>
+                  {answer.seq !== null && <span className="font-mono">seq {answer.seq}</span>}
+                  {answer.model && <span className="font-mono">{answer.model}</span>}
+                  <span className="ml-auto font-mono" title={stamp(answer.createdAt)}>
+                    {shortTime(answer.createdAt)}
+                  </span>
+                </div>
+                {answer.text !== null ? (
+                  <p className="text-[12px] mt-1.5 whitespace-pre-wrap break-words">
+                    {answer.text}
+                  </p>
+                ) : (
+                  <p className="text-[11px] italic text-muted-foreground mt-1.5">
+                    The answer row&rsquo;s content is not plain text, so it is not shown here.
+                  </p>
+                )}
               </div>
-              {answer.text !== null ? (
-                <p className="text-[12px] mt-1.5 whitespace-pre-wrap break-words">{answer.text}</p>
-              ) : (
-                <p className="text-[11px] italic text-muted-foreground mt-1.5">
-                  The answer row&rsquo;s content is not plain text, so it is not shown here.
-                </p>
-              )}
-            </div>
-          )}
+            ))}
         </div>
 
         {props.transcript && !props.transcript.complete && (
           <p className="text-[11px] text-agent-status-attention">
-            Partial: the bounded read of this run&rsquo;s messages stopped before the end of its history.
+            Partial: the bounded read of this run&rsquo;s messages stopped before the end of its
+            history.
           </p>
         )}
         {props.transcript && props.transcript.hiddenCount > 0 && (
           <p className="text-[11px] text-muted-foreground">
-            {props.transcript.hiddenCount} message row{props.transcript.hiddenCount === 1 ? " is" : "s are"} marked by
-            the Gateway as hidden from the UI and {props.transcript.hiddenCount === 1 ? "is" : "are"} counted here
-            rather than shown.
+            {props.transcript.hiddenCount} message row
+            {props.transcript.hiddenCount === 1 ? " is" : "s are"} marked by the Gateway as hidden
+            from the UI and {props.transcript.hiddenCount === 1 ? "is" : "are"} counted here rather
+            than shown.
           </p>
         )}
       </div>
@@ -500,7 +561,9 @@ function ToolCallRow(props: { call: ToolCallRecord }) {
     <li className="rounded-xl border border-border/60 bg-muted/20 px-3 py-2 space-y-2">
       <div className="flex items-center gap-2 flex-wrap">
         <Terminal className="size-3.5 text-primary shrink-0" />
-        <span className="text-[12px] font-mono font-semibold break-all">{call.name ?? "name not reported"}</span>
+        <span className="text-[12px] font-mono font-semibold break-all">
+          {call.name ?? "name not reported"}
+        </span>
         {conflicted ? (
           <Badge tone="amber">status conflicts with its own output</Badge>
         ) : (
@@ -508,7 +571,9 @@ function ToolCallRow(props: { call: ToolCallRecord }) {
             {view.state === "not-reported" ? "no result reported" : view.label}
           </Badge>
         )}
-        {call.caller && <span className="text-[11px] font-mono text-muted-foreground">{call.caller}</span>}
+        {call.caller && (
+          <span className="text-[11px] font-mono text-muted-foreground">{call.caller}</span>
+        )}
         <span className="ml-auto text-[11px] font-mono text-muted-foreground">
           {call.callSeq !== null ? `called at seq ${call.callSeq}` : "call sequence not reported"}
           {call.callAt ? ` · ${shortTime(call.callAt)}` : ""}
@@ -524,7 +589,9 @@ function ToolCallRow(props: { call: ToolCallRecord }) {
         <Json value={call.argsText} label="arguments" maxChars={2500} />
       ) : (
         <p className="text-[11px] italic text-muted-foreground">
-          {call.args === null ? "No arguments were recorded for this call." : "The recorded arguments could not be read."}
+          {call.args === null
+            ? "No arguments were recorded for this call."
+            : "The recorded arguments could not be read."}
         </p>
       )}
 
@@ -552,45 +619,61 @@ function ToolCallRow(props: { call: ToolCallRecord }) {
 
       {conflicted && (
         <p className="text-[11px] text-agent-status-attention">
-          The run journalled this result as status &ldquo;{call.statusVerbatim ?? "not reported"}&rdquo;, but the output
-          it recorded reads as an error
+          The run journalled this result as status &ldquo;{call.statusVerbatim ?? "not reported"}
+          &rdquo;, but the output it recorded reads as an error
           {call.shellExitCode !== null ? (
             <>
               {" "}
-              — it ends with <span className="font-mono">Exit Code: {call.shellExitCode}</span>, the shell&apos;s own
-              failure marker, which every sandbox appends to otherwise ordinary output
+              — it ends with <span className="font-mono">Exit Code: {call.shellExitCode}</span>, the
+              shell&apos;s own failure marker, which every sandbox appends to otherwise ordinary
+              output
             </>
           ) : null}
-          . Both facts are shown; the run journal carries no failure verdict for this call, so none is claimed here.
+          . Both facts are shown; the run journal carries no failure verdict for this call, so none
+          is claimed here.
         </p>
       )}
-      {call.artifact !== null && <Json value={call.artifact} label="artifact recorded on this result" maxChars={1500} />}
+      {call.artifact !== null && (
+        <Json value={call.artifact} label="artifact recorded on this result" maxChars={1500} />
+      )}
     </li>
   );
 }
 
-export function ToolCallsPanel(props: { calls: ToolCallRecord[]; unattributedCount: number; error: string | null }) {
+export function ToolCallsPanel(props: {
+  calls: ToolCallRecord[];
+  unattributedCount: number;
+  error: string | null;
+}) {
   return (
-    <Panel title={`Tool calls${props.error ? "" : ` (${props.calls.length})`}`} icon={<Boxes className="size-4 text-primary" />}>
+    <Panel
+      title={`Tool calls${props.error ? "" : ` (${props.calls.length})`}`}
+      icon={<Boxes className="size-4 text-primary" />}
+    >
       {props.error ? (
         <ErrorBox
           message={`This run's tool calls could not be read, so the list is unavailable rather than empty. (${props.error})`}
         />
       ) : props.calls.length === 0 ? (
         <p className="text-[11px] text-muted-foreground">
-          The Gateway recorded no tool call for this run. That is the server&rsquo;s answer, not a failed read.
+          The Gateway recorded no tool call for this run. That is the server&rsquo;s answer, not a
+          failed read.
         </p>
       ) : (
         <>
           <ul className="space-y-2">
             {props.calls.map((call) => (
-              <ToolCallRow key={call.id ?? `seq-${call.callSeq ?? "?"}-${call.name ?? ""}`} call={call} />
+              <ToolCallRow
+                key={call.id ?? `seq-${call.callSeq ?? "?"}-${call.name ?? ""}`}
+                call={call}
+              />
             ))}
           </ul>
           {props.unattributedCount > 0 && (
             <p className="text-[11px] text-muted-foreground">
-              {props.unattributedCount} result row{props.unattributedCount === 1 ? "" : "s"} could not be attributed to
-              a call in this run and {props.unattributedCount === 1 ? "is" : "are"} listed rather than dropped.
+              {props.unattributedCount} result row{props.unattributedCount === 1 ? "" : "s"} could
+              not be attributed to a call in this run and{" "}
+              {props.unattributedCount === 1 ? "is" : "are"} listed rather than dropped.
             </p>
           )}
         </>
@@ -633,13 +716,23 @@ export function DelegationPanel(props: {
   const count = props.delegations.length;
   return (
     <Panel
-      title={props.error || props.ledger === null ? "Subagent delegation" : `Subagent delegation (${count})`}
+      title={
+        props.error || props.ledger === null
+          ? "Subagent delegation"
+          : `Subagent delegation (${count})`
+      }
       icon={<Boxes className="size-4 text-primary" />}
       aside={
         props.error || props.ledger === null ? null : count === 0 ? (
           <Badge tone="gray">none recorded for this run</Badge>
         ) : (
-          <Badge tone={props.delegations.every((entry) => isTerminalDelegation(entry.status)) ? "gray" : "blue"}>
+          <Badge
+            tone={
+              props.delegations.every((entry) => isTerminalDelegation(entry.status))
+                ? "gray"
+                : "blue"
+            }
+          >
             {count} delegated
           </Badge>
         )
@@ -650,35 +743,45 @@ export function DelegationPanel(props: {
           message={`The thread's delegation ledger could not be read, so this run's delegations are unknown rather than none. (${props.error})`}
         />
       ) : props.loading ? (
-        <p className="text-[11px] text-muted-foreground">Reading the thread&rsquo;s delegation ledger&hellip;</p>
+        <p className="text-[11px] text-muted-foreground">
+          Reading the thread&rsquo;s delegation ledger&hellip;
+        </p>
       ) : props.ledger === null ? (
         <p className="text-[11px] text-muted-foreground">
-          The thread state carried no <span className="font-mono">delegations</span> channel, so this run&rsquo;s
-          delegations are unknown. That is not the same as a run that delegated nothing.
+          The thread state carried no <span className="font-mono">delegations</span> channel, so
+          this run&rsquo;s delegations are unknown. That is not the same as a run that delegated
+          nothing.
         </p>
       ) : count === 0 ? (
         <div className="space-y-1">
           <p className="text-[11px] text-muted-foreground">
-            The thread&rsquo;s delegation ledger records no delegation tagged with this run&rsquo;s id. That is the
-            server&rsquo;s answer, not a failed read.
+            The thread&rsquo;s delegation ledger records no delegation tagged with this run&rsquo;s
+            id. That is the server&rsquo;s answer, not a failed read.
           </p>
           {props.streamEventCount !== null && props.streamEventCount > 0 ? (
             <p className="text-[11px] text-agent-status-attention">
               This run&rsquo;s own event stream does carry {props.streamEventCount} subagent event
-              {props.streamEventCount === 1 ? "" : "s"}, none of which the ledger attributes to this run. Both
-              records are shown; neither is treated as the other.
+              {props.streamEventCount === 1 ? "" : "s"}, none of which the ledger attributes to this
+              run. Both records are shown; neither is treated as the other.
             </p>
           ) : null}
         </div>
       ) : (
         <div className="space-y-2">
           <p className="text-[11px] text-muted-foreground">
-            Recorded in the thread&apos;s delegation ledger and tagged with this run&rsquo;s id. Delegating work is
-            not the same as that work succeeding — read each row&apos;s own status.
+            Recorded in the thread&apos;s delegation ledger and tagged with this run&rsquo;s id.
+            Delegating work is not the same as that work succeeding — read each row&apos;s own
+            status.
           </p>
           <ul className="space-y-1.5">
             {props.delegations.map((entry) => (
-              <li key={entry.id ?? `${entry.runId ?? ""}-${entry.createdAt ?? ""}-${entry.description ?? ""}`} className="rounded-lg bg-muted/30 px-2.5 py-1.5 space-y-1">
+              <li
+                key={
+                  entry.id ??
+                  `${entry.runId ?? ""}-${entry.createdAt ?? ""}-${entry.description ?? ""}`
+                }
+                className="rounded-lg bg-muted/30 px-2.5 py-1.5 space-y-1"
+              >
                 <div className="flex items-center gap-2 flex-wrap text-[11px]">
                   <Badge
                     tone={
@@ -694,23 +797,32 @@ export function DelegationPanel(props: {
                     {entry.status ?? "status not reported"}
                   </Badge>
                   {entry.subagentType ? (
-                    <span className="font-mono text-muted-foreground">via {entry.subagentType}</span>
+                    <span className="font-mono text-muted-foreground">
+                      via {entry.subagentType}
+                    </span>
                   ) : (
                     <span className="italic text-muted-foreground">subagent type not reported</span>
                   )}
                   {entry.stopReason && (
-                    <span className="font-mono text-agent-status-attention">stopped: {entry.stopReason}</span>
+                    <span className="font-mono text-agent-status-attention">
+                      stopped: {entry.stopReason}
+                    </span>
                   )}
-                  {entry.id && <span className="font-mono text-muted-foreground ml-auto">{entry.id}</span>}
+                  {entry.id && (
+                    <span className="font-mono text-muted-foreground ml-auto">{entry.id}</span>
+                  )}
                 </div>
                 <p className="text-[12px]">
                   {entry.description ?? "The ledger recorded no description for this delegation."}
                 </p>
                 {entry.resultBrief ? (
-                  <p className="text-[11px] text-muted-foreground whitespace-pre-wrap break-words">{entry.resultBrief}</p>
+                  <p className="text-[11px] text-muted-foreground whitespace-pre-wrap break-words">
+                    {entry.resultBrief}
+                  </p>
                 ) : (
                   <p className="text-[11px] italic text-muted-foreground">
-                    The ledger recorded no result brief — that is not a statement that the work succeeded.
+                    The ledger recorded no result brief — that is not a statement that the work
+                    succeeded.
                   </p>
                 )}
               </li>
@@ -718,17 +830,18 @@ export function DelegationPanel(props: {
           </ul>
           {props.streamEventCount === 0 ? (
             <p className="text-[11px] text-agent-status-attention">
-              This run&rsquo;s own event stream recorded <span className="font-mono">0</span> subagent events even
-              though the ledger records {count} delegation{count === 1 ? "" : "s"} for it. That is expected when the
-              run was not streamed with the{" "}
-              <span className="font-mono">custom</span> mode those events ride on — the ledger is the record of the
-              delegation; the event stream is only a step feed.
+              This run&rsquo;s own event stream recorded <span className="font-mono">0</span>{" "}
+              subagent events even though the ledger records {count} delegation
+              {count === 1 ? "" : "s"} for it. That is expected when the run was not streamed with
+              the <span className="font-mono">custom</span> mode those events ride on — the ledger
+              is the record of the delegation; the event stream is only a step feed.
             </p>
           ) : null}
           {props.streamEventCount !== null && props.streamEventCount > 0 ? (
             <p className="text-[11px] text-muted-foreground">
               This run&apos;s event stream also carried {props.streamEventCount} subagent event
-              {props.streamEventCount === 1 ? "" : "s"}; they are listed under the event timeline below.
+              {props.streamEventCount === 1 ? "" : "s"}; they are listed under the event timeline
+              below.
             </p>
           ) : null}
         </div>
@@ -756,18 +869,25 @@ export function WorkspacePanel(props: { changes: WorkspaceChanges | null; error:
         props.error || !changes ? null : changes.available === false ? (
           <Badge tone="amber">not available for this run</Badge>
         ) : (
-          <Badge tone="gray">{changes.files.length} file{changes.files.length === 1 ? "" : "s"}</Badge>
+          <Badge tone="gray">
+            {changes.files.length} file{changes.files.length === 1 ? "" : "s"}
+          </Badge>
         )
       }
     >
       {props.error ? (
-        <ErrorBox message={`The workspace-change report could not be read, so changes are unknown rather than none. (${props.error})`} />
+        <ErrorBox
+          message={`The workspace-change report could not be read, so changes are unknown rather than none. (${props.error})`}
+        />
       ) : !changes ? (
-        <p className="text-[11px] text-muted-foreground">Reading the run&rsquo;s workspace comparison…</p>
+        <p className="text-[11px] text-muted-foreground">
+          Reading the run&rsquo;s workspace comparison…
+        </p>
       ) : changes.available === false ? (
         <p className="text-[11px] text-agent-status-attention">
-          The Gateway reports that it could not compare this run&rsquo;s workspace snapshots. The counts it sends with
-          that answer are not a measurement, so nothing is claimed about the files this run touched.
+          The Gateway reports that it could not compare this run&rsquo;s workspace snapshots. The
+          counts it sends with that answer are not a measurement, so nothing is claimed about the
+          files this run touched.
         </p>
       ) : changes.summary === null ? (
         <p className="text-[11px] text-muted-foreground">
@@ -808,7 +928,9 @@ export function WorkspacePanel(props: { changes: WorkspaceChanges | null; error:
             />
           </div>
           {changes.summary.truncated === true && (
-            <p className="text-[11px] text-agent-status-attention">The Gateway truncated this summary.</p>
+            <p className="text-[11px] text-agent-status-attention">
+              The Gateway truncated this summary.
+            </p>
           )}
           {changes.files.length === 0 ? (
             <p className="text-[11px] text-muted-foreground">
@@ -817,18 +939,29 @@ export function WorkspacePanel(props: { changes: WorkspaceChanges | null; error:
           ) : (
             <ul className="space-y-1.5">
               {changes.files.map((file) => (
-                <li key={file.path ?? `${file.root ?? ""}-${file.status ?? ""}-${file.sizeAfter ?? ""}`} className="rounded-lg bg-muted/30 px-2.5 py-1.5 space-y-1">
+                <li
+                  key={
+                    file.path ?? `${file.root ?? ""}-${file.status ?? ""}-${file.sizeAfter ?? ""}`
+                  }
+                  className="rounded-lg bg-muted/30 px-2.5 py-1.5 space-y-1"
+                >
                   <div className="flex items-center gap-2 flex-wrap text-[11px]">
                     <Badge tone="gray">{file.status ?? "status not reported"}</Badge>
                     <span className="font-mono break-all">{file.path ?? "path not reported"}</span>
-                    {file.root && <span className="font-mono text-muted-foreground">{file.root}</span>}
+                    {file.root && (
+                      <span className="font-mono text-muted-foreground">{file.root}</span>
+                    )}
                     {file.sizeAfter !== null && (
-                      <span className="font-mono text-muted-foreground ml-auto">{file.sizeAfter} bytes after</span>
+                      <span className="font-mono text-muted-foreground ml-auto">
+                        {file.sizeAfter} bytes after
+                      </span>
                     )}
                   </div>
                   {file.diff !== null ? (
                     <pre className="rounded bg-muted/40 px-2 py-1 text-[11px] font-mono whitespace-pre-wrap break-words max-h-56 overflow-y-auto">
-                      {file.diff.length > 3000 ? `${file.diff.slice(0, 3000)}\n… [+${file.diff.length - 3000} chars truncated]` : file.diff}
+                      {file.diff.length > 3000
+                        ? `${file.diff.slice(0, 3000)}\n… [+${file.diff.length - 3000} chars truncated]`
+                        : file.diff}
                     </pre>
                   ) : (
                     <p className="text-[11px] italic text-muted-foreground">
@@ -858,12 +991,15 @@ export function DeliveryPanel(props: {
   return (
     <Panel title="Delivered artifacts" icon={<Package className="size-4 text-primary" />}>
       {props.timelineError ? (
-        <ErrorBox message={`The run's delivery receipt lives on its event stream, which could not be read. (${props.timelineError})`} />
+        <ErrorBox
+          message={`The run's delivery receipt lives on its event stream, which could not be read. (${props.timelineError})`}
+        />
       ) : (
         <>
           {receipt === null ? (
             <p className="text-[11px] text-muted-foreground">
-              The Gateway recorded no delivery event for this run. Whether files were delivered is not claimed here.
+              The Gateway recorded no delivery event for this run. Whether files were delivered is
+              not claimed here.
             </p>
           ) : (
             <div className="space-y-2">
@@ -873,7 +1009,11 @@ export function DeliveryPanel(props: {
                   value={measured(receipt.presented)}
                   title="paths this run's own delivery receipt listed as presented"
                 />
-                <Measured label="delivery stage" value={receipt.stage} title="run.delivery content.stage, verbatim" />
+                <Measured
+                  label="delivery stage"
+                  value={receipt.stage}
+                  title="run.delivery content.stage, verbatim"
+                />
                 <Measured
                   label="delivery requirement satisfied"
                   value={receipt.satisfied === null ? null : receipt.satisfied ? "yes" : "no"}
@@ -886,25 +1026,39 @@ export function DeliveryPanel(props: {
                 />
               </div>
               <p className="text-[11px] text-muted-foreground">
-                This is a delivery receipt, not a verdict on the answer and not a verification of the run. The Gateway
-                compared the presented files against {receipt.requirement ?? "an unreported requirement"}.
+                This is a delivery receipt, not a verdict on the answer and not a verification of
+                the run. The Gateway compared the presented files against{" "}
+                {receipt.requirement ?? "an unreported requirement"}.
               </p>
               {receipt.paths.length > 0 ? (
                 <ul className="space-y-1">
                   {receipt.paths.map((path) => (
-                    <li key={path} className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] font-mono break-all flex items-center gap-2">
+                    <li
+                      key={path}
+                      className="rounded-lg bg-muted/30 px-2 py-1.5 text-[11px] font-mono break-all flex items-center gap-2"
+                    >
                       <Package className="size-3 text-primary shrink-0" />
                       {path}
-                      {receipt.byTool && Object.entries(receipt.byTool).some(([, paths]) => paths.includes(path)) && (
-                        <span className="ml-auto text-[11px] text-muted-foreground">
-                          via {Object.entries(receipt.byTool).find(([, paths]) => paths.includes(path))?.[0]}
-                        </span>
-                      )}
+                      {receipt.byTool &&
+                        Object.entries(receipt.byTool).some(([, paths]) =>
+                          paths.includes(path),
+                        ) && (
+                          <span className="ml-auto text-[11px] text-muted-foreground">
+                            via{" "}
+                            {
+                              Object.entries(receipt.byTool).find(([, paths]) =>
+                                paths.includes(path),
+                              )?.[0]
+                            }
+                          </span>
+                        )}
                     </li>
                   ))}
                 </ul>
               ) : (
-                <p className="text-[11px] text-muted-foreground">The receipt lists no delivered path.</p>
+                <p className="text-[11px] text-muted-foreground">
+                  The receipt lists no delivered path.
+                </p>
               )}
             </div>
           )}
@@ -912,7 +1066,9 @@ export function DeliveryPanel(props: {
           <div className="space-y-1">
             <p className="text-[11px] font-semibold">Archive manifest</p>
             {props.error ? (
-              <p className="text-[11px] text-destructive">The archive manifest could not be read: {props.error}</p>
+              <p className="text-[11px] text-destructive">
+                The archive manifest could not be read: {props.error}
+              </p>
             ) : props.manifest === null ? (
               <p className="text-[11px] text-muted-foreground">Reading the archive manifest…</p>
             ) : (
@@ -927,10 +1083,17 @@ export function DeliveryPanel(props: {
           <div className="space-y-1">
             <p className="text-[11px] font-semibold">Artifacts recorded on tool results</p>
             {props.artifacts.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">No tool result in this run carried an artifact.</p>
+              <p className="text-[11px] text-muted-foreground">
+                No tool result in this run carried an artifact.
+              </p>
             ) : (
               props.artifacts.map((artifact) => (
-                <Json key={`${artifact.toolCallId ?? "tool"}-${artifact.seq ?? artifact.createdAt ?? ""}`} value={artifact.artifact} label={`artifact from ${artifact.toolName ?? "an unnamed tool"}`} maxChars={1200} />
+                <Json
+                  key={`${artifact.toolCallId ?? "tool"}-${artifact.seq ?? artifact.createdAt ?? ""}`}
+                  value={artifact.artifact}
+                  label={`artifact from ${artifact.toolName ?? "an unnamed tool"}`}
+                  maxChars={1200}
+                />
               ))
             )}
           </div>
@@ -942,7 +1105,11 @@ export function DeliveryPanel(props: {
 
 /* ── tokens ───────────────────────────────────────────────────────────────── */
 
-export function TokenPanel(props: { record: RunRecord; usage: ThreadTokenUsage | null; error: string | null }) {
+export function TokenPanel(props: {
+  record: RunRecord;
+  usage: ThreadTokenUsage | null;
+  error: string | null;
+}) {
   const { record } = props;
   const usage = props.usage;
   // `formatTokenCount` abbreviates ("52.9k"), so every tile names the exact
@@ -1022,9 +1189,12 @@ export function TokenPanel(props: { record: RunRecord; usage: ThreadTokenUsage |
       <div className="space-y-1">
         <p className="text-[11px] font-semibold">Per-model split</p>
         <p className="text-[11px] text-muted-foreground">
-          These keys are the names the <span className="font-mono">provider</span> reported for each model call
-          ({record.model ? `a run configured with ${record.model} may still have been served by these` : "not the configured alias"}),
-          so this is where a run's spend is actually attributable.
+          These keys are the names the <span className="font-mono">provider</span> reported for each
+          model call (
+          {record.model
+            ? `a run configured with ${record.model} may still have been served by these`
+            : "not the configured alias"}
+          ), so this is where a run's spend is actually attributable.
         </p>
         {record.token_usage_by_model === null ? (
           <p className="text-[11px] text-muted-foreground">
@@ -1048,10 +1218,17 @@ export function TokenPanel(props: { record: RunRecord; usage: ThreadTokenUsage |
                     model bucket has no usage. The words are longer and say
                     which one it is.
                   */}
-                  {row.input === null ? "input not reported" : `${formatTokenCount(row.input)} in`} /{" "}
-                  {row.output === null ? "output not reported" : `${formatTokenCount(row.output)} out`}
+                  {row.input === null ? "input not reported" : `${formatTokenCount(row.input)} in`}{" "}
+                  /{" "}
+                  {row.output === null
+                    ? "output not reported"
+                    : `${formatTokenCount(row.output)} out`}
                 </span>
-                {row.total !== null && <span className="text-muted-foreground">· {formatTokenCount(row.total)} total</span>}
+                {row.total !== null && (
+                  <span className="text-muted-foreground">
+                    · {formatTokenCount(row.total)} total
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -1059,11 +1236,17 @@ export function TokenPanel(props: { record: RunRecord; usage: ThreadTokenUsage |
       </div>
 
       <div className="space-y-1">
-        <p className="text-[11px] font-semibold">Thread context (whole conversation, not this run)</p>
+        <p className="text-[11px] font-semibold">
+          Thread context (whole conversation, not this run)
+        </p>
         {props.error ? (
-          <p className="text-[11px] text-destructive">The thread&rsquo;s token usage could not be read: {props.error}</p>
+          <p className="text-[11px] text-destructive">
+            The thread&rsquo;s token usage could not be read: {props.error}
+          </p>
         ) : usage === null ? (
-          <p className="text-[11px] text-muted-foreground">Reading the thread&rsquo;s token usage&hellip;</p>
+          <p className="text-[11px] text-muted-foreground">
+            Reading the thread&rsquo;s token usage&hellip;
+          </p>
         ) : (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
             <Measured
@@ -1082,7 +1265,9 @@ export function TokenPanel(props: { record: RunRecord; usage: ThreadTokenUsage |
             />
             <Measured
               label="context tokens in use"
-              value={usage.contextUsage === null ? null : formatTokenCount(usage.contextUsage.tokenCount)}
+              value={
+                usage.contextUsage === null ? null : formatTokenCount(usage.contextUsage.tokenCount)
+              }
               title={
                 usage.contextUsage?.tokenCount === null || usage.contextUsage === null
                   ? "the Gateway reported no context measurement"
@@ -1128,13 +1313,18 @@ export function TokenPanel(props: { record: RunRecord; usage: ThreadTokenUsage |
           models panel cannot disagree about what the same band means.
         */}
         {usage?.contextUsage && usage.contextUsage.pressure === null && (
-          <p className="text-[11px] text-muted-foreground">context pressure not reported by this Gateway (no `context_window` policy)</p>
+          <p className="text-[11px] text-muted-foreground">
+            context pressure not reported by this Gateway (no `context_window` policy)
+          </p>
         )}
         {usage?.contextUsage?.pressure && (
           <p className="text-[11px] text-muted-foreground">
             pressure{" "}
-            <span className={pressureToneClass(usage.contextUsage.pressure.band)}>{bandLabel(usage.contextUsage.pressure.band)}</span>
-            {usage.contextUsage.pressure.headroomTokens !== null && ` · ${formatTokenCount(usage.contextUsage.pressure.headroomTokens)} headroom`}
+            <span className={pressureToneClass(usage.contextUsage.pressure.band)}>
+              {bandLabel(usage.contextUsage.pressure.band)}
+            </span>
+            {usage.contextUsage.pressure.headroomTokens !== null &&
+              ` · ${formatTokenCount(usage.contextUsage.pressure.headroomTokens)} headroom`}
             {usage.contextUsage.pressure.reason && ` · ${usage.contextUsage.pressure.reason}`}
           </p>
         )}
@@ -1182,7 +1372,8 @@ function RunPicker(props: {
       </div>
       {filter.filtered ? (
         <p className="text-[11px] text-muted-foreground">
-          {filter.runs.length} of {props.runs.length} loaded run{props.runs.length === 1 ? "" : "s"} match the filter.
+          {filter.runs.length} of {props.runs.length} loaded run{props.runs.length === 1 ? "" : "s"}{" "}
+          match the filter.
         </p>
       ) : null}
       {filter.filtered && filter.runs.length === 0 ? (
@@ -1205,24 +1396,37 @@ function RunPicker(props: {
                   onClick={() => run.run_id && props.onSelect(run.run_id)}
                   disabled={run.run_id === null}
                   className={`w-full text-left rounded-xl border px-2.5 py-2 transition-colors ${
-                    selected ? "border-primary ring-1 ring-primary/30 bg-card" : "border-border/60 hover:border-primary/40 bg-card"
+                    selected
+                      ? "border-primary ring-1 ring-primary/30 bg-card"
+                      : "border-border/60 hover:border-primary/40 bg-card"
                   } ${run.run_id === null ? "opacity-50 cursor-not-allowed" : ""}`}
                 >
                   <div className="flex items-center gap-2 flex-wrap">
-                    <Badge tone={statusTone(run.status)}>{run.status ?? "status not reported"}</Badge>
+                    <Badge tone={statusTone(run.status)}>
+                      {run.status ?? "status not reported"}
+                    </Badge>
                     <span className="text-[11px] font-mono text-muted-foreground break-all">
                       {run.run_id ?? "run id not reported"}
                     </span>
                     {isActive(run.status) && <Badge tone="blue">still active</Badge>}
-                    <span className="ml-auto text-[11px] text-muted-foreground" title={stamp(run.created_at)}>
+                    <span
+                      className="ml-auto text-[11px] text-muted-foreground"
+                      title={stamp(run.created_at)}
+                    >
                       {shortTime(run.created_at)}
                     </span>
                   </div>
                   <div className="text-[11px] text-muted-foreground mt-1 font-mono truncate">
                     {run.model ?? "model not reported"} ·{" "}
-                    {run.total_tokens === null ? "tokens not reported" : `${formatTokenCount(run.total_tokens)} tokens`}
+                    {run.total_tokens === null
+                      ? "tokens not reported"
+                      : `${formatTokenCount(run.total_tokens)} tokens`}
                   </div>
-                  {run.error && <div className="text-[11px] text-destructive mt-0.5 line-clamp-2">{run.error}</div>}
+                  {run.error && (
+                    <div className="text-[11px] text-destructive mt-0.5 line-clamp-2">
+                      {run.error}
+                    </div>
+                  )}
                 </button>
               </li>
             );
@@ -1231,7 +1435,11 @@ function RunPicker(props: {
       )}
       {props.onLoadOlder ? (
         <div className="pt-1">
-          <Btn variant="ghost" onClick={props.onLoadOlder} disabled={props.loadingOlder || !props.canLoadOlder}>
+          <Btn
+            variant="ghost"
+            onClick={props.onLoadOlder}
+            disabled={props.loadingOlder || !props.canLoadOlder}
+          >
             <RefreshCw className={`size-3.5 ${props.loadingOlder ? "animate-spin" : ""}`} />
             {props.loadingOlder ? "Loading older runs…" : "Load older runs"}
           </Btn>
@@ -1243,7 +1451,9 @@ function RunPicker(props: {
                 : "The oldest loaded run has no cursor to page from, so an earlier page cannot be requested."}
           </p>
           {props.loadOlderError ? (
-            <p className="text-[11px] text-destructive mt-1">Could not load older runs: {props.loadOlderError}</p>
+            <p className="text-[11px] text-destructive mt-1">
+              Could not load older runs: {props.loadOlderError}
+            </p>
           ) : null}
         </div>
       ) : null}
@@ -1282,7 +1492,11 @@ function RunLinkControl(props: {
         <p
           className={`text-[11px] flex items-center gap-1.5 ${props.notice.copied ? "text-agent-status-online" : "text-destructive"}`}
         >
-          {props.notice.copied ? <Check className="size-3" /> : <AlertTriangle className="size-3" />}
+          {props.notice.copied ? (
+            <Check className="size-3" />
+          ) : (
+            <AlertTriangle className="size-3" />
+          )}
           {props.notice.message}
         </p>
       ) : null}
@@ -1292,12 +1506,22 @@ function RunLinkControl(props: {
 
 /* ── the view (pure) ──────────────────────────────────────────────────────── */
 
-function RunVerificationPanel(props: { verification: RunVerification | null; error: string | null; canRecheck: boolean; onRecheck: () => Promise<void> }) {
+function RunVerificationPanel(props: {
+  verification: RunVerification | null;
+  error: string | null;
+  canRecheck: boolean;
+  onRecheck: () => Promise<void>;
+}) {
   const [rechecking, setRechecking] = useState(false);
   const [recheckError, setRecheckError] = useState<string | null>(null);
   const recheckingRef = useRef(false);
   const verification = props.verification;
-  const tone: Tone = verification?.status === "verified" ? "green" : verification?.status === "failed" ? "red" : "amber";
+  const tone: Tone =
+    verification?.status === "verified"
+      ? "green"
+      : verification?.status === "failed"
+        ? "red"
+        : "amber";
   const recheck = async () => {
     if (recheckingRef.current) return;
     recheckingRef.current = true;
@@ -1313,47 +1537,91 @@ function RunVerificationPanel(props: { verification: RunVerification | null; err
     }
   };
   return (
-    <section aria-label="Acceptance verification" className="rounded-2xl border border-border/60 bg-card p-4">
+    <section
+      aria-label="Acceptance verification"
+      className="rounded-2xl border border-border/60 bg-card p-4"
+    >
       <div className="flex items-center justify-between gap-3">
         <h4 className="text-sm font-semibold">Acceptance verification</h4>
         <div className="flex items-center gap-2">
           {verification?.status ? <Badge tone={tone}>{verification.status}</Badge> : null}
-          {props.canRecheck ? <Btn variant="ghost" onClick={() => void recheck()} disabled={rechecking}><RefreshCw className={`size-3.5 ${rechecking ? "animate-spin" : ""}`} />{rechecking ? "Rechecking…" : "Recheck evidence"}</Btn> : null}
+          {props.canRecheck ? (
+            <Btn variant="ghost" onClick={() => void recheck()} disabled={rechecking}>
+              <RefreshCw className={`size-3.5 ${rechecking ? "animate-spin" : ""}`} />
+              {rechecking ? "Rechecking…" : "Recheck evidence"}
+            </Btn>
+          ) : null}
         </div>
       </div>
       {props.error ? (
-        <p className="mt-2 text-xs text-agent-status-error">Verification could not be read: {props.error}</p>
+        <p className="mt-2 text-xs text-agent-status-error">
+          Verification could not be read: {props.error}
+        </p>
       ) : !verification ? (
         <p className="mt-2 text-xs text-muted-foreground">Reading measured acceptance evidence…</p>
       ) : (
         <>
-          {verification.reason ? <p className="mt-2 text-xs text-muted-foreground">{verification.reason}</p> : null}
-          {verification.evaluator ? <p className="mt-1 text-[11px] text-muted-foreground">Measured by {verification.evaluator}; run success alone is not acceptance evidence.</p> : null}
+          {verification.reason ? (
+            <p className="mt-2 text-xs text-muted-foreground">{verification.reason}</p>
+          ) : null}
+          {verification.evaluator ? (
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Measured by {verification.evaluator}; run success alone is not acceptance evidence.
+            </p>
+          ) : null}
           {verification.criteria?.length ? (
             <ul className="mt-3 space-y-2">
               {verification.criteria.map((criterion) => (
-                <li key={`${criterion.criterion ?? "criterion"}-${criterion.verdict ?? ""}-${criterion.evidence ?? ""}`} className="rounded-lg border border-border/50 p-2">
-                  <p className="text-xs font-medium">{criterion.criterion ?? "Criterion not reported"}</p>
-                  <p className="mt-1 text-[11px] text-muted-foreground">
-                    {criterion.verdict ?? "unverified"}{criterion.evaluated === false ? " · no measurement" : ""}
+                <li
+                  key={`${criterion.criterion ?? "criterion"}-${criterion.verdict ?? ""}-${criterion.evidence ?? ""}`}
+                  className="rounded-lg border border-border/50 p-2"
+                >
+                  <p className="text-xs font-medium">
+                    {criterion.criterion ?? "Criterion not reported"}
                   </p>
-                  {criterion.evidence ? <p className="mt-1 break-words text-[11px] text-muted-foreground">{criterion.evidence}</p> : null}
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    {criterion.verdict ?? "unverified"}
+                    {criterion.evaluated === false ? " · no measurement" : ""}
+                  </p>
+                  {criterion.evidence ? (
+                    <p className="mt-1 break-words text-[11px] text-muted-foreground">
+                      {criterion.evidence}
+                    </p>
+                  ) : null}
                 </li>
               ))}
             </ul>
           ) : null}
-          {recheckError ? <p role="alert" className="mt-2 text-xs text-agent-status-error">Recheck failed: {recheckError}</p> : null}
+          {recheckError ? (
+            <p role="alert" className="mt-2 text-xs text-agent-status-error">
+              Recheck failed: {recheckError}
+            </p>
+          ) : null}
           {verification.history.length > 0 ? (
             <div className="mt-3 border-t border-border/50 pt-3">
               <p className="text-[11px] font-medium text-muted-foreground">
-                Measurement history · {verification.historyComplete === false ? `latest ${verification.history.length} of at least ${verification.historyCount ?? verification.history.length}` : verification.historyCount ?? verification.history.length}
+                Measurement history ·{" "}
+                {verification.historyComplete === false
+                  ? `latest ${verification.history.length} of at least ${verification.historyCount ?? verification.history.length}`
+                  : (verification.historyCount ?? verification.history.length)}
               </p>
               <ol className="mt-2 space-y-1.5">
                 {verification.history.map((attempt, index) => (
-                  <li key={attempt.attemptId ?? `initial-${index}`} className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+                  <li
+                    key={attempt.attemptId ?? `initial-${index}`}
+                    className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground"
+                  >
                     <span className="font-medium">{attempt.status ?? "unreported"}</span>
-                    <span>{attempt.measuredAt ? absoluteStamp(attempt.measuredAt) : index === 0 ? "Initial measurement" : "Time not reported"}</span>
-                    {attempt.reason ? <span className="break-words">· {attempt.reason}</span> : null}
+                    <span>
+                      {attempt.measuredAt
+                        ? absoluteStamp(attempt.measuredAt)
+                        : index === 0
+                          ? "Initial measurement"
+                          : "Time not reported"}
+                    </span>
+                    {attempt.reason ? (
+                      <span className="break-words">· {attempt.reason}</span>
+                    ) : null}
                   </li>
                 ))}
               </ol>
@@ -1387,7 +1655,17 @@ export interface RunInspectorState {
   loadingDelegations: boolean;
   /** Per-read failures, so one failed panel never blanks the rest. */
   errors: Partial<
-    Record<"record" | "verification" | "transcript" | "timeline" | "workspace" | "usage" | "manifest" | "delegations", string>
+    Record<
+      | "record"
+      | "verification"
+      | "transcript"
+      | "timeline"
+      | "workspace"
+      | "usage"
+      | "manifest"
+      | "delegations",
+      string
+    >
   >;
   loadingRun: boolean;
   showPicker: boolean;
@@ -1425,10 +1703,19 @@ const INSPECTOR_TABS = [
 
 type InspectorTab = (typeof INSPECTOR_TABS)[number]["id"];
 
-function InspectorTabPanel(props: { id: InspectorTab; active: InspectorTab; children: React.ReactNode }) {
+function InspectorTabPanel(props: {
+  id: InspectorTab;
+  active: InspectorTab;
+  children: React.ReactNode;
+}) {
   const label = INSPECTOR_TABS.find((item) => item.id === props.id)?.label ?? props.id;
   return (
-    <div role="tabpanel" aria-label={label} hidden={props.active !== props.id} className="space-y-4 min-w-0">
+    <div
+      role="tabpanel"
+      aria-label={label}
+      hidden={props.active !== props.id}
+      className="space-y-4 min-w-0"
+    >
       {props.children}
     </div>
   );
@@ -1454,16 +1741,20 @@ export function RunInspectorView(props: {
   const { state } = props;
   const [tab, setTab] = useState<InspectorTab>("overview");
   const calls = useMemo(
-    () => (state.transcript ? toolCallsFrom(state.transcript) : { calls: [], unattributedCount: 0 }),
-    [state.transcript]
+    () =>
+      state.transcript ? toolCallsFrom(state.transcript) : { calls: [], unattributedCount: 0 },
+    [state.transcript],
   );
-  const delivery = useMemo(() => (state.timeline ? deliveryFrom(state.timeline) : null), [state.timeline]);
+  const delivery = useMemo(
+    () => (state.timeline ? deliveryFrom(state.timeline) : null),
+    [state.timeline],
+  );
   const artifacts = useMemo(() => artifactsFrom(calls.calls), [calls.calls]);
   // The serving model is a property of the run's *responses*, not of the run
   // record, so it is derived here where the transcript is in hand.
   const serving = useMemo(
     () => servingModelsFrom(state.transcript, state.record?.model ?? null),
-    [state.transcript, state.record?.model]
+    [state.transcript, state.record?.model],
   );
   // The coded failure lives on the run's own `run.error` event.
   const failure = useMemo(() => runFailureFrom(state.timeline), [state.timeline]);
@@ -1471,14 +1762,17 @@ export function RunInspectorView(props: {
   // this run's. Untagged rows are counted, never folded in.
   const { delegations, unattributed } = useMemo(
     () => delegationsForRun(state.delegations, state.selectedRunId),
-    [state.delegations, state.selectedRunId]
+    [state.delegations, state.selectedRunId],
   );
   // The subagent events this run's own stream carried, as a cross-check on the
   // ledger. `null` while the stream is unread, so "0" never stands for "not
   // looked at".
   const subagentStreamCount = useMemo(
-    () => (state.timeline ? state.timeline.events.filter((event) => event.eventType.startsWith("subagent.")).length : null),
-    [state.timeline]
+    () =>
+      state.timeline
+        ? state.timeline.events.filter((event) => event.eventType.startsWith("subagent.")).length
+        : null,
+    [state.timeline],
   );
   // A permalink may name a run outside the page we loaded. That is disclosed
   // rather than hidden, and the panels still read that run directly.
@@ -1494,7 +1788,13 @@ export function RunInspectorView(props: {
   };
 
   return (
-    <div className={state.showPicker ? "grid grid-cols-1 xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] gap-4" : "space-y-4"}>
+    <div
+      className={
+        state.showPicker
+          ? "grid grid-cols-1 xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] gap-4"
+          : "space-y-4"
+      }
+    >
       {state.showPicker ? (
         <Panel
           title="Runs in this conversation"
@@ -1502,7 +1802,11 @@ export function RunInspectorView(props: {
           aside={
             state.runsError || state.runs.length === 0 ? null : (
               <span className="text-[11px] font-normal text-muted-foreground">
-                ({state.runsComplete ? "the Gateway reported no further pages" : "the newest page only"})
+                (
+                {state.runsComplete
+                  ? "the Gateway reported no further pages"
+                  : "the newest page only"}
+                )
               </span>
             )
           }
@@ -1516,7 +1820,8 @@ export function RunInspectorView(props: {
             empty={state.runs.length === 0}
             emptyState={
               <p className="text-[11px] text-muted-foreground">
-                The Gateway reported no runs for this conversation. That is its answer, not a failed read.
+                The Gateway reported no runs for this conversation. That is its answer, not a failed
+                read.
               </p>
             }
             onRetry={props.onReload}
@@ -1539,7 +1844,10 @@ export function RunInspectorView(props: {
 
       <div className="space-y-4 min-w-0">
         {!state.selectedRunId ? (
-          <EmptyState title="Select a run" hint="Pick a run to read its prompt, tool calls, events, files and tokens." />
+          <EmptyState
+            title="Select a run"
+            hint="Pick a run to read its prompt, tool calls, events, files and tokens."
+          />
         ) : (
           <StateBoundary
             error={
@@ -1575,8 +1883,9 @@ export function RunInspectorView(props: {
                   />
                   {outsideLoadedPage && (
                     <p className="text-[11px] text-muted-foreground">
-                      This run is not in the page of runs loaded above, so the panels read it from the Gateway directly.
-                      Each one reports its own answer, including if that answer is a refusal.
+                      This run is not in the page of runs loaded above, so the panels read it from
+                      the Gateway directly. Each one reports its own answer, including if that
+                      answer is a refusal.
                     </p>
                   )}
                   {state.selectionNote ? (
@@ -1594,7 +1903,8 @@ export function RunInspectorView(props: {
 
                 <InspectorTabPanel id="overview" active={tab}>
                   <p className="text-[11px] text-muted-foreground">
-                    Everything shown is what the Gateway reported; a measurement it did not make reads as unknown.
+                    Everything shown is what the Gateway reported; a measurement it did not make
+                    reads as unknown.
                   </p>
                   <RunStatusPanel
                     record={state.record}
@@ -1636,11 +1946,17 @@ export function RunInspectorView(props: {
                 </InspectorTabPanel>
 
                 <InspectorTabPanel id="timeline" active={tab}>
-                  <RunInspectorTimeline timeline={state.timeline} error={state.errors.timeline ?? null} />
+                  <RunInspectorTimeline
+                    timeline={state.timeline}
+                    error={state.errors.timeline ?? null}
+                  />
                 </InspectorTabPanel>
 
                 <InspectorTabPanel id="workspace" active={tab}>
-                  <WorkspacePanel changes={state.workspace} error={state.errors.workspace ?? null} />
+                  <WorkspacePanel
+                    changes={state.workspace}
+                    error={state.errors.workspace ?? null}
+                  />
                   <DeliveryPanel
                     receipt={delivery}
                     manifest={state.manifest}
@@ -1651,7 +1967,11 @@ export function RunInspectorView(props: {
                 </InspectorTabPanel>
 
                 <InspectorTabPanel id="usage" active={tab}>
-                  <TokenPanel record={state.record} usage={state.usage} error={state.errors.usage ?? null} />
+                  <TokenPanel
+                    record={state.record}
+                    usage={state.usage}
+                    error={state.errors.usage ?? null}
+                  />
                 </InspectorTabPanel>
               </>
             )}
@@ -1718,7 +2038,11 @@ function writeLinkedRun(threadId: string, runId: string): void {
  * missing panels as empty successes. Every control disables itself while its
  * request is in flight, so a double-click cannot start two reads of the same run.
  */
-export function RunInspectorSection(props: { threadId: string | null; runId?: string | null; showPicker?: boolean }) {
+export function RunInspectorSection(props: {
+  threadId: string | null;
+  runId?: string | null;
+  showPicker?: boolean;
+}) {
   const showPicker = props.showPicker ?? true;
   const [state, setState] = useState<RunInspectorState>({ ...EMPTY_STATE, showPicker });
   const [_reloadKey, setReloadKey] = useState(0);
@@ -1804,8 +2128,16 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     const token = ++detailGeneration.current;
     let cancelled = false;
     const read = async <T,>(
-      key: "record" | "verification" | "transcript" | "timeline" | "workspace" | "usage" | "manifest" | "delegations",
-      call: () => Promise<T>
+      key:
+        | "record"
+        | "verification"
+        | "transcript"
+        | "timeline"
+        | "workspace"
+        | "usage"
+        | "manifest"
+        | "delegations",
+      call: () => Promise<T>,
     ): Promise<[typeof key, T | null, string | null]> => {
       try {
         return [key, await call(), null];
@@ -1871,7 +2203,7 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
         linkNotice: null,
       }));
     },
-    [props.threadId]
+    [props.threadId],
   );
 
   /** The picker's filter box: local, over the runs already loaded, no request. */
@@ -1907,7 +2239,9 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
       writeLinkedRun(threadId, runId);
       const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard;
       if (!clipboard || typeof clipboard.writeText !== "function") {
-        giveUp("This browser gave the page no clipboard to write to, so nothing was copied. The link is in the address bar.");
+        giveUp(
+          "This browser gave the page no clipboard to write to, so nothing was copied. The link is in the address bar.",
+        );
         return;
       }
       try {
@@ -1916,10 +2250,15 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
         setState((prev) => ({
           ...prev,
           copyingLink: false,
-          linkNotice: { message: "Link copied. Opening it reopens the run inspector on this run.", copied: true },
+          linkNotice: {
+            message: "Link copied. Opening it reopens the run inspector on this run.",
+            copied: true,
+          },
         }));
       } catch (e) {
-        giveUp(`The browser refused the clipboard write, so nothing was copied. The link is in the address bar. (${errMsg(e)})`);
+        giveUp(
+          `The browser refused the clipboard write, so nothing was copied. The link is in the address bar. (${errMsg(e)})`,
+        );
       }
     })();
   }, [props.threadId, state.selectedRunId]);
@@ -1951,7 +2290,8 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
     let oldest: RunRecord | null = null;
     for (const run of state.runs) {
       if (run.run_id === null || run.created_at === null) continue;
-      if (oldest === null || oldest.created_at === null || run.created_at < oldest.created_at) oldest = run;
+      if (oldest === null || oldest.created_at === null || run.created_at < oldest.created_at)
+        oldest = run;
     }
     if (oldest === null || oldest.created_at === null || oldest.run_id === null) return null;
     return { createdAt: oldest.created_at, runId: oldest.run_id };
@@ -1994,7 +2334,10 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
       return (
         <div className="space-y-3 min-w-0">
           <h2 className="text-sm font-semibold">Run inspector</h2>
-          <EmptyState title="No conversation selected" hint="Start or pick a chat first — then its runs can be inspected here." />
+          <EmptyState
+            title="No conversation selected"
+            hint="Start or pick a chat first — then its runs can be inspected here."
+          />
         </div>
       );
     }
@@ -2005,7 +2348,10 @@ export function RunInspectorSection(props: { threadId: string | null; runId?: st
             title="Run inspector"
             description="One run, end to end: the prompt, every tool call, the event timeline, the files it changed, and the tokens it spent."
           />
-          <EmptyState title="No conversation selected" hint="Start or pick a chat first — then its runs can be inspected here." />
+          <EmptyState
+            title="No conversation selected"
+            hint="Start or pick a chat first — then its runs can be inspected here."
+          />
         </div>
       </div>
     );

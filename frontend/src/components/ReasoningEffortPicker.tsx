@@ -19,22 +19,22 @@
  *   strongest last, so escalation reads downward.
  */
 
+import { Brain, Check, ChevronDown } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Brain, Check, ChevronDown } from "lucide-react";
-import type { AIModel } from "@/types/chat";
 import {
-  DEFAULT_EFFORT,
-  FALLBACK_LABELS,
-  FALLBACK_LADDER,
   clampEffort,
+  DEFAULT_EFFORT,
+  type EffortChoice,
   effortLabel,
   effortOptions,
   effortUnavailableReason,
+  FALLBACK_LABELS,
+  FALLBACK_LADDER,
   modelEffortLadder,
   normalizeEffort,
-  type EffortChoice,
 } from "@/lib/reasoning-effort";
+import type { AIModel } from "@/types/chat";
 
 interface ReasoningEffortPickerProps {
   models: AIModel[];
@@ -63,10 +63,16 @@ export function ReasoningEffortPicker({
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const model = useMemo(() => models.find((m) => m.id === selectedModel) ?? null, [models, selectedModel]);
+  const model = useMemo(
+    () => models.find((m) => m.id === selectedModel) ?? null,
+    [models, selectedModel],
+  );
   const supported = useMemo(() => modelEffortLadder(model), [model]);
   const options = useMemo(() => effortOptions(model, ladder, labels), [model, ladder, labels]);
-  const unavailableReason = useMemo(() => effortUnavailableReason(model, models, selectedModel), [model, models, selectedModel]);
+  const unavailableReason = useMemo(
+    () => effortUnavailableReason(model, models, selectedModel),
+    [model, models, selectedModel],
+  );
 
   const close = useCallback(() => {
     setOpen(false);
@@ -80,7 +86,12 @@ export function ReasoningEffortPicker({
   const [anchor, setAnchor] = useState({ effort, options });
   if (anchor.effort !== effort || anchor.options !== options) {
     setAnchor({ effort, options });
-    setActiveIndex(Math.max(options.findIndex((option) => option.value === effort), 0));
+    setActiveIndex(
+      Math.max(
+        options.findIndex((option) => option.value === effort),
+        0,
+      ),
+    );
   }
 
   useEffect(() => {
@@ -164,7 +175,10 @@ export function ReasoningEffortPicker({
       >
         <Brain className="size-3" aria-hidden />
         {effortLabel(effort, model, labels)}
-        <ChevronDown className={`size-3 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
+        <ChevronDown
+          className={`size-3 transition-transform ${open ? "rotate-180" : ""}`}
+          aria-hidden
+        />
       </button>
 
       {open && (
@@ -205,7 +219,11 @@ export function ReasoningEffortPicker({
                       </span>
                     )}
                   </span>
-                  {option.hint && <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{option.hint}</span>}
+                  {option.hint && (
+                    <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                      {option.hint}
+                    </span>
+                  )}
                 </span>
               </button>
             );

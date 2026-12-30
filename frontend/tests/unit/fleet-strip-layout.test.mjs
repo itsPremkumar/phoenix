@@ -26,8 +26,14 @@ test("both strips render the one shared tile", () => {
   assert.match(FLEET, /<StatTile/);
   assert.match(LIVENESS, /<StatTile/);
   // Neither keeps a private copy of the tile markup.
-  assert.doesNotMatch(FLEET, /rounded-xl border border-border\/60 bg-card px-3 py-2\.5 flex items-center gap-2\.5/);
-  assert.doesNotMatch(LIVENESS, /rounded-xl border border-border\/60 bg-card px-3 py-2\.5 flex items-center gap-2\.5/);
+  assert.doesNotMatch(
+    FLEET,
+    /rounded-xl border border-border\/60 bg-card px-3 py-2\.5 flex items-center gap-2\.5/,
+  );
+  assert.doesNotMatch(
+    LIVENESS,
+    /rounded-xl border border-border\/60 bg-card px-3 py-2\.5 flex items-center gap-2\.5/,
+  );
 });
 
 test("the tile never truncates its label", () => {

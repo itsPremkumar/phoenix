@@ -28,8 +28,13 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
 const STUB_URL = controllableHttpStubUrl();
 
-const { CONNECTIVITY_STATES, toConnectivity, fetchConnectivity, recheckConnectivity, connectivityView } =
-  await import(moduleUrl("network", { stubs: { "./http": STUB_URL } }));
+const {
+  CONNECTIVITY_STATES,
+  toConnectivity,
+  fetchConnectivity,
+  recheckConnectivity,
+  connectivityView,
+} = await import(moduleUrl("network", { stubs: { "./http": STUB_URL } }));
 
 const { setHttpHandler } = await import(STUB_URL);
 const { calls, serve } = createHttpAnswerHarness(setHttpHandler);
@@ -49,9 +54,23 @@ const ONLINE = {
     { name: "cloudflare", reachable: true, latency_ms: 16.2, failure_kind: "unknown", detail: "" },
     { name: "google", reachable: true, latency_ms: 20.6, failure_kind: "unknown", detail: "" },
   ],
-  retry: { automatic: true, retrying: false, next_probe_seconds: 15.0, poll_interval_seconds: 15.0, backoff_max_seconds: 300.0 },
+  retry: {
+    automatic: true,
+    retrying: false,
+    next_probe_seconds: 15.0,
+    poll_interval_seconds: 15.0,
+    backoff_max_seconds: 300.0,
+  },
   parked_durability: "installed",
-  parked_sessions: { reported: true, reason: "", detail: "", open_waits: 0, claimed: 0, resumed: 0, gave_up: 0 },
+  parked_sessions: {
+    reported: true,
+    reason: "",
+    detail: "",
+    open_waits: 0,
+    claimed: 0,
+    resumed: 0,
+    gave_up: 0,
+  },
   last_observation: { state: "online" },
   notes: [],
 };
@@ -59,21 +78,41 @@ const ONLINE = {
 const OFFLINE = {
   ...ONLINE,
   state: "offline",
-  state_detail: "No connectivity. Work is paused and will resume automatically when the link returns.",
+  state_detail:
+    "No connectivity. Work is paused and will resume automatically when the link returns.",
   latency_ms: null,
   allows_network_attempt: false,
   targets: [
-    { name: "cloudflare", reachable: false, latency_ms: 2000.0, failure_kind: "timeout", detail: "connect timeout" },
-    { name: "google", reachable: false, latency_ms: 2000.0, failure_kind: "timeout", detail: "connect timeout" },
+    {
+      name: "cloudflare",
+      reachable: false,
+      latency_ms: 2000.0,
+      failure_kind: "timeout",
+      detail: "connect timeout",
+    },
+    {
+      name: "google",
+      reachable: false,
+      latency_ms: 2000.0,
+      failure_kind: "timeout",
+      detail: "connect timeout",
+    },
   ],
-  retry: { automatic: true, retrying: true, next_probe_seconds: 240.0, poll_interval_seconds: 15.0, backoff_max_seconds: 300.0 },
+  retry: {
+    automatic: true,
+    retrying: true,
+    next_probe_seconds: 240.0,
+    poll_interval_seconds: 15.0,
+    backoff_max_seconds: 300.0,
+  },
   notes: [],
 };
 
 const UNKNOWN = {
   ...ONLINE,
   state: "unknown",
-  state_detail: "Connectivity has not been determined yet; network operations will be attempted and handled by the ordinary retry path.",
+  state_detail:
+    "Connectivity has not been determined yet; network operations will be attempted and handled by the ordinary retry path.",
   // The load-bearing asymmetry: UNKNOWN still permits an attempt.
   allows_network_attempt: true,
   latency_ms: null,
@@ -91,7 +130,13 @@ const NOT_MEASURED = {
   monitoring: false,
   observed_age_seconds: null,
   targets: [],
-  retry: { automatic: false, retrying: false, next_probe_seconds: null, poll_interval_seconds: null, backoff_max_seconds: null },
+  retry: {
+    automatic: false,
+    retrying: false,
+    next_probe_seconds: null,
+    poll_interval_seconds: null,
+    backoff_max_seconds: null,
+  },
   parked_durability: "unavailable",
   parked_sessions: null,
   notes: [],
@@ -108,7 +153,17 @@ test("fetchConnectivity reads GET /ops/network and nothing else", async () => {
 });
 
 test("recheckConnectivity posts to /ops/network/recheck", async () => {
-  serve({ ...OFFLINE, recheck: { performed: true, reason: "", detail: "", changed: true, consecutive_agreeing: 2, confirmations_required: 2 } });
+  serve({
+    ...OFFLINE,
+    recheck: {
+      performed: true,
+      reason: "",
+      detail: "",
+      changed: true,
+      consecutive_agreeing: 2,
+      confirmations_required: 2,
+    },
+  });
   const status = await recheckConnectivity();
   assert.deepEqual(calls, [{ path: "/ops/network/recheck", method: "POST" }]);
   assert.equal(status.recheck.performed, true);
@@ -218,8 +273,20 @@ test("a degraded link is amber, not red, and says a partial link is not an outag
     state: "degraded",
     latency_ms: 20.6,
     targets: [
-      { name: "cloudflare", reachable: true, latency_ms: 20.6, failure_kind: "unknown", detail: "" },
-      { name: "google", reachable: false, latency_ms: 2000.0, failure_kind: "timeout", detail: "connect timeout" },
+      {
+        name: "cloudflare",
+        reachable: true,
+        latency_ms: 20.6,
+        failure_kind: "unknown",
+        detail: "",
+      },
+      {
+        name: "google",
+        reachable: false,
+        latency_ms: 2000.0,
+        failure_kind: "timeout",
+        detail: "connect timeout",
+      },
     ],
   });
   const view = connectivityView(degraded, false);
@@ -246,7 +313,20 @@ test("a reading older than the poll cadence is disclosed, not presented as curre
   assert.equal(fresh.detail, null, "a fresh reading adds no sentence");
   assert.equal(fresh.canRetry, false);
 
-  const stale = connectivityView(toConnectivity({ ...ONLINE, observed_age_seconds: 240, retry: { automatic: true, retrying: false, next_probe_seconds: 240, poll_interval_seconds: 15, backoff_max_seconds: 300 } }), false);
+  const stale = connectivityView(
+    toConnectivity({
+      ...ONLINE,
+      observed_age_seconds: 240,
+      retry: {
+        automatic: true,
+        retrying: false,
+        next_probe_seconds: 240,
+        poll_interval_seconds: 15,
+        backoff_max_seconds: 300,
+      },
+    }),
+    false,
+  );
   assert.match(stale.detail, /240s old/);
   assert.match(stale.detail, /may be out of date/);
   assert.equal(stale.canRetry, true, "a stale reading is the one healthy case worth re-measuring");
@@ -254,14 +334,18 @@ test("a reading older than the poll cadence is disclosed, not presented as curre
   assert.equal(stale.value, "18 ms");
 });
 
-test("a measuring process that named no state is disclosed, not printed as \"null\"", () => {
+test('a measuring process that named no state is disclosed, not printed as "null"', () => {
   // `reported: true` with `state: null` is a third claim: the process says it is
   // measuring and named nothing. It must not render as a state called "null", and
   // it must not borrow the amber of an unrecognised *word* — there is no word.
   // The wording is the panel's; these assertions pin the behaviour.
   const view = connectivityView(toConnectivity({ ...ONLINE, state: null }), false);
   assert.equal(view.value, "—");
-  assert.doesNotMatch(view.value, /null/, "the raw null must never be shown as if it were a state name");
+  assert.doesNotMatch(
+    view.value,
+    /null/,
+    "the raw null must never be shown as if it were a state name",
+  );
   // Grey, not amber: amber is the tone for an unrecognised *word*, and there is
   // no word here to recognise.
   assert.equal(view.tone, "gray");
@@ -311,24 +395,34 @@ test("every dash names the absence instead of reading as a value", () => {
     "read failed": connectivityView(null, true),
     "not loaded": connectivityView(null, false),
     "not measured": connectivityView(toConnectivity(NOT_MEASURED), false),
-    "online, latency absent": connectivityView(toConnectivity({ ...ONLINE, latency_ms: null }), false),
+    "online, latency absent": connectivityView(
+      toConnectivity({ ...ONLINE, latency_ms: null }),
+      false,
+    ),
     "degraded, latency absent": connectivityView(
       toConnectivity({ ...ONLINE, state: "degraded", latency_ms: null, targets: [] }),
-      false
+      false,
     ),
   };
   for (const [name, view] of Object.entries(branches)) {
-    assert.equal(view.value, "—", `${name}: expected the absent glyph, got ${JSON.stringify(view.value)}`);
+    assert.equal(
+      view.value,
+      "—",
+      `${name}: expected the absent glyph, got ${JSON.stringify(view.value)}`,
+    );
     assert.match(
       view.label,
       /not reported|unknown|unavailable|never/i,
-      `${name}: a dash for "${view.label}" does not say what it means`
+      `${name}: a dash for "${view.label}" does not say what it means`,
     );
   }
   // And the inverse: a measured value never renders as a dash.
   assert.notEqual(connectivityView(toConnectivity(ONLINE), false).value, "—");
   // A sub-millisecond measurement is real on loopback and must not round to 0.
-  assert.equal(connectivityView(toConnectivity({ ...ONLINE, latency_ms: 0.4 }), false).value, "0.4 ms");
+  assert.equal(
+    connectivityView(toConnectivity({ ...ONLINE, latency_ms: 0.4 }), false).value,
+    "0.4 ms",
+  );
 });
 
 /* ══ 5. The strip actually mounts the control ════════════════════════════ */

@@ -58,13 +58,13 @@ const landingRoot = landing.match(/<div[^>]*data-shell="landing"[^>]*>/)?.[0] ??
 test("the landing root does not centre with justify-center", () => {
   // A column flex container taller than its scroller overflows in both
   // directions and the top is unreachable. This is the clipping cause.
-  assert.ok(landingRoot, "the landing root div carrying data-shell=\"landing\" must exist");
+  assert.ok(landingRoot, 'the landing root div carrying data-shell="landing" must exist');
   assert.doesNotMatch(
     landingRoot,
     /justify-center/,
-    "the landing block sits inside an overflow-y-auto scroller; justify-center "
-      + "centres by overflowing both ends and slices the greeting and the hero "
-      + "avatar off the top of the visible area",
+    "the landing block sits inside an overflow-y-auto scroller; justify-center " +
+      "centres by overflowing both ends and slices the greeting and the hero " +
+      "avatar off the top of the visible area",
   );
 });
 
@@ -80,8 +80,8 @@ test("the landing root keeps justify-start and adds my-auto for centring", () =>
   assert.match(
     landingRoot,
     /my-auto/,
-    "my-auto centres the landing block when spare height exists, which is what "
-      + "justify-center was being asked to do",
+    "my-auto centres the landing block when spare height exists, which is what " +
+      "justify-center was being asked to do",
   );
 });
 
@@ -107,8 +107,8 @@ test("the voice status span can actually shrink enough for truncate to apply", (
   assert.match(
     statusSpan,
     /min-w-0/,
-    "a flex item defaults to min-width:auto and refuses to shrink below its "
-      + "content, so without min-w-0 the max-w cap and truncate are both inert "
-      + "and a long status line overlaps the controls beside it",
+    "a flex item defaults to min-width:auto and refuses to shrink below its " +
+      "content, so without min-w-0 the max-w cap and truncate are both inert " +
+      "and a long status line overlaps the controls beside it",
   );
 });

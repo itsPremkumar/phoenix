@@ -35,9 +35,7 @@ export function asList(body, keys) {
 }
 `;
 
-const { cancelSubagent } = await import(
-  moduleUrl("subagents", { stubs: { "./http": httpStub } })
-);
+const { cancelSubagent } = await import(moduleUrl("subagents", { stubs: { "./http": httpStub } }));
 
 test("stopping a helper posts to the cancel route and never deletes the row", async () => {
   globalThis.__subagentCalls = calls;

@@ -27,12 +27,18 @@
 import type React from "react";
 import { useState } from "react";
 import { Badge, Btn, Field, inputCls, Modal, Notice } from "@/components/ui";
+import { type BotForgeResult, fetchBotTemplates, forgeBot } from "@/lib/bots";
 import { errMsg } from "@/lib/http";
-import { fetchBotTemplates, forgeBot, type BotForgeResult } from "@/lib/bots";
 import { useAsyncRead } from "@/lib/use-async-read";
 import type { BotTemplate } from "@/types/bots";
 
-export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+export function BotCreateDialog({
+  onClose,
+  onCreated,
+}: {
+  onClose: () => void;
+  onCreated: () => void;
+}) {
   const { read: templates } = useAsyncRead<BotTemplate[]>({ load: fetchBotTemplates });
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
@@ -99,13 +105,15 @@ export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; o
   const receipt = result?.ok ? (
     <div className="space-y-2" data-bot-forge-result="ok">
       <div className="flex items-center gap-2">
-        <Badge tone={result.alive ? "green" : "amber"}>{result.alive ? "alive" : "created · unverified"}</Badge>
+        <Badge tone={result.alive ? "green" : "amber"}>
+          {result.alive ? "alive" : "created · unverified"}
+        </Badge>
         <span className="text-xs font-semibold">@{result.name}</span>
       </div>
       {!result.alive && (
         <p className="text-xs text-muted-foreground">
-          No smoke probe ran, so the forge does not claim this bot is alive — its runtime behavior is unverified until
-          it runs.
+          No smoke probe ran, so the forge does not claim this bot is alive — its runtime behavior
+          is unverified until it runs.
         </p>
       )}
       {result.steps.length > 0 && (
@@ -165,7 +173,10 @@ export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; o
             />
           )}
           {submitError && <Notice tone="warn" message={submitError} />}
-          <Field label="Name" hint="The handle you and other bots will use — letters, digits, '_' or '-'.">
+          <Field
+            label="Name"
+            hint="The handle you and other bots will use — letters, digits, '_' or '-'."
+          >
             <input
               className={inputCls}
               value={name}
@@ -198,7 +209,10 @@ export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; o
                 ))}
             </select>
           </Field>
-          <Field label="Role" hint="One line: what this bot is for. Required unless a template is picked.">
+          <Field
+            label="Role"
+            hint="One line: what this bot is for. Required unless a template is picked."
+          >
             <input
               className={inputCls}
               value={role}
@@ -207,7 +221,11 @@ export function BotCreateDialog({ onClose, onCreated }: { onClose: () => void; o
             />
           </Field>
           <Field label="Department" hint="Optional grouping used by the org chart.">
-            <input className={inputCls} value={department} onChange={(e) => setDepartment(e.target.value)} />
+            <input
+              className={inputCls}
+              value={department}
+              onChange={(e) => setDepartment(e.target.value)}
+            />
           </Field>
           <Field
             label="Model"

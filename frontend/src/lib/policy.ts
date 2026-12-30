@@ -1,4 +1,4 @@
-import { get, send, asList, pick } from "./http";
+import { asList, get, pick, send } from "./http";
 
 // Policy client: preserved Gateway wire contract, served through the Phoenix relay.
 // Rust routes: crates/hosts/phoenix-api/src/routes/policy.rs (/api/policy).
@@ -98,7 +98,7 @@ export async function listPolicies(): Promise<PolicyRule[]> {
 export async function evaluateAction(
   action: string,
   actor = "*",
-  projectId = "*"
+  projectId = "*",
 ): Promise<PolicyDecision> {
   const d = await send<Record<string, unknown>>("/policy/evaluate", "POST", {
     action,
@@ -136,7 +136,7 @@ export async function addPolicy(input: {
 export async function removePolicy(policyId: string): Promise<boolean> {
   const d = await send<Record<string, unknown>>(
     `/policy/policies/${encodeURIComponent(policyId)}`,
-    "DELETE"
+    "DELETE",
   );
   return Boolean(pick(d, ["removed"], false));
 }
@@ -168,12 +168,12 @@ export async function createApproval(input: {
 export async function decideApproval(
   requestId: string,
   approved: boolean,
-  decidedBy = "operator"
+  decidedBy = "operator",
 ): Promise<ApprovalRequest> {
   const d = await send<Record<string, unknown>>(
     `/policy/approvals/${encodeURIComponent(requestId)}/decide`,
     "POST",
-    { approved, decided_by: decidedBy }
+    { approved, decided_by: decidedBy },
   );
   return toApproval(d ?? {});
 }

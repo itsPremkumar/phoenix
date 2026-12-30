@@ -2,18 +2,6 @@
 
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { stampOr } from "@/lib/time";
-import {
-  StatCard,
-  EmptyState,
-  ErrorBox,
-  Notice,
-  SkeletonList,
-  Btn,
-  Field,
-  Badge,
-  inputCls,
-} from "@/components/ui";
 import {
   PageHeader,
   PageTabs,
@@ -21,33 +9,19 @@ import {
   SettingsRow,
   StateBoundary,
 } from "@/components/patterns";
-import { followVisibility } from "@/lib/visibility";
-import { SectionTabPanel } from "./SectionTabPanel";
+import {
+  Badge,
+  Btn,
+  EmptyState,
+  ErrorBox,
+  Field,
+  inputCls,
+  Notice,
+  SkeletonList,
+  StatCard,
+} from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import {
-  type ProactiveCandidate,
-  type ProactiveCandidateEvent,
-  type ProactiveCandidateStatusFilter,
-  type ProactiveExecutionBudget,
-  type ProactiveGoalEvent,
-  type ProactiveMetrics,
-  type ProactiveNotificationPreferences,
-  type ProactiveNotificationReceipt,
-  type ProactiveOutcome,
-  type ProactiveSignalEvent,
-  type ProactiveSignalReceipt,
-  type GoalTaskPreview,
-  type ProactiveAttentionState,
-  type ProactiveAutonomousMode,
-  type ProactiveEngineConfig,
-  type ProactiveEngineStatus,
-  type ProactiveJudgmentMode,
-  type ProactiveSignalKind,
-  type SuperagentOverview,
-  PROACTIVE_ATTENTION_STATES,
-  PROACTIVE_SIGNAL_KINDS,
-  isProactiveAttentionState,
-  isProactiveSignalKind,
   activatePlan,
   approvePlan,
   candidateDecision,
@@ -68,15 +42,41 @@ import {
   fetchSignalEvents,
   fetchSignals,
   fetchSuperagentOverview,
+  type GoalTaskPreview,
+  isProactiveAttentionState,
+  isProactiveSignalKind,
+  PROACTIVE_ATTENTION_STATES,
+  PROACTIVE_SIGNAL_KINDS,
+  type ProactiveAttentionState,
+  type ProactiveAutonomousMode,
+  type ProactiveCandidate,
+  type ProactiveCandidateEvent,
+  type ProactiveCandidateStatusFilter,
+  type ProactiveEngineConfig,
+  type ProactiveEngineStatus,
+  type ProactiveExecutionBudget,
+  type ProactiveGoalEvent,
+  type ProactiveJudgmentMode,
+  type ProactiveMetrics,
+  type ProactiveNotificationPreferences,
+  type ProactiveNotificationReceipt,
+  type ProactiveOutcome,
+  type ProactiveSignalEvent,
+  type ProactiveSignalKind,
+  type ProactiveSignalReceipt,
   promoteCandidate,
   recordOutcome,
   retrySignal,
+  type SuperagentOverview,
   saveNotificationPreferences,
   setProactiveAttention,
   setProactiveKillSwitch,
   triggerProactiveTick,
   updateProactiveEngineConfig,
 } from "@/lib/proactive";
+import { stampOr } from "@/lib/time";
+import { followVisibility } from "@/lib/visibility";
+import { SectionTabPanel } from "./SectionTabPanel";
 
 /**
  * The proactive agenda — evidence-backed proposals, the signal inbox that feeds
@@ -108,11 +108,7 @@ function CandidateDismissButton(props: {
   onDismiss: (id: string) => void;
 }) {
   return (
-    <Btn
-      variant="ghost"
-      disabled={props.busy !== null}
-      onClick={() => props.onDismiss(props.id)}
-    >
+    <Btn variant="ghost" disabled={props.busy !== null} onClick={() => props.onDismiss(props.id)}>
       Dismiss
     </Btn>
   );
@@ -207,7 +203,9 @@ export function ProactiveSection() {
   const [engineConfig, setEngineConfig] = useState<ProactiveEngineConfig | null>(null);
   const [superagentOverview, setSuperagentOverview] = useState<SuperagentOverview | null>(null);
   const [tickSummary, setTickSummary] = useState("Investigate recurring CI build failure on main");
-  const [tickDetail] = useState("Detected 3 consecutive CI failures on main; dispatch autonomous diagnosis ticket.");
+  const [tickDetail] = useState(
+    "Detected 3 consecutive CI failures on main; dispatch autonomous diagnosis ticket.",
+  );
   const [tickKind, setTickKind] = useState<ProactiveSignalKind>("automation_failed");
   const [tickStrength, setTickStrength] = useState<"explicit" | "inferred">("explicit");
 
@@ -217,7 +215,9 @@ export function ProactiveSection() {
   const [signalEvents, setSignalEvents] = useState<Record<string, ProactiveSignalEvent[]>>({});
 
   const [planDigests, setPlanDigests] = useState<Record<string, string>>({});
-  const [planBudgets, setPlanBudgets] = useState<Record<string, ProactiveExecutionBudget | null>>({});
+  const [planBudgets, setPlanBudgets] = useState<Record<string, ProactiveExecutionBudget | null>>(
+    {},
+  );
   const [approvedPlans, setApprovedPlans] = useState<Record<string, boolean>>({});
   const [planPreviews, setPlanPreviews] = useState<
     Record<string, { tasks: GoalTaskPreview[]; workflow: unknown }>
@@ -260,11 +260,21 @@ export function ProactiveSection() {
       refresh("agenda", fetchCandidates(status), (value) => setItems(value ?? [])),
       refresh("metrics", fetchMetrics(), (value) => setMetrics(value)),
       refresh("signals", fetchSignals(), (value) => setSignals(value ?? [])),
-      refresh("notification policy", fetchNotificationPreferences(), (value) => setPreferences(value)),
-      refresh("notification receipts", fetchNotificationReceipts(), (value) => setReceipts(value ?? [])),
-      refresh("proactive engine status", fetchProactiveEngineStatus(), (value) => setEngineStatus(value)),
-      refresh("proactive engine config", fetchProactiveEngineConfig(), (value) => setEngineConfig(value)),
-      refresh("superagent overview", fetchSuperagentOverview(), (value) => setSuperagentOverview(value)),
+      refresh("notification policy", fetchNotificationPreferences(), (value) =>
+        setPreferences(value),
+      ),
+      refresh("notification receipts", fetchNotificationReceipts(), (value) =>
+        setReceipts(value ?? []),
+      ),
+      refresh("proactive engine status", fetchProactiveEngineStatus(), (value) =>
+        setEngineStatus(value),
+      ),
+      refresh("proactive engine config", fetchProactiveEngineConfig(), (value) =>
+        setEngineConfig(value),
+      ),
+      refresh("superagent overview", fetchSuperagentOverview(), (value) =>
+        setSuperagentOverview(value),
+      ),
     ]);
     setRefreshedAt(new Date().toISOString());
     setLoaded(true);
@@ -279,7 +289,9 @@ export function ProactiveSection() {
     // cleared in a hidden window and catches up when it is shown again.
     return followVisibility(
       () => window.setInterval(() => void load(), 30_000),
-      () => { void load(); },
+      () => {
+        void load();
+      },
     );
   }, [load]);
 
@@ -392,25 +404,31 @@ export function ProactiveSection() {
     try {
       parsed = JSON.parse(evidence);
     } catch (failure) {
-      setError(`Evidence must be valid JSON: ${failure instanceof Error ? failure.message : String(failure)}`);
+      setError(
+        `Evidence must be valid JSON: ${failure instanceof Error ? failure.message : String(failure)}`,
+      );
       return;
     }
-    await act("create", "The proposal was recorded for review. It authorizes nothing by itself.", async () => {
-      await createCandidate({
-        title,
-        summary,
-        dedup_key: dedupKey,
-        source,
-        evidence: parsed,
-        confidence: 0.8,
-        urgency: 0.5,
-        impact: 0.5,
-        risk: 0.2,
-      });
-      setTitle("");
-      setSummary("");
-      setDedupKey("");
-    });
+    await act(
+      "create",
+      "The proposal was recorded for review. It authorizes nothing by itself.",
+      async () => {
+        await createCandidate({
+          title,
+          summary,
+          dedup_key: dedupKey,
+          source,
+          evidence: parsed,
+          confidence: 0.8,
+          urgency: 0.5,
+          impact: 0.5,
+          risk: 0.2,
+        });
+        setTitle("");
+        setSummary("");
+        setDedupKey("");
+      },
+    );
   }, [act, dedupKey, evidence, source, summary, title]);
 
   const metricsView = useMemo(() => {
@@ -496,8 +514,16 @@ export function ProactiveSection() {
             >
               <div className="flex flex-wrap items-center gap-2 py-3">
                 {engineStatus && (
-                  <Badge tone={engineStatus.kill_switch ? "red" : engineStatus.enabled ? "green" : "gray"}>
-                    {engineStatus.kill_switch ? "kill-switch active" : engineStatus.enabled ? "online" : "paused"}
+                  <Badge
+                    tone={
+                      engineStatus.kill_switch ? "red" : engineStatus.enabled ? "green" : "gray"
+                    }
+                  >
+                    {engineStatus.kill_switch
+                      ? "kill-switch active"
+                      : engineStatus.enabled
+                        ? "online"
+                        : "paused"}
                   </Badge>
                 )}
                 {engineConfig?.policy_version !== undefined && (
@@ -525,12 +551,34 @@ export function ProactiveSection() {
                   {engineStatus && (
                     <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
                       <StatCard label="Ticks Run" value={String(engineStatus.ticks_run)} />
-                      <StatCard label="Signals Seen" value={String(engineStatus.signals_observed)} />
+                      <StatCard
+                        label="Signals Seen"
+                        value={String(engineStatus.signals_observed)}
+                      />
                       <StatCard label="Cards Emitted" value={String(engineStatus.cards_emitted)} />
                       <StatCard label="Cards Pending" value={String(engineStatus.pending_cards)} />
-                      <StatCard label="Kanban Dispatched" value={engineStatus.dispatched == null ? "—" : String(engineStatus.dispatched)} />
-                      <StatCard label="Shadow Cards" value={engineStatus.shadow_cards == null ? "—" : String(engineStatus.shadow_cards)} />
-                      <StatCard label="Dispatch Failures" value={engineStatus.dispatch_failures == null ? "—" : String(engineStatus.dispatch_failures)} />
+                      <StatCard
+                        label="Kanban Dispatched"
+                        value={
+                          engineStatus.dispatched == null ? "—" : String(engineStatus.dispatched)
+                        }
+                      />
+                      <StatCard
+                        label="Shadow Cards"
+                        value={
+                          engineStatus.shadow_cards == null
+                            ? "—"
+                            : String(engineStatus.shadow_cards)
+                        }
+                      />
+                      <StatCard
+                        label="Dispatch Failures"
+                        value={
+                          engineStatus.dispatch_failures == null
+                            ? "—"
+                            : String(engineStatus.dispatch_failures)
+                        }
+                      />
                       <StatCard label="Trust Changes" value={String(engineStatus.trust_changes)} />
                     </div>
                   )}
@@ -548,11 +596,14 @@ export function ProactiveSection() {
                   empty={loaded && !engineConfig}
                   emptyState={
                     <p className="text-xs text-agent-ink-secondary">
-                      The proactive engine configuration has not been reported, so its modes cannot be edited.
+                      The proactive engine configuration has not been reported, so its modes cannot
+                      be edited.
                     </p>
                   }
                   skeleton={
-                    <p className="text-xs text-agent-ink-secondary">Reading the proactive engine configuration…</p>
+                    <p className="text-xs text-agent-ink-secondary">
+                      Reading the proactive engine configuration…
+                    </p>
                   }
                   onRetry={() => void load()}
                 >
@@ -604,9 +655,13 @@ export function ProactiveSection() {
                             onChange={(e) => {
                               const next = e.target.value;
                               if (!isProactiveAttentionState(next)) return;
-                              void act("attention-state", `Attention updated to ${next}.`, async () => {
-                                await setProactiveAttention(next);
-                              });
+                              void act(
+                                "attention-state",
+                                `Attention updated to ${next}.`,
+                                async () => {
+                                  await setProactiveAttention(next);
+                                },
+                              );
                             }}
                           >
                             {!isProactiveAttentionState(engineStatus.attention_state) && (
@@ -631,10 +686,14 @@ export function ProactiveSection() {
                         <Btn
                           disabled={busy !== null}
                           onClick={() =>
-                            void act("engine-config", "Proactive engine configuration updated.", async () => {
-                              const updated = await updateProactiveEngineConfig(engineConfig);
-                              if (updated) setEngineConfig(updated);
-                            })
+                            void act(
+                              "engine-config",
+                              "Proactive engine configuration updated.",
+                              async () => {
+                                const updated = await updateProactiveEngineConfig(engineConfig);
+                                if (updated) setEngineConfig(updated);
+                              },
+                            )
                           }
                         >
                           Save Engine Policy
@@ -721,7 +780,10 @@ export function ProactiveSection() {
                                 className="text-xs rounded-lg border border-agent-line-subtle px-2 py-1"
                               >
                                 <strong>{ticket.title}</strong> · {ticket.stage} · {ticket.domain}
-                                <span className="text-agent-ink-secondary"> · updated {when(ticket.updated_at)}</span>
+                                <span className="text-agent-ink-secondary">
+                                  {" "}
+                                  · updated {when(ticket.updated_at)}
+                                </span>
                               </li>
                             ))}
                           </ul>
@@ -809,12 +871,16 @@ export function ProactiveSection() {
               <div className="py-3">
                 <StateBoundary
                   error={
-                    resourceErrors["metrics"] ? `Metrics unavailable: ${resourceErrors["metrics"]}` : null
+                    resourceErrors["metrics"]
+                      ? `Metrics unavailable: ${resourceErrors["metrics"]}`
+                      : null
                   }
                   loading={!loaded}
                   empty={loaded && !metricsView}
                   emptyState={
-                    <p className="text-xs text-agent-ink-secondary">No proactive metrics were reported.</p>
+                    <p className="text-xs text-agent-ink-secondary">
+                      No proactive metrics were reported.
+                    </p>
                   }
                   skeleton={<SkeletonList rows={2} />}
                   onRetry={() => void load()}
@@ -822,7 +888,11 @@ export function ProactiveSection() {
                   {metricsView && (
                     <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
                       {metricsView.map((entry) => (
-                        <StatCard key={entry.label} label={entry.label} value={String(entry.value)} />
+                        <StatCard
+                          key={entry.label}
+                          label={entry.label}
+                          value={String(entry.value)}
+                        />
                       ))}
                     </div>
                   )}
@@ -840,7 +910,9 @@ export function ProactiveSection() {
                     aria-label="View candidates by status"
                     className={`${inputCls} w-32`}
                     value={status}
-                    onChange={(event) => setStatus(event.target.value as ProactiveCandidateStatusFilter)}
+                    onChange={(event) =>
+                      setStatus(event.target.value as ProactiveCandidateStatusFilter)
+                    }
                   >
                     {STATUS_FILTERS.map((value) => (
                       <option key={value} value={value}>
@@ -854,7 +926,9 @@ export function ProactiveSection() {
               <div className="py-3">
                 <StateBoundary
                   error={
-                    resourceErrors["agenda"] ? `Agenda unavailable: ${resourceErrors["agenda"]}` : null
+                    resourceErrors["agenda"]
+                      ? `Agenda unavailable: ${resourceErrors["agenda"]}`
+                      : null
                   }
                   loading={!loaded}
                   empty={loaded && items.length === 0}
@@ -923,10 +997,16 @@ export function ProactiveSection() {
                             {promotedGoalId && goalEvents[promotedGoalId] && (
                               <ol className="space-y-1">
                                 {goalEvents[promotedGoalId]?.map((entry) => (
-                                  <li key={entry.id} className="text-xs rounded-lg border border-agent-line-subtle px-2 py-1">
+                                  <li
+                                    key={entry.id}
+                                    className="text-xs rounded-lg border border-agent-line-subtle px-2 py-1"
+                                  >
                                     <strong>{entry.kind}</strong> · #{entry.sequence} ·{" "}
                                     {entry.from_state ?? "—"} → {entry.to_state ?? "—"}
-                                    <span className="text-agent-ink-secondary"> · {when(entry.created_at)}</span>
+                                    <span className="text-agent-ink-secondary">
+                                      {" "}
+                                      · {when(entry.created_at)}
+                                    </span>
                                     <Pre value={entry.detail} />
                                   </li>
                                 ))}
@@ -945,14 +1025,20 @@ export function ProactiveSection() {
                                   key={kind}
                                   variant="ghost"
                                   disabled={busy !== null}
-                                  onClick={() => void act(item.id, `Feedback recorded: ${label.toLowerCase()}.`, async () => {
-                                    await recordOutcome(item.id, kind);
-                                    setOutcomes((current) => {
-                                      const next = { ...current };
-                                      delete next[item.id];
-                                      return next;
-                                    });
-                                  })}
+                                  onClick={() =>
+                                    void act(
+                                      item.id,
+                                      `Feedback recorded: ${label.toLowerCase()}.`,
+                                      async () => {
+                                        await recordOutcome(item.id, kind);
+                                        setOutcomes((current) => {
+                                          const next = { ...current };
+                                          delete next[item.id];
+                                          return next;
+                                        });
+                                      },
+                                    )
+                                  }
                                 >
                                   {label}
                                 </Btn>
@@ -963,8 +1049,10 @@ export function ProactiveSection() {
                                   <Btn
                                     disabled={busy !== null}
                                     onClick={() =>
-                                      void act(item.id, "Candidate accepted. Promote it to create a draft goal.", () =>
-                                        candidateDecision(item.id, "accept"),
+                                      void act(
+                                        item.id,
+                                        "Candidate accepted. Promote it to create a draft goal.",
+                                        () => candidateDecision(item.id, "accept"),
                                       )
                                     }
                                   >
@@ -976,7 +1064,9 @@ export function ProactiveSection() {
                                     onClick={() =>
                                       void act(item.id, "Candidate snoozed for one day.", () =>
                                         candidateDecision(item.id, "snooze", {
-                                          snoozed_until: new Date(Date.now() + 86_400_000).toISOString(),
+                                          snoozed_until: new Date(
+                                            Date.now() + 86_400_000,
+                                          ).toISOString(),
                                         }),
                                       )
                                     }
@@ -996,8 +1086,10 @@ export function ProactiveSection() {
                                   <Btn
                                     disabled={busy !== null}
                                     onClick={() =>
-                                      void act(item.id, "Draft goal created from the candidate.", () =>
-                                        promoteCandidate(item.id, false),
+                                      void act(
+                                        item.id,
+                                        "Draft goal created from the candidate.",
+                                        () => promoteCandidate(item.id, false),
                                       )
                                     }
                                   >
@@ -1015,19 +1107,24 @@ export function ProactiveSection() {
                                     Create goal and draft plan
                                   </Btn>
                                   {promotedGoalId && (
-                                    <Btn variant="ghost" disabled={busy !== null} onClick={() => void reviewPlan(item)}>
+                                    <Btn
+                                      variant="ghost"
+                                      disabled={busy !== null}
+                                      onClick={() => void reviewPlan(item)}
+                                    >
                                       Review plan digest
                                     </Btn>
                                   )}
                                   {planDigest && promotedGoalId && (
                                     <div className="w-full rounded-xl border border-agent-line-subtle bg-agent-surface-raised p-2 space-y-1">
                                       <p className="text-xs text-agent-ink-secondary">
-                                        Current plan digest: <code>{planDigest}</code>. Approval applies
-                                        only to this persisted plan and task graph.
+                                        Current plan digest: <code>{planDigest}</code>. Approval
+                                        applies only to this persisted plan and task graph.
                                       </p>
                                       {planBudgets[item.id] && (
                                         <p className="text-xs text-agent-ink-secondary">
-                                          Execution budget: <code>{JSON.stringify(planBudgets[item.id])}</code>
+                                          Execution budget:{" "}
+                                          <code>{JSON.stringify(planBudgets[item.id])}</code>
                                         </p>
                                       )}
                                       {planPreview && (
@@ -1037,10 +1134,14 @@ export function ProactiveSection() {
                                           </summary>
                                           <ol className="mt-1 space-y-1">
                                             {planPreview.tasks.map((task) => (
-                                              <li key={task.id} className="rounded-lg border border-agent-line-subtle px-2 py-1">
+                                              <li
+                                                key={task.id}
+                                                className="rounded-lg border border-agent-line-subtle px-2 py-1"
+                                              >
                                                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                                                   <span>
-                                                    <strong>{task.title}</strong> · {task.role ?? "general"} · priority{" "}
+                                                    <strong>{task.title}</strong> ·{" "}
+                                                    {task.role ?? "general"} · priority{" "}
                                                     {task.priority}
                                                   </span>
                                                   {confirmingTask === task.id ? (
@@ -1051,7 +1152,9 @@ export function ProactiveSection() {
                                                         onClick={() => void removeTask(item, task)}
                                                         className="rounded-md border border-destructive/40 px-1.5 py-0.5 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50"
                                                       >
-                                                        {busy === `task:${task.id}` ? "Deleting…" : "Confirm delete"}
+                                                        {busy === `task:${task.id}`
+                                                          ? "Deleting…"
+                                                          : "Confirm delete"}
                                                       </button>
                                                       <button
                                                         type="button"
@@ -1087,10 +1190,21 @@ export function ProactiveSection() {
                                         <Btn
                                           disabled={busy !== null}
                                           onClick={() =>
-                                            void act(item.id, "This exact plan is approved. Activation is a separate decision.", async () => {
-                                              await approvePlan(item.id, promotedGoalId, planDigest);
-                                              setApprovedPlans((current) => ({ ...current, [item.id]: true }));
-                                            })
+                                            void act(
+                                              item.id,
+                                              "This exact plan is approved. Activation is a separate decision.",
+                                              async () => {
+                                                await approvePlan(
+                                                  item.id,
+                                                  promotedGoalId,
+                                                  planDigest,
+                                                );
+                                                setApprovedPlans((current) => ({
+                                                  ...current,
+                                                  [item.id]: true,
+                                                }));
+                                              },
+                                            )
                                           }
                                         >
                                           Approve this exact plan
@@ -1104,7 +1218,8 @@ export function ProactiveSection() {
                                               `Approved plan activated under its reviewed limits: ${JSON.stringify(
                                                 planBudgets[item.id],
                                               )}. Task execution is now eligible under the existing policy gates.`,
-                                              () => activatePlan(item.id, promotedGoalId, planDigest),
+                                              () =>
+                                                activatePlan(item.id, promotedGoalId, planDigest),
                                             )
                                           }
                                         >
@@ -1157,7 +1272,8 @@ export function ProactiveSection() {
                               <ul className="space-y-1">
                                 {outcomes[item.id]?.map((outcome) => (
                                   <li key={outcome.id} className="text-xs text-agent-ink-secondary">
-                                    <strong>{outcome.kind}</strong> · {outcome.source} · {when(outcome.created_at)}
+                                    <strong>{outcome.kind}</strong> · {outcome.source} ·{" "}
+                                    {when(outcome.created_at)}
                                   </li>
                                 ))}
                               </ul>
@@ -1166,11 +1282,17 @@ export function ProactiveSection() {
                             {events[item.id] && (
                               <ol className="space-y-1">
                                 {events[item.id]?.map((entry) => (
-                                  <li key={entry.id} className="text-xs rounded-lg border border-agent-line-subtle px-2 py-1">
+                                  <li
+                                    key={entry.id}
+                                    className="text-xs rounded-lg border border-agent-line-subtle px-2 py-1"
+                                  >
                                     <strong>{entry.event_type}</strong>{" "}
                                     {entry.from_status ? `${entry.from_status} → ` : ""}
                                     {entry.to_status ?? ""}
-                                    <span className="text-agent-ink-secondary"> · {when(entry.created_at)}</span>
+                                    <span className="text-agent-ink-secondary">
+                                      {" "}
+                                      · {when(entry.created_at)}
+                                    </span>
                                     <Pre value={entry.details} />
                                   </li>
                                 ))}
@@ -1230,8 +1352,8 @@ export function ProactiveSection() {
                             <Badge tone={statusTone(signal.status)}>{signal.status}</Badge>
                           </div>
                           <p className="font-mono text-xs text-agent-ink-secondary">
-                            {signal.id} · attempts: {signal.attempts} · retry cycles: {signal.retry_cycles}/3 ·
-                            updated: {when(signal.updated_at)}
+                            {signal.id} · attempts: {signal.attempts} · retry cycles:{" "}
+                            {signal.retry_cycles}/3 · updated: {when(signal.updated_at)}
                           </p>
                           {signal.last_error && <Pre value={signal.last_error} />}
                           <div className="flex flex-wrap gap-1.5">
@@ -1254,9 +1376,15 @@ export function ProactiveSection() {
                           {signalEvents[signal.id] && (
                             <ol className="space-y-1">
                               {signalEvents[signal.id]?.map((event) => (
-                                <li key={event.id} className="text-xs rounded-lg border border-agent-line-subtle px-2 py-1">
+                                <li
+                                  key={event.id}
+                                  className="text-xs rounded-lg border border-agent-line-subtle px-2 py-1"
+                                >
                                   <strong>{event.event_type}</strong>
-                                  <span className="text-agent-ink-secondary"> · {when(event.created_at)}</span>
+                                  <span className="text-agent-ink-secondary">
+                                    {" "}
+                                    · {when(event.created_at)}
+                                  </span>
                                   <Pre value={event.details} />
                                 </li>
                               ))}
@@ -1290,11 +1418,14 @@ export function ProactiveSection() {
                   empty={loaded && !preferences}
                   emptyState={
                     <p className="text-xs text-agent-ink-secondary">
-                      Notification policy is unavailable until the proactive SurrealDB API is connected.
+                      Notification policy is unavailable until the proactive SurrealDB API is
+                      connected.
                     </p>
                   }
                   skeleton={
-                    <p className="text-xs text-agent-ink-secondary">Reading the notification policy…</p>
+                    <p className="text-xs text-agent-ink-secondary">
+                      Reading the notification policy…
+                    </p>
                   }
                   onRetry={() => void load()}
                 >
@@ -1320,7 +1451,10 @@ export function ProactiveSection() {
                             className={`${inputCls} w-24`}
                             value={preferences.minimum_priority}
                             onChange={(event) =>
-                              setPreferences({ ...preferences, minimum_priority: Number(event.target.value) })
+                              setPreferences({
+                                ...preferences,
+                                minimum_priority: Number(event.target.value),
+                              })
                             }
                           />
                         </Field>
@@ -1357,16 +1491,22 @@ export function ProactiveSection() {
                             className={`${inputCls} w-40`}
                             placeholder="Asia/Kolkata"
                             value={preferences.timezone}
-                            onChange={(event) => setPreferences({ ...preferences, timezone: event.target.value })}
+                            onChange={(event) =>
+                              setPreferences({ ...preferences, timezone: event.target.value })
+                            }
                           />
                         </Field>
                         <Btn
                           disabled={busy !== null}
                           onClick={() =>
-                            void act("notification-preferences", "Notification policy saved.", async () => {
-                              const saved = await saveNotificationPreferences(preferences);
-                              if (saved) setPreferences(saved);
-                            })
+                            void act(
+                              "notification-preferences",
+                              "Notification policy saved.",
+                              async () => {
+                                const saved = await saveNotificationPreferences(preferences);
+                                if (saved) setPreferences(saved);
+                              },
+                            )
                           }
                         >
                           Save policy
@@ -1393,8 +1533,8 @@ export function ProactiveSection() {
                   empty={loaded && receipts.length === 0}
                   emptyState={
                     <p className="text-xs text-agent-ink-secondary">
-                      No notifications queued. Outbox records appear after the proactive scheduler enqueues
-                      eligible candidates.
+                      No notifications queued. Outbox records appear after the proactive scheduler
+                      enqueues eligible candidates.
                     </p>
                   }
                   skeleton={<SkeletonList rows={2} />}
@@ -1408,8 +1548,8 @@ export function ProactiveSection() {
                           className="text-xs rounded-lg border border-agent-line-subtle px-2 py-1.5"
                         >
                           <Badge tone={statusTone(receipt.state)}>{receipt.state}</Badge>{" "}
-                          {receipt.channel} · candidate <code>{receipt.candidate_id}</code> · available{" "}
-                          {when(receipt.available_at)}
+                          {receipt.channel} · candidate <code>{receipt.candidate_id}</code> ·
+                          available {when(receipt.available_at)}
                           {receipt.last_error && (
                             <p className="text-xs text-destructive mt-1">{receipt.last_error}</p>
                           )}
@@ -1433,13 +1573,25 @@ export function ProactiveSection() {
               <div className="space-y-3 py-3">
                 <div className="grid gap-2 sm:grid-cols-3">
                   <Field label="Title">
-                    <input className={inputCls} value={title} onChange={(event) => setTitle(event.target.value)} />
+                    <input
+                      className={inputCls}
+                      value={title}
+                      onChange={(event) => setTitle(event.target.value)}
+                    />
                   </Field>
                   <Field label="Stable deduplication key">
-                    <input className={inputCls} value={dedupKey} onChange={(event) => setDedupKey(event.target.value)} />
+                    <input
+                      className={inputCls}
+                      value={dedupKey}
+                      onChange={(event) => setDedupKey(event.target.value)}
+                    />
                   </Field>
                   <Field label="Source">
-                    <input className={inputCls} value={source} onChange={(event) => setSource(event.target.value)} />
+                    <input
+                      className={inputCls}
+                      value={source}
+                      onChange={(event) => setSource(event.target.value)}
+                    />
                   </Field>
                 </div>
                 <Field label="Why should this be reviewed?">
@@ -1449,7 +1601,10 @@ export function ProactiveSection() {
                     onChange={(event) => setSummary(event.target.value)}
                   />
                 </Field>
-                <Field label="Evidence (JSON)" hint="Stored verbatim with the candidate and shown on the card.">
+                <Field
+                  label="Evidence (JSON)"
+                  hint="Stored verbatim with the candidate and shown on the card."
+                >
                   <textarea
                     className={`${inputCls} min-h-20 font-mono`}
                     aria-label="Evidence JSON"

@@ -75,7 +75,8 @@ type ScenarioCatalogue = {
 };
 
 const _str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
-const _num = (v: unknown, fallback = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
+const _num = (v: unknown, fallback = 0): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : fallback;
 
 function toScenario(row: unknown): Scenario | null {
   if (!row || typeof row !== "object") return null;
@@ -86,14 +87,17 @@ function toScenario(row: unknown): Scenario | null {
     title: _str(r["title"], r["id"]),
     summary: _str(r["summary"]),
     dispatch: _str(r["dispatch"], "none"),
-    requirements: Array.isArray(r["requirements"]) ? r["requirements"].filter((x): x is string => typeof x === "string") : [],
+    requirements: Array.isArray(r["requirements"])
+      ? r["requirements"].filter((x): x is string => typeof x === "string")
+      : [],
     estimatedChildren: _num(r["estimated_children"]),
     engine: _str(r["engine"]),
   };
 }
 
 /** The route's fixed-planner disclosure: always rendered, never an empty preview. */
-export const STUB_PLAN_DISCLOSURE = "the plan route ignores the prompt, capabilities and budget; it returns a fixed stub and dispatches nothing";
+export const STUB_PLAN_DISCLOSURE =
+  "the plan route ignores the prompt, capabilities and budget; it returns a fixed stub and dispatches nothing";
 
 /**
  * Map the `{planned, spawned, roles}` envelope `POST /subagents/plan` sends.
@@ -113,7 +117,9 @@ function toPlan(row: unknown): ExecutionPlan {
   const roleList = roles.join(", ");
   const degradations = [STUB_PLAN_DISCLOSURE];
   if (roles.length > 0 && roles.length !== planned) {
-    degradations.push(`the route reports ${roles.length} roles for ${planned} planned subagent${planned === 1 ? "" : "s"}`);
+    degradations.push(
+      `the route reports ${roles.length} roles for ${planned} planned subagent${planned === 1 ? "" : "s"}`,
+    );
   }
   return {
     scenario: hasPlan ? "subagents" : "direct",

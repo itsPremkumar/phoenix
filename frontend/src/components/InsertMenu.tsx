@@ -32,17 +32,17 @@
  *   up both doing everything.
  */
 
+import { ChevronDown, Code2, FileText, ImageIcon, Paperclip } from "lucide-react";
 import type React from "react";
 import { useCallback, useRef } from "react";
-import { ChevronDown, Code2, FileText, ImageIcon, Paperclip } from "lucide-react";
 import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { MENU_WRAPPER_CLASS, useFloatingMenuShell } from "@/components/floatingMenuShared";
 import {
   acceptForActionKey,
-  insertActionTitle,
-  insertMenuSections,
   type InsertAction,
   type InsertActionKey,
+  insertActionTitle,
+  insertMenuSections,
 } from "@/lib/insert-menu";
 
 const MENU_ID = "composer-insert-menu";
@@ -170,8 +170,12 @@ export function InsertMenu(props: InsertMenuProps) {
                   >
                     <span className="mt-0.5 text-muted-foreground">{ACTION_ICONS[action.key]}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[11px] font-medium text-foreground">{action.label}</span>
-                      <span className="block text-[9px] leading-snug text-muted-foreground">{action.hint}</span>
+                      <span className="block text-[11px] font-medium text-foreground">
+                        {action.label}
+                      </span>
+                      <span className="block text-[9px] leading-snug text-muted-foreground">
+                        {action.hint}
+                      </span>
                     </span>
                   </button>
                 </li>

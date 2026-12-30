@@ -1,5 +1,5 @@
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const reasons = await import(moduleUrl("server-reasons"));
@@ -54,7 +54,10 @@ test("a status-carrying failure keeps the Gateway's detail verbatim", () => {
 });
 
 test("serverReason never reverts to the generic 403/404 sentence when a detail exists", () => {
-  assert.notEqual(reasons.serverReason(AGENTS_403), "Not allowed — this action needs admin rights or a feature flag.");
+  assert.notEqual(
+    reasons.serverReason(AGENTS_403),
+    "Not allowed — this action needs admin rights or a feature flag.",
+  );
   assert.notEqual(reasons.serverReason(NO_COMPANY_404), "Not found — it may have been deleted.");
 });
 
@@ -78,7 +81,10 @@ test("the agents 403 is recognised as disabled-by-configuration", () => {
 
 test("a 403 with a different reason is NOT called disabled-by-configuration", () => {
   // A real permission refusal must not be dressed up as a config toggle.
-  assert.equal(reasons.isAgentsApiDisabled(httpError(403, "Admin privileges are required.")), false);
+  assert.equal(
+    reasons.isAgentsApiDisabled(httpError(403, "Admin privileges are required.")),
+    false,
+  );
 });
 
 test("a 404 on /agents is not an agents-API-disabled classification", () => {
@@ -86,7 +92,9 @@ test("a 404 on /agents is not an agents-API-disabled classification", () => {
 });
 
 test("classification tolerates the bare detail without the status prefix", () => {
-  const bare = new Error("Custom-agent management API is disabled. Set agents_api.enabled=true to expose agent and user-profile routes over HTTP.");
+  const bare = new Error(
+    "Custom-agent management API is disabled. Set agents_api.enabled=true to expose agent and user-profile routes over HTTP.",
+  );
   bare.status = 403;
   assert.equal(reasons.isAgentsApiDisabled(bare), true);
 });

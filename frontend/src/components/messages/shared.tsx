@@ -27,9 +27,7 @@ export function BubbleAction(props: {
       onClick={props.onClick}
       title={props.title}
       className={`p-1.5 rounded-full motion-safe:transition-colors motion-reduce:transition-none dur-fast hover:bg-muted [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING} ${
-        props.danger
-          ? "text-destructive"
-          : "text-muted-foreground hover:text-foreground"
+        props.danger ? "text-destructive" : "text-muted-foreground hover:text-foreground"
       }`}
     >
       {props.children}

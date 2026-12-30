@@ -233,7 +233,10 @@ test("measurable keeps its three states, each with its own words", () => {
 test("a preview that could not be bounded says so for its figures too", () => {
   // `size` is JSX text, not a template literal, so there is no `$` before the
   // expression — the pin matches the shape that is actually shipped.
-  assert.match(section, /size \{preview\.estimated_bytes === null \? "not reported"/);
+  assert.match(
+    section,
+    /size\s*\{\s*" "\s*\}\s*\{preview\.estimated_bytes === null\s*\?\s*"not reported"/,
+  );
   assert.match(section, /preview\.truncated === true/);
   assert.match(section, /listing truncated/);
 });
@@ -252,7 +255,7 @@ test("an approval-gated command is labelled and its 409 shown verbatim", () => {
   // in-flight guard, so the server's 409 is what the operator actually reads.
   assert.match(
     section,
-    /onClick=\{\(\) => void runCommand\(command\)\} disabled=\{running !== null\}/,
+    /onClick=\{\(\) => void runCommand\(command\)\}\s+disabled=\{running !== null\}/,
   );
   assert.doesNotMatch(section, /command\.requires_approval\s*&&\s*[^}]*disabled/);
 });
@@ -347,7 +350,7 @@ test("the panel states what is durable and what is not", () => {
 
 test("the panel states that a decision never touches a run", () => {
   // The sentence wraps across two source lines, so the pin tolerates the break.
-  assert.match(section, /never\s+starts, cancels or resumes a run/);
+  assert.match(section, /never\s+starts,\s*cancels or resumes a run/);
 });
 
 test("the section is wired through the shared client, not through fetch", () => {
@@ -369,7 +372,7 @@ test("the client exposes every constant the section renders", () => {
 test("the acknowledgement describes a recorded decision, not a release", () => {
   // The checkbox claimed approving released the parked action, while the same
   // panel states a decision never starts, cancels or resumes a run.
-  assert.match(section, /Approving records an approval and rejecting records a/);
+  assert.match(section, /Approving records an\s+approval and rejecting records a/);
   assert.match(section, /it does not start, cancel or\s+resume a run/);
   assert.doesNotMatch(section, /Approving releases the action/);
 });

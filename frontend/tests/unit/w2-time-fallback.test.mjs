@@ -48,17 +48,17 @@ test("rawTimestamp keeps invalid wire text and uses each call site's fallback", 
 
 const families = [
   // file, fallback used, the sentence that proves the call site is routed
-  ["components/sections/ForgeSection.tsx", "raw", "rawTimestamp(iso, \"never\")"],
-  ["components/sections/ForgeSection.tsx", "raw", "rawTimestamp(iso, \"time not reported\")"],
+  ["components/sections/ForgeSection.tsx", "raw", 'rawTimestamp(iso, "never")'],
+  ["components/sections/ForgeSection.tsx", "raw", 'rawTimestamp(iso, "time not reported")'],
   ["components/sections/WorkflowsSection.tsx", "raw", "rawTimestamp(activeRun.updated_at)"],
   ["components/sections/SupervisorSection.tsx", null, "stampOr(sec * 1000)"],
   ["components/sections/ApexSection.tsx", null, "stampOr(value * 1000)"],
-  ["components/sections/ProactiveSection.tsx", "raw", "stampOr(value, \"raw\")"],
-  ["components/sections/ReliabilitySection.tsx", "raw", "stampOr(iso, \"raw\")"],
-  ["components/sections/UtilitiesSection.tsx", "raw", "stampOr(value, \"raw\")"],
-  ["components/projects/project-overview-panel.tsx", "raw", "stampOr(props.value, \"raw\")"],
+  ["components/sections/ProactiveSection.tsx", "raw", 'stampOr(value, "raw")'],
+  ["components/sections/ReliabilitySection.tsx", "raw", 'stampOr(iso, "raw")'],
+  ["components/sections/UtilitiesSection.tsx", "raw", 'stampOr(value, "raw")'],
+  ["components/projects/project-overview-panel.tsx", "raw", 'stampOr(props.value, "raw")'],
   ["components/ConversationGoalPanel.tsx", null, "stampOr(value)"],
-  ["components/sections/RunReplayControls.tsx", "raw", "stampOr(value, \"raw\")"],
+  ["components/sections/RunReplayControls.tsx", "raw", 'stampOr(value, "raw")'],
 ];
 
 test("timestamp call sites use the shared formatter with their matching fallback", () => {
@@ -67,21 +67,31 @@ test("timestamp call sites use the shared formatter with their matching fallback
     assert.ok(source.includes(`from "@/lib/time"`), `${path} imports time.ts`);
     assert.ok(source.includes(call), `${path} routes through ${call}`);
     if (fallback === null) {
-      assert.doesNotMatch(source, /new Date\([^\n]*\)\.toLocaleString\(\)/, `${path} has no local absolute formatter`);
+      assert.doesNotMatch(
+        source,
+        /new Date\([^\n]*\)\.toLocaleString\(\)/,
+        `${path} has no local absolute formatter`,
+      );
     }
   }
 });
 
 test("each caller preserves its absent or unreadable timestamp behavior", () => {
   const pins = [
-    ["components/sections/ForgeSection.tsx", ['rawTimestamp(iso, "never")', 'rawTimestamp(iso, "time not reported")']],
+    [
+      "components/sections/ForgeSection.tsx",
+      ['rawTimestamp(iso, "never")', 'rawTimestamp(iso, "time not reported")'],
+    ],
     ["components/sections/WorkflowsSection.tsx", ["rawTimestamp(activeRun.updated_at)"]],
     ["components/sections/SupervisorSection.tsx", ['?? "never"']],
     ["components/sections/ApexSection.tsx", ['?? "Time not reported"']],
     ["components/sections/ProactiveSection.tsx", ['stampOr(value, "raw") ?? value']],
     ["components/sections/ReliabilitySection.tsx", ['stampOr(iso, "raw") ?? iso']],
     ["components/sections/UtilitiesSection.tsx", ['stampOr(value, "raw") ?? value']],
-    ["components/projects/project-overview-panel.tsx", ['stampOr(props.value, "raw") ?? props.value']],
+    [
+      "components/projects/project-overview-panel.tsx",
+      ['stampOr(props.value, "raw") ?? props.value'],
+    ],
     ["components/ConversationGoalPanel.tsx", ['return "Not reported"', "return null"]],
     ["components/sections/RunReplayControls.tsx", ['return ""']],
   ];

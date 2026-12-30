@@ -1,13 +1,23 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
-import { Search, X, Folder, MessageSquare, Plus, Settings, ArrowRight, Code2, type LucideIcon } from "lucide-react";
+import {
+  ArrowRight,
+  Code2,
+  Folder,
+  type LucideIcon,
+  MessageSquare,
+  Plus,
+  Search,
+  Settings,
+  X,
+} from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { projectStatusText } from "@/lib/chat-shell";
+import type { Project } from "@/lib/projects";
+import { threadTitle } from "@/lib/threads-ext";
 import type { BotProfile } from "@/types/bots";
 import { botDisplayName } from "@/types/bots";
-import type { Project } from "@/lib/projects";
-import { projectStatusText } from "@/lib/chat-shell";
 import type { Thread } from "@/types/chat";
-import { threadTitle } from "@/lib/threads-ext";
 
 /**
  * The first label that is not blank.
@@ -72,7 +82,10 @@ function ResultRow({
         {children}
       </div>
       {trailing ?? (
-        <ArrowRight className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
+        <ArrowRight
+          className="size-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+          aria-hidden="true"
+        />
       )}
     </button>
   );
@@ -156,7 +169,8 @@ export function OmnisearchModal({
 
   useEffect(() => {
     if (isOpen) {
-      returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      returnFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const timer = setTimeout(() => inputRef.current?.focus(), 50);
       return () => clearTimeout(timer);
     }
@@ -172,7 +186,9 @@ export function OmnisearchModal({
     /** Every tab stop inside the panel, in DOM order. */
     const stops = () =>
       Array.from(
-        panelRef.current?.querySelectorAll<HTMLElement>("button, input, a[href], [tabindex]:not([tabindex='-1'])") ?? [],
+        panelRef.current?.querySelectorAll<HTMLElement>(
+          "button, input, a[href], [tabindex]:not([tabindex='-1'])",
+        ) ?? [],
       ).filter((el) => !el.hasAttribute("disabled"));
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -206,7 +222,10 @@ export function OmnisearchModal({
       if (!e.shiftKey && active === last) {
         e.preventDefault();
         first.focus();
-      } else if (e.shiftKey && (active === first || !stopsInPanel.includes(active as HTMLElement))) {
+      } else if (
+        e.shiftKey &&
+        (active === first || !stopsInPanel.includes(active as HTMLElement))
+      ) {
         e.preventDefault();
         last.focus();
       }
@@ -222,17 +241,15 @@ export function OmnisearchModal({
     return bots.filter(
       (b) =>
         b.name.toLowerCase().includes(q) ||
-        (b.display_name?.toLowerCase().includes(q)) ||
-        (b.role?.toLowerCase().includes(q)),
+        b.display_name?.toLowerCase().includes(q) ||
+        b.role?.toLowerCase().includes(q),
     );
   }, [bots, q]);
 
   const filteredProjects = useMemo(() => {
     if (!q) return projects.slice(0, 5);
     return projects.filter(
-      (p) =>
-        (p.name?.toLowerCase().includes(q)) ||
-        p.id.toLowerCase().includes(q),
+      (p) => p.name?.toLowerCase().includes(q) || p.id.toLowerCase().includes(q),
     );
   }, [projects, q]);
 
@@ -308,7 +325,11 @@ export function OmnisearchModal({
               Quick Actions
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-              <QuickAction label="New Conversation" icon={Plus} onSelect={closeThen(onNewConversation)} />
+              <QuickAction
+                label="New Conversation"
+                icon={Plus}
+                onSelect={closeThen(onNewConversation)}
+              />
               <QuickAction label="New Project" icon={Folder} onSelect={closeThen(onNewProject)} />
               <QuickAction label="Settings" icon={Settings} onSelect={closeThen(onOpenSettings)} />
             </div>
@@ -329,7 +350,10 @@ export function OmnisearchModal({
                   onSelect={closeThen(() => onSelectBot(bot))}
                   label={`Switch to agent ${firstLabel(botDisplayName(bot), bot.name) || "unnamed agent"}`}
                   icon={
-                    <div className="size-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0" aria-hidden="true">
+                    <div
+                      className="size-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0"
+                      aria-hidden="true"
+                    >
                       {bot.avatar || <Code2 className="size-3.5" />}
                     </div>
                   }
@@ -387,7 +411,12 @@ export function OmnisearchModal({
                   key={t.thread_id}
                   onSelect={closeThen(() => onSelectThread(t.thread_id))}
                   label={`Open conversation ${firstLabel(threadTitle(t as unknown as Record<string, unknown>), t.thread_id) || "untitled"}`}
-                  icon={<MessageSquare className="size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />}
+                  icon={
+                    <MessageSquare
+                      className="size-3.5 text-muted-foreground shrink-0"
+                      aria-hidden="true"
+                    />
+                  }
                   trailing={
                     <span className="text-[11px] text-muted-foreground font-mono shrink-0">
                       {t.thread_id.slice(0, 8)}
@@ -402,11 +431,13 @@ export function OmnisearchModal({
             </ResultSection>
           )}
 
-          {filteredBots.length === 0 && filteredProjects.length === 0 && filteredThreads.length === 0 && (
-            <div className="py-8 text-center text-muted-foreground text-xs">
-              No matching agents, projects or conversations found for &ldquo;{query}&rdquo;.
-            </div>
-          )}
+          {filteredBots.length === 0 &&
+            filteredProjects.length === 0 &&
+            filteredThreads.length === 0 && (
+              <div className="py-8 text-center text-muted-foreground text-xs">
+                No matching agents, projects or conversations found for &ldquo;{query}&rdquo;.
+              </div>
+            )}
         </div>
       </dialog>
     </div>

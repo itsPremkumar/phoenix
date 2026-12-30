@@ -1,4 +1,4 @@
-import { moveKanbanTask, durableCardId, type KanbanTask as ServerTask } from "./kanban";
+import { durableCardId, moveKanbanTask, type KanbanTask as ServerTask } from "./kanban";
 
 const KANBAN_PREF_NS = "ui.kanban_cards";
 
@@ -154,13 +154,18 @@ function normalizeStatus(s: string): CardStatus {
 /** Map only the server's documented priorities; absent or novel values stay local. */
 function serverPriority(value: string | null): Priority | null {
   switch (value?.toLowerCase()) {
-    case "low": return "low";
+    case "low":
+      return "low";
     case "normal":
-    case "medium": return "medium";
-    case "high": return "high";
+    case "medium":
+      return "medium";
+    case "high":
+      return "high";
     case "critical":
-    case "urgent": return "urgent";
-    default: return null;
+    case "urgent":
+      return "urgent";
+    default:
+      return null;
   }
 }
 
@@ -180,9 +185,7 @@ export function loadCards(): Card[] {
  * `ready` (the old spelling of `todo`) was counted in the totals but matched
  * no column, so it was invisible.
  */
-export async function hydrateKanbanCards(
-  onError?: (reason: string) => void,
-): Promise<Card[]> {
+export async function hydrateKanbanCards(onError?: (reason: string) => void): Promise<Card[]> {
   try {
     const { readServerPreference } = await import("./preferences");
     const result = await readServerPreference<{ cards?: Card[] }>(KANBAN_PREF_NS);
@@ -191,15 +194,13 @@ export async function hydrateKanbanCards(
       return loadCards();
     }
     if (result.value && Array.isArray(result.value.cards)) {
-      inMemoryCards = result.value.cards
-        .slice(0, MAX_CARDS)
-        .map((card) => ({
-          ...card,
-          status: normalizeStatus(card.status),
-          // A field added after this store first shipped is absent on older
-          // saved rows; the card contract says "" means none.
-          acceptance: card.acceptance ?? "",
-        }));
+      inMemoryCards = result.value.cards.slice(0, MAX_CARDS).map((card) => ({
+        ...card,
+        status: normalizeStatus(card.status),
+        // A field added after this store first shipped is absent on older
+        // saved rows; the card contract says "" means none.
+        acceptance: card.acceptance ?? "",
+      }));
     }
   } catch (error) {
     // Keep existing in-memory state when server is unreachable.
@@ -224,7 +225,8 @@ function write(cards: Card[], onError?: (reason: string) => void): void {
     .then(({ writeServerPreference }) =>
       writeServerPreference(KANBAN_PREF_NS, { cards: inMemoryCards }, () => {
         inMemoryCards = previous;
-      }))
+      }),
+    )
     .catch((error: unknown) => {
       onError?.(error instanceof Error ? error.message : String(error));
     });
@@ -276,8 +278,7 @@ function serverToCard(t: ServerTask): Card {
   const base = emptyCard();
   const createdAt =
     t.createdAt != null ? new Date(t.createdAt * 1000).toISOString() : base.createdAt;
-  const updatedAt =
-    t.updatedAt != null ? new Date(t.updatedAt * 1000).toISOString() : createdAt;
+  const updatedAt = t.updatedAt != null ? new Date(t.updatedAt * 1000).toISOString() : createdAt;
   return {
     ...base,
     id: `srv-${t.id}`,
@@ -296,12 +297,13 @@ function serverToCard(t: ServerTask): Card {
     acceptance: t.acceptance ?? "",
     createdAt,
     updatedAt,
-    history: Array.isArray(t.history) && t.history.length
-      ? t.history.map((entry) => ({
-          at: entry.at != null ? new Date(entry.at * 1000).toISOString() : updatedAt,
-          text: entry.text,
-        }))
-      : [{ at: updatedAt, text: "Mirrored from the server board." }],
+    history:
+      Array.isArray(t.history) && t.history.length
+        ? t.history.map((entry) => ({
+            at: entry.at != null ? new Date(entry.at * 1000).toISOString() : updatedAt,
+            text: entry.text,
+          }))
+        : [{ at: updatedAt, text: "Mirrored from the server board." }],
     estimateHours: t.estimateHours ?? null,
     timeSpentSeconds: t.timeSpentSeconds ?? 0,
     openSessionFor: t.openSessionFor ?? null,
@@ -387,8 +389,7 @@ export function mergeServerCards(local: Card[], server: ServerTask[]): Card[] {
         // null meaning "cleared") wins; older mirrors fall back to local state.
         companyId: t.companyId !== undefined ? t.companyId : (existing.companyId ?? null),
         projectId: t.projectId !== undefined ? t.projectId : (existing.projectId ?? null),
-        projectName:
-          t.projectName !== undefined ? (t.projectName ?? "") : existing.projectName,
+        projectName: t.projectName !== undefined ? (t.projectName ?? "") : existing.projectName,
         // The server owns a card's logged time, timer, estimate, and
         // dependencies the same way it owns the stage. For a canonical row an
         // empty list or a null timer is a VALUE the server holds ("cleared" /
@@ -398,9 +399,7 @@ export function mergeServerCards(local: Card[], server: ServerTask[]): Card[] {
         // they keep the fallback rather than clearing what they never read.
         timeSpentSeconds: t.timeSpentSeconds ?? existing.timeSpentSeconds,
         openSessionFor:
-          t.source === "kanban"
-            ? t.openSessionFor
-            : (t.openSessionFor ?? existing.openSessionFor),
+          t.source === "kanban" ? t.openSessionFor : (t.openSessionFor ?? existing.openSessionFor),
         estimateHours:
           canonical && t.estimateHours !== undefined
             ? t.estimateHours
@@ -465,7 +464,7 @@ export async function pushStatus(card: Card, status: CardStatus): Promise<void> 
   if (!card.serverId) return;
   if (card.serverCompanyId) {
     const column = status === "review" ? "in_review" : status;
-    if (!("backlog todo in_progress in_review done blocked".split(" ").includes(column))) {
+    if (!"backlog todo in_progress in_review done blocked".split(" ").includes(column)) {
       throw new Error(`The company board has no "${status}" stage.`);
     }
     // A canonical id is already the task id. Only the transitional aggregate
@@ -489,12 +488,19 @@ export async function pushStatus(card: Card, status: CardStatus): Promise<void> 
   );
 }
 
-export function boardStats(cards: Card[]): { total: number; done: number; blocked: number; overdue: number } {
+export function boardStats(cards: Card[]): {
+  total: number;
+  done: number;
+  blocked: number;
+  overdue: number;
+} {
   const now = Date.now();
   return {
     total: cards.length,
     done: cards.filter((c) => c.status === "done").length,
     blocked: cards.filter((c) => c.status === "blocked").length,
-    overdue: cards.filter((c) => c.status !== "done" && c.deadline && new Date(c.deadline).getTime() < now).length,
+    overdue: cards.filter(
+      (c) => c.status !== "done" && c.deadline && new Date(c.deadline).getTime() < now,
+    ).length,
   };
 }

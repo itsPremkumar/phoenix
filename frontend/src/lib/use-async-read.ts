@@ -124,7 +124,8 @@ export interface AsyncReadHandle<T> {
 /** The value a read carries forward, if any: an ok value, or an error's previous. */
 function carriedValue<T>(read: AsyncRead<T>): { has: true; value: T } | { has: false } {
   if (read.state === "ok") return { has: true, value: read.value };
-  if (read.state === "error" && read.previous !== undefined) return { has: true, value: read.previous };
+  if (read.state === "error" && read.previous !== undefined)
+    return { has: true, value: read.previous };
   return { has: false };
 }
 
@@ -176,7 +177,11 @@ export async function settleRead<T>(
       const reason = toReason(error);
       const carried: { has: true; value: T } | { has: false } =
         options?.previousRead !== undefined ? carriedValue(options.previousRead) : { has: false };
-      apply(carried.has ? { state: "error", reason, previous: carried.value } : { state: "error", reason });
+      apply(
+        carried.has
+          ? { state: "error", reason, previous: carried.value }
+          : { state: "error", reason },
+      );
     }
   }
 }
@@ -207,7 +212,13 @@ export function useAsyncRead<T>(options: UseAsyncReadOptions<T>): AsyncReadHandl
     // but keep the mount render free of a redundant setState when the
     // read is already the one the run begins from.
     setRead((prev) => beginRead(prev, keepPrevious));
-    void settleRead(load, cancelled, setRead, toReason, keepPrevious ? { previousRead: read } : undefined);
+    void settleRead(
+      load,
+      cancelled,
+      setRead,
+      toReason,
+      keepPrevious ? { previousRead: read } : undefined,
+    );
   }, []);
 
   // The dependency list is chosen by the caller at runtime, so it cannot be an
@@ -232,9 +243,12 @@ export function useAsyncRead<T>(options: UseAsyncReadOptions<T>): AsyncReadHandl
 
   // Unmount is the one cleanup that cannot be folded into the comparison
   // above, so it stays with a mount-scoped effect.
-  useEffect(() => () => {
-    generation.current += 1;
-  }, []);
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [],
+  );
 
   return { read, reload: run };
 }

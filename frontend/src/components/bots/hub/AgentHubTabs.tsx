@@ -1,7 +1,13 @@
 "use client";
 
-import { TabCount, TAB_DISABLED, TAB_FOCUS, type TabItem, useRovingTabList } from "../../primitives/Tabs";
-import { HUB_TABS, tabId, tabPanelId, type HubTabId } from "./agent-hub-sections";
+import {
+  TAB_DISABLED,
+  TAB_FOCUS,
+  TabCount,
+  type TabItem,
+  useRovingTabList,
+} from "../../primitives/Tabs";
+import { HUB_TABS, type HubTabId, tabId, tabPanelId } from "./agent-hub-sections";
 
 /**
  * One hub tab: the shared tab contract with the hub's own id union.
@@ -35,7 +41,11 @@ export function AgentHubTabs({
   counts?: Partial<Record<HubTabId, number>>;
   tabs?: readonly AgentHubTab[];
 }) {
-  const { tabRefs: refs, rovingIndex, handleKeyDown } = useRovingTabList({
+  const {
+    tabRefs: refs,
+    rovingIndex,
+    handleKeyDown,
+  } = useRovingTabList({
     items: tabs,
     value,
     onChange,

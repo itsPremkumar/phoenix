@@ -1,5 +1,5 @@
-import { ApiClientError } from "./api-client";
 import { abortableDelay } from "./abortable-delay";
+import { ApiClientError } from "./api-client";
 import { equalJitterBackoffMs } from "./coerce";
 
 /**
@@ -56,10 +56,7 @@ export function isTransportFailure(error: unknown): boolean {
 }
 
 /** The fetch shape `apiFetch` (and the test doubles for it) expose. */
-export type IdempotentFetcher = (
-  path: string,
-  init?: RequestInit,
-) => Promise<Response>;
+export type IdempotentFetcher = (path: string, init?: RequestInit) => Promise<Response>;
 
 export interface IdempotentRequest {
   path: string;
@@ -148,10 +145,7 @@ export async function sendIdempotent(
         maxAttempts: attempts - 1,
         phase: "waiting",
       });
-      await abortableDelay(
-        backoffMs(attempt, base, cap),
-        init.signal ?? undefined,
-      );
+      await abortableDelay(backoffMs(attempt, base, cap), init.signal ?? undefined);
     }
   }
 }

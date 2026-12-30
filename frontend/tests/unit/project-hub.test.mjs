@@ -280,10 +280,7 @@ test("a project that already has a room opens it with no create call", async () 
 test("a two-agent project with no room creates one under the deterministic name, bound to the project", async () => {
   let created = false;
   const { hub, calls } = loadHub({
-    get: () =>
-      created
-        ? { rooms: [roomRow()], count: 1 }
-        : { rooms: [], count: 0 },
+    get: () => (created ? { rooms: [roomRow()], count: 1 } : { rooms: [], count: 0 }),
     createRoom: () => {
       created = true;
     },
@@ -305,10 +302,7 @@ test("a two-agent project with no room creates one under the deterministic name,
 
 test("a solo project refuses to create a room", async () => {
   const { hub, calls } = loadHub({ get: () => ({ rooms: [], count: 0 }) });
-  await assert.rejects(
-    hub.ensureProjectRoom({ projectId: "p1", crew: ["alice"] }),
-    /2 agents/,
-  );
+  await assert.rejects(hub.ensureProjectRoom({ projectId: "p1", crew: ["alice"] }), /2 agents/);
   assert.equal(calls.filter((c) => c.name === "createRoom").length, 0);
 });
 
@@ -339,7 +333,11 @@ test("losing the create race links the winner's room instead of minting a duplic
   const result = await hub.ensureProjectRoom({ projectId: "p1", crew: ["alice", "bob"] });
   assert.equal(result.room.name, "project-p1");
   assert.equal(result.created, false, "losing the race is not a creation");
-  assert.equal(calls.filter((c) => c.name === "createRoom").length, 1, "one create attempt, never a rename-and-retry");
+  assert.equal(
+    calls.filter((c) => c.name === "createRoom").length,
+    1,
+    "one create attempt, never a rename-and-retry",
+  );
   assert.equal(calls.filter((c) => c.name === "linkGroupProject").length, 1);
 });
 
@@ -368,7 +366,11 @@ test("a name collision with another project's room is refused, never taken over"
     hub.ensureProjectRoom({ projectId: "p1", crew: ["alice", "bob"] }),
     /another project \(other-project\)/,
   );
-  assert.equal(calls.filter((c) => c.name === "linkGroupProject").length, 0, "a foreign room is not relinked");
+  assert.equal(
+    calls.filter((c) => c.name === "linkGroupProject").length,
+    0,
+    "a foreign room is not relinked",
+  );
 });
 
 test("a create that the project list never confirms is an error, not a silent success", async () => {
@@ -519,18 +521,30 @@ test("a board card claims only the project whose id it carries", () => {
 test("board columns keep the board's own order and its empty columns visible", () => {
   const { hub } = loadHub();
   const columns = hub.boardColumns([card({ status: "done" }), card({ id: "c2", status: "todo" })]);
-  assert.deepEqual(columns.map((c) => c.id), ["todo", "doing", "done"]);
-  assert.deepEqual(columns.map((c) => c.cards.length), [1, 0, 1]);
+  assert.deepEqual(
+    columns.map((c) => c.id),
+    ["todo", "doing", "done"],
+  );
+  assert.deepEqual(
+    columns.map((c) => c.cards.length),
+    [1, 0, 1],
+  );
 });
 
 test("the project board merges the shared board, then narrows to the project", async () => {
   const { hub } = loadHub({
     loadCards: () => [card({ id: "local1", projectId: "p1" })],
-    listKanbanTasks: () => [card({ id: "srv1", projectId: "p1" }), card({ id: "srv2", projectId: "p2" })],
+    listKanbanTasks: () => [
+      card({ id: "srv1", projectId: "p1" }),
+      card({ id: "srv2", projectId: "p2" }),
+    ],
   });
 
   const { cards, serverBoardError } = await hub.loadProjectBoard("p1");
-  assert.deepEqual(cards.map((c) => c.id), ["local1", "srv1"]);
+  assert.deepEqual(
+    cards.map((c) => c.id),
+    ["local1", "srv1"],
+  );
   assert.equal(serverBoardError, null);
 });
 
@@ -543,7 +557,10 @@ test("the project board also reads the project's own board scope", async () => {
   });
 
   const { cards, serverBoardError } = await hub.loadProjectBoard("p1");
-  assert.deepEqual(cards.map((c) => c.id), ["project-card", "company-card"]);
+  assert.deepEqual(
+    cards.map((c) => c.id),
+    ["project-card", "company-card"],
+  );
   assert.equal(serverBoardError, null);
   assert.deepEqual(
     calls.filter((c) => c.name === "listPluginKanbanCards").map((c) => c.args[0]),
@@ -561,7 +578,11 @@ test("a failed server board is reported — 'no cards' must not mean 'no answer'
 
   const { cards, serverBoardError } = await hub.loadProjectBoard("p1");
   assert.match(serverBoardError, /company board unavailable/);
-  assert.deepEqual(cards.map((c) => c.id), ["local1"], "the local half still answers");
+  assert.deepEqual(
+    cards.map((c) => c.id),
+    ["local1"],
+    "the local half still answers",
+  );
 });
 
 // ------------------------------------------------------- source pins: client
@@ -599,7 +620,10 @@ const projectStaffing = readFileSync(
 );
 const chatView = [
   readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
-  readFileSync(new URL("../../src/components/chat/use-surface-requests.ts", import.meta.url), "utf8"),
+  readFileSync(
+    new URL("../../src/components/chat/use-surface-requests.ts", import.meta.url),
+    "utf8",
+  ),
 ].join("\n");
 const kanbanSection = readFileSync(
   new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url),
@@ -640,7 +664,11 @@ test("the project card states its company and offers the hub's shortcuts", () =>
   assert.match(projects, /companiesByProject/, "the reverse index is loaded once for the list");
   assert.match(projects, /projectCompanyIndex/, "attribution is a real read, not a guess");
   assert.match(projects, /onOpenProjectBoard/, "the card can reach this project's board");
-  assert.match(projects, /openProjectRoom/, "the card reaches the room through the server's own name");
+  assert.match(
+    projects,
+    /openProjectRoom/,
+    "the card reaches the room through the server's own name",
+  );
 });
 
 test("the room shortcut never composes a room name in the client", () => {
@@ -811,7 +839,11 @@ test("the Company chip opens a company only when one is actually linked", () => 
     /props\.onOpenCompany && firstCompany/,
     "both the handler and an answered reverse read are required",
   );
-  assert.match(projects, /companiesByProject\?\.get\(p\.id\)\?\.\[0\]/, "it names the first linked company");
+  assert.match(
+    projects,
+    /companiesByProject\?\.get\(p\.id\)\?\.\[0\]/,
+    "it names the first linked company",
+  );
 });
 
 test("every surface that lists a project's agents links to the agent", () => {
@@ -917,7 +949,11 @@ test("the panel registry is the one list the UI and the URL share", () => {
   );
   for (const panel of hub.PROJECT_PANELS) {
     assert.ok(panel.label.trim(), `${panel.id} needs an operator-facing label`);
-    assert.equal(hub.parseProjectPanel(panel.id), panel.id, "every UI panel parses from its URL token");
+    assert.equal(
+      hub.parseProjectPanel(panel.id),
+      panel.id,
+      "every UI panel parses from its URL token",
+    );
   }
 });
 
@@ -946,7 +982,10 @@ test("the disclosure opens from a URL panel and toggles without losing the panel
   // No panel: the stack is closed even when a project is named.
   assert.deepEqual(hub.projectPanelsFromUrl("?project=p1"), hub.PROJECT_PANELS_COLLAPSED);
   // An unknown token is not a request to open something invented.
-  assert.deepEqual(hub.projectPanelsFromUrl("?project=p1&panel=bogus"), hub.PROJECT_PANELS_COLLAPSED);
+  assert.deepEqual(
+    hub.projectPanelsFromUrl("?project=p1&panel=bogus"),
+    hub.PROJECT_PANELS_COLLAPSED,
+  );
   // A panel without a project has nothing to attach to.
   assert.deepEqual(hub.projectPanelsFromUrl("?panel=memory"), hub.PROJECT_PANELS_COLLAPSED);
 
@@ -958,7 +997,10 @@ test("the disclosure opens from a URL panel and toggles without losing the panel
   // Toggling another project never keeps the first one expanded.
   assert.deepEqual(hub.toggleProjectPanels(opened, "p2"), { projectId: "p2", panel: "memory" });
 
-  assert.deepEqual(hub.selectProjectPanel(closed, "p1", "board"), { projectId: "p1", panel: "board" });
+  assert.deepEqual(hub.selectProjectPanel(closed, "p1", "board"), {
+    projectId: "p1",
+    panel: "board",
+  });
 });
 
 test("the scope note explains the bot rail without claiming a number", () => {

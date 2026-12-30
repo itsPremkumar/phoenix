@@ -36,7 +36,9 @@ export function CompanyCard({
           <h2 className="text-sm font-semibold text-agent-ink-primary">{title}</h2>
           {hint ? <p className="mt-0.5 text-xs text-agent-ink-tertiary">{hint}</p> : null}
         </div>
-        {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
+        {actions ? (
+          <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
+        ) : null}
       </div>
       {children}
     </section>
@@ -255,8 +257,7 @@ export function ActionButton({
       "border-agent-line-subtle text-agent-ink-secondary hover:bg-agent-surface-raised hover:text-agent-ink-primary",
     primary:
       "border-agent-accent-1 bg-agent-accent-1/10 text-agent-accent-1 hover:bg-agent-accent-1/15",
-    danger:
-      "border-agent-status-error/40 text-agent-status-error hover:bg-agent-status-error/10",
+    danger: "border-agent-status-error/40 text-agent-status-error hover:bg-agent-status-error/10",
   };
   return (
     <button

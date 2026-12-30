@@ -1,5 +1,19 @@
-import { assertReason as sharedAssertReason, clampLimit, failureText, get, REASON_MAX_LENGTH, send } from "./http";
-import { asRecordOrEmpty as rec, optCounts, optStr, optNum, optBool, type Row as Rec } from "./api-envelope";
+import {
+  optBool,
+  optCounts,
+  optNum,
+  optStr,
+  type Row as Rec,
+  asRecordOrEmpty as rec,
+} from "./api-envelope";
+import {
+  clampLimit,
+  failureText,
+  get,
+  REASON_MAX_LENGTH,
+  send,
+  assertReason as sharedAssertReason,
+} from "./http";
 import { setNonEmptyQueryParam } from "./query-params";
 import { absoluteStamp, relTime } from "./time";
 
@@ -369,7 +383,10 @@ export function mapAuditEntry(raw: unknown): AuditEntry {
     duration_ms: optNum(e["duration_ms"]),
     chain: optStrList(e["chain"]),
     payload_digest: optStr(e["payload_digest"]),
-    rewrites: rewrites === null ? null : rewrites.map((r) => ({ mod: optStr(rec(r)["mod"]), reason: optStr(rec(r)["reason"]) })),
+    rewrites:
+      rewrites === null
+        ? null
+        : rewrites.map((r) => ({ mod: optStr(rec(r)["mod"]), reason: optStr(rec(r)["reason"]) })),
   };
 }
 
@@ -390,7 +407,11 @@ export function mapAuditStats(raw: unknown): AuditStats | null {
 export function mapAuditPage(raw: unknown): AuditPage {
   const unwrapped = unwrapData(raw);
   const p = rec(unwrapped);
-  const rows = Array.isArray(p["entries"]) ? p["entries"] : Array.isArray(unwrapped) ? (unwrapped as unknown[]) : null;
+  const rows = Array.isArray(p["entries"])
+    ? p["entries"]
+    : Array.isArray(unwrapped)
+      ? (unwrapped as unknown[])
+      : null;
   return {
     total: optNum(p["total"]),
     entries: rows ? rows.map(mapAuditEntry) : null,
@@ -423,7 +444,11 @@ export function mapHold(raw: unknown): HoldRecord {
 export function mapHoldList(raw: unknown): HoldList {
   const unwrapped = unwrapData(raw);
   const l = rec(unwrapped);
-  const rows = Array.isArray(l["holds"]) ? l["holds"] : Array.isArray(unwrapped) ? (unwrapped as unknown[]) : null;
+  const rows = Array.isArray(l["holds"])
+    ? l["holds"]
+    : Array.isArray(unwrapped)
+      ? (unwrapped as unknown[])
+      : null;
   return {
     total: optNum(l["total"]),
     holds: rows ? rows.map(mapHold) : null,
@@ -489,7 +514,9 @@ export function clampHoldsLimit(limit: number | null | undefined): number {
 export function assertHoldDecision(decision: string | undefined): void {
   if (decision === undefined || decision === "") return;
   if (!(HOLD_DECISIONS as readonly string[]).includes(decision)) {
-    throw new Error(`unknown hold decision ${JSON.stringify(decision)}; expected one of ${JSON.stringify([...HOLD_DECISIONS])}`);
+    throw new Error(
+      `unknown hold decision ${JSON.stringify(decision)}; expected one of ${JSON.stringify([...HOLD_DECISIONS])}`,
+    );
   }
 }
 
@@ -526,7 +553,9 @@ export function assertHoldReason(reason: string): void {
 /** Refuse a verdict verb the router does not have, naming the two it does. */
 export function assertHoldVerb(verb: string): asserts verb is HoldVerb {
   if (!(HOLD_VERBS as readonly string[]).includes(verb)) {
-    throw new Error(`unknown hold verb ${JSON.stringify(verb)}; expected one of ${JSON.stringify([...HOLD_VERBS])}`);
+    throw new Error(
+      `unknown hold verb ${JSON.stringify(verb)}; expected one of ${JSON.stringify([...HOLD_VERBS])}`,
+    );
   }
 }
 
@@ -593,8 +622,13 @@ export async function fetchModCommands(): Promise<ModCommandList> {
  * through to the ordinary registry) and a command declaring
  * `requires_approval` is refused `409` — this route has no approval flow.
  */
-export async function runModCommand(name: string, payload: Record<string, unknown> = {}): Promise<ModCommandResult> {
-  return mapModCommandResult(await send<unknown>(`/mods/commands/${encodeURIComponent(name)}`, "POST", { payload }));
+export async function runModCommand(
+  name: string,
+  payload: Record<string, unknown> = {},
+): Promise<ModCommandResult> {
+  return mapModCommandResult(
+    await send<unknown>(`/mods/commands/${encodeURIComponent(name)}`, "POST", { payload }),
+  );
 }
 
 /** `GET /mods/audit?…` — recent records plus the retained-window counters. */
@@ -615,10 +649,16 @@ export async function fetchModHolds(query: HoldQuery = {}): Promise<HoldList> {
  * server's 403/404 verbatim. Local refusals (an over-long reason, an unknown
  * verb) throw before any request is made.
  */
-export async function decideHold(holdId: string, verb: HoldVerb, reason: string): Promise<HoldDecisionResult> {
+export async function decideHold(
+  holdId: string,
+  verb: HoldVerb,
+  reason: string,
+): Promise<HoldDecisionResult> {
   assertHoldVerb(verb);
   assertHoldReason(reason);
-  const raw = await send<unknown>(`/mods/holds/${encodeURIComponent(holdId)}/${verb}`, "POST", { reason });
+  const raw = await send<unknown>(`/mods/holds/${encodeURIComponent(holdId)}/${verb}`, "POST", {
+    reason,
+  });
   return mapHoldDecision(raw);
 }
 
@@ -629,7 +669,12 @@ export async function decideHold(holdId: string, verb: HoldVerb, reason: string)
  * `measurable: false` means the preview could not be computed, never that
  * nothing is at stake.
  */
-export async function previewImpact(toolName: string, toolArgs: Record<string, unknown> = {}): Promise<ImpactPreview> {
+export async function previewImpact(
+  toolName: string,
+  toolArgs: Record<string, unknown> = {},
+): Promise<ImpactPreview> {
   if (toolName.trim() === "") throw new Error("tool_name must be a non-empty tool name");
-  return mapImpactPreview(await send<unknown>("/mods/preview", "POST", { tool_name: toolName, tool_args: toolArgs }));
+  return mapImpactPreview(
+    await send<unknown>("/mods/preview", "POST", { tool_name: toolName, tool_args: toolArgs }),
+  );
 }

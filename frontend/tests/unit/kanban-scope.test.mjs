@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
-const { companyForProject, projectsForCompany, projectFitsCompany } = await import(moduleUrl("kanban-scope"));
+const { companyForProject, projectsForCompany, projectFitsCompany } = await import(
+  moduleUrl("kanban-scope")
+);
 
 const projects = [
   { id: "p1", name: "Acme Website", companyId: "c1" },

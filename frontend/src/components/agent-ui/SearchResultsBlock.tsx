@@ -18,21 +18,12 @@
  * printed over a failed parse.
  */
 
+import { CircleDashed, ExternalLink, Search } from "lucide-react";
 import { useState } from "react";
-import {
-  CircleDashed,
-  ExternalLink,
-  Search,
-} from "lucide-react";
-import type { ToolCall } from "@/types/chat";
-import {
-  domainOf,
-  extractDepth,
-  extractQuery,
-  parseSearchResults,
-} from "@/lib/agent-ui";
-import { keyedList } from "@/lib/stable-keys";
+import { domainOf, extractDepth, extractQuery, parseSearchResults } from "@/lib/agent-ui";
 import { rollingHash31 } from "@/lib/stable-hash";
+import { keyedList } from "@/lib/stable-keys";
+import type { ToolCall } from "@/types/chat";
 import { CopyButton, DisclosureChevron } from "./shared";
 
 interface SearchResultsBlockProps {
@@ -88,45 +79,43 @@ export function SearchResultsBlock({
           aria-expanded={open}
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 py-0.5 text-left hover:bg-muted/60 transition-colors"
         >
-        <Search
-          className={`size-3.5 shrink-0 ${variant === "research" ? "text-orange-500" : "text-amber-500"}`}
-          aria-hidden="true"
-        />
-        {/* The query pill */}
-        <span
-          className="min-w-0 max-w-full truncate rounded-full border border-border/60 bg-background/60 px-2 py-0.5 font-sans text-[11px] text-foreground/85"
-          title={query || "No query reported"}
-        >
-          {query || (
-            <span className="text-muted-foreground">no query reported</span>
-          )}
-        </span>
-        {depth !== null && (
+          <Search
+            className={`size-3.5 shrink-0 ${variant === "research" ? "text-orange-500" : "text-amber-500"}`}
+            aria-hidden="true"
+          />
+          {/* The query pill */}
           <span
-            className="shrink-0 rounded-full bg-orange-500/10 px-1.5 py-px font-mono text-[9px] text-orange-500"
-            title="Investigation depth the run asked for"
+            className="min-w-0 max-w-full truncate rounded-full border border-border/60 bg-background/60 px-2 py-0.5 font-sans text-[11px] text-foreground/85"
+            title={query || "No query reported"}
           >
-            depth {depth}
+            {query || <span className="text-muted-foreground">no query reported</span>}
           </span>
-        )}
-        {running ? (
-          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-amber-500/90">
-            <CircleDashed className="size-3 animate-spin" aria-hidden="true" />
-            <span className="shimmer">Searching…</span>
-          </span>
-        ) : (
-          results.length > 0 && (
-            <span className="shrink-0 text-[11px] text-muted-foreground">
-              Read {results.length} source{results.length === 1 ? "" : "s"}
+          {depth !== null && (
+            <span
+              className="shrink-0 rounded-full bg-orange-500/10 px-1.5 py-px font-mono text-[9px] text-orange-500"
+              title="Investigation depth the run asked for"
+            >
+              depth {depth}
             </span>
-          )
-        )}
-        {duration && (
-          <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-            {duration}
-          </span>
-        )}
-        <DisclosureChevron open={open} />
+          )}
+          {running ? (
+            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-amber-500/90">
+              <CircleDashed className="size-3 animate-spin" aria-hidden="true" />
+              <span className="shimmer">Searching…</span>
+            </span>
+          ) : (
+            results.length > 0 && (
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                Read {results.length} source{results.length === 1 ? "" : "s"}
+              </span>
+            )
+          )}
+          {duration && (
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+              {duration}
+            </span>
+          )}
+          <DisclosureChevron open={open} />
         </button>
         <CopyButton text={query} label="Copy search query" />
       </div>
@@ -135,71 +124,71 @@ export function SearchResultsBlock({
         <div className="border-t border-border/50 p-1.5">
           {results.length > 0 ? (
             <ol className="space-y-1">
-              {keyedList(results, (result) => result.url || result.title).map(({ item: result, key }) => {
-                const domain = result.source || domainOf(result.url);
-                const initial = (domain || result.title || "?")
-                  .slice(0, 1)
-                  .toUpperCase();
-                const avatar = (
-                  <span
-                    className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold ${avatarTone(domain)}`}
-                    aria-hidden="true"
-                  >
-                    {initial}
-                  </span>
-                );
-                const snippet = result.snippet ? (
-                  <span
-                    className="block truncate text-[11px] text-muted-foreground"
-                    title={result.snippet}
-                  >
-                    {result.snippet}
-                  </span>
-                ) : null;
-                return (
-                  <li key={key}>
-                    {result.url ? (
-                      <a
-                        href={result.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-muted/60 transition-colors"
-                        title={result.url}
-                      >
-                        {avatar}
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[11px] font-medium text-foreground/90">
-                            {result.title}
-                          </span>
-                          {snippet}
-                          {domain && (
-                            <span className="mt-0.5 block font-mono text-[9px] text-muted-foreground/80">
-                              {domain}
+              {keyedList(results, (result) => result.url || result.title).map(
+                ({ item: result, key }) => {
+                  const domain = result.source || domainOf(result.url);
+                  const initial = (domain || result.title || "?").slice(0, 1).toUpperCase();
+                  const avatar = (
+                    <span
+                      className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold ${avatarTone(domain)}`}
+                      aria-hidden="true"
+                    >
+                      {initial}
+                    </span>
+                  );
+                  const snippet = result.snippet ? (
+                    <span
+                      className="block truncate text-[11px] text-muted-foreground"
+                      title={result.snippet}
+                    >
+                      {result.snippet}
+                    </span>
+                  ) : null;
+                  return (
+                    <li key={key}>
+                      {result.url ? (
+                        <a
+                          href={result.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-muted/60 transition-colors"
+                          title={result.url}
+                        >
+                          {avatar}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[11px] font-medium text-foreground/90">
+                              {result.title}
                             </span>
-                          )}
-                        </span>
-                        <ExternalLink
-                          className="mt-1 size-3 shrink-0 text-muted-foreground/60"
-                          aria-hidden="true"
-                        />
-                      </a>
-                    ) : (
-                      <div
-                        className="flex items-start gap-2 rounded-md px-2 py-1.5"
-                        title="No URL reported for this result"
-                      >
-                        {avatar}
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[11px] font-medium text-foreground/90">
-                            {result.title}
+                            {snippet}
+                            {domain && (
+                              <span className="mt-0.5 block font-mono text-[9px] text-muted-foreground/80">
+                                {domain}
+                              </span>
+                            )}
                           </span>
-                          {snippet}
-                        </span>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
+                          <ExternalLink
+                            className="mt-1 size-3 shrink-0 text-muted-foreground/60"
+                            aria-hidden="true"
+                          />
+                        </a>
+                      ) : (
+                        <div
+                          className="flex items-start gap-2 rounded-md px-2 py-1.5"
+                          title="No URL reported for this result"
+                        >
+                          {avatar}
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[11px] font-medium text-foreground/90">
+                              {result.title}
+                            </span>
+                            {snippet}
+                          </span>
+                        </div>
+                      )}
+                    </li>
+                  );
+                },
+              )}
             </ol>
           ) : rawOutput ? (
             <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words px-2 py-1 font-mono text-[11px] text-foreground/70">

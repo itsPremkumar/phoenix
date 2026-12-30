@@ -1,4 +1,4 @@
-import { get, send, asList, pick } from "./http";
+import { asList, get, pick, send } from "./http";
 
 export interface CustomAgent {
   name: string;
@@ -27,7 +27,12 @@ export async function listAgents(): Promise<CustomAgent[]> {
   return asList(d, ["agents", "data"]).map((a) => toAgent(a));
 }
 
-export async function createAgent(draft: { name: string; description: string; model?: string; soul?: string }): Promise<CustomAgent> {
+export async function createAgent(draft: {
+  name: string;
+  description: string;
+  model?: string;
+  soul?: string;
+}): Promise<CustomAgent> {
   const d = await send<Record<string, unknown>>("/agents", "POST", {
     name: draft.name,
     description: draft.description,
@@ -39,8 +44,15 @@ export async function createAgent(draft: { name: string; description: string; mo
   return toAgent(d);
 }
 
-export async function updateAgent(name: string, patch: { description?: string; model?: string; soul?: string; display_name?: string }): Promise<CustomAgent> {
-  const d = await send<Record<string, unknown>>(`/agents/${encodeURIComponent(name)}`, "PUT", patch);
+export async function updateAgent(
+  name: string,
+  patch: { description?: string; model?: string; soul?: string; display_name?: string },
+): Promise<CustomAgent> {
+  const d = await send<Record<string, unknown>>(
+    `/agents/${encodeURIComponent(name)}`,
+    "PUT",
+    patch,
+  );
   return toAgent(d);
 }
 

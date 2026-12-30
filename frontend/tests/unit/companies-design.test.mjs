@@ -6,10 +6,10 @@
 // survive it: every read/action/link the old section offered, and the honesty
 // rules (a failed read is not an empty state; an unknown count is not zero).
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
@@ -122,7 +122,11 @@ test("the hub tab contract is Overview, Workforce, Projects, Board, Messages, Se
   assert.deepEqual(labels, ["Overview", "Workforce", "Projects", "Board", "Messages", "Settings"]);
   // Deep links from the old eight-panel contract still land somewhere real.
   for (const legacy of ["work", "groups", "budget", "loop", "approvals"]) {
-    assert.match(section, new RegExp(`case "${legacy}":`), `legacy panel ${legacy} must map to a tab`);
+    assert.match(
+      section,
+      new RegExp(`case "${legacy}":`),
+      `legacy panel ${legacy} must map to a tab`,
+    );
   }
 });
 
@@ -167,7 +171,7 @@ test("an unknown count renders 'not reported', never 0", () => {
   // The summary strip hands unknown figures to the renderer as null.
   assert.match(section, /active_headcount\s*\?\?\s*null/);
   assert.match(section, /project_count\s*\?\?\s*null/);
-  assert.match(section, /data\?\.work\.reachable\s*\?\s*data\.work\.total_items\s*\?\?\s*null\s*:\s*null/);
+  assert.match(combined, /work\.reachable\s*\?\s*\(work\.open_items\s*\?\?\s*null\)\s*:\s*null/);
 });
 
 /* ── 5. Archive is confirmed ─────────────────────────────────────────────── */

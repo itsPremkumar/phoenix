@@ -12,7 +12,7 @@
  */
 
 import type { ArtifactItem, ChatMessage, ToolCall } from "../types/chat";
-import { classifyTool, parseDiff, type ParsedDiff } from "./agent-ui";
+import { classifyTool, type ParsedDiff, parseDiff } from "./agent-ui";
 
 /** One tool call plus the message that carries it. */
 export interface WorkspaceCall {
@@ -79,9 +79,7 @@ function filePathOf(call: ToolCall): string {
  * tabs. Reads only `toolCalls`/`artifacts` the run reported;
  * message bodies are never scanned.
  */
-export function collectWorkspaceContent(
-  messages: ChatMessage[],
-): WorkspaceContent {
+export function collectWorkspaceContent(messages: ChatMessage[]): WorkspaceContent {
   const content: WorkspaceContent = {
     files: [],
     browser: [],

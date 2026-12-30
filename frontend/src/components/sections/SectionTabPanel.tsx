@@ -38,11 +38,7 @@ export function SectionTabPanel(props: {
   children: React.ReactNode;
 }) {
   return (
-    <TabPanelFrame
-      label={props.label}
-      active={props.active}
-      className={props.className}
-    >
+    <TabPanelFrame label={props.label} active={props.active} className={props.className}>
       {props.children}
     </TabPanelFrame>
   );

@@ -41,7 +41,12 @@ test("the panel is mounted on the bot detail page, not orphaned", () => {
 });
 
 test("the panel reads the real per-bot routes through the shared client", () => {
-  for (const fn of ["fetchBotModelConfig", "saveBotModelConfig", "clearBotModelConfig", "previewBotModelConfig"]) {
+  for (const fn of [
+    "fetchBotModelConfig",
+    "saveBotModelConfig",
+    "clearBotModelConfig",
+    "previewBotModelConfig",
+  ]) {
     assert.match(panel, new RegExp(`\\b${fn}\\b`), `the panel must call ${fn}`);
   }
   // The client itself must not reach for a different transport or borrow the
@@ -67,7 +72,7 @@ test("loading, failure and readiness are four distinct renderings", () => {
 
 test("a stored block the server rejects says so and names every issue", () => {
   assert.match(panel, /The stored block is invalid/);
-  assert.match(panel, /the plain\s*<code>model<\/code>\s*field applies/);
+  assert.match(panel, /the plain\s*<code>model<\/code>\s*field\s+applies/);
   assert.match(panel, /issues\.map\(/, "every issue must be rendered, not just the first");
   assert.match(panel, /issue\.field/);
   assert.match(panel, /issue\.message/);
@@ -119,12 +124,12 @@ test("the resolved plan shows provenance, the ladder and the server's own limits
 
 test("a panel left off by default reads as off, with the reason", () => {
   // Each toggle states its own cost model beside the control that enables it.
-  const counselAt = panel.indexOf('checked={draft.counsel.enabled}');
+  const counselAt = panel.indexOf("checked={draft.counsel.enabled}");
   assert.notEqual(counselAt, -1, "the counsel toggle must be bound to the draft");
   const counselLabel = panel.slice(counselAt, counselAt + 600);
   assert.match(counselLabel, /off by default, spends nothing while off/);
 
-  const mixtureAt = panel.indexOf('checked={draft.mixture.enabled}');
+  const mixtureAt = panel.indexOf("checked={draft.mixture.enabled}");
   assert.notEqual(mixtureAt, -1, "the mixture toggle must be bound to the draft");
   const mixtureLabel = panel.slice(mixtureAt, mixtureAt + 600);
   assert.match(mixtureLabel, /off by default, spends nothing while off/);

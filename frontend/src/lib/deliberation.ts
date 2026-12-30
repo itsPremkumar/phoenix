@@ -6,7 +6,7 @@ export type CouncilStrategy = "auto" | "single" | "ensemble" | "council" | "deba
 export async function runCouncil(
   prompt: string,
   strategy: CouncilStrategy = "debate",
-  maxRounds = 3
+  maxRounds = 3,
 ): Promise<string> {
   const d = await send<Record<string, unknown>>("/deliberation/run", "POST", {
     prompt,

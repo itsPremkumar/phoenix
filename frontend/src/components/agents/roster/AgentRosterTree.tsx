@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
 import type { JSX } from "react";
+import { useMemo, useState } from "react";
 import { AgentCard, MachineGroup } from "@/components/agents/shared";
-import type { AgentRosterItem, AgentStatus } from "@/types/agents";
 import type { AgentSection } from "@/lib/agent-roster";
+import type { AgentRosterItem, AgentStatus } from "@/types/agents";
 
 /** How the roster is ordered inside each group. */
 export type AgentRosterSort = "name" | "status" | "recent";
@@ -36,9 +36,7 @@ function matchesAgentQuery(agent: AgentRosterItem, query: string): boolean {
     agent.sectionId,
     agent.attentionKind,
   ];
-  return fields.some(
-    (field) => typeof field === "string" && field.toLowerCase().includes(needle),
-  );
+  return fields.some((field) => typeof field === "string" && field.toLowerCase().includes(needle));
 }
 
 /**

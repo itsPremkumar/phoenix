@@ -26,21 +26,16 @@
  */
 
 import type { BotProfile } from "@/types/bots";
-import { failedRuns, totalRuns } from "./bots";
 // One vocabulary: the facet words live beside the status that produces them, so
 // a facet can never exist that no derived status belongs to.
-import {
-  workingFacetOf,
-  type WorkingStatus,
-  type WorkingFacet,
-} from "./bot-working-status";
+import { type WorkingFacet, type WorkingStatus, workingFacetOf } from "./bot-working-status";
+import { failedRuns, totalRuns } from "./bots";
 
 export type { WorkingFacet };
 
 export type ActivityFacet = "all" | "unread" | "read" | "not-reported";
 export type RunsFacet = "all" | "measured" | "unmeasured" | "failures";
-export type SortKey =
-  "server" | "name" | "department" | "recent" | "reputation" | "tasks";
+export type SortKey = "server" | "name" | "department" | "recent" | "reputation" | "tasks";
 
 /** Facet value meaning "the server reported no status for these bots". */
 export const STATUS_NOT_REPORTED = "__status_not_reported__";
@@ -149,8 +144,7 @@ export function botMatches(
   criteria: BotFilterCriteria,
   statusOf?: WorkingStatusOf,
 ): boolean {
-  if (criteria.department !== "all" && bot.department !== criteria.department)
-    return false;
+  if (criteria.department !== "all" && bot.department !== criteria.department) return false;
   if (criteria.status === STATUS_NOT_REPORTED) {
     if (bot.status != null) return false;
   } else if (criteria.status !== "all" && bot.status !== criteria.status) {
@@ -223,10 +217,7 @@ function compareMeasuredDesc(a: number | null, b: number | null): number {
   return b - a;
 }
 
-export function sortBots(
-  bots: readonly BotProfile[],
-  key: SortKey,
-): BotProfile[] {
+export function sortBots(bots: readonly BotProfile[], key: SortKey): BotProfile[] {
   const out = bots.slice();
   switch (key) {
     case "name":
@@ -238,15 +229,12 @@ export function sortBots(
     case "department":
       return out.sort(
         (a, b) =>
-          compareText(a.department || "", b.department || "") ||
-          compareText(a.name, b.name),
+          compareText(a.department || "", b.department || "") || compareText(a.name, b.name),
       );
     case "recent":
       // Most recent activity first; a bot with nothing recorded goes last.
       return out.sort(
-        (a, b) =>
-          compareMeasuredDesc(activityMs(a), activityMs(b)) ||
-          compareText(a.name, b.name),
+        (a, b) => compareMeasuredDesc(activityMs(a), activityMs(b)) || compareText(a.name, b.name),
       );
     case "reputation":
       return out.sort(
@@ -256,9 +244,7 @@ export function sortBots(
       );
     case "tasks":
       return out.sort(
-        (a, b) =>
-          compareMeasuredDesc(totalRuns(a), totalRuns(b)) ||
-          compareText(a.name, b.name),
+        (a, b) => compareMeasuredDesc(totalRuns(a), totalRuns(b)) || compareText(a.name, b.name),
       );
     default:
       return out;
@@ -309,17 +295,13 @@ export function activeFilterLabels(criteria: BotFilterCriteria): string[] {
   const labels: string[] = [];
   const search = criteria.search.trim();
   if (search) labels.push(`search "${search}"`);
-  if (criteria.department !== "all")
-    labels.push(`department ${criteria.department}`);
-  if (criteria.status === STATUS_NOT_REPORTED)
-    labels.push("status not reported");
+  if (criteria.department !== "all") labels.push(`department ${criteria.department}`);
+  if (criteria.status === STATUS_NOT_REPORTED) labels.push("status not reported");
   else if (criteria.status !== "all") labels.push(`status ${criteria.status}`);
   if (criteria.model === MODEL_NOT_REPORTED) labels.push("model not reported");
   else if (criteria.model !== "all") labels.push(`model ${criteria.model}`);
   if (criteria.working !== "all") {
-    labels.push(
-      `working: ${WORKING_FACET_WORDS[criteria.working] ?? criteria.working}`,
-    );
+    labels.push(`working: ${WORKING_FACET_WORDS[criteria.working] ?? criteria.working}`);
   }
   if (criteria.activity !== "all") labels.push(`activity ${criteria.activity}`);
   if (criteria.runs !== "all") labels.push(`runs ${criteria.runs}`);

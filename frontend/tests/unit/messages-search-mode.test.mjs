@@ -93,7 +93,7 @@ test("an active query replaces the conversation body with the results panel", ()
   const flat = SECTION.replace(/\s+/g, " ");
   assert.match(
     flat,
-    /detail=\{ searchActive \? \( <SearchResults model=\{model\} \/> \) : sel \? \( <RoomView model=\{model\} \/> \) : null \}/,
+    /detail=\{\s*searchActive\s*\?\s*<SearchResults model=\{model\} \/>\s*:\s*sel\s*\?\s*<RoomView model=\{model\} \/>\s*:\s*null\s*\}/,
     "the detail slot renders exactly one of results / room / nothing",
   );
   // The inbox column is not replaced: it stays the master list.

@@ -62,5 +62,5 @@ test("the sidebar renders the stale error above the kept list", () => {
   const sidebar = read("../../src/components/agents/roster/AgentRosterSidebar.tsx");
   assert.match(sidebar, /rosterReadState\(/);
   assert.match(sidebar, /staleError !== null \? <StaleReadError/);
-  assert.match(sidebar, /last successful read/);
+  assert.match(sidebar, /last successful\s+read/);
 });

@@ -1,5 +1,5 @@
-import { get } from "./http";
 import { text } from "./api-envelope";
+import { get } from "./http";
 
 /**
  * Client for the append-only audit trail (`GET /api/audit`, `GET /api/audit/{id}`).

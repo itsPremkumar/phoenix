@@ -57,7 +57,10 @@ export interface FreeCatalogView {
 }
 
 /** Honest view of GET /models/free/catalog. Never fabricates providers. */
-export async function fetchFreeCatalog(opts?: { refresh?: boolean; probe?: boolean }): Promise<FreeCatalogView> {
+export async function fetchFreeCatalog(opts?: {
+  refresh?: boolean;
+  probe?: boolean;
+}): Promise<FreeCatalogView> {
   const params = new URLSearchParams();
   if (opts?.refresh) params.set("refresh", "true");
   if (opts?.probe) params.set("probe", "true");
@@ -100,10 +103,14 @@ export async function fetchFreeCatalog(opts?: { refresh?: boolean; probe?: boole
           ...mapModelDisclosure(r),
           // A measured round-trip, or `null` when nothing answered. Never `0`:
           // zero is the fastest possible link and nobody measured this one.
-          latencyMs: typeof r["latency_ms"] === "number" && Number.isFinite(r["latency_ms"]) ? r["latency_ms"] : null,
+          latencyMs:
+            typeof r["latency_ms"] === "number" && Number.isFinite(r["latency_ms"])
+              ? r["latency_ms"]
+              : null,
           discoveryOk: typeof r["discovery_ok"] === "boolean" ? r["discovery_ok"] : null,
           discoveryError: strOrNull(r["discovery_error"]),
-          consecutiveFailures: typeof r["consecutive_failures"] === "number" ? r["consecutive_failures"] : null,
+          consecutiveFailures:
+            typeof r["consecutive_failures"] === "number" ? r["consecutive_failures"] : null,
           cooldownUntil: isoOrNull(r["cooldown_until"]),
           lastSuccess: isoOrNull(r["last_success"]),
           sourceLabels: Array.isArray(r["source_labels"])
@@ -135,14 +142,15 @@ export async function fetchFreeCatalog(opts?: { refresh?: boolean; probe?: boole
  * and a missing `model_count` stays `null` instead of becoming the length of the
  * list that was itself already truncated.
  */
-function mapModelDisclosure(r: Record<string, unknown>): Pick<
-  FreeProviderHealth,
-  "modelIds" | "modelCount" | "modelsTruncated"
-> {
+function mapModelDisclosure(
+  r: Record<string, unknown>,
+): Pick<FreeProviderHealth, "modelIds" | "modelCount" | "modelsTruncated"> {
   const raw = r["models"];
   const modelIds = Array.isArray(raw)
     ? raw
-        .map((m) => (m !== null && typeof m === "object" ? (m as Record<string, unknown>)["id"] : m))
+        .map((m) =>
+          m !== null && typeof m === "object" ? (m as Record<string, unknown>)["id"] : m,
+        )
         .filter((id): id is string => typeof id === "string" && id.length > 0)
     : [];
   return {

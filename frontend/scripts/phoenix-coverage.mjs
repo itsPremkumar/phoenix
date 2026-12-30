@@ -14,7 +14,7 @@
 //               rendering an empty success.
 //
 // Usage: bun scripts/phoenix-coverage.mjs [--json]
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -44,7 +44,8 @@ function* walk(directory, extension) {
  */
 function pathsIn(source) {
   const found = new Set();
-  const call = /\b(?:get|send|req|apiFetch|fetch)\s*(?:<[^>]{0,400}>)?\s*\(\s*(`[^`]*`|"[^"]*"|'[^']*')/g;
+  const call =
+    /\b(?:get|send|req|apiFetch|fetch)\s*(?:<[^>]{0,400}>)?\s*\(\s*(`[^`]*`|"[^"]*"|'[^']*')/g;
   for (const match of source.matchAll(call)) {
     const raw = match[1].slice(1, -1);
     if (!raw.startsWith("/")) continue;
@@ -120,17 +121,20 @@ const _translated = new Set(rules.map((rule) => rule.alpha));
 // a path-only matcher cannot compare `{}` with those literals. Keep these
 // alternatives explicit and grounded in the frontend's exported unions.
 const dynamicActionRoutes = new Map([
-  ["/memory/prospective/{}/{}", [
-    "/api/memory/prospective/{}/complete",
-    "/api/memory/prospective/{}/cancel",
-  ]],
-  ["/swarms/{}/{}", [
-    "/api/swarms/{}/pause",
-    "/api/swarms/{}/resume",
-    "/api/swarms/{}/cancel",
-    "/api/swarms/{}/step",
-    "/api/swarms/{}/run-async",
-  ]],
+  [
+    "/memory/prospective/{}/{}",
+    ["/api/memory/prospective/{}/complete", "/api/memory/prospective/{}/cancel"],
+  ],
+  [
+    "/swarms/{}/{}",
+    [
+      "/api/swarms/{}/pause",
+      "/api/swarms/{}/resume",
+      "/api/swarms/{}/cancel",
+      "/api/swarms/{}/step",
+      "/api/swarms/{}/run-async",
+    ],
+  ],
 ]);
 
 const report = [];
@@ -138,7 +142,8 @@ for (const [alpha, sources] of [...alphaPaths.entries()].sort()) {
   // A path the UI builds below the gateway base, as `apiUrl` resolves it.
   const resolved = alpha.startsWith("/api/") ? alpha : `/api${alpha}`;
   const alternatives = dynamicActionRoutes.get(resolved) ?? [];
-  const exact = [...routes].some((route) => routeMatches(route, resolved)) ||
+  const exact =
+    [...routes].some((route) => routeMatches(route, resolved)) ||
     alternatives.every((route) => routes.has(route));
   const rule = rules.find((entry) => {
     const ruleParts = entry.alpha.split("/").filter(Boolean);
@@ -163,7 +168,9 @@ if (process.argv.includes("--json")) {
 } else {
   for (const entry of report) {
     const mark = entry.state === "wired" ? " " : entry.state === "translated" ? "~" : "x";
-    console.log(`${mark} ${entry.alpha.padEnd(46)} ${entry.state}${entry.rule ? ` (${entry.rule})` : ""}`);
+    console.log(
+      `${mark} ${entry.alpha.padEnd(46)} ${entry.state}${entry.rule ? ` (${entry.rule})` : ""}`,
+    );
   }
   console.log("");
   console.log(`wired       ${counts.wired ?? 0}`);

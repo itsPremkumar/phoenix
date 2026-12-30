@@ -2,7 +2,9 @@
  * Keep filter choices readable while making equal display names selectable.
  * Identity remains the option value; the short id is presentation only.
  */
-export function uniqueFilterLabels(items: readonly { id: string; name: string }[]): Map<string, string> {
+export function uniqueFilterLabels(
+  items: readonly { id: string; name: string }[],
+): Map<string, string> {
   const byName = new Map<string, Array<{ id: string; index: number }>>();
   items.forEach((item, index) => {
     const group = byName.get(item.name) ?? [];

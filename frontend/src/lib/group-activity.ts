@@ -157,7 +157,9 @@ function asStringArray(value: unknown): string[] {
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
 /**
@@ -172,7 +174,7 @@ export function activityTone(activity: string): ActivityTone {
 
 /** `true` only for a word this build recognises. */
 export function isKnownActivity(activity: string): boolean {
-  return  Object.hasOwn(TONES, activity);
+  return Object.hasOwn(TONES, activity);
 }
 
 /**

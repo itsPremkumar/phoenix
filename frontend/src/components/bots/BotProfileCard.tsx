@@ -1,24 +1,19 @@
 "use client";
 
-import Link from "@/components/Link";
-import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import {
-  absoluteStamp,
-  isRecent,
-  PRESENCE_WINDOW_SECONDS,
-  relTime,
-} from "@/lib/time";
-import { completedRuns, totalRuns } from "@/lib/bots";
-import {
-  MessageSquare,
-  Star,
   CheckCircle2,
-  PauseCircle,
-  XCircle,
-  Mail,
   ExternalLink,
+  Mail,
+  MessageSquare,
+  PauseCircle,
+  Star,
+  XCircle,
 } from "lucide-react";
+import Link from "@/components/Link";
 import type { WorkingStatus } from "@/lib/bot-working-status";
+import { completedRuns, totalRuns } from "@/lib/bots";
+import { absoluteStamp, isRecent, PRESENCE_WINDOW_SECONDS, relTime } from "@/lib/time";
+import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import { WorkingStatusBadge, WorkingStatusDetail } from "./WorkingStatusView";
 
 /**
@@ -114,8 +109,7 @@ export function BotProfileCard({
 
   // Activity is a projection nobody may have requested: `unread_count === null`
   // means the server was not asked, which is a different claim from "0 unread".
-  const activityRequested =
-    bot.unread_count !== null && bot.unread_count !== undefined;
+  const activityRequested = bot.unread_count !== null && bot.unread_count !== undefined;
   const unread = activityRequested ? (bot.unread_count ?? 0) : 0;
   const withheld = bot.last_message_withheld === true;
   const messageAt = relTime(bot.last_message_at);
@@ -142,11 +136,7 @@ export function BotProfileCard({
       >
         <div className="flex items-start gap-3">
           <div className="size-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center text-lg font-bold shrink-0 overflow-hidden">
-            {bot.avatar ? (
-              <span>{bot.avatar}</span>
-            ) : (
-              <span>{botInitials(bot)}</span>
-            )}
+            {bot.avatar ? <span>{bot.avatar}</span> : <span>{botInitials(bot)}</span>}
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
@@ -182,9 +172,7 @@ export function BotProfileCard({
                 </span>
               )}
             </div>
-            <p className="text-xs text-muted-foreground truncate">
-              {bot.role}
-            </p>
+            <p className="text-xs text-muted-foreground truncate">{bot.role}</p>
             <div className="flex items-center gap-2 mt-1.5">
               {statusBadge(bot.status)}
               <WorkingStatusBadge status={working} />
@@ -193,10 +181,7 @@ export function BotProfileCard({
               </span>
               <span
                 className="text-xs text-muted-foreground truncate"
-                title={
-                  lastSeenFull ??
-                  "The Gateway has recorded no activity for this bot yet"
-                }
+                title={lastSeenFull ?? "The Gateway has recorded no activity for this bot yet"}
               >
                 {lastSeen ?? "no activity recorded"}
               </span>
@@ -214,8 +199,7 @@ export function BotProfileCard({
             <Mail className="size-3 mt-0.5 shrink-0 opacity-60" />
             {withheld ? (
               <span className="truncate italic">
-                Last message withheld — the gateway found credential-shaped
-                content
+                Last message withheld — the gateway found credential-shaped content
               </span>
             ) : bot.last_message_preview ? (
               <span className="truncate">
@@ -252,12 +236,8 @@ export function BotProfileCard({
       <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-muted-foreground border-t border-border/50 pt-2.5 mt-auto">
         <span className="inline-flex items-center gap-1">
           <Star className="size-3.5 text-agent-status-attention" />
-          {bot.reputation_score != null
-            ? bot.reputation_score.toFixed(2)
-            : "unverified"}
-          {successRate !== null && (
-            <span className="ml-1">• {successRate}% ok</span>
-          )}
+          {bot.reputation_score != null ? bot.reputation_score.toFixed(2) : "unverified"}
+          {successRate !== null && <span className="ml-1">• {successRate}% ok</span>}
         </span>
         <span>{total !== null ? `${total} tasks` : "tasks not measured"}</span>
         <div className="flex items-center gap-1.5 flex-wrap">

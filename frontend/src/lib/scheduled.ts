@@ -1,5 +1,5 @@
-import { get, send, asList, pick } from "./http";
 import { text } from "./api-envelope";
+import { asList, get, pick, send } from "./http";
 
 export interface ScheduledTask {
   id: string;
@@ -28,15 +28,24 @@ export interface ScheduledTask {
  */
 function scheduleSpecOf(t: Record<string, unknown>): Record<string, unknown> {
   const explicit = t["schedule_spec"];
-  if (explicit && typeof explicit === "object" && !Array.isArray(explicit) && Object.keys(explicit).length > 0) {
+  if (
+    explicit &&
+    typeof explicit === "object" &&
+    !Array.isArray(explicit) &&
+    Object.keys(explicit).length > 0
+  ) {
     return explicit as Record<string, unknown>;
   }
   // Legacy rows store the parsed cron object here; that is not an expression.
-  const cron = typeof t["schedule_cron"] === "string" && t["schedule_cron"].trim() && !t["schedule_cron"].trim().startsWith("{")
-    ? t["schedule_cron"]
-    : null;
+  const cron =
+    typeof t["schedule_cron"] === "string" &&
+    t["schedule_cron"].trim() &&
+    !t["schedule_cron"].trim().startsWith("{")
+      ? t["schedule_cron"]
+      : null;
   if (cron) return { cron };
-  if (typeof t["schedule_interval_seconds"] === "number") return { every_seconds: t["schedule_interval_seconds"] };
+  if (typeof t["schedule_interval_seconds"] === "number")
+    return { every_seconds: t["schedule_interval_seconds"] };
   return {};
 }
 
@@ -47,12 +56,18 @@ function toTask(t: Record<string, unknown>): ScheduledTask {
     prompt: String(pick(t, ["prompt", "input"], "")),
     schedule_type: String(pick(t, ["schedule_type", "schedule_kind"], "")),
     schedule_spec: scheduleSpecOf(t),
-    ...(typeof t["schedule"] === "string" && t["schedule"].trim() ? { schedule_label: t["schedule"] } : {}),
+    ...(typeof t["schedule"] === "string" && t["schedule"].trim()
+      ? { schedule_label: t["schedule"] }
+      : {}),
     timezone: String(pick(t, ["timezone"], "")),
     status: String(pick(t, ["status", "state"], "unknown")),
     ...(typeof t["last_status"] === "string" ? { last_status: t["last_status"] } : {}),
     ...(typeof t["assistant_id"] === "string" ? { assistant_id: t["assistant_id"] } : {}),
-    ...(typeof t["next_run_at"] === "string" ? { next_run: t["next_run_at"] } : typeof t["next_run"] === "string" ? { next_run: t["next_run"] } : {}),
+    ...(typeof t["next_run_at"] === "string"
+      ? { next_run: t["next_run_at"] }
+      : typeof t["next_run"] === "string"
+        ? { next_run: t["next_run"] }
+        : {}),
   };
 }
 
@@ -77,7 +92,9 @@ export async function createScheduledTask(draft: TaskDraft): Promise<ScheduledTa
     prompt: draft.prompt,
     schedule_type: draft.schedule_type,
     schedule_spec:
-      draft.schedule_type === "cron" ? { cron: draft.cron } : { every_seconds: draft.interval_seconds },
+      draft.schedule_type === "cron"
+        ? { cron: draft.cron }
+        : { every_seconds: draft.interval_seconds },
     timezone: draft.timezone,
   };
   if (draft.assistant_id) body["assistant_id"] = draft.assistant_id;
@@ -124,10 +141,12 @@ export async function previewCron(cron: string, timezone: string): Promise<strin
 /** Friendly one-line summary of a task's schedule. */
 export function describeSchedule(t: ScheduledTask): string {
   const spec = t.schedule_spec || {};
-  if (t.schedule_type === "cron" && typeof spec["cron"] === "string") return `Cron: ${spec["cron"]}`;
+  if (t.schedule_type === "cron" && typeof spec["cron"] === "string")
+    return `Cron: ${spec["cron"]}`;
   if (typeof spec["every_seconds"] === "number") return `Every ${spec["every_seconds"]}s`;
   // The server's display string is still the schedule it stored; only fall
   // back to the bare kind when it sent neither.
-  if (t.schedule_label) return t.schedule_type === "cron" ? `Cron: ${t.schedule_label}` : t.schedule_label;
+  if (t.schedule_label)
+    return t.schedule_type === "cron" ? `Cron: ${t.schedule_label}` : t.schedule_label;
   return t.schedule_type || "manual";
 }

@@ -16,10 +16,9 @@
  * it is. Counts are the rows rendered - the route sends no separate totals.
  */
 
-import type { BotProfile } from "@/types/bots";
-
 import { Btn } from "@/components/ui";
 import type { BotSkillRow, BotSkillsWorkspace, DetailState } from "@/lib/bot-detail";
+import type { BotProfile } from "@/types/bots";
 
 import { ListState, Notice, Section, TagList, VerbatimBadge } from "./detail-primitives";
 import { SECTION_TITLES } from "./hub";
@@ -109,12 +108,14 @@ export function BotSkillsTab({
               <TagList items={b.skills} empty="None declared." />
             </div>
             <div>
-              <p className="mb-1.5 text-xs text-muted-foreground">Toolsets declared on the profile</p>
+              <p className="mb-1.5 text-xs text-muted-foreground">
+                Toolsets declared on the profile
+              </p>
               <TagList items={b.toolsets} empty="None declared." />
             </div>
             <Notice>
-              The workspace selection and the authored library below are separate reads; a failure in one does not
-              blank the other, and neither is inferred from this profile list.
+              The workspace selection and the authored library below are separate reads; a failure
+              in one does not blank the other, and neither is inferred from this profile list.
             </Notice>
           </div>
         )}
@@ -125,7 +126,8 @@ export function BotSkillsTab({
         {(workspace) => (
           <div className="space-y-3">
             <p className="text-xs text-muted-foreground">
-              Bot workspace <span className="font-mono">{workspace.workspace ?? "not reported"}</span>
+              Bot workspace{" "}
+              <span className="font-mono">{workspace.workspace ?? "not reported"}</span>
               {workspace.unrestricted === true
                 ? " · the bot stores no selection, so every catalog skill is loadable."
                 : workspace.unrestricted === false
@@ -134,8 +136,8 @@ export function BotSkillsTab({
             </p>
             {workspace.unrestricted === true ? (
               <p className="text-sm text-muted-foreground">
-                The Gateway sent no selected list because there is no stored selection - that is not an empty
-                selection.
+                The Gateway sent no selected list because there is no stored selection - that is not
+                an empty selection.
               </p>
             ) : (
               <>
@@ -192,20 +194,28 @@ export function BotSkillsTab({
               {(rows) => (
                 <ul className="space-y-1.5">
                   {rows.map((proposal, index) => (
-                    <li key={proposal.id ?? `pending-${index}`} className="rounded-lg border border-border/60 p-2 text-xs">
+                    <li
+                      key={proposal.id ?? `pending-${index}`}
+                      className="rounded-lg border border-border/60 p-2 text-xs"
+                    >
                       <div className="flex flex-wrap items-center gap-1.5">
                         <VerbatimBadge value={proposal.action} empty="action not reported" />
                         <span className="font-medium">{proposal.name ?? "name not reported"}</span>
                       </div>
-                      <p className="mt-1 text-muted-foreground">{proposal.reason ?? "reason not reported"}</p>
-                      <p className="mt-0.5 text-muted-foreground/80">{proposal.created_at ?? "no timestamp reported"}</p>
+                      <p className="mt-1 text-muted-foreground">
+                        {proposal.reason ?? "reason not reported"}
+                      </p>
+                      <p className="mt-0.5 text-muted-foreground/80">
+                        {proposal.created_at ?? "no timestamp reported"}
+                      </p>
                     </li>
                   ))}
                 </ul>
               )}
             </ListState>
             <Notice>
-              Approving or rejecting a proposal is a library decision, not a per-bot one; it is not offered here.
+              Approving or rejecting a proposal is a library decision, not a per-bot one; it is not
+              offered here.
             </Notice>
           </div>
         )}

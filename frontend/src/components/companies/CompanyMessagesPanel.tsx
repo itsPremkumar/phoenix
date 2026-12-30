@@ -1,18 +1,22 @@
-import { useState, type ReactElement } from "react";
 import { Megaphone, MessageSquareText, Plus } from "lucide-react";
+import { type ReactElement, useState } from "react";
 
 import Link from "@/components/Link";
 import { Field, inputCls } from "@/components/ui";
-import { botDetailUrl } from "@/lib/workspace-view";
 import type { Overview } from "@/lib/company";
 import * as api from "@/lib/company";
+import { botDetailUrl } from "@/lib/workspace-view";
 
 import { reasonOf } from "./company-reasons";
-import { ActionButton, CompanyCard, CompanyReadState, Chip, StateDot } from "./company-state";
+import { ActionButton, Chip, CompanyCard, CompanyReadState, StateDot } from "./company-state";
 import { CompanyTabPanel, CompanyTabs } from "./company-tabs";
 
 /** The company's group rooms, with create, open and announce kept together. */
-function GroupRooms({ data, onReload, onOpenRoom }: {
+function GroupRooms({
+  data,
+  onReload,
+  onOpenRoom,
+}: {
   data: Overview;
   onReload: () => Promise<void>;
   onOpenRoom?: ((roomName: string) => void) | undefined;
@@ -117,7 +121,10 @@ function GroupRooms({ data, onReload, onOpenRoom }: {
                     setErr(null);
                     setSent(null);
                     void api
-                      .announce(data.company.company_id, { room_id: group.room_id, content: message })
+                      .announce(data.company.company_id, {
+                        room_id: group.room_id,
+                        content: message,
+                      })
                       .then(() => {
                         setSent(`Posted to ${group.name || group.room_id}.`);
                         setMessage("");
@@ -171,56 +178,54 @@ export function CompanyMessagesPanel({
         onChange={(id) => setView(id === "direct" ? "direct" : "rooms")}
       />
       <CompanyTabPanel label="Group rooms" active={view === "rooms"}>
-        <GroupRooms
-          data={data}
-          onReload={onReload}
-          {...(onOpenRoom ? { onOpenRoom } : {})}
-        />
+        <GroupRooms data={data} onReload={onReload} {...(onOpenRoom ? { onOpenRoom } : {})} />
       </CompanyTabPanel>
       <CompanyTabPanel label="Direct messages" active={view === "direct"}>
-      <CompanyCard
-        title="Direct messages"
-        hint="Direct rooms live in the Messages view; these are the people you can reach from here."
-      >
-        {active.length === 0 ? (
-          <p className="text-xs text-agent-ink-tertiary">
-            No active employees, so there is nobody to message directly yet.
-          </p>
-        ) : (
-          <ul className="space-y-1.5">
-            {active.map((employment) => (
-              <li
-                key={employment.employment_id || employment.agent_handle}
-                className="flex flex-wrap items-center gap-2 rounded-xl border border-agent-line-subtle p-2.5"
-              >
-                <StateDot state={employment.status} />
-                <Link
-                  href={botDetailUrl(employment.agent_handle)}
-                  className="text-xs font-semibold text-agent-accent-1 hover:underline"
+        <CompanyCard
+          title="Direct messages"
+          hint="Direct rooms live in the Messages view; these are the people you can reach from here."
+        >
+          {active.length === 0 ? (
+            <p className="text-xs text-agent-ink-tertiary">
+              No active employees, so there is nobody to message directly yet.
+            </p>
+          ) : (
+            <ul className="space-y-1.5">
+              {active.map((employment) => (
+                <li
+                  key={employment.employment_id || employment.agent_handle}
+                  className="flex flex-wrap items-center gap-2 rounded-xl border border-agent-line-subtle p-2.5"
                 >
-                  {employment.agent_handle}
-                </Link>
-                <span className="text-xs text-agent-ink-tertiary">{employment.employment_type}</span>
-                {onOpenEmployeeBot ? (
-                  <ActionButton
-                    className="ml-auto"
-                    onClick={() => onOpenEmployeeBot(employment.agent_handle)}
+                  <StateDot state={employment.status} />
+                  <Link
+                    href={botDetailUrl(employment.agent_handle)}
+                    className="text-xs font-semibold text-agent-accent-1 hover:underline"
                   >
-                    Open bot
-                  </ActionButton>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-        {onOpenMessages ? (
-          <ActionButton onClick={onOpenMessages}>Open Messages</ActionButton>
-        ) : (
-          <p className="text-xs text-agent-ink-tertiary">
-            The Messages view is not reachable from this surface right now.
-          </p>
-        )}
-      </CompanyCard>
+                    {employment.agent_handle}
+                  </Link>
+                  <span className="text-xs text-agent-ink-tertiary">
+                    {employment.employment_type}
+                  </span>
+                  {onOpenEmployeeBot ? (
+                    <ActionButton
+                      className="ml-auto"
+                      onClick={() => onOpenEmployeeBot(employment.agent_handle)}
+                    >
+                      Open bot
+                    </ActionButton>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {onOpenMessages ? (
+            <ActionButton onClick={onOpenMessages}>Open Messages</ActionButton>
+          ) : (
+            <p className="text-xs text-agent-ink-tertiary">
+              The Messages view is not reachable from this surface right now.
+            </p>
+          )}
+        </CompanyCard>
       </CompanyTabPanel>
     </div>
   );

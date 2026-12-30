@@ -1,18 +1,18 @@
 "use client";
 
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useCallback, useState } from "react";
 import { RefreshCw, ScrollText } from "lucide-react";
-import { Badge, Btn, EmptyState, ErrorBox, SkeletonList, inputCls } from "@/components/ui";
-import { errMsg } from "@/lib/http";
+import { useCallback, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { Badge, Btn, EmptyState, ErrorBox, inputCls, SkeletonList } from "@/components/ui";
 import {
   AUDIT_KINDS,
+  type AuditEvent,
+  type AuditPage,
   auditKindLabel,
   auditOutcomeTone,
   fetchAuditEvents,
-  type AuditEvent,
-  type AuditPage,
 } from "@/lib/audit";
+import { errMsg } from "@/lib/http";
 
 /** Rows requested per page; the server clamps to 1000. */
 const PAGE_SIZE = 100;
@@ -47,7 +47,9 @@ export function AuditLogPanel() {
           recent: after === undefined,
         });
         setPage(next);
-        setEvents((previous) => (after === undefined ? next.events : [...previous, ...next.events]));
+        setEvents((previous) =>
+          after === undefined ? next.events : [...previous, ...next.events],
+        );
       } catch (e) {
         setError(errMsg(e));
       } finally {
@@ -119,15 +121,24 @@ export function AuditLogPanel() {
                   onClick={() => setExpanded(open ? null : event.id)}
                   aria-expanded={open}
                 >
-                  <span className="font-mono text-[11px] text-muted-foreground shrink-0 w-40 truncate" title={event.at}>
+                  <span
+                    className="font-mono text-[11px] text-muted-foreground shrink-0 w-40 truncate"
+                    title={event.at}
+                  >
                     {event.at}
                   </span>
                   <Badge tone="blue">{auditKindLabel(event.kind)}</Badge>
                   <Badge tone={auditOutcomeTone(event.outcome)}>{event.outcome}</Badge>
-                  <span className="text-xs font-medium flex-1 min-w-0 truncate">{event.action || "(no action)"}</span>
-                  <span className="text-[11px] text-muted-foreground">{event.actor || "unknown actor"}</span>
+                  <span className="text-xs font-medium flex-1 min-w-0 truncate">
+                    {event.action || "(no action)"}
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {event.actor || "unknown actor"}
+                  </span>
                 </button>
-                {event.summary && <p className="text-[11px] text-muted-foreground mt-1">{event.summary}</p>}
+                {event.summary && (
+                  <p className="text-[11px] text-muted-foreground mt-1">{event.summary}</p>
+                )}
                 {open && (
                   <dl className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
                     <Row label="Actor id" value={event.actorId} />

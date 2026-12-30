@@ -1,6 +1,6 @@
-import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import test from "node:test";
 
 const css = readFileSync(new URL("../../src/styles/globals.css", import.meta.url), "utf8");
 const tailwind = readFileSync(new URL("../../tailwind.config.cjs", import.meta.url), "utf8");

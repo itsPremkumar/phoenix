@@ -18,12 +18,10 @@
  * Only a run with real nesting renders this; the flat `SubagentList` remains
  * the surface for ordinary delegation.
  */
-import {
-  GitBranch,
-} from "lucide-react";
+import { GitBranch } from "lucide-react";
 import { buildDelegationGraph, type DelegationNode } from "@/lib/delegation-graph";
 import type { SubagentTask } from "@/lib/sse-reducer";
-import { subagentStatusView, type SubagentTaskListProps } from "./subagent-status";
+import { type SubagentTaskListProps, subagentStatusView } from "./subagent-status";
 
 function nodeLabel(task: SubagentTask): string {
   return task.description ?? task.subagentType ?? task.agentName ?? task.id;
@@ -61,7 +59,10 @@ export function DelegationGraph({ tasks }: SubagentTaskListProps) {
   if (!graph.roots.some((node) => node.children.length > 0)) return null;
 
   return (
-    <div className="my-2 rounded-lg border border-border/60 bg-muted/20 p-2.5" data-delegation-graph>
+    <div
+      className="my-2 rounded-lg border border-border/60 bg-muted/20 p-2.5"
+      data-delegation-graph
+    >
       <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[11px] font-medium text-muted-foreground">
         <GitBranch className="size-3.5" aria-hidden="true" />
         <span>Delegation tree · {tasks.length} agents</span>

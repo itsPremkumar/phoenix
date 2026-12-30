@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { debugLog, type DebugEntry } from "@/lib/debug-log";
+import { type DebugEntry, debugLog } from "@/lib/debug-log";
 
 /**
  * Ink per log level.
@@ -51,7 +51,9 @@ export function DebugPanel() {
         borderTop: "1px solid #444",
       }}
     >
-      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", marginBottom: "0.25rem" }}>
+      <div
+        style={{ display: "flex", gap: "0.5rem", alignItems: "center", marginBottom: "0.25rem" }}
+      >
         <strong>Debug log</strong>
         <span style={{ color: "#999" }}>({entries.length} entries)</span>
         <button
@@ -88,7 +90,11 @@ export function DebugPanel() {
             </span>{" "}
             <span>{entry.message}</span>
             {entry.data ? (
-              <pre style={{ margin: "0.1rem 0 0.1rem 1rem", whiteSpace: "pre-wrap", color: "#bbb" }}>{entry.data}</pre>
+              <pre
+                style={{ margin: "0.1rem 0 0.1rem 1rem", whiteSpace: "pre-wrap", color: "#bbb" }}
+              >
+                {entry.data}
+              </pre>
             ) : null}
           </div>
         ))

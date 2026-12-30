@@ -18,8 +18,8 @@
  *   - a rejected save shows the Gateway's own reason.
  */
 
-import { useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, KeyRound, Plus, Trash2 } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
 import Link from "@/components/Link";
 import { Btn, inputCls } from "@/components/ui";
@@ -28,6 +28,7 @@ import {
   addUniqueString,
   fetchBotProviderSettings,
   moveEntry,
+  type ProviderEntry,
   providerAccounts,
   providerSettingsDraft,
   providerSettingsEqual,
@@ -35,11 +36,14 @@ import {
   providerSettingsReported,
   removeAt,
   saveBotProviderSettings,
-  type ProviderEntry,
 } from "@/lib/bot-access-settings";
 import { workspaceViewUrl } from "@/lib/workspace-view";
 
-import { renderSettingsLoadState, SettingsActionFooter, useBotSettingsDraft } from "./settings-panel-shared";
+import {
+  renderSettingsLoadState,
+  SettingsActionFooter,
+  useBotSettingsDraft,
+} from "./settings-panel-shared";
 
 /** One ordered row: label, move up/down, remove. */
 function OrderedRows<T>({
@@ -211,26 +215,16 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
   const [fallbackInput, setFallbackInput] = useState("");
   const [poolInput, setPoolInput] = useState("");
 
-  const {
-    phase,
-    settings,
-    draft,
-    saving,
-    actionError,
-    notice,
-    dirty,
-    update,
-    reload,
-    commit,
-  } = useBotSettingsDraft({
-    name,
-    load: fetchBotProviderSettings,
-    toDraft: providerSettingsDraft,
-    equal: providerSettingsEqual,
-    buildPayload: providerSettingsPayload,
-    save: saveBotProviderSettings,
-    isUnconfirmed: (next) => !providerSettingsReported(next),
-  });
+  const { phase, settings, draft, saving, actionError, notice, dirty, update, reload, commit } =
+    useBotSettingsDraft({
+      name,
+      load: fetchBotProviderSettings,
+      toDraft: providerSettingsDraft,
+      equal: providerSettingsEqual,
+      buildPayload: providerSettingsPayload,
+      save: saveBotProviderSettings,
+      isUnconfirmed: (next) => !providerSettingsReported(next),
+    });
 
   const loadState = renderSettingsLoadState(
     phase,
@@ -269,7 +263,10 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
                 ) : (
                   <span className="text-xs italic text-muted-foreground">status not reported</span>
                 )}
-                <span className="text-xs text-muted-foreground" title="The server redacts credentials; this panel never receives them.">
+                <span
+                  className="text-xs text-muted-foreground"
+                  title="The server redacts credentials; this panel never receives them."
+                >
                   key not shown
                 </span>
               </li>
@@ -341,7 +338,10 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
-                if (fallbackInput.trim() && !(draft.fallbacks ?? []).includes(fallbackInput.trim())) {
+                if (
+                  fallbackInput.trim() &&
+                  !(draft.fallbacks ?? []).includes(fallbackInput.trim())
+                ) {
                   update({ fallbacks: addUniqueString(draft.fallbacks ?? [], fallbackInput) });
                   setFallbackInput("");
                 }
@@ -353,7 +353,11 @@ export function ProvidersKeysPanel({ name }: { name: string }) {
           />
           <Btn
             variant="ghost"
-            disabled={saving || !fallbackInput.trim() || (draft.fallbacks ?? []).includes(fallbackInput.trim())}
+            disabled={
+              saving ||
+              !fallbackInput.trim() ||
+              (draft.fallbacks ?? []).includes(fallbackInput.trim())
+            }
             onClick={() => {
               update({ fallbacks: addUniqueString(draft.fallbacks ?? [], fallbackInput) });
               setFallbackInput("");

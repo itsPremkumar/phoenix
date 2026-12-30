@@ -152,11 +152,7 @@ test("the watchdog row keeps the server's own reason for observing nothing", asy
       /no workers reporting/,
       "and the honest 'nothing is reporting' verdict stays alongside it",
     );
-    assert.match(
-      watchdog.detail,
-      /—/,
-      "the two are joined, not one substituted for the other",
-    );
+    assert.match(watchdog.detail, /—/, "the two are joined, not one substituted for the other");
 
     // A reason is only appended when the server says it is NOT watching. A
     // healthy fleet keeps the plain worker count, so this cannot turn into a
@@ -175,7 +171,7 @@ test("the watchdog row keeps the server's own reason for observing nothing", asy
   }
 });
 
-test("a fully-disabled channel roster reports nothing connected, not \"10 running\"", async () => {
+test('a fully-disabled channel roster reports nothing connected, not "10 running"', async () => {
   globalThis.__channels = [
     { name: "slack", enabled: false, connected: false, status: "stopped" },
     { name: "telegram", enabled: false, connected: false, status: "stopped" },
@@ -263,7 +259,10 @@ test("an empty channel roster and an all-stopped roster read differently", async
   };
   // "nothing linked" and "linked but stopped" are different operator problems.
   assert.equal(await read([]), "no platforms linked");
-  assert.equal(await read([{ name: "slack", enabled: false, connected: false, status: "stopped" }]), "none connected");
+  assert.equal(
+    await read([{ name: "slack", enabled: false, connected: false, status: "stopped" }]),
+    "none connected",
+  );
 });
 
 test("voice health is probed from the voice report and never from the channel row", async () => {
@@ -345,5 +344,7 @@ test("the pinned gateway payload shape is what the fixtures model", () => {
   // {enabled, running} per platform, the assertions above are testing fiction.
   const parsed = JSON.parse(channelFixture);
   assert.equal(Object.keys(parsed.channels).length, 10);
-  assert.ok(Object.values(parsed.channels).every((c) => c.enabled === false && c.running === false));
+  assert.ok(
+    Object.values(parsed.channels).every((c) => c.enabled === false && c.running === false),
+  );
 });

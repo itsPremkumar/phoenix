@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createRecordingApiClientStub } from "../support/http-answer-harness.mjs";
 import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import { instantiateCommonJsFile, stubModuleExports } from "../support/transitive-import-stubs.mjs";
-import { createRecordingApiClientStub } from "../support/http-answer-harness.mjs";
 
 const { read } = createInlineTestModuleTools(import.meta.url);
 

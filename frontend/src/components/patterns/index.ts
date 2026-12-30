@@ -3,23 +3,17 @@
 // semantic tokens, and keeps its prop types here so a consumer imports both
 // the component and its contract from one place.
 
-export { PageHeader } from "./PageHeader";
-export type { PageHeaderProps } from "./PageHeader";
-
-export { PageTabs, pageTabIds } from "./PageTabs";
-export type { PageTabItem, PageTabsProps } from "./PageTabs";
-
-export { MasterDetail } from "./MasterDetail";
-export type { MasterDetailProps } from "./MasterDetail";
-
-export { SettingsCard, SettingsRow } from "./SettingsCard";
-export type { SettingsCardProps, SettingsRowProps } from "./SettingsCard";
-
-export { AttentionList } from "./AttentionList";
 export type { AttentionItem, AttentionListProps } from "./AttentionList";
-
-export { DataTablePage } from "./DataTablePage";
+export { AttentionList } from "./AttentionList";
 export type { DataColumn, DataTablePageProps } from "./DataTablePage";
-
-export { StateBoundary } from "./StateBoundary";
+export { DataTablePage } from "./DataTablePage";
+export type { MasterDetailProps } from "./MasterDetail";
+export { MasterDetail } from "./MasterDetail";
+export type { PageHeaderProps } from "./PageHeader";
+export { PageHeader } from "./PageHeader";
+export type { PageTabItem, PageTabsProps } from "./PageTabs";
+export { PageTabs, pageTabIds } from "./PageTabs";
+export type { SettingsCardProps, SettingsRowProps } from "./SettingsCard";
+export { SettingsCard, SettingsRow } from "./SettingsCard";
 export type { StateBoundaryProps } from "./StateBoundary";
+export { StateBoundary } from "./StateBoundary";

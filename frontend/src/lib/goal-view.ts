@@ -17,7 +17,11 @@
  * `countVerb` is the wording for the count-only case, e.g. "used" for
  * continuation turns and "recorded" for no-progress turns.
  */
-export function budgetPairLabel(count: number | null, max: number | null, countVerb: string): string {
+export function budgetPairLabel(
+  count: number | null,
+  max: number | null,
+  countVerb: string,
+): string {
   const countKnown = count !== null && count >= 0;
   const maxKnown = max !== null && max >= 0;
   if (countKnown && maxKnown) return `${count} of ${max}`;

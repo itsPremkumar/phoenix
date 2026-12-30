@@ -26,19 +26,24 @@
 // "what can the Gateway actually tell me" is one click instead of a scan of six
 // cards. Every panel stays mounted and is only hidden when inactive.
 
+import { ArrowUpRight, RefreshCw } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
-import { getArenaCatalogue, getArenaConfig, type ArenaCatalogue, type ArenaCeiling } from "@/lib/arena";
+import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
+import {
+  type ArenaCatalogue,
+  type ArenaCeiling,
+  getArenaCatalogue,
+  getArenaConfig,
+} from "@/lib/arena";
 import {
   buildModeFamilies,
-  summarySentence,
   type ModeFamily,
   type ModeReadiness,
+  summarySentence,
 } from "@/lib/execution-modes-view";
 import { errMsg } from "@/lib/http";
-import { ArrowUpRight, RefreshCw } from "lucide-react";
 
 const READINESS_META: Record<ModeReadiness, { label: string; tone: "green" | "blue" | "gray" }> = {
   live: { label: "Live from Gateway", tone: "green" },
@@ -196,7 +201,8 @@ export function ExecutionModesSection(props: {
   }, [refresh]);
 
   const families = buildModeFamilies({ config, catalogue, arenaError: error });
-  const familiesFor = (readiness: ModeReadiness) => families.filter((family) => family.readiness === readiness);
+  const familiesFor = (readiness: ModeReadiness) =>
+    families.filter((family) => family.readiness === readiness);
   const measured = familiesFor("live");
 
   /* A count appears only when the reads settled: a readiness is provisional
@@ -228,7 +234,12 @@ export function ExecutionModesSection(props: {
           title="Execution modes"
           description="One catalogue of the execution and delegation modes this system has, where each is used, and whether its value is measured."
           actions={
-            <Btn variant="ghost" onClick={() => void refresh()} disabled={loading} ariaLabel="Refresh mode catalogue">
+            <Btn
+              variant="ghost"
+              onClick={() => void refresh()}
+              disabled={loading}
+              ariaLabel="Refresh mode catalogue"
+            >
               <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
             </Btn>
           }

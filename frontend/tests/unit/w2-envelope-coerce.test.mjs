@@ -57,8 +57,14 @@ test("systemMonitor.ts divergence: numeric strings coerce, null stays null", () 
 
 test("the eight feature clients import the canonical readers", () => {
   const files = [
-    "apex", "completion", "harness-lab", "integration",
-    "intelligence", "mods", "side-effects", "systemMonitor",
+    "apex",
+    "completion",
+    "harness-lab",
+    "integration",
+    "intelligence",
+    "mods",
+    "side-effects",
+    "systemMonitor",
   ];
   for (const name of files) {
     const source = read(`../../src/lib/${name}.ts`);

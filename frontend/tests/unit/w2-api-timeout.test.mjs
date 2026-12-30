@@ -7,22 +7,35 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { moduleUrl } from "../support/test-modules.mjs";
 import ts from "@typescript/typescript6";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const source = read("../../src/lib/api.ts")
   .replace("const PAGE_REQUEST_TIMEOUT_MS = 30_000;", "const PAGE_REQUEST_TIMEOUT_MS = 1_000;")
-  .replace("const THREAD_LIST_TIMEOUT_RETRY_MS = 2_000;", "const THREAD_LIST_TIMEOUT_RETRY_MS = 1_000;");
-const code = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText.replace(/from "\.\/(api-client|api-envelope|sse-reducer|reasoning-effort)"/g, (_, dependency) => `from "${moduleUrl(dependency)}"`);
+  .replace(
+    "const THREAD_LIST_TIMEOUT_RETRY_MS = 2_000;",
+    "const THREAD_LIST_TIMEOUT_RETRY_MS = 1_000;",
+  );
+const code = ts
+  .transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  })
+  .outputText.replace(
+    /from "\.\/(api-client|api-envelope|sse-reducer|reasoning-effort)"/g,
+    (_, dependency) => `from "${moduleUrl(dependency)}"`,
+  );
 const api = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
 
-function restore() { delete globalThis.__phoenixFetch__; }
+function restore() {
+  delete globalThis.__phoenixFetch__;
+}
 
 function json(body, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 function hangOnAbort(_path, init) {
@@ -49,14 +62,19 @@ test("the per-request hook is installed after import and a good page succeeds", 
   };
   const result = await api.fetchThreadsResult();
   assert.equal(result.ok, true);
-  assert.deepEqual(result.value.map((t) => t.thread_id), ["t-1"]);
+  assert.deepEqual(
+    result.value.map((t) => t.thread_id),
+    ["t-1"],
+  );
   assert.equal(calls[0].path, "/threads/search");
   restore();
 });
 
 test("a failed list read is { ok: false }, never an empty success", async () => {
   restore();
-  globalThis.__phoenixFetch__ = async () => { throw new Error("socket gone"); };
+  globalThis.__phoenixFetch__ = async () => {
+    throw new Error("socket gone");
+  };
   const result = await api.fetchThreadsResult();
   assert.equal(result.ok, false);
   assert.equal(result.error, "The request could not be completed. Check your connection.");
@@ -106,7 +124,10 @@ test("a later page failure keeps the accepted pages as an incomplete success", a
   };
   const result = await api.fetchThreadsResult(3);
   assert.equal(result.ok, true);
-  assert.deepEqual(result.value.map((t) => t.thread_id), ["t-1", "t-2"]);
+  assert.deepEqual(
+    result.value.map((t) => t.thread_id),
+    ["t-1", "t-2"],
+  );
   assert.equal(result.resumeCursor, 2, "the thread list resumes at the next offset");
   assert.match(result.incomplete, /Check your connection/);
   restore();

@@ -43,8 +43,22 @@ test("getRunHistory hits GET /workflows/runs/{id}/history and maps the timeline"
       run_id: "run-1",
       count: 2,
       events: [
-        { index: 1, event_id: "e1", event_type: "workflow_started", timestamp: "t1", node_id: null, reason: null },
-        { index: 2, event_id: "e2", event_type: "node_completed", timestamp: "t2", node_id: "n1", reason: null },
+        {
+          index: 1,
+          event_id: "e1",
+          event_type: "workflow_started",
+          timestamp: "t1",
+          node_id: null,
+          reason: null,
+        },
+        {
+          index: 2,
+          event_id: "e2",
+          event_type: "node_completed",
+          timestamp: "t2",
+          node_id: "n1",
+          reason: null,
+        },
       ],
     };
   });
@@ -52,7 +66,7 @@ test("getRunHistory hits GET /workflows/runs/{id}/history and maps the timeline"
   assert.equal(history.count, 2);
   assert.equal(history.events[0].index, 1);
   assert.equal(history.events[1].node_id, "n1");
-  assert.equal(history.events[0].node_id, null, "an absent node must stay null, not become \"\"");
+  assert.equal(history.events[0].node_id, null, 'an absent node must stay null, not become ""');
 });
 
 test("getRunHistory URL-encodes the run id", async () => {
@@ -93,7 +107,14 @@ test("getRunReport maps the Rust route {id, workflow_id, state, nodes_completed,
 });
 
 test("getRunReport invents no observability, durability, provenance or timeline", async () => {
-  setHttpHandler(() => ({ id: "run-1", workflow_id: "wf-1", state: "running", nodes_completed: 0, results: {}, error: null }));
+  setHttpHandler(() => ({
+    id: "run-1",
+    workflow_id: "wf-1",
+    state: "running",
+    nodes_completed: 0,
+    results: {},
+    error: null,
+  }));
   const report = await wf.getRunReport("run-1");
   // The Rust report route sends none of these; they must not appear as empty-but-valid data.
   assert.equal("observability" in report, false);
@@ -201,7 +222,11 @@ test("signalWorkflowRun maps {id, signals} and never fabricates a run", async ()
     assert.equal(path, "/workflows/runs/run-1/signals");
     assert.equal(method, "POST");
     assert.equal(payload.event, "typo.event");
-    assert.equal(payload.payload, null, "an absent payload is sent as null, not omitted or invented");
+    assert.equal(
+      payload.payload,
+      null,
+      "an absent payload is sent as null, not omitted or invented",
+    );
     // The Rust route appends the signal and returns the run id plus the total count.
     return { id: "run-1", signals: 3 };
   });
@@ -262,7 +287,11 @@ test("listWorkflowExecutors maps the explicit readiness contract", async () => {
   });
   const listing = await wf.listWorkflowExecutors();
   assert.deepEqual(listing.bound, ["alpha.local.digest"]);
-  assert.equal(listing.domain_bound.length, 0, "importing a module must never start spending tokens");
+  assert.equal(
+    listing.domain_bound.length,
+    0,
+    "importing a module must never start spending tokens",
+  );
   assert.equal(listing.domain_executors.length, 3);
   assert.equal(listing.domain_bindings_complete, false);
   assert.equal(listing.public_dynamic_default_executor, "alpha.local.digest");

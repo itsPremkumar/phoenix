@@ -1,6 +1,5 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
   Eye,
@@ -19,8 +18,13 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { HEART_VISIBLE_MS } from "@/lib/timings";
 import {
   DEFAULT_LION_PET_SETTINGS,
+  findLionPetKeepOuts,
+  getLionSkin,
+  isLionPetAction,
   LION_PET_ACTIONS,
   LION_PET_INTERACTIONS,
   LION_PET_SKINS,
@@ -30,9 +34,6 @@ import {
   type LionPetSettings,
   type LionPetState,
   type LionSkinId,
-  getLionSkin,
-  findLionPetKeepOuts,
-  isLionPetAction,
   lionPetActionLabel,
   lionPetActionMessage,
   lionPetMessage,
@@ -42,7 +43,6 @@ import {
   sanitizeLionPetMessage,
   writeLionPetSettings,
 } from "./lion-pet-model";
-import { HEART_VISIBLE_MS } from "@/lib/timings";
 import "./lion-pet.css";
 
 type LionPetProps = {
@@ -65,7 +65,19 @@ type DesktopBridge = {
 
 const SKIN_OPTIONS = Object.keys(LION_PET_SKINS) as LionSkinId[];
 const ACTION_OPTIONS = LION_PET_ACTIONS.filter((action) => action !== "idle");
-const AUTO_ACTIONS: LionPetAction[] = ["walk", "run", "jump", "roar", "pounce", "play", "stretch", "prowl", "hunt", "shake", "spin"];
+const AUTO_ACTIONS: LionPetAction[] = [
+  "walk",
+  "run",
+  "jump",
+  "roar",
+  "pounce",
+  "play",
+  "stretch",
+  "prowl",
+  "hunt",
+  "shake",
+  "spin",
+];
 const ACTION_DURATIONS: Record<LionPetAction, number> = {
   idle: 0,
   walk: 1500,
@@ -103,9 +115,11 @@ type MotionSession = {
 };
 
 function reducedMotionEnabled(): boolean {
-  return typeof window !== "undefined"
-    && typeof window.matchMedia === "function"
-    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }
 
 function desktopBridge(): DesktopBridge | null {
@@ -130,10 +144,18 @@ function persistLionPetMemory(previous: Map<string, string>): void {
 }
 
 const lionPetStorageAdapter = {
-  get length() { return lionPetMemory.size; },
-  clear() { lionPetMemory.clear(); },
-  key(index: number) { return Array.from(lionPetMemory.keys())[index] ?? null; },
-  getItem(key: string) { return lionPetMemory.get(key) ?? null; },
+  get length() {
+    return lionPetMemory.size;
+  },
+  clear() {
+    lionPetMemory.clear();
+  },
+  key(index: number) {
+    return Array.from(lionPetMemory.keys())[index] ?? null;
+  },
+  getItem(key: string) {
+    return lionPetMemory.get(key) ?? null;
+  },
   setItem(key: string, value: string) {
     const previous = new Map(lionPetMemory);
     lionPetMemory.set(key, value);
@@ -237,24 +259,48 @@ function LionIllustration({
 
       <ellipse className="lion-shadow" cx="111" cy="194" rx="67" ry="10" />
       {(action === "walk" || action === "run") && (
-        <g className="lion-motion-lines" fill="none" stroke={skin.accent} strokeLinecap="round" strokeWidth="3">
+        <g
+          className="lion-motion-lines"
+          fill="none"
+          stroke={skin.accent}
+          strokeLinecap="round"
+          strokeWidth="3"
+        >
           <path d="M28 105h22M18 116h28M32 127h18" />
         </g>
       )}
       {action === "play" && (
         <g className="lion-sparkles" fill={skin.accent}>
-          <text x="34" y="72" fontSize="18">✦</text>
-          <text x="177" y="92" fontSize="14">✧</text>
+          <text x="34" y="72" fontSize="18">
+            ✦
+          </text>
+          <text x="177" y="92" fontSize="14">
+            ✧
+          </text>
         </g>
       )}
       {action === "roar" && (
-        <g className="lion-roar-waves" fill="none" stroke={skin.accent} strokeLinecap="round" strokeWidth="3">
+        <g
+          className="lion-roar-waves"
+          fill="none"
+          stroke={skin.accent}
+          strokeLinecap="round"
+          strokeWidth="3"
+        >
           <path d="M168 67c12 7 12 21 0 28M178 57c21 13 21 35 0 48" />
         </g>
       )}
 
-      <path className="lion-tail" d="M153 161c35 3 40-25 24-37-11-8-27 0-22 13 3 8 13 7 17 2" style={{ stroke: skin.mane[1] }} />
-      <path className="lion-tail-tuft" d="M175 119c-5-9 1-18 10-17 8 1 10 10 4 15-4 4-9 5-14 2Z" style={{ fill: skin.mane[2] }} />
+      <path
+        className="lion-tail"
+        d="M153 161c35 3 40-25 24-37-11-8-27 0-22 13 3 8 13 7 17 2"
+        style={{ stroke: skin.mane[1] }}
+      />
+      <path
+        className="lion-tail-tuft"
+        d="M175 119c-5-9 1-18 10-17 8 1 10 10 4 15-4 4-9 5-14 2Z"
+        style={{ fill: skin.mane[2] }}
+      />
 
       <g className="lion-leg lion-leg-rear-left">
         <path className="lion-upper-leg" d="M78 140C68 151 69 164 76 174" />
@@ -272,9 +318,21 @@ function LionIllustration({
       </g>
 
       <g className="lion-body">
-        <path className="lion-torso" d="M70 132c7-17 26-25 41-25s34 8 41 25c8 19 2 40-13 48-9 6-19 8-28 8s-19-2-28-8c-15-8-21-29-13-48Z" fill={`url(#${chestGradient})`} />
-        <path className="lion-chest" d="M91 135c5 13 7 30 4 45 5 3 11 3 16 0-3-15-1-32 4-45-8-5-16-5-24 0Z" style={{ fill: skin.muzzle }} opacity=".78" />
-        <path className="lion-fur-lines" d="M77 145l8 5M84 158l8 4M145 145l-8 5M138 158l-8 4M101 181l4 5M121 181l-4 5" />
+        <path
+          className="lion-torso"
+          d="M70 132c7-17 26-25 41-25s34 8 41 25c8 19 2 40-13 48-9 6-19 8-28 8s-19-2-28-8c-15-8-21-29-13-48Z"
+          fill={`url(#${chestGradient})`}
+        />
+        <path
+          className="lion-chest"
+          d="M91 135c5 13 7 30 4 45 5 3 11 3 16 0-3-15-1-32 4-45-8-5-16-5-24 0Z"
+          style={{ fill: skin.muzzle }}
+          opacity=".78"
+        />
+        <path
+          className="lion-fur-lines"
+          d="M77 145l8 5M84 158l8 4M145 145l-8 5M138 158l-8 4M101 181l4 5M121 181l-4 5"
+        />
       </g>
 
       <g className="lion-leg lion-leg-front-left">
@@ -297,7 +355,14 @@ function LionIllustration({
           d="M110 22c-17 0-30 11-36 26-9-7-20-9-29-4 2 11 8 20 17 26-7 8-10 18-8 29 3 18 17 30 34 35 8 3 16 4 22 4s14-1 22-4c17-5 31-17 34-35 2-11-1-21-8-29 9-6 15-15 17-26-9-5-20-3-29 4-6-15-19-26-36-26Z"
           fill={`url(#${maneGradient})`}
         />
-        <g className="lion-mane-fur" fill="none" stroke={skin.accent} strokeLinecap="round" strokeWidth="2" opacity=".42">
+        <g
+          className="lion-mane-fur"
+          fill="none"
+          stroke={skin.accent}
+          strokeLinecap="round"
+          strokeWidth="2"
+          opacity=".42"
+        >
           <path d="M76 35l-5-8M88 29l-2-10M101 26l1-10M119 26l2-10M132 29l3-10M144 35l6-8" />
           <path d="M64 57l-10-4M62 72l-11 1M65 88l-10 5M156 57l10-4M158 72l11 1M155 88l10 5" />
         </g>
@@ -306,27 +371,101 @@ function LionIllustration({
         <circle cx="70" cy="44" r="6" style={{ fill: skin.innerEar }} />
         <circle cx="150" cy="44" r="6" style={{ fill: skin.innerEar }} />
         <ellipse cx="110" cy="82" rx="45" ry="43" fill={`url(#${faceGradient})`} />
-        <path d="M78 57c11-12 23-16 32-16s21 4 32 16c-8-4-18-6-32-6s-24 2-32 6Z" fill={skin.accent} opacity=".55" />
-        <path className="lion-cheek-fur" d="M67 83l-9 4 8 5-8 6 11 2M153 83l9 4-8 5 8 6-11 2" fill={skin.accent} opacity=".58" />
-        <ellipse className="lion-muzzle" cx="110" cy="97" rx="24" ry="18" style={{ fill: skin.muzzle }} />
-        <ellipse className="lion-muzzle-lobe" cx="100" cy="99" rx="12" ry="10" style={{ fill: skin.muzzle }} />
-        <ellipse className="lion-muzzle-lobe" cx="120" cy="99" rx="12" ry="10" style={{ fill: skin.muzzle }} />
-        <path className="lion-nose-bridge" d="M106 78c1-7 7-7 8 0l-2 9h-4Z" style={{ fill: skin.face[1] }} opacity=".7" />
+        <path
+          d="M78 57c11-12 23-16 32-16s21 4 32 16c-8-4-18-6-32-6s-24 2-32 6Z"
+          fill={skin.accent}
+          opacity=".55"
+        />
+        <path
+          className="lion-cheek-fur"
+          d="M67 83l-9 4 8 5-8 6 11 2M153 83l9 4-8 5 8 6-11 2"
+          fill={skin.accent}
+          opacity=".58"
+        />
+        <ellipse
+          className="lion-muzzle"
+          cx="110"
+          cy="97"
+          rx="24"
+          ry="18"
+          style={{ fill: skin.muzzle }}
+        />
+        <ellipse
+          className="lion-muzzle-lobe"
+          cx="100"
+          cy="99"
+          rx="12"
+          ry="10"
+          style={{ fill: skin.muzzle }}
+        />
+        <ellipse
+          className="lion-muzzle-lobe"
+          cx="120"
+          cy="99"
+          rx="12"
+          ry="10"
+          style={{ fill: skin.muzzle }}
+        />
+        <path
+          className="lion-nose-bridge"
+          d="M106 78c1-7 7-7 8 0l-2 9h-4Z"
+          style={{ fill: skin.face[1] }}
+          opacity=".7"
+        />
         <ellipse className="lion-nose" cx="110" cy="87" rx="9" ry="6" style={{ fill: skin.ink }} />
-        <ellipse className="lion-nose-highlight" cx="107" cy="85" rx="2.4" ry="1.2" fill={skin.accent} opacity=".72" />
+        <ellipse
+          className="lion-nose-highlight"
+          cx="107"
+          cy="85"
+          rx="2.4"
+          ry="1.2"
+          fill={skin.accent}
+          opacity=".72"
+        />
         {eyesClosed ? (
-          <path d="M82 77c6 5 12 5 18 0M120 77c6 5 12 5 18 0" fill="none" stroke={skin.ink} strokeLinecap="round" strokeWidth="3" />
+          <path
+            d="M82 77c6 5 12 5 18 0M120 77c6 5 12 5 18 0"
+            fill="none"
+            stroke={skin.ink}
+            strokeLinecap="round"
+            strokeWidth="3"
+          />
         ) : (
           <>
-            <ellipse className="lion-eye" cx="91" cy="77" rx="7" ry={excited ? 10 : state === "error" ? 5 : 8} fill={skin.muzzle} />
-            <ellipse className="lion-eye" cx="129" cy="77" rx="7" ry={excited ? 10 : state === "error" ? 5 : 8} fill={skin.muzzle} />
+            <ellipse
+              className="lion-eye"
+              cx="91"
+              cy="77"
+              rx="7"
+              ry={excited ? 10 : state === "error" ? 5 : 8}
+              fill={skin.muzzle}
+            />
+            <ellipse
+              className="lion-eye"
+              cx="129"
+              cy="77"
+              rx="7"
+              ry={excited ? 10 : state === "error" ? 5 : 8}
+              fill={skin.muzzle}
+            />
             <circle cx={91 + eyeY * 0.1} cy={77 + eyeY * 0.18} r="3.5" style={{ fill: skin.ink }} />
-            <circle cx={129 + eyeY * 0.1} cy={77 + eyeY * 0.18} r="3.5" style={{ fill: skin.ink }} />
+            <circle
+              cx={129 + eyeY * 0.1}
+              cy={77 + eyeY * 0.18}
+              r="3.5"
+              style={{ fill: skin.ink }}
+            />
             <circle cx="93" cy="75" r="1.3" fill="white" />
             <circle cx="131" cy="75" r="1.3" fill="white" />
           </>
         )}
-        <path d="M80 65l15 3M125 68l15-3" fill="none" stroke={skin.mane[2]} strokeLinecap="round" strokeWidth="3" />
+        <path
+          d="M80 65l15 3M125 68l15-3"
+          fill="none"
+          stroke={skin.mane[2]}
+          strokeLinecap="round"
+          strokeWidth="3"
+        />
         {roaring ? (
           <g className="lion-roar-mouth">
             <ellipse cx="110" cy="111" rx="13" ry="10" style={{ fill: skin.ink }} />
@@ -334,23 +473,78 @@ function LionIllustration({
             <ellipse cx="110" cy="116" rx="6" ry="3" fill="#fb7185" />
           </g>
         ) : state === "error" ? (
-          <path d="M101 111c5-5 13-5 18 0" fill="none" stroke={skin.ink} strokeLinecap="round" strokeWidth="3" />
+          <path
+            d="M101 111c5-5 13-5 18 0"
+            fill="none"
+            stroke={skin.ink}
+            strokeLinecap="round"
+            strokeWidth="3"
+          />
         ) : state === "waiting" ? (
-          <path d="M101 111c5 4 13 4 18 0" fill="none" stroke={skin.ink} strokeLinecap="round" strokeWidth="3" />
+          <path
+            d="M101 111c5 4 13 4 18 0"
+            fill="none"
+            stroke={skin.ink}
+            strokeLinecap="round"
+            strokeWidth="3"
+          />
         ) : (
-          <path d="M100 108c4 10 16 10 20 0" fill="none" stroke={skin.ink} strokeLinecap="round" strokeWidth="3" />
+          <path
+            d="M100 108c4 10 16 10 20 0"
+            fill="none"
+            stroke={skin.ink}
+            strokeLinecap="round"
+            strokeWidth="3"
+          />
         )}
-        <g className="lion-whiskers" fill="none" stroke={skin.ink} strokeLinecap="round" strokeWidth="1.5" opacity=".7">
+        <g
+          className="lion-whiskers"
+          fill="none"
+          stroke={skin.ink}
+          strokeLinecap="round"
+          strokeWidth="1.5"
+          opacity=".7"
+        >
           <path d="M88 99L68 93M87 104L65 104M89 109L70 116M132 99l20-6M133 104l22 0M131 109l19 7" />
           <circle cx="91" cy="101" r="1" fill={skin.ink} stroke="none" />
           <circle cx="96" cy="104" r="1" fill={skin.ink} stroke="none" />
           <circle cx="129" cy="101" r="1" fill={skin.ink} stroke="none" />
           <circle cx="124" cy="104" r="1" fill={skin.ink} stroke="none" />
         </g>
-        {state === "thinking" && <path d="M143 46c8-8 16-8 23-2" fill="none" stroke={skin.accent} strokeLinecap="round" strokeWidth="3" />}
-        {state === "success" && <path d="M151 39l5 6 11-13" fill="none" stroke={skin.accent} strokeLinecap="round" strokeLinejoin="round" strokeWidth="4" />}
-        {state === "working" && <path d="M156 47l8-5-8-5M164 52l8-5-8-5" fill="none" stroke={skin.accent} strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" />}
-        {action === "sleep" && <text x="154" y="43" fill={skin.accent} fontSize="20" fontWeight="800">z</text>}
+        {state === "thinking" && (
+          <path
+            d="M143 46c8-8 16-8 23-2"
+            fill="none"
+            stroke={skin.accent}
+            strokeLinecap="round"
+            strokeWidth="3"
+          />
+        )}
+        {state === "success" && (
+          <path
+            d="M151 39l5 6 11-13"
+            fill="none"
+            stroke={skin.accent}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth="4"
+          />
+        )}
+        {state === "working" && (
+          <path
+            d="M156 47l8-5-8-5M164 52l8-5-8-5"
+            fill="none"
+            stroke={skin.accent}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth="3"
+          />
+        )}
+        {action === "sleep" && (
+          <text x="154" y="43" fill={skin.accent} fontSize="20" fontWeight="800">
+            z
+          </text>
+        )}
       </g>
     </svg>
   );
@@ -423,15 +617,14 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
   useEffect(() => {
     setSettings(readLionPetSettings(browserStorage()));
     setHydrated(true);
-    void readServerPreference<Record<string, string>>("ui.lionpet")
-      .then((result) => {
-        // Keep the current companion settings when the server did not answer.
-        if (!result.ok || !result.value || typeof result.value !== "object") return;
-        for (const [k, v] of Object.entries(result.value)) {
-          if (typeof v === "string") lionPetMemory.set(k, v);
-        }
-        setSettings(readLionPetSettings(browserStorage()));
-      });
+    void readServerPreference<Record<string, string>>("ui.lionpet").then((result) => {
+      // Keep the current companion settings when the server did not answer.
+      if (!result.ok || !result.value || typeof result.value !== "object") return;
+      for (const [k, v] of Object.entries(result.value)) {
+        if (typeof v === "string") lionPetMemory.set(k, v);
+      }
+      setSettings(readLionPetSettings(browserStorage()));
+    });
   }, []);
 
   useEffect(() => {
@@ -449,8 +642,11 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
   // derivation without losing those overrides. The same effect reports the
   // companion state to the desktop bridge - an external system.
   useEffect(() => {
-    const fallbackMessage = action === "idle" ? lionPetMessage(state) : lionPetActionMessage(action);
-    const nextMessage = message ? sanitizeLionPetMessage(message, fallbackMessage) : fallbackMessage;
+    const fallbackMessage =
+      action === "idle" ? lionPetMessage(state) : lionPetActionMessage(action);
+    const nextMessage = message
+      ? sanitizeLionPetMessage(message, fallbackMessage)
+      : fallbackMessage;
     setBubble(nextMessage);
     desktopBridge()?.reportLionPetState?.({
       state,
@@ -461,12 +657,15 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     });
   }, [action, message, settings.desktopOverlay, settings.skin, settings.visible, state]);
 
-  useEffect(() => () => {
-    if (heartTimerRef.current) clearTimeout(heartTimerRef.current);
-    if (actionTimerRef.current) clearTimeout(actionTimerRef.current);
-    if (autoTimerRef.current) clearTimeout(autoTimerRef.current);
-    if (dragFrameRef.current) cancelAnimationFrame(dragFrameRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (heartTimerRef.current) clearTimeout(heartTimerRef.current);
+      if (actionTimerRef.current) clearTimeout(actionTimerRef.current);
+      if (autoTimerRef.current) clearTimeout(autoTimerRef.current);
+      if (dragFrameRef.current) cancelAnimationFrame(dragFrameRef.current);
+    },
+    [],
+  );
 
   const updateSettings = useCallback((patch: Partial<LionPetSettings>) => {
     setSettings((current) => ({ ...current, ...patch }));
@@ -476,7 +675,8 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     const session = motionRef.current;
     if (!session) return;
     motionRef.current = null;
-    if (session.frame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(session.frame);
+    if (session.frame && typeof cancelAnimationFrame === "function")
+      cancelAnimationFrame(session.frame);
     const shell = shellRef.current;
     if (!shell || typeof window === "undefined") return;
     shell.style.setProperty("--lion-pet-travel-x", "0px");
@@ -508,47 +708,55 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     }));
   }, []);
 
-  const startMotion = useCallback((nextAction: LionPetAction) => {
-    const rule = MOTION_RULES[nextAction];
-    const shell = shellRef.current;
-    const currentSettings = settingsRef.current;
-    if (!rule || !shell || currentSettings.desktopOverlay || !currentSettings.visible || reducedMotionEnabled()) return;
-    finishMotion();
-    if (typeof window === "undefined") return;
-    const rect = shell.getBoundingClientRect();
-    const edgeMargin = 12;
-    const leftSpace = Math.max(0, rect.left - edgeMargin);
-    const rightSpace = Math.max(0, window.innerWidth - rect.right - edgeMargin);
-    let direction = rightSpace >= leftSpace ? 1 : -1;
-    if (direction > 0 && rightSpace < rule.distance && leftSpace > rightSpace) direction = -1;
-    if (direction < 0 && leftSpace < rule.distance && rightSpace > leftSpace) direction = 1;
-    const availableSpace = direction > 0 ? rightSpace : leftSpace;
-    const distance = Math.min(rule.distance, availableSpace);
-    if (distance < 8) return;
-    const session: MotionSession = {
-      frame: 0,
-      currentX: 0,
-      targetX: direction * distance,
-      startedAt: window.performance.now(),
-      duration: rule.duration,
-    };
-    motionRef.current = session;
-    const tick = (now: number) => {
-      if (motionRef.current !== session) return;
-      const progress = Math.min(1, Math.max(0, (now - session.startedAt) / session.duration));
-      const eased = progress < 0.5
-        ? 2 * progress * progress
-        : 1 - ((-2 * progress + 2) ** 2) / 2;
-      session.currentX = session.targetX * eased;
-      shell.style.setProperty("--lion-pet-travel-x", `${session.currentX.toFixed(2)}px`);
-      if (progress < 1) {
-        session.frame = requestAnimationFrame(tick);
-      } else {
-        finishMotion();
-      }
-    };
-    session.frame = requestAnimationFrame(tick);
-  }, [finishMotion]);
+  const startMotion = useCallback(
+    (nextAction: LionPetAction) => {
+      const rule = MOTION_RULES[nextAction];
+      const shell = shellRef.current;
+      const currentSettings = settingsRef.current;
+      if (
+        !rule ||
+        !shell ||
+        currentSettings.desktopOverlay ||
+        !currentSettings.visible ||
+        reducedMotionEnabled()
+      )
+        return;
+      finishMotion();
+      if (typeof window === "undefined") return;
+      const rect = shell.getBoundingClientRect();
+      const edgeMargin = 12;
+      const leftSpace = Math.max(0, rect.left - edgeMargin);
+      const rightSpace = Math.max(0, window.innerWidth - rect.right - edgeMargin);
+      let direction = rightSpace >= leftSpace ? 1 : -1;
+      if (direction > 0 && rightSpace < rule.distance && leftSpace > rightSpace) direction = -1;
+      if (direction < 0 && leftSpace < rule.distance && rightSpace > leftSpace) direction = 1;
+      const availableSpace = direction > 0 ? rightSpace : leftSpace;
+      const distance = Math.min(rule.distance, availableSpace);
+      if (distance < 8) return;
+      const session: MotionSession = {
+        frame: 0,
+        currentX: 0,
+        targetX: direction * distance,
+        startedAt: window.performance.now(),
+        duration: rule.duration,
+      };
+      motionRef.current = session;
+      const tick = (now: number) => {
+        if (motionRef.current !== session) return;
+        const progress = Math.min(1, Math.max(0, (now - session.startedAt) / session.duration));
+        const eased = progress < 0.5 ? 2 * progress * progress : 1 - (-2 * progress + 2) ** 2 / 2;
+        session.currentX = session.targetX * eased;
+        shell.style.setProperty("--lion-pet-travel-x", `${session.currentX.toFixed(2)}px`);
+        if (progress < 1) {
+          session.frame = requestAnimationFrame(tick);
+        } else {
+          finishMotion();
+        }
+      };
+      session.frame = requestAnimationFrame(tick);
+    },
+    [finishMotion],
+  );
 
   useEffect(() => {
     if (action === "idle") return;
@@ -595,7 +803,11 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
       setBlocked(placement === null);
       if (!placement) return;
       // Only rewrite on a real move, so this never fights the drag handler.
-      if (Math.abs(placement.right - currentRightPx) < 1 && Math.abs(placement.bottom - currentBottomPx) < 1) return;
+      if (
+        Math.abs(placement.right - currentRightPx) < 1 &&
+        Math.abs(placement.bottom - currentBottomPx) < 1
+      )
+        return;
       setSettings((current) => ({
         ...current,
         position: {
@@ -616,12 +828,12 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     // Keep every current composer/sidebar/dialog region observed. The layout
     // guard uses all of these rectangles, so observing only the first marker
     // misses later regions when they resize without a DOM mutation.
-    const keepOutSelector = '[data-lion-pet-keepout], [role="dialog"], [aria-modal="true"], dialog[open]';
+    const keepOutSelector =
+      '[data-lion-pet-keepout], [role="dialog"], [aria-modal="true"], dialog[open]';
     const petShell = shellRef.current;
     const observedKeepOuts = new Set<Element>();
-    const observer = typeof ResizeObserver === "function"
-      ? new ResizeObserver(() => nudgeClear())
-      : null;
+    const observer =
+      typeof ResizeObserver === "function" ? new ResizeObserver(() => nudgeClear()) : null;
     const syncObservedKeepOuts = () => {
       const current = new Set(
         Array.from(document.querySelectorAll(keepOutSelector)).filter(
@@ -649,22 +861,27 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     // sitting inside the drawer, on top of the agent's Soul text. A
     // MutationObserver on the document catches both the drawer being added and
     // it being closed, which is when the pet should be allowed back.
-    const mutations = typeof MutationObserver === "function"
-      ? new MutationObserver((records) => {
-          const appLayoutChanged = records.some((record) => {
-            const target = record.target;
-            if (petShell && (target === petShell || petShell.contains(target))) return false;
-            if (record.type !== "childList" || !petShell) return true;
-            const changedNodes = [...record.addedNodes, ...record.removedNodes];
-            return changedNodes.length === 0 || changedNodes.some(
-              (node) => node !== petShell && !(node instanceof Element && node.contains(petShell)),
-            );
-          });
-          if (!appLayoutChanged) return;
-          syncObservedKeepOuts();
-          nudgeClear();
-        })
-      : null;
+    const mutations =
+      typeof MutationObserver === "function"
+        ? new MutationObserver((records) => {
+            const appLayoutChanged = records.some((record) => {
+              const target = record.target;
+              if (petShell && (target === petShell || petShell.contains(target))) return false;
+              if (record.type !== "childList" || !petShell) return true;
+              const changedNodes = [...record.addedNodes, ...record.removedNodes];
+              return (
+                changedNodes.length === 0 ||
+                changedNodes.some(
+                  (node) =>
+                    node !== petShell && !(node instanceof Element && node.contains(petShell)),
+                )
+              );
+            });
+            if (!appLayoutChanged) return;
+            syncObservedKeepOuts();
+            nudgeClear();
+          })
+        : null;
     if (mutations && document.body) {
       mutations.observe(document.body, { childList: true, subtree: true, attributes: true });
     }
@@ -701,8 +918,9 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
   const playChirp = useCallback(() => {
     if (!settings.sound || typeof window === "undefined") return;
     try {
-      const AudioContextClass = window.AudioContext
-        || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const AudioContextClass =
+        window.AudioContext ||
+        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioContextClass) return;
       const context = new AudioContextClass();
       const oscillator = context.createOscillator();
@@ -723,20 +941,23 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     }
   }, [settings.sound]);
 
-  const triggerAction = useCallback((nextAction: LionPetAction) => {
-    if (!isLionPetAction(nextAction)) return;
-    setAction(nextAction);
-    if (nextAction !== "idle") setBubble(lionPetActionMessage(nextAction));
-    if (actionTimerRef.current) clearTimeout(actionTimerRef.current);
-    if (nextAction !== "idle") {
-      playChirp();
-      actionTimerRef.current = setTimeout(() => {
-        setAction("idle");
-        setBubble(lionPetMessage(state));
-        actionTimerRef.current = null;
-      }, ACTION_DURATIONS[nextAction]);
-    }
-  }, [playChirp, state]);
+  const triggerAction = useCallback(
+    (nextAction: LionPetAction) => {
+      if (!isLionPetAction(nextAction)) return;
+      setAction(nextAction);
+      if (nextAction !== "idle") setBubble(lionPetActionMessage(nextAction));
+      if (actionTimerRef.current) clearTimeout(actionTimerRef.current);
+      if (nextAction !== "idle") {
+        playChirp();
+        actionTimerRef.current = setTimeout(() => {
+          setAction("idle");
+          setBubble(lionPetMessage(state));
+          actionTimerRef.current = null;
+        }, ACTION_DURATIONS[nextAction]);
+      }
+    },
+    [playChirp, state],
+  );
 
   // Reacting to a prop transition from outside (the parent's run state):
   // `triggerAction` has real side effects - chimes and timers - that a render
@@ -752,12 +973,15 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     if (state !== "idle" && state !== "success") return;
     let cancelled = false;
     const schedule = () => {
-      autoTimerRef.current = setTimeout(() => {
-        if (cancelled) return;
-        const next = AUTO_ACTIONS[Math.floor(Math.random() * AUTO_ACTIONS.length)];
-        if (next !== undefined) triggerAction(next);
-        schedule();
-      }, 4200 + Math.floor(Math.random() * 5200));
+      autoTimerRef.current = setTimeout(
+        () => {
+          if (cancelled) return;
+          const next = AUTO_ACTIONS[Math.floor(Math.random() * AUTO_ACTIONS.length)];
+          if (next !== undefined) triggerAction(next);
+          schedule();
+        },
+        4200 + Math.floor(Math.random() * 5200),
+      );
     };
     schedule();
     return () => {
@@ -783,82 +1007,88 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     heartTimerRef.current = setTimeout(() => setShowHeart(false), HEART_VISIBLE_MS);
   }, [dragging, lastClickAt, petCount, triggerAction]);
 
-  const onPointerDown = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return;
-    finishMotion();
-    // A frame left over from a previous drag would write the old position over
-    // this one; drop it before the new session starts.
-    if (dragFrameRef.current) {
-      cancelAnimationFrame(dragFrameRef.current);
-      dragFrameRef.current = 0;
-    }
-    const rect = event.currentTarget.getBoundingClientRect();
-    const viewportWidth = window.innerWidth;
-    const viewportHeight = window.innerHeight;
-    const right = viewportWidth - (rect.left + rect.width);
-    const bottom = viewportHeight - (rect.top + rect.height);
-    dragRef.current = {
-      pointerId: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      moved: false,
-      right,
-      bottom,
-      maxRight: Math.max(0, viewportWidth - rect.width),
-      maxBottom: Math.max(0, viewportHeight - rect.height),
-      petWidth: rect.width,
-      petHeight: rect.height,
-      viewportWidth,
-      viewportHeight,
-      // The one layout read per drag: every later move uses this snapshot.
-      keepOut: findLionPetKeepOuts(document),
-      pendingRight: right,
-      pendingBottom: bottom,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }, [finishMotion]);
+  const onPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (event.button !== 0) return;
+      finishMotion();
+      // A frame left over from a previous drag would write the old position over
+      // this one; drop it before the new session starts.
+      if (dragFrameRef.current) {
+        cancelAnimationFrame(dragFrameRef.current);
+        dragFrameRef.current = 0;
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
+      const right = viewportWidth - (rect.left + rect.width);
+      const bottom = viewportHeight - (rect.top + rect.height);
+      dragRef.current = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        moved: false,
+        right,
+        bottom,
+        maxRight: Math.max(0, viewportWidth - rect.width),
+        maxBottom: Math.max(0, viewportHeight - rect.height),
+        petWidth: rect.width,
+        petHeight: rect.height,
+        viewportWidth,
+        viewportHeight,
+        // The one layout read per drag: every later move uses this snapshot.
+        keepOut: findLionPetKeepOuts(document),
+        pendingRight: right,
+        pendingBottom: bottom,
+      };
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    [finishMotion],
+  );
 
-  const onPointerMove = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const dx = event.clientX - drag.x;
-    const dy = event.clientY - drag.y;
-    if (!drag.moved) {
-      if (Math.abs(dx) + Math.abs(dy) <= 5) return;
-      drag.moved = true;
-      setDragging(true);
-    }
-    const bottom = Math.min(drag.maxBottom, Math.max(0, drag.bottom - dy));
-    // A drag is the user choosing a spot, so honour it - but never let them (or a
-    // stray drag) park the pet on the composer, which it would then intercept
-    // clicks from.
-    drag.pendingRight = resolveLionPetSafeRight({
-      desiredRight: Math.min(drag.maxRight, Math.max(0, drag.right - dx)),
-      petWidth: drag.petWidth,
-      petHeight: drag.petHeight,
-      viewportWidth: drag.viewportWidth,
-      viewportHeight: drag.viewportHeight,
-      petBottom: bottom,
-      keepOut: drag.keepOut,
-    });
-    drag.pendingBottom = bottom;
-    // The state write (and the render and style it causes) waits for the next
-    // frame: pointermove fires faster than the display repaints, and one
-    // position per frame is all that can be shown anyway.
-    if (dragFrameRef.current) return;
-    dragFrameRef.current = requestAnimationFrame(() => {
-      dragFrameRef.current = 0;
-      // A drag that ended still lands its last position; a *newer* drag owns
-      // the companion now and schedules its own writes.
-      if (dragRef.current && dragRef.current !== drag) return;
-      updateSettings({
-        position: {
-          right: (drag.pendingRight / drag.viewportWidth) * 100,
-          bottom: (drag.pendingBottom / drag.viewportHeight) * 100,
-        },
+  const onPointerMove = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (!drag.moved) {
+        if (Math.abs(dx) + Math.abs(dy) <= 5) return;
+        drag.moved = true;
+        setDragging(true);
+      }
+      const bottom = Math.min(drag.maxBottom, Math.max(0, drag.bottom - dy));
+      // A drag is the user choosing a spot, so honour it - but never let them (or a
+      // stray drag) park the pet on the composer, which it would then intercept
+      // clicks from.
+      drag.pendingRight = resolveLionPetSafeRight({
+        desiredRight: Math.min(drag.maxRight, Math.max(0, drag.right - dx)),
+        petWidth: drag.petWidth,
+        petHeight: drag.petHeight,
+        viewportWidth: drag.viewportWidth,
+        viewportHeight: drag.viewportHeight,
+        petBottom: bottom,
+        keepOut: drag.keepOut,
       });
-    });
-  }, [updateSettings]);
+      drag.pendingBottom = bottom;
+      // The state write (and the render and style it causes) waits for the next
+      // frame: pointermove fires faster than the display repaints, and one
+      // position per frame is all that can be shown anyway.
+      if (dragFrameRef.current) return;
+      dragFrameRef.current = requestAnimationFrame(() => {
+        dragFrameRef.current = 0;
+        // A drag that ended still lands its last position; a *newer* drag owns
+        // the companion now and schedules its own writes.
+        if (dragRef.current && dragRef.current !== drag) return;
+        updateSettings({
+          position: {
+            right: (drag.pendingRight / drag.viewportWidth) * 100,
+            bottom: (drag.pendingBottom / drag.viewportHeight) * 100,
+          },
+        });
+      });
+    },
+    [updateSettings],
+  );
 
   const onPointerUp = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
     const drag = dragRef.current;
@@ -901,7 +1131,13 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     }
     const nextVisible = !settings.visible;
     updateSettings({ visible: nextVisible });
-  }, [finishMotion, settings.desktopOverlay, settings.visible, toggleDesktopOverlay, updateSettings]);
+  }, [
+    finishMotion,
+    settings.desktopOverlay,
+    settings.visible,
+    toggleDesktopOverlay,
+    updateSettings,
+  ]);
 
   if (!hydrated) return null;
 
@@ -960,11 +1196,17 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
     >
       {bubble && (
         <output className="lion-pet-bubble" aria-live="polite">
-          <span className="lion-pet-state-dot" aria-hidden="true">{action === "idle" ? stateEmoji(state) : actionEmoji(action)}</span>
+          <span className="lion-pet-state-dot" aria-hidden="true">
+            {action === "idle" ? stateEmoji(state) : actionEmoji(action)}
+          </span>
           <span>{bubble}</span>
         </output>
       )}
-      {showHeart && <span className="lion-pet-heart" aria-hidden="true"><Heart className="size-4 fill-current" /></span>}
+      {showHeart && (
+        <span className="lion-pet-heart" aria-hidden="true">
+          <Heart className="size-4 fill-current" />
+        </span>
+      )}
       <button
         type="button"
         className={`lion-pet-hit-area group relative block rounded-3xl ${dragging ? "is-dragging" : ""}`}
@@ -988,7 +1230,9 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
           <span className="font-semibold">Milo</span>
           <span className="text-muted-foreground">· {displayLabel}</span>
         </span>
-        <span className="lion-pet-settings-hint" aria-hidden="true"><Settings2 className="size-3.5" /></span>
+        <span className="lion-pet-settings-hint" aria-hidden="true">
+          <Settings2 className="size-3.5" />
+        </span>
       </button>
 
       {/* Close the pet from the pet itself.
@@ -1015,20 +1259,39 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
       </button>
 
       {menuOpen && (
-        <dialog open className="lion-pet-menu m-0 max-h-none max-w-none text-inherit left-auto" aria-label="Lion companion settings" onPointerDown={(event) => event.stopPropagation()}>
+        <dialog
+          open
+          className="lion-pet-menu m-0 max-h-none max-w-none text-inherit left-auto"
+          aria-label="Lion companion settings"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-bold text-foreground">Milo the lion</p>
-              <p className="text-[11px] text-muted-foreground">{skin.label} · local companion · no prompt data stored</p>
+              <p className="text-[11px] text-muted-foreground">
+                {skin.label} · local companion · no prompt data stored
+              </p>
             </div>
-            <button type="button" className="icon-button" onClick={() => setMenuOpen(false)} aria-label="Close lion settings"><X className="size-3.5" /></button>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setMenuOpen(false)}
+              aria-label="Close lion settings"
+            >
+              <X className="size-3.5" />
+            </button>
           </div>
           <div className="lion-pet-menu-divider" />
           <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-[11px] font-semibold text-foreground"><Palette className="size-3.5" /> Lion look</span>
+            <span className="flex items-center gap-2 text-[11px] font-semibold text-foreground">
+              <Palette className="size-3.5" /> Lion look
+            </span>
             <span className="text-[11px] text-muted-foreground">{skin.description}</span>
           </div>
-          <fieldset className="m-0 min-w-0 border-0 p-0 lion-pet-skin-grid" aria-label="Choose lion look">
+          <fieldset
+            className="m-0 min-w-0 border-0 p-0 lion-pet-skin-grid"
+            aria-label="Choose lion look"
+          >
             {SKIN_OPTIONS.map((skinId) => {
               const option = LION_PET_SKINS[skinId];
               return (
@@ -1040,7 +1303,12 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
                   aria-label={`Use ${option.label} lion look`}
                   aria-pressed={settings.skin === skinId}
                 >
-                  <span className="lion-pet-skin-swatch" style={{ background: `linear-gradient(135deg, ${option.mane[0]}, ${option.mane[2]})` }} />
+                  <span
+                    className="lion-pet-skin-swatch"
+                    style={{
+                      background: `linear-gradient(135deg, ${option.mane[0]}, ${option.mane[2]})`,
+                    }}
+                  />
                   <span>{option.label.replace(" Mane", "")}</span>
                 </button>
               );
@@ -1048,10 +1316,15 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
           </fieldset>
           <div className="lion-pet-menu-divider" />
           <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-[11px] font-semibold text-foreground"><Sparkles className="size-3.5" /> Try an action</span>
+            <span className="flex items-center gap-2 text-[11px] font-semibold text-foreground">
+              <Sparkles className="size-3.5" /> Try an action
+            </span>
             <span className="text-[11px] text-muted-foreground">walk/run roam</span>
           </div>
-          <fieldset className="m-0 min-w-0 border-0 p-0 lion-pet-action-grid" aria-label="Lion actions">
+          <fieldset
+            className="m-0 min-w-0 border-0 p-0 lion-pet-action-grid"
+            aria-label="Lion actions"
+          >
             {ACTION_OPTIONS.map((actionOption) => (
               <button
                 key={actionOption}
@@ -1065,25 +1338,64 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
             ))}
           </fieldset>
           <label className="mt-1 flex items-center justify-between gap-3 text-[11px] text-foreground">
-            <span className="flex items-center gap-2"><Play className="size-3.5" /> Automatic actions</span>
-            <input type="checkbox" checked={settings.autonomousActions} onChange={(event) => updateSettings({ autonomousActions: event.target.checked })} aria-label="Enable automatic lion actions" />
+            <span className="flex items-center gap-2">
+              <Play className="size-3.5" /> Automatic actions
+            </span>
+            <input
+              type="checkbox"
+              checked={settings.autonomousActions}
+              onChange={(event) => updateSettings({ autonomousActions: event.target.checked })}
+              aria-label="Enable automatic lion actions"
+            />
           </label>
           <label className="flex items-center justify-between gap-3 text-[11px] text-foreground">
-            <span className="flex items-center gap-2">{settings.sound ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />} Sound cues</span>
-            <input type="checkbox" checked={settings.sound} onChange={(event) => updateSettings({ sound: event.target.checked })} aria-label="Enable lion sound cues" />
+            <span className="flex items-center gap-2">
+              {settings.sound ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}{" "}
+              Sound cues
+            </span>
+            <input
+              type="checkbox"
+              checked={settings.sound}
+              onChange={(event) => updateSettings({ sound: event.target.checked })}
+              aria-label="Enable lion sound cues"
+            />
           </label>
           <div className="flex items-center justify-between gap-3 text-[11px] text-foreground">
-            <span className="flex items-center gap-2"><Maximize2 className="size-3.5" /> Size</span>
+            <span className="flex items-center gap-2">
+              <Maximize2 className="size-3.5" /> Size
+            </span>
             <span className="flex items-center gap-1">
-              <button type="button" className="icon-button" onClick={() => updateSettings({ scale: Math.max(0.7, settings.scale - 0.1) })} aria-label="Make lion smaller"><Minus className="size-3" /></button>
-              <span className="w-7 text-center font-mono text-[11px]">{Math.round(settings.scale * 100)}%</span>
-              <button type="button" className="icon-button" onClick={() => updateSettings({ scale: Math.min(1.35, settings.scale + 0.1) })} aria-label="Make lion larger"><Plus className="size-3" /></button>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => updateSettings({ scale: Math.max(0.7, settings.scale - 0.1) })}
+                aria-label="Make lion smaller"
+              >
+                <Minus className="size-3" />
+              </button>
+              <span className="w-7 text-center font-mono text-[11px]">
+                {Math.round(settings.scale * 100)}%
+              </span>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => updateSettings({ scale: Math.min(1.35, settings.scale + 0.1) })}
+                aria-label="Make lion larger"
+              >
+                <Plus className="size-3" />
+              </button>
             </span>
           </div>
           <div className="flex items-center justify-between gap-3 text-[11px] text-foreground">
-            <span className="flex items-center gap-2"><Monitor className="size-3.5" /> Desktop overlay</span>
+            <span className="flex items-center gap-2">
+              <Monitor className="size-3.5" /> Desktop overlay
+            </span>
             {desktopBridge()?.setLionPetVisible ? (
-              <button type="button" className="text-[11px] text-amber-200 hover:text-amber-100" onClick={() => void toggleDesktopOverlay()}>
+              <button
+                type="button"
+                className="text-[11px] text-amber-200 hover:text-amber-100"
+                onClick={() => void toggleDesktopOverlay()}
+              >
                 {settings.desktopOverlay ? "Return" : "Detach"}
               </button>
             ) : (
@@ -1091,19 +1403,46 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
             )}
           </div>
           <div className="flex items-center justify-between gap-3 text-[11px] text-foreground">
-            <span className="flex items-center gap-2"><Eye className="size-3.5" /> Show companion</span>
-            <button type="button" className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground" onClick={toggleVisible}><EyeOff className="size-3" /> Hide</button>
+            <span className="flex items-center gap-2">
+              <Eye className="size-3.5" /> Show companion
+            </span>
+            <button
+              type="button"
+              className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+              onClick={toggleVisible}
+            >
+              <EyeOff className="size-3" /> Hide
+            </button>
           </div>
           <div className="flex items-center justify-between gap-3 text-[11px] text-foreground">
-            <span className="flex items-center gap-2"><RotateCcw className="size-3.5" /> Position</span>
-            <button type="button" className="text-[11px] text-muted-foreground hover:text-foreground" onClick={resetPosition}>Reset</button>
+            <span className="flex items-center gap-2">
+              <RotateCcw className="size-3.5" /> Position
+            </span>
+            <button
+              type="button"
+              className="text-[11px] text-muted-foreground hover:text-foreground"
+              onClick={resetPosition}
+            >
+              Reset
+            </button>
           </div>
           {onOpenChat && (
-            <button type="button" className="lion-pet-primary-action" onClick={() => { setMenuOpen(false); onOpenChat(); }}>
+            <button
+              type="button"
+              className="lion-pet-primary-action"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenChat();
+              }}
+            >
               <Check className="size-3.5" /> Open chat
             </button>
           )}
-          <p className="text-[9px] leading-relaxed text-muted-foreground">Try the action board for walk, run, jump, roar, pounce, play, sleep, stretch, prowl, hunt, shake, and spin. Click for a pet reaction, double-click for a roar, drag to move, or use walk/run to roam.</p>
+          <p className="text-[9px] leading-relaxed text-muted-foreground">
+            Try the action board for walk, run, jump, roar, pounce, play, sleep, stretch, prowl,
+            hunt, shake, and spin. Click for a pet reaction, double-click for a roar, drag to move,
+            or use walk/run to roam.
+          </p>
         </dialog>
       )}
     </div>

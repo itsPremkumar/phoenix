@@ -25,12 +25,12 @@ import { useState } from "react";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { Btn, inputCls } from "@/components/ui";
 import {
-  clearBotMemory,
-  recallBotMemory,
   type BotMemory,
   type BotMemoryCleared,
   type BotRecallResult,
+  clearBotMemory,
   type DetailState,
+  recallBotMemory,
 } from "@/lib/bot-detail";
 import { errMsg } from "@/lib/http";
 
@@ -117,8 +117,8 @@ export function BotMemoryTab({
             </div>
             {m.declared === "workspace" && (
               <Notice tone="warn">
-                This bot resolves to the operator&apos;s workspace scope. It can recall from it, but nothing may clear
-                it on the bot&apos;s behalf.
+                This bot resolves to the operator&apos;s workspace scope. It can recall from it, but
+                nothing may clear it on the bot&apos;s behalf.
               </Notice>
             )}
           </div>
@@ -131,11 +131,14 @@ export function BotMemoryTab({
           // The count line counts the rows this section renders; the server's
           // own page size is quoted beside it only when the two disagree.
           const shown = m.facts === null ? null : m.facts.length;
-          const mismatch = shown !== null && m.facts_returned !== null && m.facts_returned !== shown;
+          const mismatch =
+            shown !== null && m.facts_returned !== null && m.facts_returned !== shown;
           return (
             <div className="space-y-3">
               <p className="text-xs text-muted-foreground">
-                {shown === null ? "The Gateway sent no fact list." : `${shown} live fact${shown === 1 ? "" : "s"} shown`}
+                {shown === null
+                  ? "The Gateway sent no fact list."
+                  : `${shown} live fact${shown === 1 ? "" : "s"} shown`}
                 {mismatch ? ` · the server said it returned ${m.facts_returned}` : ""}
                 {m.facts_limit === null ? "" : ` · read limit ${m.facts_limit}`}
                 {m.facts_truncated === true
@@ -161,14 +164,20 @@ export function BotMemoryTab({
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
                           <VerbatimBadge value={fact.state} empty="state not reported" />
-                          {fact.tier !== null && <VerbatimBadge value={fact.tier} empty="tier not reported" />}
+                          {fact.tier !== null && (
+                            <VerbatimBadge value={fact.tier} empty="tier not reported" />
+                          )}
                           {fact.confidence !== null && (
-                            <span className="text-muted-foreground">confidence {fact.confidence}</span>
+                            <span className="text-muted-foreground">
+                              confidence {fact.confidence}
+                            </span>
                           )}
                         </div>
                         <p className="mt-1 text-foreground/90">
                           {fact.content ??
-                            ([fact.subject, fact.predicate, fact.object].filter(Boolean).join(" ") ||
+                            ([fact.subject, fact.predicate, fact.object]
+                              .filter(Boolean)
+                              .join(" ") ||
                               "(no content reported)")}
                         </p>
                         <p className="mt-0.5 text-muted-foreground">
@@ -199,7 +208,9 @@ export function BotMemoryTab({
                 {shown === null
                   ? "The Gateway sent no item list."
                   : `${shown} item${shown === 1 ? "" : "s"} on this page`}
-                {m.item_count === null ? " · total count not reported" : ` · ${m.item_count} in scope`}
+                {m.item_count === null
+                  ? " · total count not reported"
+                  : ` · ${m.item_count} in scope`}
                 {m.items_limit === null ? "" : ` · limit ${m.items_limit}`}
                 {capped ? " · the page is capped, not the whole scope" : ""}
               </p>
@@ -217,15 +228,25 @@ export function BotMemoryTab({
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
                           <VerbatimBadge value={item.state} empty="state not reported" />
-                          <VerbatimBadge value={item.kind ?? item.memory_type} empty="tier not reported" />
+                          <VerbatimBadge
+                            value={item.kind ?? item.memory_type}
+                            empty="tier not reported"
+                          />
                           {item.tags.map((tag) => (
-                            <span key={tag} className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-xs">
+                            <span
+                              key={tag}
+                              className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-xs"
+                            >
                               {tag}
                             </span>
                           ))}
                         </div>
-                        <p className="mt-1 text-foreground/90">{item.content ?? "(no content reported)"}</p>
-                        {item.summary && <p className="mt-0.5 text-muted-foreground">{item.summary}</p>}
+                        <p className="mt-1 text-foreground/90">
+                          {item.content ?? "(no content reported)"}
+                        </p>
+                        {item.summary && (
+                          <p className="mt-0.5 text-muted-foreground">{item.summary}</p>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -278,29 +299,44 @@ export function BotMemoryTab({
               <Btn
                 onClick={() => void runRecall()}
                 disabled={recalling || !recallQuery.trim() || scopeKey === null}
-                title={scopeKey === null ? "The bot's memory scope key was not reported, so recall cannot target it" : undefined}
+                title={
+                  scopeKey === null
+                    ? "The bot's memory scope key was not reported, so recall cannot target it"
+                    : undefined
+                }
               >
                 {recalling ? "Searching…" : "Recall"}
               </Btn>
             </div>
 
             {recallError !== null && (
-              <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
-                The recall failed: <span className="font-mono">{recallError}</span>. No hit list is shown for a failed
-                search.
+              <p
+                className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                role="alert"
+              >
+                The recall failed: <span className="font-mono">{recallError}</span>. No hit list is
+                shown for a failed search.
               </p>
             )}
 
             {recall === null && recallError === null && (
-              <p className="text-sm text-muted-foreground">No recall run yet. Enter a query and press Recall.</p>
+              <p className="text-sm text-muted-foreground">
+                No recall run yet. Enter a query and press Recall.
+              </p>
             )}
 
             {recall !== null && (
               <div className="space-y-1.5">
                 <p className="text-xs text-muted-foreground">
-                  {recall.hits === null ? "The server returned no hit list." : `${recall.hits.length} hit${recall.hits.length === 1 ? "" : "s"}`}
-                  {recall.count === null ? " · server count not reported" : ` · server count ${recall.count}`}
-                  {recall.tiers === null ? " · tiers not reported" : ` · tiers searched: ${recall.tiers.join(", ") || "none"}`}
+                  {recall.hits === null
+                    ? "The server returned no hit list."
+                    : `${recall.hits.length} hit${recall.hits.length === 1 ? "" : "s"}`}
+                  {recall.count === null
+                    ? " · server count not reported"
+                    : ` · server count ${recall.count}`}
+                  {recall.tiers === null
+                    ? " · tiers not reported"
+                    : ` · tiers searched: ${recall.tiers.join(", ") || "none"}`}
                 </p>
                 <ListState
                   list={recall.hits}
@@ -310,15 +346,22 @@ export function BotMemoryTab({
                   {(hits) => (
                     <ul className="space-y-1.5">
                       {hits.map((hit, index) => (
-                        <li key={hit.id ?? `hit-${index}`} className="rounded-lg border border-border/60 p-2 text-xs">
+                        <li
+                          key={hit.id ?? `hit-${index}`}
+                          className="rounded-lg border border-border/60 p-2 text-xs"
+                        >
                           <div className="flex flex-wrap items-center gap-1.5">
                             <VerbatimBadge value={hit.tier} empty="tier not reported" />
                             <VerbatimBadge value={hit.state} empty="state not reported" />
                             {hit.confidence !== null && (
-                              <span className="text-muted-foreground">confidence {hit.confidence}</span>
+                              <span className="text-muted-foreground">
+                                confidence {hit.confidence}
+                              </span>
                             )}
                           </div>
-                          <p className="mt-1 text-foreground/90">{hit.content ?? "(no content reported)"}</p>
+                          <p className="mt-1 text-foreground/90">
+                            {hit.content ?? "(no content reported)"}
+                          </p>
                         </li>
                       ))}
                     </ul>
@@ -335,8 +378,9 @@ export function BotMemoryTab({
         {(m) => (
           <div className="space-y-2">
             <p className="text-xs text-muted-foreground">
-              Clears every tier stored under <span className="font-mono">{m.key ?? "the bot's scope"}</span>. This is
-              irreversible, and the server requires the bot to be named in the request.
+              Clears every tier stored under{" "}
+              <span className="font-mono">{m.key ?? "the bot's scope"}</span>. This is irreversible,
+              and the server requires the bot to be named in the request.
             </p>
             <Btn
               variant="danger"
@@ -355,8 +399,10 @@ export function BotMemoryTab({
 
             {cleared !== null && (
               <Notice tone="good">
-                Cleared {cleared.cleared === null ? "an unreported number of" : cleared.cleared} item
-                {cleared.cleared === 1 ? "" : "s"} from <span className="font-mono">{cleared.scope ?? "the scope"}</span>
+                Cleared {cleared.cleared === null ? "an unreported number of" : cleared.cleared}{" "}
+                item
+                {cleared.cleared === 1 ? "" : "s"} from{" "}
+                <span className="font-mono">{cleared.scope ?? "the scope"}</span>
                 {cleared.tiers && cleared.tiers.length > 0
                   ? ` (${cleared.tiers.map((tier) => `${tier.tier}: ${tier.cleared ?? "not reported"}`).join(", ")}).`
                   : "."}

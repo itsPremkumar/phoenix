@@ -27,11 +27,17 @@
  * | `escalation_enabled: null` | *not reported* — no policy section at all, not "disabled" |
  * | an unrecognised `reason` string | rendered verbatim |
  */
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
+
 import { useCallback, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import { Badge, Btn, EmptyState, ErrorBox, Notice } from "@/components/ui";
+import {
+  type ContextWindows,
+  fetchContextWindows,
+  modelWindowView,
+  windowSummaryText,
+} from "@/lib/context-window";
 import { errMsg } from "@/lib/http";
-import { fetchContextWindows, modelWindowView, windowSummaryText, type ContextWindows } from "@/lib/context-window";
 
 export function ContextWindowsPanel() {
   const [windows, setWindows] = useState<ContextWindows | null>(null);
@@ -72,7 +78,10 @@ export function ContextWindowsPanel() {
 
       {/* A refused or unread policy is its own state, not an empty catalog. */}
       {!error && windows !== null && !windows.reported && (
-        <Notice tone="warn" message={`The Gateway reported no context-window policy (${windows.reason}), so no occupancy figure or exhaustion plan is computed for any thread. Declaring a context_window section in config.yaml enables it.`} />
+        <Notice
+          tone="warn"
+          message={`The Gateway reported no context-window policy (${windows.reason}), so no occupancy figure or exhaustion plan is computed for any thread. Declaring a context_window section in config.yaml enables it.`}
+        />
       )}
 
       {!error && windows !== null && windows.reported && windows.models === null && (
@@ -80,7 +89,10 @@ export function ContextWindowsPanel() {
       )}
 
       {!error && windows !== null && windows.models !== null && windows.models.length === 0 && (
-        <EmptyState title="This deployment declares no models" hint="There is nothing to report a context window for." />
+        <EmptyState
+          title="This deployment declares no models"
+          hint="There is nothing to report a context window for."
+        />
       )}
 
       {!error && windows !== null && windows.models !== null && windows.models.length > 0 && (
@@ -104,18 +116,21 @@ export function ContextWindowsPanel() {
           {windows.models.map((r) => {
             const view = modelWindowView(r);
             return (
-              <div key={r.name} className="rounded-xl border border-border/60 px-2.5 py-2 text-[11px] space-y-1">
+              <div
+                key={r.name}
+                className="rounded-xl border border-border/60 px-2.5 py-2 text-[11px] space-y-1"
+              >
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-semibold break-all">{r.name || "(unnamed)"}</span>
                   {r.declaredInputWindow === null && <Badge tone="gray">window not declared</Badge>}
-                  {r.declaredInputWindow !== null && r.usableInputWindow !== null && r.clamped === false && (
-                    <Badge tone="green">{view.usableText} usable</Badge>
-                  )}
+                  {r.declaredInputWindow !== null &&
+                    r.usableInputWindow !== null &&
+                    r.clamped === false && <Badge tone="green">{view.usableText} usable</Badge>}
                   {r.clamped === true && <Badge tone="amber">reserve clamped</Badge>}
                 </div>
                 <div className="text-[11px] text-muted-foreground font-mono">
-                  declared {view.declaredText} · usable {view.usableText} · reserved {view.reservedText} · escalates to{" "}
-                  {view.escalationText}
+                  declared {view.declaredText} · usable {view.usableText} · reserved{" "}
+                  {view.reservedText} · escalates to {view.escalationText}
                 </div>
                 {/*
                   The clamp is the one case where the derivation is *worse* than
@@ -126,9 +141,10 @@ export function ContextWindowsPanel() {
                 */}
                 {r.clamped && (
                   <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                    The response and next-turn reserves exceed this window, so the usable figure was clamped to the configured
-                    floor <span className="font-mono">(context_window.minimum_usable_input_window)</span>. Raise the declared
-                    window or lower the reserves.
+                    The response and next-turn reserves exceed this window, so the usable figure was
+                    clamped to the configured floor{" "}
+                    <span className="font-mono">(context_window.minimum_usable_input_window)</span>.
+                    Raise the declared window or lower the reserves.
                   </p>
                 )}
                 <p className="text-[11px] text-muted-foreground/80">

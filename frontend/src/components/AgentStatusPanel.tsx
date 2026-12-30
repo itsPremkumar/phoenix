@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
 import { Activity, RefreshCw } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
 
 import { Badge, Btn, EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { fetchExecutionMode } from "@/lib/plan";
-import { fetchFleetWorkers } from "@/lib/supervision";
 import { fetchLiveSubagentsStrict } from "@/lib/subagents";
+import { fetchFleetWorkers } from "@/lib/supervision";
 
 /**
  * Agent status for the dashboard.
@@ -19,9 +19,13 @@ import { fetchLiveSubagentsStrict } from "@/lib/subagents";
  * or showing zeroes that look like data.
  */
 
-type Async<T> = { phase: "loading" } | { phase: "ready"; data: T } | { phase: "error"; message: string };
+type Async<T> =
+  { phase: "loading" } | { phase: "ready"; data: T } | { phase: "error"; message: string };
 
-async function loadAsync<T>(fetcher: () => Promise<T>, set: (state: Async<T>) => void): Promise<void> {
+async function loadAsync<T>(
+  fetcher: () => Promise<T>,
+  set: (state: Async<T>) => void,
+): Promise<void> {
   set({ phase: "loading" });
   try {
     set({ phase: "ready", data: await fetcher() });
@@ -82,21 +86,32 @@ function ExecutionModeBlock() {
   const status = state.phase === "ready" ? state.data : null;
 
   return (
-    <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-1.5" data-testid="execution-mode">
+    <div
+      className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-1.5"
+      data-testid="execution-mode"
+    >
       <BlockHeader title="Execution mode" onRefresh={() => void load()}>
         {status && <Badge tone="gray">source: {status.source || "unknown"}</Badge>}
-        {status && <Badge tone={status.persisted ? "green" : "gray"}>{status.persisted ? "persisted" : "not persisted"}</Badge>}
+        {status && (
+          <Badge tone={status.persisted ? "green" : "gray"}>
+            {status.persisted ? "persisted" : "not persisted"}
+          </Badge>
+        )}
       </BlockHeader>
 
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-[11px] text-muted-foreground">Active:</span>
         {state.phase === "ready" ? (
-          <Badge tone={state.data.mode.endsWith(".plan") ? "amber" : "blue"}>{state.data.mode}</Badge>
+          <Badge tone={state.data.mode.endsWith(".plan") ? "amber" : "blue"}>
+            {state.data.mode}
+          </Badge>
         ) : (
           <Badge tone="gray">unavailable</Badge>
         )}
         {state.phase === "loading" && (
-          <span className="text-[11px] text-muted-foreground">still checking with the gateway…</span>
+          <span className="text-[11px] text-muted-foreground">
+            still checking with the gateway…
+          </span>
         )}
       </div>
 
@@ -109,7 +124,10 @@ function ExecutionModeBlock() {
       )}
 
       {state.phase === "error" && (
-        <ErrorBox message={`Execution mode unavailable — ${state.message}`} onRetry={() => void load()} />
+        <ErrorBox
+          message={`Execution mode unavailable — ${state.message}`}
+          onRetry={() => void load()}
+        />
       )}
     </div>
   );
@@ -128,9 +146,14 @@ function AsyncListSection<T>(props: {
 }) {
   const [state, load] = useAsyncResource(props.fetcher);
   return (
-    <div className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-1.5" data-testid={props.testId}>
+    <div
+      className="rounded-xl border border-border/60 bg-muted/30 p-3 space-y-1.5"
+      data-testid={props.testId}
+    >
       <BlockHeader title={props.title} onRefresh={() => void load()}>
-        {state.phase === "ready" && <Badge tone="gray">{props.countLabel(state.data.length)}</Badge>}
+        {state.phase === "ready" && (
+          <Badge tone="gray">{props.countLabel(state.data.length)}</Badge>
+        )}
       </BlockHeader>
 
       {state.phase === "loading" && <SkeletonList rows={2} />}
@@ -168,22 +191,31 @@ function WorkersBlock() {
           <span className="font-mono text-[11px] font-semibold">{w.worker_id}</span>
           <Badge tone={workerTone(w.status)}>{w.status}</Badge>
           {w.current_action && (
-            <span className="text-[11px] text-muted-foreground flex-1 min-w-24 truncate" title={w.current_action}>
+            <span
+              className="text-[11px] text-muted-foreground flex-1 min-w-24 truncate"
+              title={w.current_action}
+            >
               {w.current_action}
             </span>
           )}
           {w.unresolved_anomalies_count !== null && w.unresolved_anomalies_count > 0 && (
             <Badge tone="amber">
-              {w.unresolved_anomalies_count} anomal{w.unresolved_anomalies_count === 1 ? "y" : "ies"}
+              {w.unresolved_anomalies_count} anomal
+              {w.unresolved_anomalies_count === 1 ? "y" : "ies"}
             </Badge>
           )}
           {w.last_heartbeat_elapsed_seconds !== null && (
-            <span className="font-mono text-[11px] text-muted-foreground" title="Seconds since the last heartbeat">
+            <span
+              className="font-mono text-[11px] text-muted-foreground"
+              title="Seconds since the last heartbeat"
+            >
               hb {w.last_heartbeat_elapsed_seconds.toFixed(1)}s ago
             </span>
           )}
           {w.progress_percent !== null && (
-            <span className="font-mono text-[11px] text-muted-foreground">{w.progress_percent.toFixed(0)}%</span>
+            <span className="font-mono text-[11px] text-muted-foreground">
+              {w.progress_percent.toFixed(0)}%
+            </span>
           )}
         </div>
       )}
@@ -208,11 +240,16 @@ function SubagentsBlock() {
           <Badge tone={subagentTone(s.status)}>{s.status}</Badge>
           {s.role && <Badge tone="gray">{s.role}</Badge>}
           {s.objective && (
-            <span className="text-[11px] text-muted-foreground flex-1 min-w-24 truncate" title={s.objective}>
+            <span
+              className="text-[11px] text-muted-foreground flex-1 min-w-24 truncate"
+              title={s.objective}
+            >
               {s.objective}
             </span>
           )}
-          {s.parent && <span className="font-mono text-[11px] text-muted-foreground">parent: {s.parent}</span>}
+          {s.parent && (
+            <span className="font-mono text-[11px] text-muted-foreground">parent: {s.parent}</span>
+          )}
         </div>
       )}
     />

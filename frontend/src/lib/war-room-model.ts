@@ -23,7 +23,8 @@ export type Taint = "clean" | "suspect" | "infected" | "unscreened";
 /** Never "verified": agreement is not correctness. */
 export type Verification = "consensus_supported" | "consensus_degraded" | "tainted" | "unverified";
 
-export type RunStatus = "pending" | "running" | "succeeded" | "partial" | "failed" | "timeout" | "cancelled";
+export type RunStatus =
+  "pending" | "running" | "succeeded" | "partial" | "failed" | "timeout" | "cancelled";
 
 export interface Consensus {
   agreeing: string[];
@@ -329,7 +330,9 @@ export function agreeingMembers(run: WarRoomRun): string[] {
 }
 
 /** Every preserved non-agreeing view, as flat `stage -> member -> text`. */
-export function dissentEntries(run: WarRoomRun): Array<{ stage: string; member: string; text: string }> {
+export function dissentEntries(
+  run: WarRoomRun,
+): Array<{ stage: string; member: string; text: string }> {
   return Object.entries(run.minority_dissent ?? {}).flatMap(([stage, members]) =>
     Object.entries(members).map(([member, text]) => ({ stage, member, text })),
   );
@@ -345,7 +348,8 @@ export function dissentEntries(run: WarRoomRun): Array<{ stage: string; member: 
 export function summariseRun(run: WarRoomRun): string {
   if (run.status === "unreadable") return `unreadable record: ${run.error ?? "parse failed"}`;
   const stages = run.stages ?? [];
-  const lastQuorum = [...stages].reverse().find((stage) => stage.quorum)?.quorum ?? run.final_quorum;
+  const lastQuorum =
+    [...stages].reverse().find((stage) => stage.quorum)?.quorum ?? run.final_quorum;
   const strategy = run.strategy && run.strategy !== "legacy_fixed" ? run.strategy : "fixed 3-stage";
   if (!lastQuorum) return `${run.status} - no quorum recorded (${strategy})`;
 

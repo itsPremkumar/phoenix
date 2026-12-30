@@ -1,6 +1,6 @@
-import { get, send, asList, pick } from "./http";
 import { optNum, optStr } from "./api-envelope";
-import { listGroupRooms, type GroupRoom } from "./group-rooms";
+import { type GroupRoom, listGroupRooms } from "./group-rooms";
+import { asList, get, pick, send } from "./http";
 
 /* ---------- Group rooms ---------- */
 
@@ -52,7 +52,8 @@ export interface GroupRoster {
  * states (no autocomplete at all vs an empty one).
  */
 export function normalizeGroupRoster(raw: Record<string, unknown>): GroupRoster {
-  const asList = (v: unknown): string[] | null => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null);
+  const asList = (v: unknown): string[] | null =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null;
   return {
     room: typeof raw["room"] === "string" ? raw["room"] : null,
     effective: asList(raw["effective"]),
@@ -69,7 +70,9 @@ export function normalizeGroupRoster(raw: Record<string, unknown>): GroupRoster 
  * resolve — no fabricated suggestions.
  */
 export async function fetchGroupRoster(name: string): Promise<GroupRoster> {
-  return normalizeGroupRoster(await get<Record<string, unknown>>(`/groups/${encodeURIComponent(name)}/roster`));
+  return normalizeGroupRoster(
+    await get<Record<string, unknown>>(`/groups/${encodeURIComponent(name)}/roster`),
+  );
 }
 
 // Rejects on failure. This used to `catch { return [] }`, so a 404/500 (a
@@ -132,22 +135,27 @@ export interface WorkerFleet {
 }
 
 export async function listWorkers(limit = 500): Promise<WorkerFleet> {
-  const raw = await get<Record<string, unknown>>(`/workers?limit=${Math.min(500, Math.max(1, Math.floor(limit)))}`);
+  const raw = await get<Record<string, unknown>>(
+    `/workers?limit=${Math.min(500, Math.max(1, Math.floor(limit)))}`,
+  );
   const data = Array.isArray(raw["data"]) ? raw["data"] : [];
-  const summary = raw["summary"] && typeof raw["summary"] === "object"
-    ? raw["summary"] as Record<string, unknown>
-    : {};
+  const summary =
+    raw["summary"] && typeof raw["summary"] === "object"
+      ? (raw["summary"] as Record<string, unknown>)
+      : {};
   return {
     workers: data.map((item) => {
-      const row = item && typeof item === "object" ? item as Record<string, unknown> : {};
-      const liveness = row["liveness"] === "online" || row["liveness"] === "stale" ? row["liveness"] : "unknown";
+      const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+      const liveness =
+        row["liveness"] === "online" || row["liveness"] === "stale" ? row["liveness"] : "unknown";
       return {
         id: typeof row["id"] === "string" ? row["id"] : "",
         name: typeof row["name"] === "string" ? row["name"] : "unnamed worker",
         role: typeof row["role"] === "string" ? row["role"] : "role not reported",
         state: typeof row["state"] === "string" ? row["state"] : "state not reported",
         liveness,
-        lastHeartbeatAt: typeof row["last_heartbeat_at"] === "string" ? row["last_heartbeat_at"] : null,
+        lastHeartbeatAt:
+          typeof row["last_heartbeat_at"] === "string" ? row["last_heartbeat_at"] : null,
         secondsSinceHeartbeat: optNum(row["seconds_since_heartbeat"]),
         dispatchable: row["dispatchable"] === true,
         pausedReason: typeof row["paused_reason"] === "string" ? row["paused_reason"] : null,
@@ -176,14 +184,18 @@ export interface WorkerTaskClaim {
 }
 
 /** Ask the owner-scoped scheduler for one eligible task for a worker identity. */
-export async function claimWorkerTask(workerId: string, options?: { maxConcurrency?: number; leaseSeconds?: number }): Promise<WorkerTaskClaim | null> {
+export async function claimWorkerTask(
+  workerId: string,
+  options?: { maxConcurrency?: number; leaseSeconds?: number },
+): Promise<WorkerTaskClaim | null> {
   const raw = await send<Record<string, unknown>>("/workers/claim", "POST", {
     worker_id: workerId,
     max_concurrency: options?.maxConcurrency ?? 1,
     lease_seconds: options?.leaseSeconds ?? 60,
   });
   if (raw == null) return null;
-  const data = raw["data"] && typeof raw["data"] === "object" ? raw["data"] as Record<string, unknown> : {};
+  const data =
+    raw["data"] && typeof raw["data"] === "object" ? (raw["data"] as Record<string, unknown>) : {};
   if (!Object.keys(data).length || typeof raw["lease_expires_at"] !== "string") return null;
   return {
     id: typeof data["id"] === "string" ? data["id"] : "",
@@ -196,31 +208,69 @@ export async function claimWorkerTask(workerId: string, options?: { maxConcurren
   };
 }
 
-export async function renewWorkerTaskLease(taskId: string, workerId: string, leaseSeconds = 60): Promise<string> {
-  const raw = await send<Record<string, unknown>>(`/workers/leases/${encodeURIComponent(taskId)}/renew`, "POST", {
-    worker_id: workerId,
-    lease_seconds: leaseSeconds,
-  });
-  if (typeof raw["lease_expires_at"] !== "string") throw new Error("The server did not return a renewed lease expiry.");
+export async function renewWorkerTaskLease(
+  taskId: string,
+  workerId: string,
+  leaseSeconds = 60,
+): Promise<string> {
+  const raw = await send<Record<string, unknown>>(
+    `/workers/leases/${encodeURIComponent(taskId)}/renew`,
+    "POST",
+    {
+      worker_id: workerId,
+      lease_seconds: leaseSeconds,
+    },
+  );
+  if (typeof raw["lease_expires_at"] !== "string")
+    throw new Error("The server did not return a renewed lease expiry.");
   return raw["lease_expires_at"];
 }
 
-export async function completeWorkerTask(taskId: string, workerId: string, result: string, evidence: Record<string, unknown> = {}): Promise<void> {
-  await send(`/workers/leases/${encodeURIComponent(taskId)}/complete`, "POST", { worker_id: workerId, result, evidence });
+export async function completeWorkerTask(
+  taskId: string,
+  workerId: string,
+  result: string,
+  evidence: Record<string, unknown> = {},
+): Promise<void> {
+  await send(`/workers/leases/${encodeURIComponent(taskId)}/complete`, "POST", {
+    worker_id: workerId,
+    result,
+    evidence,
+  });
 }
 
-export async function failWorkerTask(taskId: string, workerId: string, error: string): Promise<void> {
-  await send(`/workers/leases/${encodeURIComponent(taskId)}/fail`, "POST", { worker_id: workerId, error });
+export async function failWorkerTask(
+  taskId: string,
+  workerId: string,
+  error: string,
+): Promise<void> {
+  await send(`/workers/leases/${encodeURIComponent(taskId)}/fail`, "POST", {
+    worker_id: workerId,
+    error,
+  });
 }
 
-export async function workerCancellationRequested(taskId: string, workerId: string, attempt: number): Promise<boolean> {
+export async function workerCancellationRequested(
+  taskId: string,
+  workerId: string,
+  attempt: number,
+): Promise<boolean> {
   const query = new URLSearchParams({ worker_id: workerId, attempt: String(attempt) });
-  const raw = await get<Record<string, unknown>>(`/workers/leases/${encodeURIComponent(taskId)}/cancellation?${query.toString()}`);
+  const raw = await get<Record<string, unknown>>(
+    `/workers/leases/${encodeURIComponent(taskId)}/cancellation?${query.toString()}`,
+  );
   return raw["cancellation_requested"] === true;
 }
 
-export async function acknowledgeWorkerCancellation(taskId: string, workerId: string, attempt: number): Promise<void> {
-  await send(`/workers/leases/${encodeURIComponent(taskId)}/cancellation`, "POST", { worker_id: workerId, attempt });
+export async function acknowledgeWorkerCancellation(
+  taskId: string,
+  workerId: string,
+  attempt: number,
+): Promise<void> {
+  await send(`/workers/leases/${encodeURIComponent(taskId)}/cancellation`, "POST", {
+    worker_id: workerId,
+    attempt,
+  });
 }
 
 export async function recoverExpiredWorkerLeases(): Promise<number> {
@@ -242,7 +292,13 @@ export interface Swarm {
   revision?: number | undefined;
 }
 
-const TERMINAL_SWARM_STATES = new Set(["completed", "failed", "cancelled", "budget_exhausted", "stalled"]);
+const TERMINAL_SWARM_STATES = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "budget_exhausted",
+  "stalled",
+]);
 
 /**
  * The terminal_reason the Gateway writes when a *restart* parks an in-flight
@@ -264,7 +320,9 @@ export function isTerminalSwarmStatus(status: string): boolean {
 
 /** Whether the list needs polling to pick up further Gateway state transitions. */
 export function hasRefreshableSwarms(swarms: Array<Pick<Swarm, "status">>): boolean {
-  return swarms.some((swarm) => !TERMINAL_SWARM_STATES.has(swarm.status) && swarm.status !== "paused");
+  return swarms.some(
+    (swarm) => !TERMINAL_SWARM_STATES.has(swarm.status) && swarm.status !== "paused",
+  );
 }
 
 /** Pre-run estimate returned by the Gateway alongside a newly created swarm. */
@@ -400,7 +458,8 @@ export interface SwarmMessage {
 
 /** Map one agent-message row. Pure; exported for tests. */
 export function mapSwarmMessage(raw: unknown): SwarmMessage {
-  const m = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const m =
+    raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   return {
     id: optStr(m["id"]) ?? "",
     swarmId: optStr(m["swarm_id"]),
@@ -447,7 +506,10 @@ export async function listSwarms(): Promise<Swarm[]> {
   }));
 }
 
-export async function createSwarm(objective: string, options?: { mode?: string; maxConcurrency?: number; items?: string[]; maxTasks?: number }): Promise<SwarmCostProjection | null> {
+export async function createSwarm(
+  objective: string,
+  options?: { mode?: string; maxConcurrency?: number; items?: string[]; maxTasks?: number },
+): Promise<SwarmCostProjection | null> {
   const response = await send<Record<string, unknown>>("/swarms", "POST", {
     goal: objective,
     mode: options?.mode ?? "auto",
@@ -457,7 +519,7 @@ export async function createSwarm(objective: string, options?: { mode?: string; 
   });
   const projection = response?.["cost_projection"];
   return projection && typeof projection === "object" && !Array.isArray(projection)
-    ? projection as SwarmCostProjection
+    ? (projection as SwarmCostProjection)
     : null;
 }
 
@@ -477,7 +539,11 @@ export const SWARM_ACTIONS = ["pause", "resume", "cancel", "step", "run-async"] 
 
 export type SwarmAction = (typeof SWARM_ACTIONS)[number];
 
-export async function swarmAction(id: string, action: SwarmAction, body: Record<string, unknown> = {}): Promise<void> {
+export async function swarmAction(
+  id: string,
+  action: SwarmAction,
+  body: Record<string, unknown> = {},
+): Promise<void> {
   await send(`/swarms/${encodeURIComponent(id)}/${action}`, "POST", body);
 }
 
@@ -544,14 +610,25 @@ export async function swarmMessages(id: string): Promise<SwarmMessage[]> {
  */
 export async function publishSwarmMessage(
   id: string,
-  message: { from: string; content: string; topic?: string; to?: string; kind?: string; correlationId?: string },
+  message: {
+    from: string;
+    content: string;
+    topic?: string;
+    to?: string;
+    kind?: string;
+    correlationId?: string;
+  },
 ): Promise<SwarmMessage> {
   const payload: Record<string, unknown> = { from: message.from, message: message.content };
   if (message.to) payload["to"] = message.to;
   if (message.topic) payload["topic"] = message.topic;
   if (message.kind) payload["kind"] = message.kind;
   if (message.correlationId) payload["correlation_id"] = message.correlationId;
-  const d = await send<Record<string, unknown>>(`/swarms/${encodeURIComponent(id)}/messages`, "POST", payload);
+  const d = await send<Record<string, unknown>>(
+    `/swarms/${encodeURIComponent(id)}/messages`,
+    "POST",
+    payload,
+  );
   return mapSwarmMessage(d["data"]);
 }
 
@@ -607,9 +684,10 @@ export async function listJobs(): Promise<Job[]> {
   try {
     const d = await get<unknown>("/jobs");
     return asList(d, ["jobs", "data"]).map((j) => {
-      const metadata = j["metadata"] && typeof j["metadata"] === "object" && !Array.isArray(j["metadata"])
-        ? (j["metadata"] as Record<string, unknown>)
-        : {};
+      const metadata =
+        j["metadata"] && typeof j["metadata"] === "object" && !Array.isArray(j["metadata"])
+          ? (j["metadata"] as Record<string, unknown>)
+          : {};
       const title = pick<unknown>(metadata, ["title"], "");
       return {
         id: String(pick(j, ["id", "job_id"], "")),
@@ -750,7 +828,8 @@ export async function killSwitchState(): Promise<KillSwitchState> {
   // reason. Resolving `active: false` here would re-create the false all-clear.
   const d = await get<Record<string, unknown>>("/bots/kill-switch");
   return {
-    active: typeof d["global_kill_switch_active"] === "boolean" ? d["global_kill_switch_active"] : null,
+    active:
+      typeof d["global_kill_switch_active"] === "boolean" ? d["global_kill_switch_active"] : null,
     detail: JSON.stringify(d).slice(0, 300),
     reason: typeof d["reason"] === "string" && d["reason"] !== "" ? d["reason"] : null,
     paused_count: typeof d["paused_count"] === "number" ? d["paused_count"] : null,
@@ -778,7 +857,10 @@ export async function handoffTask(args: {
   await send("/bots/handoff", "POST", { ...args, context_summary: "", handoff_notes: "" });
 }
 
-export async function matchBots(taskDescription: string, limit = 5): Promise<Array<Record<string, unknown>>> {
+export async function matchBots(
+  taskDescription: string,
+  limit = 5,
+): Promise<Array<Record<string, unknown>>> {
   const d = await send<Record<string, unknown>>("/bots/work-discovery/match", "POST", {
     task_description: taskDescription,
     limit,

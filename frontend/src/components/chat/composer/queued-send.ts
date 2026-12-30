@@ -52,10 +52,7 @@ export function emptyQueuedSends(): QueuedSendState {
  * same sentence twice, but one id is one message. Returning the same state
  * object for a refused insert keeps React from re-rendering for a no-op.
  */
-export function enqueueQueuedSend(
-  state: QueuedSendState,
-  item: QueuedSend,
-): QueuedSendState {
+export function enqueueQueuedSend(state: QueuedSendState, item: QueuedSend): QueuedSendState {
   const text = item.text.trim();
   if (!text) return state;
   if (state.pending.some((queued) => queued.id === item.id)) return state;
@@ -63,19 +60,13 @@ export function enqueueQueuedSend(
 }
 
 /** Drop one message. Unknown ids are a no-op, not an error. */
-export function cancelQueuedSend(
-  state: QueuedSendState,
-  id: string,
-): QueuedSendState {
+export function cancelQueuedSend(state: QueuedSendState, id: string): QueuedSendState {
   const pending = state.pending.filter((queued) => queued.id !== id);
   return pending.length === state.pending.length ? state : { pending };
 }
 
 /** The next message dispatchable into `threadId`, in FIFO order. */
-export function nextQueuedSend(
-  state: QueuedSendState,
-  threadId: string | null,
-): QueuedSend | null {
+export function nextQueuedSend(state: QueuedSendState, threadId: string | null): QueuedSend | null {
   return (
     state.pending.find((queued) => queued.threadId === threadId) ??
     // A message queued in a brand-new chat has no thread id yet; it belongs to

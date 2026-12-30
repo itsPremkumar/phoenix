@@ -91,7 +91,7 @@ test("thread and message APIs walk every server page", () => {
 test("bot profiles expose project creation and Projects manages multi-bot membership", () => {
   const detail = read("../../src/components/bots/BotDetailPanel.tsx");
   assert.match(detail, /createProject\(/);
-  assert.match(detail, /\[\{ name: bot\.name, role: "lead" \}\]/);
+  assert.match(detail, /\[\s*\{\s*name:\s*bot\.name,\s*role:\s*"lead"\s*\},?\s*\]/);
 
   const card = read("../../src/components/bots/BotProfileCard.tsx");
   // BOT-22: the card itself opens the profile panel; the second Profile
@@ -253,7 +253,7 @@ test("a Gateway outage is one banner, not two disagreeing ones", () => {
   // copy rather than a confirmed empty history.
   assert.match(
     chatView,
-    /the\s+conversation list below is the complete local copy, not a\s+confirmed empty history/,
+    /the\s+conversation list below\s+is the complete local copy, not a\s+confirmed empty history/,
   );
   // The history error is never force-cleared by the outage path: the
   // probe's success handler re-arms only its own dismissal, so the

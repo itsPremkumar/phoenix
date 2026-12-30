@@ -338,7 +338,7 @@ test("each card's failure or empty state keeps a retry path", () => {
     /onRetry=\{\(\) => void loadKill\(\)\}/,
     /onRetry=\{\(\) => void loadChart\(\)\}/,
     /onRetry=\{\(\) => void loadEvents\(\)\}/,
-    /onRetry=\{\(\) => \{ void runMatch\(lastMatchQuery\); \}\}/,
+    /onRetry=\{\(\) =>\s*\{\s*void runMatch\(lastMatchQuery\);\s*\}\}/,
     /onRetry=\{props\.onRetryBots\}/,
   ]) {
     assert.match(consoleSource, pin, `missing retry wiring ${pin}`);

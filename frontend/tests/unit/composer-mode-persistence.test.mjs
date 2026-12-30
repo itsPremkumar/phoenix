@@ -9,11 +9,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import {
-  moduleUrl,
-  preferenceWriteFailureStubSource,
-  stubUrl,
-} from "../support/test-modules.mjs";
+import { moduleUrl, preferenceWriteFailureStubSource, stubUrl } from "../support/test-modules.mjs";
 
 let instance = 0;
 
@@ -110,10 +106,7 @@ test("writes map to composer.delegation, and the default clears the record", asy
   try {
     const storage = pref.defaultStorage();
     assert.equal(pref.storeDelegationMode(storage, "category:quick"), true);
-    assert.deepEqual(prefs.writes.at(-1), [
-      "composer.delegation",
-      { mode: "category:quick" },
-    ]);
+    assert.deepEqual(prefs.writes.at(-1), ["composer.delegation", { mode: "category:quick" }]);
     // The default is stored as an explicit null so "never chosen" stays
     // distinguishable from "chose off".
     assert.equal(pref.storeDelegationMode(storage, "off"), true);
@@ -151,7 +144,10 @@ test("the restore waits for the server read before marking the mode ready", () =
   // The write effect is gated on that same flag, so it cannot store the
   // default over a stored value during the read.
   const gatedWrites = composer.match(/if \(!delegationModeReady\.current\) return;/g) ?? [];
-  assert.ok(gatedWrites.length >= 2, `both validate and write effects are gated, found ${gatedWrites.length}`);
+  assert.ok(
+    gatedWrites.length >= 2,
+    `both validate and write effects are gated, found ${gatedWrites.length}`,
+  );
 });
 
 test("a restore never clobbers a mode the operator chose during the read", () => {

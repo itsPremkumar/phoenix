@@ -17,7 +17,9 @@ const transpile = (relative, module = ts.ModuleKind.ESNext) =>
     compilerOptions: { target: ts.ScriptTarget.ES2022, module },
   }).outputText;
 
-const sse = await import(`data:text/javascript;charset=utf-8,${encodeURIComponent(transpile("../../src/lib/sse-channel.ts"))}`);
+const sse = await import(
+  `data:text/javascript;charset=utf-8,${encodeURIComponent(transpile("../../src/lib/sse-channel.ts"))}`
+);
 const { SSE_RECONNECT_POLICIES, SSE_HEADER_BEARING_EXCEPTIONS, subscribeSseChannel } = sse;
 
 class FakeEventSource {
@@ -38,9 +40,15 @@ class FakeEventSource {
   emit(type, data) {
     for (const fn of this.listeners.get(type) ?? []) fn({ data });
   }
-  open() { this.onopen?.({ type: "open" }); }
-  error() { this.onerror?.({ type: "error" }); }
-  close() { this.closed = true; }
+  open() {
+    this.onopen?.({ type: "open" });
+  }
+  error() {
+    this.onerror?.({ type: "error" });
+  }
+  close() {
+    this.closed = true;
+  }
 }
 
 function installFakeEventSource() {
@@ -84,7 +92,9 @@ test("ExplicitBackoff closes, retries with bounded backoff, and calls onReopen",
     events: ["tick"],
     onEvent: (type, data) => events.push([type, data]),
     onStatus: (status) => statuses.push(status),
-    onReopen: () => { reopens += 1; },
+    onReopen: () => {
+      reopens += 1;
+    },
     initialBackoffMs: 5,
     maxBackoffMs: 8,
   });
@@ -114,8 +124,12 @@ test("NativeAuto leaves the source open and never adds a retry timer", async () 
     events: ["tick"],
     policy: "NativeAuto",
     onEvent: () => {},
-    onReopen: () => { reopens += 1; },
-    onConnectionError: () => { errors += 1; },
+    onReopen: () => {
+      reopens += 1;
+    },
+    onConnectionError: () => {
+      errors += 1;
+    },
   });
   const source = FakeEventSource.instances[0];
   source.error();
@@ -134,7 +148,13 @@ test("the memory blackboard stream keeps its frame names, payloads and teardown"
   const sseCjs = commonJsModule("sse-channel");
   const memory = commonJsModule("memory", {
     require: (spec) => {
-      if (spec === "./http") return { get: async () => ({}), send: async () => ({}), asList: () => [], pick: () => null };
+      if (spec === "./http")
+        return {
+          get: async () => ({}),
+          send: async () => ({}),
+          asList: () => [],
+          pick: () => null,
+        };
       if (spec === "./api-envelope") return stubModuleExports(spec);
       if (spec === "./sse-channel") return sseCjs;
       throw new Error(`unexpected dependency ${spec}`);

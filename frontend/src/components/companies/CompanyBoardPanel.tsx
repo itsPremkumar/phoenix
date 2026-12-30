@@ -1,16 +1,15 @@
-import { useState, type ReactElement } from "react";
 import { CheckCircle2, LayoutGrid, Plus, XCircle } from "lucide-react";
-
-import { Field, inputCls } from "@/components/ui";
+import { type ReactElement, useState } from "react";
 import { reasonOf } from "@/components/companies/company-reasons";
+import { Field, inputCls } from "@/components/ui";
 import type { Overview } from "@/lib/company";
 import * as api from "@/lib/company";
 
 import {
   ActionButton,
+  Chip,
   CompanyCard,
   CompanyReadState,
-  Chip,
   MeasuredCount,
   Tile,
 } from "./company-state";
@@ -32,7 +31,13 @@ function columnTone(column: string): "attention" | "online" | "error" | "neutral
  * the card renders the reason and Retry - never six zero tiles, which would
  * claim the board was measured and empty.
  */
-function WorkBoard({ data, onReload }: { data: Overview; onReload: () => Promise<void> }): ReactElement {
+function WorkBoard({
+  data,
+  onReload,
+}: {
+  data: Overview;
+  onReload: () => Promise<void>;
+}): ReactElement {
   const [title, setTitle] = useState("");
   const [dod, setDod] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -174,7 +179,13 @@ function WorkBoard({ data, onReload }: { data: Overview; onReload: () => Promise
 }
 
 /** Pending proposals and the record of decided ones; a proposal is never an action. */
-function ApprovalsCard({ data, onReload }: { data: Overview; onReload: () => Promise<void> }): ReactElement {
+function ApprovalsCard({
+  data,
+  onReload,
+}: {
+  data: Overview;
+  onReload: () => Promise<void>;
+}): ReactElement {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const pending = data.approvals.filter((approval) => approval.status === "pending");
@@ -213,10 +224,15 @@ function ApprovalsCard({ data, onReload }: { data: Overview; onReload: () => Pro
       ) : (
         <ul className="space-y-1.5">
           {pending.map((approval) => (
-            <li key={approval.approval_id} className="rounded-xl border border-agent-line-subtle p-3">
+            <li
+              key={approval.approval_id}
+              className="rounded-xl border border-agent-line-subtle p-3"
+            >
               <div className="flex flex-wrap items-center gap-2">
                 <Chip tone="attention">{approval.kind}</Chip>
-                <span className="text-xs font-semibold text-agent-ink-primary">{approval.title}</span>
+                <span className="text-xs font-semibold text-agent-ink-primary">
+                  {approval.title}
+                </span>
               </div>
               {approval.rationale ? (
                 <p className="mt-1 text-xs text-agent-ink-secondary">{approval.rationale}</p>
@@ -248,7 +264,10 @@ function ApprovalsCard({ data, onReload }: { data: Overview; onReload: () => Pro
           </summary>
           <ul className="mt-2 space-y-1">
             {decided.map((approval) => (
-              <li key={approval.approval_id} className="flex flex-wrap items-center gap-2 text-xs text-agent-ink-secondary">
+              <li
+                key={approval.approval_id}
+                className="flex flex-wrap items-center gap-2 text-xs text-agent-ink-secondary"
+              >
                 <Chip tone={approval.status === "approved" ? "online" : "neutral"}>
                   {approval.status}
                 </Chip>
@@ -280,7 +299,9 @@ export function CompanyBoardPanel({
   onOpenBoard?: (() => void) | undefined;
 }): ReactElement {
   const [view, setView] = useState<"board" | "approvals">("board");
-  const pendingApprovals = data.approvals.filter((approval) => approval.status === "pending").length;
+  const pendingApprovals = data.approvals.filter(
+    (approval) => approval.status === "pending",
+  ).length;
   return (
     <div className="space-y-3">
       <CompanyTabs
@@ -289,7 +310,7 @@ export function CompanyBoardPanel({
           {
             id: "board",
             label: "Work board",
-            count: data.work.reachable ? data.work.total_items ?? null : null,
+            count: data.work.reachable ? (data.work.total_items ?? null) : null,
           },
           { id: "approvals", label: "Approvals", count: pendingApprovals },
         ]}

@@ -92,10 +92,7 @@ export function isEditableFocus(focus: FocusLike | null | undefined): boolean {
  * search or an inline editor handles Escape itself; it must dismiss only
  * itself, never the draft behind it.
  */
-export function fieldOwnsEscape(
-  inEditable: boolean,
-  composerFocused: boolean,
-): boolean {
+export function fieldOwnsEscape(inEditable: boolean, composerFocused: boolean): boolean {
   return inEditable && !composerFocused;
 }
 
@@ -113,12 +110,7 @@ export function resolveShortcut(
   const key = event.key;
 
   // The global chord: works from any focus, exactly like a command palette.
-  if (
-    ctrlOrMeta &&
-    event.altKey !== true &&
-    event.shiftKey !== true &&
-    key.toLowerCase() === "k"
-  ) {
+  if (ctrlOrMeta && event.altKey !== true && event.shiftKey !== true && key.toLowerCase() === "k") {
     return "open-room-switcher";
   }
 
@@ -158,9 +150,7 @@ export function isPlainArrow(event: {
   ctrlKey?: boolean | undefined;
   metaKey?: boolean | undefined;
 }): boolean {
-  return (
-    event.altKey !== true && event.ctrlKey !== true && event.metaKey !== true
-  );
+  return event.altKey !== true && event.ctrlKey !== true && event.metaKey !== true;
 }
 
 /**

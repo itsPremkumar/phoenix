@@ -1,24 +1,24 @@
 "use client";
 
-import { useState } from "react";
 import { Loader2, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
 
 import { Btn, inputCls } from "@/components/ui";
+import { apiFetch } from "@/lib/api-client";
+import { text } from "@/lib/api-envelope";
 import {
+  type BotRoutinePatch,
+  type BotRoutines,
   createBotRoutine,
   deleteBotRoutine,
   deletionNote,
   getBotRoutine,
   routineScheduleLine,
   updateBotRoutine,
-  type BotRoutinePatch,
-  type BotRoutines,
 } from "@/lib/bot-routines";
-import { browserTimezone } from "@/lib/time";
 import { errMsg } from "@/lib/http";
-import { text } from "@/lib/api-envelope";
-import { apiFetch } from "@/lib/api-client";
 import { pauseTask, resumeTask } from "@/lib/scheduled";
+import { browserTimezone } from "@/lib/time";
 import { Notice, VerbatimBadge } from "./detail-primitives";
 
 type ScheduleType = "cron" | "interval";
@@ -126,7 +126,9 @@ export function BotRoutinesPanel({
   };
 
   const remove = (routineName: string) =>
-    act(`delete:${routineName}`, async () => deletionNote(await deleteBotRoutine(name, routineName)));
+    act(`delete:${routineName}`, async () =>
+      deletionNote(await deleteBotRoutine(name, routineName)),
+    );
 
   /** Seed the editor from the stored record (GET), not from the list row. */
   const startEdit = async (routineName: string) => {
@@ -154,7 +156,10 @@ export function BotRoutinesPanel({
   /** PATCH only what changed, then let onChanged re-read the server's answer. */
   const saveEdit = async () => {
     if (!editing) return;
-    const steps = editing.steps.split("\n").map((step) => step.trim()).filter(Boolean);
+    const steps = editing.steps
+      .split("\n")
+      .map((step) => step.trim())
+      .filter(Boolean);
     const state = editing.state.trim();
     const patch: BotRoutinePatch = {};
     if (steps.join("\n") !== editing.originalSteps.join("\n")) patch.steps = steps;
@@ -207,7 +212,8 @@ export function BotRoutinesPanel({
     <div className="space-y-3" data-panel="bot-routines">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">
-          Each routine is a scheduled task bound to this bot: the run lands in the bot&apos;s own chat thread.
+          Each routine is a scheduled task bound to this bot: the run lands in the bot&apos;s own
+          chat thread.
         </p>
         <button
           type="button"
@@ -220,7 +226,10 @@ export function BotRoutinesPanel({
       </div>
 
       {error && (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+        <p
+          className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          role="alert"
+        >
           {error}
         </p>
       )}
@@ -244,7 +253,9 @@ export function BotRoutinesPanel({
               <span className="mb-0.5 block text-xs text-muted-foreground">Repeat</span>
               <select
                 value={draft.schedule_type}
-                onChange={(e) => setDraft({ ...draft, schedule_type: e.target.value as ScheduleType })}
+                onChange={(e) =>
+                  setDraft({ ...draft, schedule_type: e.target.value as ScheduleType })
+                }
                 disabled={busy !== null}
                 className={inputCls}
               >
@@ -289,7 +300,9 @@ export function BotRoutinesPanel({
             </label>
           </div>
           <label className="block">
-            <span className="mb-0.5 block text-xs text-muted-foreground">What should the bot do?</span>
+            <span className="mb-0.5 block text-xs text-muted-foreground">
+              What should the bot do?
+            </span>
             <textarea
               value={draft.action}
               onChange={(e) => setDraft({ ...draft, action: e.target.value })}
@@ -301,18 +314,26 @@ export function BotRoutinesPanel({
           </label>
           <div className="flex items-center gap-2">
             <Btn onClick={() => void create()} disabled={busy !== null}>
-              {busy === "create" ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+              {busy === "create" ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Plus className="size-3.5" />
+              )}
               {busy === "create" ? "Creating" : "Create routine"}
             </Btn>
             <span className="text-xs text-muted-foreground">
-              A duplicate name is refused — delete the old routine first so one name never points at two schedules.
+              A duplicate name is refused — delete the old routine first so one name never points at
+              two schedules.
             </span>
           </div>
         </div>
       )}
 
       {editing && (
-        <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2.5" data-routine-edit={editing.name}>
+        <div
+          className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-2.5"
+          data-routine-edit={editing.name}
+        >
           <p className="text-xs font-semibold">
             Editing <span className="font-mono">{editing.name}</span> from the stored record
           </p>
@@ -337,7 +358,9 @@ export function BotRoutinesPanel({
           </label>
           <div className="flex items-center gap-2">
             <Btn onClick={() => void saveEdit()} disabled={busy !== null}>
-              {busy === `save:${editing.name}` ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {busy === `save:${editing.name}` ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : null}
               Save changes
             </Btn>
             <Btn variant="ghost" onClick={() => setEditing(null)} disabled={busy !== null}>
@@ -377,27 +400,38 @@ export function BotRoutinesPanel({
                 const rowKey = routine.name;
                 const line = routineScheduleLine(routine);
                 return (
-                  <tr key={rowKey || `unnamed-${index}`} className="border-b border-border/30 last:border-0">
+                  <tr
+                    key={rowKey || `unnamed-${index}`}
+                    className="border-b border-border/30 last:border-0"
+                  >
                     <td className="py-2 pr-3 align-top">
                       <p className="font-mono">{routine.name || "(unnamed)"}</p>
                       {routine.action && (
-                        <p className="mt-0.5 max-w-[16rem] text-xs text-muted-foreground">{routine.action}</p>
+                        <p className="mt-0.5 max-w-[16rem] text-xs text-muted-foreground">
+                          {routine.action}
+                        </p>
                       )}
                     </td>
                     <td className="py-2 pr-3 align-top font-mono">
                       {line ?? <span className="italic text-muted-foreground">not reported</span>}
-                      {routine.timezone && <p className="text-xs text-muted-foreground">{routine.timezone}</p>}
+                      {routine.timezone && (
+                        <p className="text-xs text-muted-foreground">{routine.timezone}</p>
+                      )}
                     </td>
                     <td className="py-2 pr-3 align-top font-mono">
                       {task === null ? (
                         <span className="italic text-muted-foreground">no task recorded</span>
                       ) : (
-                        (task.next_run_at ?? <span className="italic text-muted-foreground">not reported</span>)
+                        (task.next_run_at ?? (
+                          <span className="italic text-muted-foreground">not reported</span>
+                        ))
                       )}
                     </td>
                     <td className="py-2 pr-3 align-top">
                       {routine.task_error ? (
-                        <span className="text-destructive">task read failed: {routine.task_error}</span>
+                        <span className="text-destructive">
+                          task read failed: {routine.task_error}
+                        </span>
                       ) : task === null ? (
                         <span className="italic text-muted-foreground">no task recorded</span>
                       ) : task.last_error ? (
@@ -486,45 +520,45 @@ export function BotRoutinesPanel({
                           </>
                         ) : (
                           <>
-                          <button
-                            type="button"
-                            disabled={busy !== null || !routine.name}
-                            onClick={() => void startEdit(routine.name)}
-                            title="Edit the stored steps and state of this routine"
-                            className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-xs hover:bg-muted/40 disabled:opacity-50"
-                          >
-                            {busy === `edit:${rowKey}` ? (
-                              <Loader2 className="size-3 animate-spin" />
-                            ) : (
-                              <Pencil className="size-3" />
-                            )}
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy !== null}
-                            onClick={() => setConfirming(rowKey)}
-                            title="Remove the routine and retire its scheduled task"
-                            className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-xs hover:bg-muted/40 disabled:opacity-50"
-                          >
-                            <Trash2 className="size-3" /> Delete
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy !== null}
-                            onClick={() => void runNow(routine.name)}
-                            title="Deliver the routine's steps into the bot's inbox now — its next turn processes them"
-                            className="flex items-center gap-1 rounded-md border border-primary/40 px-1.5 py-0.5 text-xs text-primary hover:bg-primary/10 disabled:opacity-50"
-                          >
-                            {busy === `run:${routine.name}` ? (
-                              <Loader2 className="size-3 animate-spin" />
-                            ) : ranNow === routine.name ? (
-                              "✓ delivered"
-                            ) : (
-                              <Play className="size-3" />
-                            )}
-                            {ranNow === routine.name ? "Delivered" : "Run now"}
-                          </button>
+                            <button
+                              type="button"
+                              disabled={busy !== null || !routine.name}
+                              onClick={() => void startEdit(routine.name)}
+                              title="Edit the stored steps and state of this routine"
+                              className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-xs hover:bg-muted/40 disabled:opacity-50"
+                            >
+                              {busy === `edit:${rowKey}` ? (
+                                <Loader2 className="size-3 animate-spin" />
+                              ) : (
+                                <Pencil className="size-3" />
+                              )}
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy !== null}
+                              onClick={() => setConfirming(rowKey)}
+                              title="Remove the routine and retire its scheduled task"
+                              className="flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-xs hover:bg-muted/40 disabled:opacity-50"
+                            >
+                              <Trash2 className="size-3" /> Delete
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy !== null}
+                              onClick={() => void runNow(routine.name)}
+                              title="Deliver the routine's steps into the bot's inbox now — its next turn processes them"
+                              className="flex items-center gap-1 rounded-md border border-primary/40 px-1.5 py-0.5 text-xs text-primary hover:bg-primary/10 disabled:opacity-50"
+                            >
+                              {busy === `run:${routine.name}` ? (
+                                <Loader2 className="size-3 animate-spin" />
+                              ) : ranNow === routine.name ? (
+                                "✓ delivered"
+                              ) : (
+                                <Play className="size-3" />
+                              )}
+                              {ranNow === routine.name ? "Delivered" : "Run now"}
+                            </button>
                           </>
                         )}
                       </div>
@@ -534,17 +568,14 @@ export function BotRoutinesPanel({
               })}
             </tbody>
           </table>
-      {runError && (
-        <Notice tone="warn">
-          The routine run was refused: {runError}
-        </Notice>
-      )}
+          {runError && <Notice tone="warn">The routine run was refused: {runError}</Notice>}
         </div>
       )}
 
       <p className="text-xs text-muted-foreground">
-        Pause and resume act on the scheduled task; delete retires the task first and the routine record second, so a
-        running occurrence is never half-removed — it refuses and the routine stays whole.
+        Pause and resume act on the scheduled task; delete retires the task first and the routine
+        record second, so a running occurrence is never half-removed — it refuses and the routine
+        stays whole.
       </p>
     </div>
   );

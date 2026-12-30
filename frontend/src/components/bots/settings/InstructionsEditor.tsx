@@ -8,11 +8,10 @@
  * Gateway did not report stays absent and says not reported.
  */
 
-import { useState } from "react";
 import { Eye, PencilLine } from "lucide-react";
-
-import { Btn } from "@/components/ui";
+import { useState } from "react";
 import { LazyMarkdownMessage } from "@/components/agent-ui/LazyMarkdownMessage";
+import { Btn } from "@/components/ui";
 import { type BotSettingEntry, fetchBotSetting } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
@@ -65,9 +64,7 @@ export function InstructionsEditor({ name }: { name: string }) {
             </p>
           ) : (
             <div className="rounded-xl border border-border/70 bg-card px-3 py-2 text-xs leading-relaxed">
-              <LazyMarkdownMessage gfm={false}>
-                {markdown}
-              </LazyMarkdownMessage>
+              <LazyMarkdownMessage gfm={false}>{markdown}</LazyMarkdownMessage>
             </div>
           )
         ) : (

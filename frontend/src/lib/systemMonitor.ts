@@ -1,6 +1,6 @@
-import { get } from "./http";
 import { optNum as envelopeOptNum, text } from "./api-envelope";
-import { rec, num, type Rec } from "./coerce";
+import { num, type Rec, rec } from "./coerce";
+import { get } from "./http";
 
 /** RAM snapshot — the primary metric of the system monitor. */
 interface SystemRam {
@@ -149,8 +149,6 @@ export interface SystemHistory {
   minutes: number;
   points: SystemHistoryPoint[];
 }
-
-
 
 /**
  * The system-monitor wire format sends some numbers as strings. Opt into the
@@ -318,7 +316,10 @@ export async function fetchSystemHistory(minutes = 5): Promise<SystemHistory> {
         upload_mbps: num(r["upload_mbps"]),
         download_mbps: num(r["download_mbps"]),
         gpu_percent: optNum(r["gpu_percent"]),
-        internet_reachable: typeof r["internet_reachable"] === "boolean" ? (r["internet_reachable"] as boolean) : null,
+        internet_reachable:
+          typeof r["internet_reachable"] === "boolean"
+            ? (r["internet_reachable"] as boolean)
+            : null,
         internet_rtt_ms: optNum(r["internet_rtt_ms"]),
       };
     }),
@@ -346,7 +347,10 @@ export interface SystemProcessesResponse {
 }
 
 /** Top host processes (safe telemetry only — no command lines or env). */
-export async function fetchSystemProcesses(limit = 10, sort: "cpu" | "memory" = "cpu"): Promise<SystemProcessesResponse> {
+export async function fetchSystemProcesses(
+  limit = 10,
+  sort: "cpu" | "memory" = "cpu",
+): Promise<SystemProcessesResponse> {
   const d = await get<Rec>(`/system/processes?limit=${limit}&sort=${sort}`);
   const degraded = Boolean(d["degraded"]);
   const reason = typeof d["reason"] === "string" && d["reason"] ? d["reason"] : null;

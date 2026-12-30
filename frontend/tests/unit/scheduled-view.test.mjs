@@ -54,7 +54,11 @@ test("the three domains are the schedules, the create form and the run history",
   for (const label of ["Schedules", "New schedule", "Run history"]) {
     assert.match(section, new RegExp(`label: "${label}"`), `${label} is a domain tab`);
   }
-  assert.equal((section.match(/id: "(?:schedules|new|history)"/g) ?? []).length, 3, "exactly three domains");
+  assert.equal(
+    (section.match(/id: "(?:schedules|new|history)"/g) ?? []).length,
+    3,
+    "exactly three domains",
+  );
 });
 
 test("each panel is named by its tab and stays mounted when inactive", () => {
@@ -62,7 +66,10 @@ test("each panel is named by its tab and stays mounted when inactive", () => {
   // controls the panel it really renders. Inactive panels are hidden, never
   // unmounted: a half-written schedule and the selected run history survive a
   // tab switch.
-  assert.match(sectionTabs, /<SectionTabPanelById[\s\S]*?id=\{props\.id\}[\s\S]*?baseId=\{props\.baseId\}/);
+  assert.match(
+    sectionTabs,
+    /<SectionTabPanelById[\s\S]*?id=\{props\.id\}[\s\S]*?baseId=\{props\.baseId\}/,
+  );
   assert.match(tabPanel, /const ids = pageTabIds\(props\.baseId, props\.id\);/);
   assert.match(tabPanel, /id=\{ids\.panel\}/);
   assert.match(tabPanel, /labelledBy=\{ids\.tab\}/);
@@ -81,7 +88,7 @@ test("every existing read and action survives the restructure", () => {
     /deleteTask\(target\.id\)/,
     /RefreshCw className="size-3\.5" \/> Refresh/,
     /Plus className="size-3\.5" \/> New schedule/,
-    /Preview next runs<\/Btn>/,
+    /Preview next runs\s*<\/Btn>/,
     /"Save schedule"/,
     /"Run now"/,
     /"Run history"/,
@@ -105,7 +112,10 @@ test("the read states stay distinct: a failed read is never an empty list", () =
 });
 
 test("the empty-state action still opens the create form", () => {
-  assert.match(section, /title="Nothing scheduled"[\s\S]*?action=\{<Btn onClick=\{\(\) => setTab\("new"\)\}>/);
+  assert.match(
+    section,
+    /title="Nothing scheduled"[\s\S]*?action=\{\s*<Btn\s+onClick=\{\(\) => setTab\("new"\)\}\s*>/,
+  );
 });
 
 test("a stale next_run_at is not called the next run", () => {
@@ -113,12 +123,18 @@ test("a stale next_run_at is not called the next run", () => {
   // completed job advertised a run that will never happen, and an overdue
   // active job looked scheduled.
   assert.match(section, /export function nextRunLabel\(/);
-  assert.match(section, /task\.status === "paused" \|\| task\.status === "completed" \|\| task\.status === "failed"/);
+  assert.match(
+    section,
+    /task\.status === "paused" \|\| task\.status === "completed" \|\| task\.status === "failed"/,
+  );
   assert.match(section, /not scheduled \(\$\{task\.status\}\); stored next run:/);
   assert.match(section, /next run overdue since/);
   assert.match(section, /next run unreadable/);
   // The unconditional interpolation is gone; the row goes through the helper.
-  assert.match(section, /\{describeSchedule\(t\)\}\{t\.timezone \? ` • \$\{t\.timezone\}` : ""\}\{nextRunLabel\(t\)\}/);
+  assert.match(
+    section,
+    /\{describeSchedule\(t\)\}\s*\{t\.timezone \? ` • \$\{t\.timezone\}` : ""\}\s*\{nextRunLabel\(t\)\}/,
+  );
 });
 
 test("a schedule's Run history action still reads that schedule's runs", () => {
@@ -133,6 +149,10 @@ test("a schedule's Run history action still reads that schedule's runs", () => {
 test("no raw palette class, no suppressed check and no non-null assertion", () => {
   const code = stripComments(section);
   assert.doesNotMatch(code, RAW_PALETTE, "raw palette class");
-  assert.doesNotMatch(code, /@ts-ignore|@ts-expect-error|eslint-disable|\bas any\b/, "suppressed check");
+  assert.doesNotMatch(
+    code,
+    /@ts-ignore|@ts-expect-error|eslint-disable|\bas any\b/,
+    "suppressed check",
+  );
   assert.doesNotMatch(code, NON_NULL_ASSERTION, "non-null assertion");
 });

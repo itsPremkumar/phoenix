@@ -60,11 +60,9 @@
        cutout at high elevation, because real depth has both. Consumed by
        the `elev-1/2/3` utilities in `tailwind.config.cjs`. */
     --shadow-e1:
-      0 1px 2px 0 hsl(var(--shadow-color) / 0.06),
-      0 1px 3px 0 hsl(var(--shadow-color) / 0.05);
+      0 1px 2px 0 hsl(var(--shadow-color) / 0.06), 0 1px 3px 0 hsl(var(--shadow-color) / 0.05);
     --shadow-e2:
-      0 1px 2px 0 hsl(var(--shadow-color) / 0.06),
-      0 4px 12px -2px hsl(var(--shadow-color) / 0.1);
+      0 1px 2px 0 hsl(var(--shadow-color) / 0.06), 0 4px 12px -2px hsl(var(--shadow-color) / 0.1);
     --shadow-e3:
       0 2px 4px -1px hsl(var(--shadow-color) / 0.07),
       0 12px 32px -6px hsl(var(--shadow-color) / 0.16);
@@ -342,11 +340,7 @@ select option:disabled {
  * several dense controls set `focus:outline-none` with a 1px ring, which on a
  * 16px target is nearly invisible. This raises the floor for the small,
  * high-frequency controls without changing the global treatment. */
-:where(
-  header button,
-  aside button,
-  [data-lion-pet-keepout] button
-):focus-visible {
+:where(header button, aside button, [data-lion-pet-keepout] button):focus-visible {
   outline-offset: 1px;
   box-shadow: 0 0 0 3px hsl(var(--ring) / 0.28);
 }
@@ -629,15 +623,7 @@ html[data-density="compact"] .composer-shell {
 }
 
 @media (forced-colors: active) {
-  :where(
-    a,
-    button,
-    input,
-    textarea,
-    select,
-    summary,
-    [tabindex]
-  ):focus-visible {
+  :where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
     outline-color: Highlight;
   }
 }
@@ -898,12 +884,7 @@ html[data-density="compact"] .composer-shell {
   top: 0;
   bottom: 0;
   width: 2px;
-  background: linear-gradient(
-    to bottom,
-    transparent,
-    rgb(245 158 11 / 0.55),
-    transparent
-  );
+  background: linear-gradient(to bottom, transparent, rgb(245 158 11 / 0.55), transparent);
   opacity: 0;
   transition: opacity 160ms ease;
 }

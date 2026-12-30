@@ -6,8 +6,9 @@
 // Nothing is synthesized when the server omits a value: absent booleans stay
 // false, absent lists stay empty, and a capability the route does not provide
 // is never rendered as a result.
-import { get, send, asList, pick } from "./http";
+
 import { text } from "./api-envelope";
+import { asList, get, pick, send } from "./http";
 
 /* ── Workflow definitions ────────────────────────────────────────────── */
 
@@ -72,14 +73,25 @@ export interface WorkflowDefinition {
   name: string;
   version: string;
   description: string;
-  graph: { version: number; nodes: Record<string, WorkflowGraphNode>; edges: unknown[]; metadata: Record<string, unknown> };
+  graph: {
+    version: number;
+    nodes: Record<string, WorkflowGraphNode>;
+    edges: unknown[];
+    metadata: Record<string, unknown>;
+  };
   variables: Record<string, unknown>;
   policies: Record<string, unknown>;
 }
 
 function toDefinition(d: Record<string, unknown>): WorkflowDefinition {
-  const graph = (d["graph"] && typeof d["graph"] === "object" ? d["graph"] : {}) as Record<string, unknown>;
-  const rawNodes = graph["nodes"] && typeof graph["nodes"] === "object" ? (graph["nodes"] as Record<string, unknown>) : {};
+  const graph = (d["graph"] && typeof d["graph"] === "object" ? d["graph"] : {}) as Record<
+    string,
+    unknown
+  >;
+  const rawNodes =
+    graph["nodes"] && typeof graph["nodes"] === "object"
+      ? (graph["nodes"] as Record<string, unknown>)
+      : {};
   const nodes: Record<string, WorkflowGraphNode> = {};
   for (const [key, value] of Object.entries(rawNodes)) {
     const n = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
@@ -87,7 +99,8 @@ function toDefinition(d: Record<string, unknown>): WorkflowDefinition {
       id: String(pick(n, ["id"], key)),
       type: String(pick(n, ["type"], "unknown")),
       executor: typeof n["executor"] === "string" ? n["executor"] : undefined,
-      requires_approval: typeof n["requires_approval"] === "boolean" ? n["requires_approval"] : undefined,
+      requires_approval:
+        typeof n["requires_approval"] === "boolean" ? n["requires_approval"] : undefined,
       status: typeof n["status"] === "string" ? n["status"] : undefined,
       prompt: typeof n["prompt"] === "string" ? n["prompt"] : null,
     };
@@ -102,10 +115,19 @@ function toDefinition(d: Record<string, unknown>): WorkflowDefinition {
       version: Number.isFinite(graphVersion) ? graphVersion : 1,
       nodes,
       edges: Array.isArray(graph["edges"]) ? graph["edges"] : [],
-      metadata: graph["metadata"] && typeof graph["metadata"] === "object" ? (graph["metadata"] as Record<string, unknown>) : {},
+      metadata:
+        graph["metadata"] && typeof graph["metadata"] === "object"
+          ? (graph["metadata"] as Record<string, unknown>)
+          : {},
     },
-    variables: d["variables"] && typeof d["variables"] === "object" ? (d["variables"] as Record<string, unknown>) : {},
-    policies: d["policies"] && typeof d["policies"] === "object" ? (d["policies"] as Record<string, unknown>) : {},
+    variables:
+      d["variables"] && typeof d["variables"] === "object"
+        ? (d["variables"] as Record<string, unknown>)
+        : {},
+    policies:
+      d["policies"] && typeof d["policies"] === "object"
+        ? (d["policies"] as Record<string, unknown>)
+        : {},
   };
 }
 
@@ -125,7 +147,9 @@ export interface WorkflowDraft {
 }
 
 /** POST /workflows → { id, name, version } (workflows.py:102) */
-export async function createWorkflow(draft: WorkflowDraft): Promise<{ id: string; name: string; version: string }> {
+export async function createWorkflow(
+  draft: WorkflowDraft,
+): Promise<{ id: string; name: string; version: string }> {
   const body: Record<string, unknown> = { id: draft.id, name: draft.name };
   if (draft.description !== undefined) body["description"] = draft.description;
   if (draft.graph !== undefined) body["graph"] = draft.graph;
@@ -201,11 +225,12 @@ function toRun(r: Record<string, unknown>): WorkflowRun {
   const currentNode = typeof r["current_node"] === "string" ? r["current_node"] : null;
   const reportedWaitingNodes = toStringArray(r["waiting_nodes"]);
   // Map backend's per-node result map into the node_states view when present.
-  const nodeStates = r["node_states"] && typeof r["node_states"] === "object"
-    ? r["node_states"]
-    : r["results"] && typeof r["results"] === "object"
-      ? r["results"]
-      : undefined;
+  const nodeStates =
+    r["node_states"] && typeof r["node_states"] === "object"
+      ? r["node_states"]
+      : r["results"] && typeof r["results"] === "object"
+        ? r["results"]
+        : undefined;
   return {
     run_id: runId,
     workflow_id: String(pick(r, ["workflow_id"], "")),
@@ -213,20 +238,27 @@ function toRun(r: Record<string, unknown>): WorkflowRun {
     status,
     state: rawState && typeof rawState === "object" ? (rawState as Record<string, unknown>) : {},
     node_states: toStringRecord(nodeStates),
-    active_nodes: toStringArray(pick(r, ["active_nodes"], r["current_node"] ? [r["current_node"]] : undefined)),
+    active_nodes: toStringArray(
+      pick(r, ["active_nodes"], r["current_node"] ? [r["current_node"]] : undefined),
+    ),
     completed_nodes: toStringArray(r["completed_nodes"]),
     failed_nodes: toStringArray(r["failed_nodes"]),
-    waiting_nodes: reportedWaitingNodes.length > 0
-      ? reportedWaitingNodes
-      : status === "waiting_approval" && currentNode
-        ? [currentNode]
-        : [],
+    waiting_nodes:
+      reportedWaitingNodes.length > 0
+        ? reportedWaitingNodes
+        : status === "waiting_approval" && currentNode
+          ? [currentNode]
+          : [],
     approval_revisions: toNumberRecord(r["approval_revisions"]),
     iteration_counts: toNumberRecord(r["iteration_counts"]),
-    metrics: r["metrics"] && typeof r["metrics"] === "object" ? (r["metrics"] as Record<string, unknown>) : {},
+    metrics:
+      r["metrics"] && typeof r["metrics"] === "object"
+        ? (r["metrics"] as Record<string, unknown>)
+        : {},
     history: Array.isArray(r["history"]) ? (r["history"] as Array<Record<string, unknown>>) : [],
     waiting_reason: typeof r["waiting_reason"] === "string" ? r["waiting_reason"] : null,
-    approval_request_id: typeof r["approval_request_id"] === "string" ? r["approval_request_id"] : null,
+    approval_request_id:
+      typeof r["approval_request_id"] === "string" ? r["approval_request_id"] : null,
     created_at: String(pick(r, ["created_at"], "")),
     updated_at: String(pick(r, ["updated_at"], "")),
   };
@@ -305,11 +337,12 @@ export async function listWorkflowRuns(
       active_nodes: toStringArray(r["active_nodes"]),
       completed_nodes: toStringArray(r["completed_nodes"]),
       failed_nodes: toStringArray(r["failed_nodes"]),
-      waiting_nodes: reportedWaitingNodes.length > 0
-        ? reportedWaitingNodes
-        : status === "waiting_approval" && currentNode
-          ? [currentNode]
-          : [],
+      waiting_nodes:
+        reportedWaitingNodes.length > 0
+          ? reportedWaitingNodes
+          : status === "waiting_approval" && currentNode
+            ? [currentNode]
+            : [],
       waiting_reason: typeof r["waiting_reason"] === "string" ? r["waiting_reason"] : null,
       created_at: String(pick(r, ["created_at"], "")),
       updated_at: String(pick(r, ["updated_at"], "")),
@@ -325,7 +358,10 @@ export async function getWorkflowRun(runId: string): Promise<WorkflowRun> {
 
 /** POST /workflows/runs/{run_id}/step → WorkflowRun.model_dump() (workflows.py:171) */
 export async function stepWorkflowRun(runId: string): Promise<WorkflowRun> {
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/step`, "POST");
+  const d = await send<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/step`,
+    "POST",
+  );
   return toRun(d);
 }
 
@@ -349,7 +385,9 @@ export interface RunHistory {
 
 /** GET /workflows/runs/{run_id}/history → ordered, replayable timeline. */
 export async function getRunHistory(runId: string): Promise<RunHistory> {
-  const d = await get<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/history`);
+  const d = await get<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/history`,
+  );
   const events = asList(d, ["events"]);
   return {
     run_id: String(pick(d, ["run_id"], runId)),
@@ -363,8 +401,14 @@ export async function getRunHistory(runId: string): Promise<RunHistory> {
         event_type: String(pick(e, ["event_type", "kind"], "")),
         timestamp: String(pick(e, ["timestamp", "created_at"], "")),
         idempotency_key: e["idempotency_key"] == null ? null : text(e["idempotency_key"]),
-        node_id: e["node_id"] == null ? (e["node"] == null ? null : text(e["node"])) : text(e["node_id"]),
-        reason: e["reason"] == null ? (e["message"] == null ? null : text(e["message"])) : text(e["reason"]),
+        node_id:
+          e["node_id"] == null ? (e["node"] == null ? null : text(e["node"])) : text(e["node_id"]),
+        reason:
+          e["reason"] == null
+            ? e["message"] == null
+              ? null
+              : text(e["message"])
+            : text(e["reason"]),
       };
     }),
   };
@@ -388,7 +432,9 @@ export interface RunReport {
  * run's work was verified is never claimed by this type.
  */
 export async function getRunReport(runId: string): Promise<RunReport> {
-  const d = await get<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/report`);
+  const d = await get<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/report`,
+  );
   const nodes = Number(pick(d, ["nodes_completed"], 0));
   return {
     run_id: String(pick(d, ["id", "run_id"], runId)),
@@ -412,7 +458,11 @@ export async function getRunReport(runId: string): Promise<RunReport> {
  */
 export async function forkWorkflowRun(runId: string): Promise<WorkflowRun> {
   // The handler extracts Json(body), so an empty JSON object is required.
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/fork`, "POST", {});
+  const d = await send<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/fork`,
+    "POST",
+    {},
+  );
   return toRun(d);
 }
 
@@ -466,7 +516,10 @@ export async function simulateWorkflow(opts: {
  */
 export async function suspendWorkflowRun(runId: string, reason = ""): Promise<WorkflowRun> {
   const suffix = reason ? `?reason=${encodeURIComponent(reason)}` : "";
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/suspend${suffix}`, "POST");
+  const d = await send<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/suspend${suffix}`,
+    "POST",
+  );
   return toRun(d);
 }
 
@@ -478,7 +531,10 @@ export async function suspendWorkflowRun(runId: string, reason = ""): Promise<Wo
  */
 export async function resumeWorkflowRun(runId: string, reason = ""): Promise<WorkflowRun> {
   const suffix = reason ? `?reason=${encodeURIComponent(reason)}` : "";
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/resume${suffix}`, "POST");
+  const d = await send<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/resume${suffix}`,
+    "POST",
+  );
   return toRun(d);
 }
 
@@ -500,10 +556,14 @@ export async function signalWorkflowRun(
   event: string,
   payload?: unknown,
 ): Promise<SignalResult> {
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/signals`, "POST", {
-    event,
-    payload: payload ?? null,
-  });
+  const d = await send<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/signals`,
+    "POST",
+    {
+      event,
+      payload: payload ?? null,
+    },
+  );
   const signals = Number(pick(d, ["signals"], 0));
   return {
     run_id: String(pick(d, ["id", "run_id"], runId)),
@@ -529,7 +589,10 @@ export interface SweepResult extends WorkflowRun {
  * kept instead of being dropped.
  */
 export async function sweepWorkflowWaits(runId: string): Promise<SweepResult> {
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/sweep-waits`, "POST");
+  const d = await send<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/sweep-waits`,
+    "POST",
+  );
   const waits = Number(pick(d, ["waits"], 0));
   const swept = Number(pick(d, ["swept"], waits));
   return {
@@ -556,7 +619,8 @@ export interface ExecutorListing {
   note: string;
 }
 
-export type ExecutorReadiness = "unknown" | "legacy" | "unbound" | "projection" | "partially_host_bound" | "all_host_bound";
+export type ExecutorReadiness =
+  "unknown" | "legacy" | "unbound" | "projection" | "partially_host_bound" | "all_host_bound";
 
 export function getExecutorReadiness(executors: ExecutorListing | null): ExecutorReadiness {
   if (!executors) return "unknown";
@@ -565,7 +629,10 @@ export function getExecutorReadiness(executors: ExecutorListing | null): Executo
     return executors.domain_bindings_complete ? "all_host_bound" : "partially_host_bound";
   }
   if (executors.bound.length === 0) return "unbound";
-  if (executors.public_dynamic_default_executor && executors.bound.includes(executors.public_dynamic_default_executor)) {
+  if (
+    executors.public_dynamic_default_executor &&
+    executors.bound.includes(executors.public_dynamic_default_executor)
+  ) {
     return "projection";
   }
   return "unbound";
@@ -585,9 +652,12 @@ export async function listWorkflowExecutors(): Promise<ExecutorListing> {
     count: Number(pick(d, ["count"], asList(d, ["bound", "data"]).length)),
     domain_executors: asList(d, ["domain_executors"]).map(String),
     domain_bound: asList(d, ["domain_bound"]).map(String),
-    domain_bindings_complete: typeof d["domain_bindings_complete"] === "boolean" ? d["domain_bindings_complete"] : null,
+    domain_bindings_complete:
+      typeof d["domain_bindings_complete"] === "boolean" ? d["domain_bindings_complete"] : null,
     public_dynamic_default_executor:
-      typeof d["public_dynamic_default_executor"] === "string" ? d["public_dynamic_default_executor"] : null,
+      typeof d["public_dynamic_default_executor"] === "string"
+        ? d["public_dynamic_default_executor"]
+        : null,
     domain_binding_policy: policy
       ? {
           mode: String(pick(policy, ["mode"], "")),
@@ -705,7 +775,11 @@ export async function replanWorkflowRun(
     ].join("");
   const body: Record<string, unknown> = { reason };
   if (opts.steps !== undefined) body["steps"] = opts.steps;
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/replan`, "POST", body);
+  const d = await send<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/replan`,
+    "POST",
+    body,
+  );
   const record =
     d["record"] && typeof d["record"] === "object" && !Array.isArray(d["record"])
       ? (d["record"] as Record<string, unknown>)
@@ -746,7 +820,10 @@ export interface CompensationResult {
  * nodes. It returns no executed/verified flag, so none is claimed here.
  */
 export async function compensateWorkflowRun(runId: string): Promise<CompensationResult> {
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/compensate`, "POST");
+  const d = await send<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/compensate`,
+    "POST",
+  );
   const compensated = Number(pick(d, ["compensated"], 0));
   return {
     run_id: String(pick(d, ["id", "run_id"], runId)),
@@ -876,7 +953,10 @@ function toEvent(e: Record<string, unknown>, runId: string): WorkflowEvent {
     timestamp: String(pick(e, ["timestamp", "created_at"], "")),
     seq: Number.isSafeInteger(sequence) && sequence > 0 ? sequence : null,
     node: typeof e["node"] === "string" ? e["node"] : null,
-    payload: e["payload"] && typeof e["payload"] === "object" ? (e["payload"] as Record<string, unknown>) : {},
+    payload:
+      e["payload"] && typeof e["payload"] === "object"
+        ? (e["payload"] as Record<string, unknown>)
+        : {},
   };
 }
 
@@ -888,7 +968,9 @@ export interface RunEvents {
 
 /** GET /workflows/runs/{run_id}/events → {data: [event_json]} (workflows.rs) */
 export async function getRunEvents(runId: string): Promise<RunEvents> {
-  const d = await get<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/events`);
+  const d = await get<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/events`,
+  );
   const events = asList(d, ["data", "events"]).map((e) => toEvent(e, runId));
   return {
     run_id: String(pick(d, ["run_id"], runId)),
@@ -906,14 +988,18 @@ export interface DurableRunEvents {
 
 /** GET /workflows/runs/{run_id}/events/durable → append-only JSONL records + corrupt-tail disclosures (workflows.py:354) */
 export async function getDurableRunEvents(runId: string): Promise<DurableRunEvents> {
-  const d = await get<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/events/durable`);
+  const d = await get<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/events/durable`,
+  );
   const events = Array.isArray(d["events"]) ? (d["events"] as Array<Record<string, unknown>>) : [];
   const count = Number(pick(d, ["count"], events.length));
   return {
     run_id: String(pick(d, ["run_id"], runId)),
     count: Number.isFinite(count) ? count : events.length,
     events,
-    corrupt_tail: Array.isArray(d["corrupt_tail"]) ? (d["corrupt_tail"] as Array<Record<string, unknown>>) : [],
+    corrupt_tail: Array.isArray(d["corrupt_tail"])
+      ? (d["corrupt_tail"] as Array<Record<string, unknown>>)
+      : [],
   };
 }
 
@@ -952,7 +1038,10 @@ function toReplayEvent(e: Record<string, unknown>): ReplayEvent {
  * performs no folded-vs-live comparison, so no match/mismatch verdict exists.
  */
 export async function replayWorkflowRun(runId: string): Promise<ReplayReport> {
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/replay`, "POST");
+  const d = await send<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/replay`,
+    "POST",
+  );
   const events = Number(pick(d, ["events"], 0));
   return {
     run_id: String(pick(d, ["id", "run_id"], runId)),
@@ -976,8 +1065,13 @@ export interface DurabilityStatus {
 /** GET /workflows/system/durability → honest journal status (workflows.py:331) */
 export async function getDurabilityStatus(): Promise<DurabilityStatus> {
   const d = await get<Record<string, unknown>>("/workflows/system/durability");
-  const dispatcher = (d["dispatcher"] && typeof d["dispatcher"] === "object" ? d["dispatcher"] : {}) as Record<string, unknown>;
-  const store = (d["store"] && typeof d["store"] === "object" ? d["store"] : {}) as Record<string, unknown>;
+  const dispatcher = (
+    d["dispatcher"] && typeof d["dispatcher"] === "object" ? d["dispatcher"] : {}
+  ) as Record<string, unknown>;
+  const store = (d["store"] && typeof d["store"] === "object" ? d["store"] : {}) as Record<
+    string,
+    unknown
+  >;
   const failures = Number(pick(dispatcher, ["write_failures"], 0));
   const count = Number(pick(store, ["persisted_run_count"], 0));
   return {
@@ -990,7 +1084,8 @@ export async function getDurabilityStatus(): Promise<DurabilityStatus> {
     store: {
       store_dir: String(pick(store, ["store_dir"], "")),
       writable: store["writable"] === true,
-      writable_detail: typeof store["writable_detail"] === "string" ? store["writable_detail"] : null,
+      writable_detail:
+        typeof store["writable_detail"] === "string" ? store["writable_detail"] : null,
       persisted_runs: toStringArray(store["persisted_runs"]),
       persisted_run_count: Number.isFinite(count) ? count : 0,
     },
@@ -1036,7 +1131,10 @@ export interface ProjectReport {
 
 /** POST /workflows/runs/{run_id}/project → materialize live projection (workflows.py:367) */
 export async function projectWorkflowRun(runId: string): Promise<ProjectReport> {
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/project`, "POST");
+  const d = await send<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/project`,
+    "POST",
+  );
   const lastSeq = Number(pick(d, ["last_seq"], 0));
   const eventCount = Number(pick(d, ["event_count"], 0));
   return {
@@ -1060,8 +1158,12 @@ export interface PlanHistory {
 
 /** GET /workflows/{workflow_id}/plans → durable graph-revision history (workflows.py:427) */
 export async function listWorkflowPlans(workflowId: string): Promise<PlanHistory> {
-  const d = await get<Record<string, unknown>>(`/workflows/${encodeURIComponent(workflowId)}/plans`);
-  const versions = Array.isArray(d["versions"]) ? (d["versions"] as unknown[]).map((v) => Number(v)).filter((v) => Number.isFinite(v)) : [];
+  const d = await get<Record<string, unknown>>(
+    `/workflows/${encodeURIComponent(workflowId)}/plans`,
+  );
+  const versions = Array.isArray(d["versions"])
+    ? (d["versions"] as unknown[]).map((v) => Number(v)).filter((v) => Number.isFinite(v))
+    : [];
   const count = Number(pick(d, ["count"], versions.length));
   return {
     workflow_id: String(pick(d, ["workflow_id"], workflowId)),
@@ -1083,10 +1185,14 @@ export async function recordWorkflowPlan(
   workflowId: string,
   opts: { source?: string; note?: string } = {},
 ): Promise<PlanRecord> {
-  const d = await send<Record<string, unknown>>(`/workflows/${encodeURIComponent(workflowId)}/plans`, "POST", {
-    source: opts.source ?? "manual",
-    note: opts.note ?? "",
-  });
+  const d = await send<Record<string, unknown>>(
+    `/workflows/${encodeURIComponent(workflowId)}/plans`,
+    "POST",
+    {
+      source: opts.source ?? "manual",
+      note: opts.note ?? "",
+    },
+  );
   const version = Number(pick(d, ["version"], 0));
   return {
     workflow_id: String(pick(d, ["workflow_id"], workflowId)),
@@ -1115,7 +1221,11 @@ export async function patchWorkflowRun(
   runId: string,
   resultsPatch: Record<string, unknown>,
 ): Promise<PatchResult> {
-  const d = await send<Record<string, unknown>>(`/workflows/runs/${encodeURIComponent(runId)}/patch`, "POST", resultsPatch);
+  const d = await send<Record<string, unknown>>(
+    `/workflows/runs/${encodeURIComponent(runId)}/patch`,
+    "POST",
+    resultsPatch,
+  );
   return {
     run_id: String(pick(d, ["id", "run_id"], runId)),
     results:
@@ -1171,7 +1281,11 @@ export interface CheckpointCreateResult {
 }
 
 /** POST /checkpoints → {status:"created", checkpoint_id, label, created_at, files_count, git_ref} (checkpoints.py:48) */
-export async function createCheckpoint(label: string, rootPath = ".", targetFiles?: string[]): Promise<CheckpointCreateResult> {
+export async function createCheckpoint(
+  label: string,
+  rootPath = ".",
+  targetFiles?: string[],
+): Promise<CheckpointCreateResult> {
   const body: Record<string, unknown> = { label, root_path: rootPath };
   if (targetFiles && targetFiles.length > 0) body["target_files"] = targetFiles;
   const d = await send<Record<string, unknown>>("/checkpoints", "POST", body);
@@ -1197,7 +1311,10 @@ export interface RollbackResult {
 }
 
 /** POST /checkpoints/{id}/rollback → {status:"rolled_back", restored_files…} (checkpoints.py:70, code_agentic_core.py:391) */
-export async function rollbackCheckpoint(checkpointId: string, rootPath = "."): Promise<RollbackResult> {
+export async function rollbackCheckpoint(
+  checkpointId: string,
+  rootPath = ".",
+): Promise<RollbackResult> {
   const d = await send<Record<string, unknown>>(
     `/checkpoints/${encodeURIComponent(checkpointId)}/rollback?root_path=${encodeURIComponent(rootPath)}`,
     "POST",
@@ -1221,7 +1338,10 @@ export interface CheckpointDiff {
 }
 
 /** GET /checkpoints/{id}/diff → {checkpoint_id, label, diff_count, diffs} (checkpoints.py:79, code_agentic_core.py:418) */
-export async function getCheckpointDiff(checkpointId: string, rootPath = "."): Promise<CheckpointDiff> {
+export async function getCheckpointDiff(
+  checkpointId: string,
+  rootPath = ".",
+): Promise<CheckpointDiff> {
   const d = await get<Record<string, unknown>>(
     `/checkpoints/${encodeURIComponent(checkpointId)}/diff?root_path=${encodeURIComponent(rootPath)}`,
   );
@@ -1230,7 +1350,8 @@ export async function getCheckpointDiff(checkpointId: string, rootPath = "."): P
     checkpoint_id: String(pick(d, ["checkpoint_id"], checkpointId)),
     label: String(pick(d, ["label"], "")),
     diff_count: Number.isFinite(diffCount) ? diffCount : 0,
-    diffs: d["diffs"] && typeof d["diffs"] === "object" ? (d["diffs"] as Record<string, string>) : {},
+    diffs:
+      d["diffs"] && typeof d["diffs"] === "object" ? (d["diffs"] as Record<string, string>) : {},
   };
 }
 
@@ -1253,7 +1374,9 @@ export interface JobRecord {
 }
 
 function toJob(j: Record<string, unknown>): JobRecord {
-  const metadata = (j["metadata"] && typeof j["metadata"] === "object" ? j["metadata"] : {}) as Record<string, unknown>;
+  const metadata = (
+    j["metadata"] && typeof j["metadata"] === "object" ? j["metadata"] : {}
+  ) as Record<string, unknown>;
   return {
     job_id: String(pick(j, ["job_id"], "")),
     status: String(pick(j, ["status"], "unknown")),
@@ -1273,7 +1396,9 @@ function toJob(j: Record<string, unknown>): JobRecord {
 }
 
 /** GET /jobs → JobResult[] most-recent-first (jobs.py:85) */
-export async function listJobs(opts: { status?: string; tag?: string; limit?: number } = {}): Promise<JobRecord[]> {
+export async function listJobs(
+  opts: { status?: string; tag?: string; limit?: number } = {},
+): Promise<JobRecord[]> {
   const params: string[] = [];
   if (opts.status) params.push(`status=${encodeURIComponent(opts.status)}`);
   if (opts.tag) params.push(`tag=${encodeURIComponent(opts.tag)}`);
@@ -1344,6 +1469,12 @@ export async function getJobLogs(jobId: string): Promise<JobLogs> {
 
 /** POST /jobs/{job_id}/cancel → {status:"cancelled", job_id} (jobs.py:126) */
 export async function cancelJob(jobId: string): Promise<{ status: string; job_id: string }> {
-  const d = await send<Record<string, unknown>>(`/jobs/${encodeURIComponent(jobId)}/cancel`, "POST");
-  return { status: String(pick(d, ["status"], "unknown")), job_id: String(pick(d, ["job_id"], jobId)) };
+  const d = await send<Record<string, unknown>>(
+    `/jobs/${encodeURIComponent(jobId)}/cancel`,
+    "POST",
+  );
+  return {
+    status: String(pick(d, ["status"], "unknown")),
+    job_id: String(pick(d, ["job_id"], jobId)),
+  };
 }

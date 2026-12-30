@@ -23,7 +23,9 @@ export function encodeQr(text: string): QrMatrix {
   try {
     const qr = createQrCode(text, { errorCorrectionLevel: "L" });
     if (qr.version < QR_MIN_VERSION || qr.version > QR_MAX_VERSION) {
-      throw new QrEncodeError(`too much data for a QR code: version ${qr.version} exceeds the supported maximum of ${QR_MAX_VERSION}`);
+      throw new QrEncodeError(
+        `too much data for a QR code: version ${qr.version} exceeds the supported maximum of ${QR_MAX_VERSION}`,
+      );
     }
     const size = qr.modules.size;
     const modules = Array.from({ length: size }, (_, row) =>
@@ -33,9 +35,13 @@ export function encodeQr(text: string): QrMatrix {
   } catch (cause) {
     if (cause instanceof QrEncodeError) throw cause;
     if (cause instanceof Error && /too big|too large|capacity/i.test(cause.message)) {
-      throw new QrEncodeError(`too much data for a QR code: payload exceeds version ${QR_MAX_VERSION}`);
+      throw new QrEncodeError(
+        `too much data for a QR code: payload exceeds version ${QR_MAX_VERSION}`,
+      );
     }
-    throw new QrEncodeError(cause instanceof Error ? cause.message : "could not encode this QR payload");
+    throw new QrEncodeError(
+      cause instanceof Error ? cause.message : "could not encode this QR payload",
+    );
   }
 }
 

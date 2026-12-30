@@ -51,7 +51,10 @@ const draftScope = readFileSync(
   new URL("../../src/components/chat/use-draft-scope.ts", import.meta.url),
   "utf8",
 );
-const chatView = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
+const chatView = readFileSync(
+  new URL("../../src/components/ChatView.tsx", import.meta.url),
+  "utf8",
+);
 
 /**
  * The lead-agent branch of the ternary: from `<LeadGlyph />` up to the
@@ -87,7 +90,9 @@ test("the default agent's name is never the element that truncates", () => {
   // identifier rather than the literal it resolves to. Pinning the identifier
   // keeps this pin about LAYOUT: a rename of the default agent must not have to
   // rewrite it, and a name written inline again would no longer be found here.
-  const nameSpan = branch.match(/<span className=\{`([^`]*)`\}[^>]*>\s*\{DEFAULT_AGENT_NAME\}\s*<\/span>/);
+  const nameSpan = branch.match(
+    /<span className=\{`([^`]*)`\}[^>]*>\s*\{DEFAULT_AGENT_NAME\}\s*<\/span>/,
+  );
   assert.ok(nameSpan, "the default agent's name span must be present");
 
   // The invariant: the name is protected from shrinking, because a bot name is
@@ -114,14 +119,23 @@ test("the description beside the name is the element allowed to truncate", () =>
   // siblings are rigid; `min-w-0` is what lets this item's automatic minimum
   // size go to zero so the truncation can actually happen.
   assert.match(descSpan[0], /truncate/, "the description must carry truncate");
-  assert.match(descSpan[0], /min-w-0/, "the description must carry min-w-0 so it can shrink below its content width");
+  assert.match(
+    descSpan[0],
+    /min-w-0/,
+    "the description must carry min-w-0 so it can shrink below its content width",
+  );
 });
 
 test("new project conversations keep scope on the draft instead of moving the old thread", () => {
-  const newChat = draftScope.match(/const handleNewChat = \(projectId: string \| null = null\) => \{([\s\S]*?)\n {2}\};/);
+  const newChat = draftScope.match(
+    /const handleNewChat = \(projectId: string \| null = null\) => \{([\s\S]*?)\n {2}\};/,
+  );
   assert.ok(newChat, "new-chat handler accepts the project scope explicitly");
   assert.match(newChat[1], /clearDraftChatState\(/);
-  const clearDraft = draftScope.slice(draftScope.indexOf("export function clearDraftChatState"), draftScope.indexOf("export function useDraftScope"));
+  const clearDraft = draftScope.slice(
+    draftScope.indexOf("export function clearDraftChatState"),
+    draftScope.indexOf("export function useDraftScope"),
+  );
   assert.match(clearDraft, /setActiveThreadId\(null\)/);
   assert.match(newChat[1], /setPendingProjectId\(projectId\)/);
 
@@ -135,7 +149,10 @@ test("new project conversations keep scope on the draft instead of moving the ol
     /onNewConversation=\{\(projectId\) => \{\s*handleNewChat\(\);\s*if \(projectId !== null\) void handlePickProject\(projectId\);/,
     "the stale active thread must not be moved after clearing it for a new draft",
   );
-  assert.match(chatHeader, /const startNewConversation = \(\) => onNewConversation\(project\?\.id \?\? null\)/);
+  assert.match(
+    chatHeader,
+    /const startNewConversation = \(\) => onNewConversation\(project\?\.id \?\? null\)/,
+  );
   assert.match(chatHeader, /onClick=\{startNewConversation\}/);
 });
 
@@ -144,10 +161,26 @@ test("no sibling in the lead-agent row is left rigid next to a truncating name",
   // neither `truncate` nor `min-w-0`. Catches the same mistake in the bot branch
   // if someone reintroduces it there.
   const branch = leadAgentBranch();
-  assert.match(header, /<span className="flex items-center gap-1\.5 min-w-0">[\s\S]*?LeadGlyph/, "the row must allow the description to shrink");
-  assert.match(branch, /font-semibold shrink-0/, "the default agent name remains protected from shrinking");
-  assert.match(branch, /hidden min-w-0 truncate/, "the chat-header description can shrink and truncate");
-  assert.match(branch, /text-\[11px\] text-muted-foreground truncate min-w-0/, "the project-context description can shrink and truncate");
+  assert.match(
+    header,
+    /<span className="flex items-center gap-1\.5 min-w-0">[\s\S]*?LeadGlyph/,
+    "the row must allow the description to shrink",
+  );
+  assert.match(
+    branch,
+    /font-semibold shrink-0/,
+    "the default agent name remains protected from shrinking",
+  );
+  assert.match(
+    branch,
+    /hidden min-w-0 truncate/,
+    "the chat-header description can shrink and truncate",
+  );
+  assert.match(
+    branch,
+    /text-\[11px\] text-muted-foreground truncate min-w-0/,
+    "the project-context description can shrink and truncate",
+  );
 });
 
 test("the named-bot branch keeps its max-w cap so a long name degrades gradually", () => {

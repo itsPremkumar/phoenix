@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Compass, Loader2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import {
+  type ExecutionPlan,
+  type Measured,
   planHeadline,
   planIsNoteworthy,
   previewExecutionPlan,
-  type ExecutionPlan,
-  type Measured,
 } from "@/lib/subagent-scenarios";
 
 /**
@@ -43,7 +43,14 @@ const MIN_DRAFT_CHARS = 12;
 /** Debounce: a plan per keystroke would be a request per keystroke. */
 const SETTLE_MS = 600;
 
-export function DelegationPlanPreview({ draft, delegationEnabled, arena, council, workflow, childBudget }: Props) {
+export function DelegationPlanPreview({
+  draft,
+  delegationEnabled,
+  arena,
+  council,
+  workflow,
+  childBudget,
+}: Props) {
   const [settled, setSettled] = useState<SettledState | null>(null);
 
   const trimmed = draft.trim();
@@ -54,12 +61,11 @@ export function DelegationPlanPreview({ draft, delegationEnabled, arena, council
 
   // A settled answer is kept with the draft it describes, so "loading" and
   // "idle" are derived during render instead of written from the effect.
-  const state =
-    !eligible
-      ? ({ kind: "idle" } as const)
-      : settled !== null && settled.forDraft === trimmed
-        ? settled
-        : ({ kind: "loading" } as const);
+  const state = !eligible
+    ? ({ kind: "idle" } as const)
+    : settled !== null && settled.forDraft === trimmed
+      ? settled
+      : ({ kind: "loading" } as const);
 
   useEffect(() => {
     if (!eligible) return;
@@ -92,7 +98,10 @@ export function DelegationPlanPreview({ draft, delegationEnabled, arena, council
 
   if (state.kind === "loading") {
     return (
-      <span className="flex items-center gap-1 text-[11px] text-muted-foreground" aria-live="polite">
+      <span
+        className="flex items-center gap-1 text-[11px] text-muted-foreground"
+        aria-live="polite"
+      >
         <Loader2 className="size-3 animate-spin" />
         Reading the draft for a delegation shape
       </span>
@@ -112,7 +121,10 @@ export function DelegationPlanPreview({ draft, delegationEnabled, arena, council
   if (!planIsNoteworthy(plan)) return null;
 
   return (
-    <div className="flex max-w-xl flex-col gap-0.5 text-[11px] text-muted-foreground" aria-live="polite">
+    <div
+      className="flex max-w-xl flex-col gap-0.5 text-[11px] text-muted-foreground"
+      aria-live="polite"
+    >
       <span className="flex items-center gap-1">
         <Compass className="size-3 shrink-0" />
         <span className="font-medium text-foreground">{planHeadline(plan)}</span>

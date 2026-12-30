@@ -58,7 +58,11 @@ test("the event read rejects instead of resolving to an empty log", () => {
     /catch[\s\S]{0,80}return \[\]/,
     "swarmEvents must not swallow a failure into an empty timeline",
   );
-  assert.match(fn, /return get</, "the read goes through the shared client, which rejects on non-2xx");
+  assert.match(
+    fn,
+    /return get</,
+    "the read goes through the shared client, which rejects on non-2xx",
+  );
 });
 
 test("the measured telemetry read targets the swarm metrics route", () => {
@@ -86,10 +90,16 @@ test("the section calls the detail, event, and metrics reads it renders", () => 
 });
 
 test("active swarm lists refresh from the Gateway without reloading other Team Ops panels", () => {
-  const refresh = section.slice(section.indexOf("const refreshSwarms = useCallback(async"), section.indexOf("const flash =", section.indexOf("const refreshSwarms = useCallback(async")));
+  const refresh = section.slice(
+    section.indexOf("const refreshSwarms = useCallback(async"),
+    section.indexOf("const flash =", section.indexOf("const refreshSwarms = useCallback(async")),
+  );
   assert.match(refresh, /setSwarms\(await listSwarms\(\)\)/);
   assert.match(section, /hasRefreshableSwarms\(swarms\)/);
-  assert.match(section, /window\.setInterval\(\(\) => \{ void refreshSwarms\(\); \}, 3_000\)/);
+  assert.match(
+    section,
+    /window\.setInterval\(\(\) =>\s*\{\s*void refreshSwarms\(\);\s*\},\s*3_000\)/,
+  );
   assert.match(section, /refreshingSwarmsRef/);
   assert.match(section, /useCallback\(async \(\) =>/);
   assert.match(section, /\[shouldRefreshSwarms, refreshSwarms\]/);
@@ -100,8 +110,11 @@ test("the section imports the pure view module rather than re-deriving sentences
   // cannot contradict each other for the same field.
   assert.match(swarmPanel, /from "@\/lib\/swarm-structure-view"/);
   assert.match(swarmPanel, /swarmStructureView\(/);
-assert.match(swarmPanel, /requested model \{t\.requestedModel \?\? t\.requestedModelNote\}/);
-assert.match(swarmPanel, /model evidenced \{t\.usedModels\.length > 0 \? t\.usedModels\.join/);
+  assert.match(swarmPanel, /requested model\s*\{t\.requestedModel \?\? t\.requestedModelNote\}/);
+  assert.match(
+    swarmPanel,
+    /model evidenced(?:\s*\{\s*" "\s*\}|\s+)\s*\{t\.usedModels\.length > 0 \? t\.usedModels\.join/,
+  );
 });
 
 test("the structure panel renders Gateway acceptance separately from execution state", () => {
@@ -123,14 +136,20 @@ test("the structure panel renders the advisory specialist receipt citation audit
 // ---------------------------------------------------------------------------
 
 test("the swarm row renders a control that opens the structure panel", () => {
-  assert.match(swarmPanel, /\bStructure\b/, "the panel needs a control; an unreachable panel is dead code");
+  assert.match(
+    swarmPanel,
+    /\bStructure\b/,
+    "the panel needs a control; an unreachable panel is dead code",
+  );
   assert.match(swarmPanel, /openSwarmStructure/, "the open/closed state must exist");
 });
 
 test("the structure panel is actually mounted in the swarm row", () => {
   // The toggle is not enough: a state variable that nothing renders is the same
   // dead code one step further in.
-  const mount = swarmPanel.match(/openSwarmStructure === s\.id && <SwarmStructurePanel swarmId=\{s\.id\} \/>/);
+  const mount = swarmPanel.match(
+    /openSwarmStructure === s\.id && <SwarmStructurePanel swarmId=\{s\.id\} \/>/,
+  );
   assert.ok(mount, "SwarmStructurePanel must be mounted when its swarm is open");
 });
 

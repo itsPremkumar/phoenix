@@ -1,12 +1,12 @@
 "use client";
 
-import React from "react";
 import { RefreshCw, Wifi, WifiOff } from "lucide-react";
+import React from "react";
+import { subscribeClock } from "@/lib/clock";
+import { recheckConnectivity } from "@/lib/network";
 import type { ThreadNetworkWaits } from "@/lib/network-wait";
 import { fetchThreadNetworkWaits } from "@/lib/network-wait";
-import { recheckConnectivity } from "@/lib/network";
 import { DURATION_UNMEASURED, networkWaitTimeline } from "@/lib/network-wait-view";
-import { subscribeClock } from "@/lib/clock";
 import { followVisibility } from "@/lib/visibility";
 
 /**
@@ -130,9 +130,8 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
   // backend timeline. Do not turn a normal first request into a false warning;
   // the first successful response or a real read failure below determines the
   // visible state.
-  const bubbles = data === null && error === null
-    ? []
-    : networkWaitTimeline(data, error !== null, nowMs);
+  const bubbles =
+    data === null && error === null ? [] : networkWaitTimeline(data, error !== null, nowMs);
   if (bubbles.length === 0) return null;
 
   return (
@@ -189,7 +188,9 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
                 ) : null}
               </div>
 
-              <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">{bubble.detail}</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                {bubble.detail}
+              </p>
             </div>
           </div>
         </output>
@@ -197,9 +198,7 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
 
       {error && (
         <div className="flex items-center gap-2 pl-8 text-[11px] text-muted-foreground">
-          <span className="min-w-0 truncate">
-            The outage timeline could not be read: {error}
-          </span>
+          <span className="min-w-0 truncate">The outage timeline could not be read: {error}</span>
           <button
             type="button"
             onClick={() => {
@@ -209,7 +208,10 @@ export function NetworkWaitBubbles({ threadId }: { threadId: string | null }) {
             className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-[11px] disabled:opacity-50"
             aria-label="Re-check the internet connection"
           >
-            <RefreshCw className={`size-3 ${rechecking ? "animate-spin" : ""}`} aria-hidden="true" />
+            <RefreshCw
+              className={`size-3 ${rechecking ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
             {rechecking ? "Checking…" : "Retry"}
           </button>
         </div>

@@ -1,4 +1,4 @@
-import { chatSupportLine, type ChatSupportId } from "./chat-support-id";
+import { type ChatSupportId, chatSupportLine } from "./chat-support-id";
 
 export type ChatRequestFailure = {
   kind: "http" | "network" | "stream" | "empty" | "stopped";
@@ -60,13 +60,17 @@ function replaceControlChars(value: string): string {
 function safeGatewayDetail(value: string | null | undefined): string | null {
   if (typeof value !== "string") return null;
   const detail = replaceControlChars(
-    value
-      .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
-      .replace(/<[^>]*>/g, " "),
+    value.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ").replace(/<[^>]*>/g, " "),
   )
     .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [redacted]")
-    .replace(/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password|authorization)(\s*[:=]\s*)[^\s,;]+/gi, "$1$2[redacted]")
-    .replace(/\b(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password)=([^&\s]+)/gi, "$1=[redacted]")
+    .replace(
+      /\b(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password|authorization)(\s*[:=]\s*)[^\s,;]+/gi,
+      "$1$2[redacted]",
+    )
+    .replace(
+      /\b(api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password)=([^&\s]+)/gi,
+      "$1=[redacted]",
+    )
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 300);
@@ -77,9 +81,10 @@ export function chatRequestErrorMessage(failure: ChatRequestFailure): string {
   switch (failure.kind) {
     case "http": {
       const status = failure.status;
-      const label = typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599
-        ? ` (HTTP ${status})`
-        : "";
+      const label =
+        typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599
+          ? ` (HTTP ${status})`
+          : "";
       const serverFailure = typeof status === "number" && status >= 500 && status <= 599;
       const detail = safeGatewayDetail(failure.detail);
       return withSupport(

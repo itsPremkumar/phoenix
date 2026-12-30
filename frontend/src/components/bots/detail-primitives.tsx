@@ -22,13 +22,13 @@
 
 "use client";
 
-import Link from "@/components/Link";
 import { AlertTriangle, Info } from "lucide-react";
+import Link from "@/components/Link";
 
 import type { DetailState } from "@/lib/bot-detail";
-import { readStatus } from "@/lib/status-vocabulary";
-import { workspaceViewUrl, type WorkspaceView } from "@/lib/workspace-view";
 import type { BotSmokeBadgeView } from "@/lib/bots";
+import { readStatus } from "@/lib/status-vocabulary";
+import { type WorkspaceView, workspaceViewUrl } from "@/lib/workspace-view";
 
 export type Tone = "neutral" | "good" | "warn" | "bad";
 
@@ -67,19 +67,22 @@ export function Section<T>({
   /** Rendered in the header — a link out to the surface that owns this data. */
   action?: React.ReactNode;
 }) {
-  const tone = state.state === "error" ? "border-destructive/40 bg-destructive/5" : "border-border/60 bg-card/40";
+  const tone =
+    state.state === "error"
+      ? "border-destructive/40 bg-destructive/5"
+      : "border-border/60 bg-card/40";
 
   return (
     <section className={`rounded-xl border ${tone} p-4`}>
       <div className="mb-3 flex items-start justify-between gap-3">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {title}
+        </h2>
         {action}
       </div>
 
       {state.state === "loading" && (
-        <output className="block text-sm text-muted-foreground">
-          Loading…
-        </output>
+        <output className="block text-sm text-muted-foreground">Loading…</output>
       )}
 
       {state.state === "error" && (
@@ -92,7 +95,9 @@ export function Section<T>({
         </p>
       )}
 
-      {state.state === "ok" && !children && emptyText && <p className="text-sm text-muted-foreground">{emptyText}</p>}
+      {state.state === "ok" && !children && emptyText && (
+        <p className="text-sm text-muted-foreground">{emptyText}</p>
+      )}
 
       {state.state === "ok" && children?.(state.value)}
     </section>
@@ -132,7 +137,9 @@ export function Row({ label, value }: { label: string; value: string | null | un
   return (
     <div className="flex items-start justify-between gap-4 py-1.5 border-b border-border/40 last:border-0">
       <span className="text-xs text-muted-foreground shrink-0">{label}</span>
-      <span className={`text-xs text-right break-words ${value ? "text-foreground" : "text-muted-foreground italic"}`}>
+      <span
+        className={`text-xs text-right break-words ${value ? "text-foreground" : "text-muted-foreground italic"}`}
+      >
         {value || "not reported"}
       </span>
     </div>
@@ -155,7 +162,10 @@ export function TagList({ items, empty }: { items: string[]; empty: string }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {items.map((t) => (
-        <span key={t} className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 text-xs font-mono">
+        <span
+          key={t}
+          className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 text-xs font-mono"
+        >
           {t}
         </span>
       ))}
@@ -170,7 +180,15 @@ const TONE_CLS: Record<Tone, string> = {
   neutral: "border-border/60 text-muted-foreground bg-muted/30",
 };
 
-export function StatusBadge({ status, known, tone }: { status: string | null; known?: boolean; tone?: Tone }) {
+export function StatusBadge({
+  status,
+  known,
+  tone,
+}: {
+  status: string | null;
+  known?: boolean;
+  tone?: Tone;
+}) {
   // Absent is "not reported"; a value this build does not know stays verbatim
   // with a marker, never snapped to a known state.
   const reading = readStatus(status, KNOWN_STATUSES);
@@ -181,7 +199,9 @@ export function StatusBadge({ status, known, tone }: { status: string | null; kn
       </span>
     );
   return (
-    <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_CLS[tone ?? "neutral"]}`}>
+    <span
+      className={`rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_CLS[tone ?? "neutral"]}`}
+    >
       {reading.label}
       {known === false && <span className="ml-1 opacity-70">(unknown to this build)</span>}
     </span>
@@ -217,7 +237,13 @@ export function BotStatusBadge({ status }: { status: string | null }) {
  */
 export function SmokeBadge({ badge }: { badge: BotSmokeBadgeView }) {
   const tone: Tone =
-    badge.state === "passed" ? "good" : badge.state === "failed" ? "bad" : badge.state === "timeout" ? "warn" : "neutral";
+    badge.state === "passed"
+      ? "good"
+      : badge.state === "failed"
+        ? "bad"
+        : badge.state === "timeout"
+          ? "warn"
+          : "neutral";
   // "created · unverified" is a claim about what was never measured, so it
   // needs a sentence: unverified means no probe has been recorded, not that
   // the bot failed one. A recorded verdict keeps its own detail.
@@ -246,15 +272,23 @@ export function SmokeBadge({ badge }: { badge: BotSmokeBadgeView }) {
  * declared.
  */
 export function VerbatimBadge({ value, empty }: { value: string | null; empty: string }) {
-  if (value === null || value === "") return <span className="text-xs italic text-muted-foreground">{empty}</span>;
+  if (value === null || value === "")
+    return <span className="text-xs italic text-muted-foreground">{empty}</span>;
   return (
-    <span className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-xs">{value}</span>
+    <span className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-xs">
+      {value}
+    </span>
   );
 }
 
 /** A disclosure rendered *beside data that did arrive*. Not a failed read. */
 export function Notice({ children, tone = "neutral" }: { children: React.ReactNode; tone?: Tone }) {
-  const icon = tone === "neutral" ? <Info className="size-3.5 mt-0.5 shrink-0" /> : <AlertTriangle className="size-3.5 mt-0.5 shrink-0" />;
+  const icon =
+    tone === "neutral" ? (
+      <Info className="size-3.5 mt-0.5 shrink-0" />
+    ) : (
+      <AlertTriangle className="size-3.5 mt-0.5 shrink-0" />
+    );
   return (
     <p className={`rounded-lg border px-3 py-2 text-xs flex items-start gap-2 ${TONE_CLS[tone]}`}>
       {icon}

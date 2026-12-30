@@ -19,7 +19,10 @@ test("a bot with one project shows exactly that project", () => {
   const { projects } = loadProjects();
   const all = [{ id: "p1" }, { id: "p2" }, { id: "p3" }];
   const scoped = projects.scopeProjectsToBot(all, "builder-bot", new Set(["p2"]));
-  assert.deepEqual(scoped.map((project) => project.id), ["p2"]);
+  assert.deepEqual(
+    scoped.map((project) => project.id),
+    ["p2"],
+  );
 });
 
 test("a bot with no project shows none - not every project", () => {
@@ -47,7 +50,10 @@ test("an unread membership is UNKNOWN, never 'member of everything'", () => {
   const { projects } = loadProjects();
   // The read has not answered (or failed): showing all projects would claim
   // the bot belongs to each of them.
-  assert.deepEqual(projects.scopeProjectsToBot([{ id: "p1" }, { id: "p2" }], "builder-bot", null), []);
+  assert.deepEqual(
+    projects.scopeProjectsToBot([{ id: "p1" }, { id: "p2" }], "builder-bot", null),
+    [],
+  );
 });
 
 test("the scoped list is a copy, so a caller cannot mutate the source", () => {
@@ -75,9 +81,18 @@ test("membership is ONE aggregated read, keyed by the bot's own handle", async (
   });
 
   const rows = await projects.listBotProjects("  builder bot  ");
-  assert.deepEqual(rows.map((row) => row.id), ["p1", "p2"]);
-  assert.deepEqual(rows.map((row) => row.name), ["Launch", "Ops"]);
-  assert.deepEqual(rows.map((row) => row.role), ["lead", "worker"]);
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ["p1", "p2"],
+  );
+  assert.deepEqual(
+    rows.map((row) => row.name),
+    ["Launch", "Ops"],
+  );
+  assert.deepEqual(
+    rows.map((row) => row.role),
+    ["lead", "worker"],
+  );
   assert.equal(calls.length, 1, "one request for the whole workspace, not one per project");
   assert.equal(calls[0].method, "GET");
 });
@@ -91,7 +106,10 @@ test("an empty membership list is a real answer, not a failure", async () => {
 
 test("a membership envelope without a project list rejects instead of reading as empty", async () => {
   const { projects } = loadProjects({ get: async () => ({ bot: "solo" }) });
-  await assert.rejects(() => projects.listBotProjects("solo"), /unreadable project membership list/);
+  await assert.rejects(
+    () => projects.listBotProjects("solo"),
+    /unreadable project membership list/,
+  );
 });
 
 test("a membership row without a project id rejects instead of being dropped silently", async () => {
@@ -116,7 +134,10 @@ const railSource = readFileSync(
 const rail = flat(railSource);
 
 test("the rail scopes projects by membership, not by loaded conversations", () => {
-  assert.match(rail, /import \{ type Project, listBotProjects, scopeProjectsToBot \} from "@\/lib\/projects"/);
+  assert.match(
+    rail,
+    /import\s*\{(?=[^}]*\bProject\b)(?=[^}]*\blistBotProjects\b)(?=[^}]*\bscopeProjectsToBot\b)[^}]*\}\s*from "@\/lib\/projects"/,
+  );
   assert.match(rail, /scopeProjectsToBot\(projects, botName, membershipForBot\)/);
   // The old filter admitted a project the bot had merely chatted in.
   assert.doesNotMatch(
@@ -139,17 +160,17 @@ test("no bot selected, or a bot with no projects, never falls back to the full l
     /projectScope === "bot" && botProjectRows\.length > 0 \? botProjectRows : projectRows/,
     "an empty membership must stay empty",
   );
-  assert.match(rail, /const displayedProjectRows = projectScope === "bot" \? botProjectRows : projectRows/);
+  assert.match(
+    rail,
+    /const displayedProjectRows = projectScope === "bot" \? botProjectRows : projectRows/,
+  );
 });
 
 test("the explicit All Projects toggle stays reachable even when the bot has none", () => {
   // Zero membership is a real answer, but the operator must still be able to
   // look at the rest of the workspace on purpose - the toggle is the explicit
   // choice, never the default.
-  assert.match(
-    rail,
-    /membershipForBot !== null && botProjectRows\.length < projectRows\.length/,
-  );
+  assert.match(rail, /membershipForBot !== null && botProjectRows\.length < projectRows\.length/);
 });
 
 test("the rail reads membership once per bot, not once per project", () => {
@@ -192,7 +213,7 @@ test("the conversation list the rail receives is already scoped to the selected 
   );
   assert.match(
     chatView,
-    /threads=\{ activeBot \? threads\.filter\(\(t\) => threadOwner\(t\) === activeBot\.name\) : threads \}/,
+    /threads=\{\s*activeBot\s*\?\s*threads\.filter\(\(t\) => threadOwner\(t\) === activeBot\.name\)\s*:\s*threads\s*\}/,
     "ThreadSidebar must receive only the selected bot's conversations",
   );
 

@@ -4,34 +4,24 @@
 // into attention-ordered sections. The filter chips live at the top of the
 // page in `MessagesFilterBar`, not in this column.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import {
-  ChevronDown,
-  AtSign,
-  FolderPlus,
-  Plus,
-  Search,
-  UserPlus,
-  X,
-} from "lucide-react";
-import { GroupTreeSidebar, NewSubgroupForm } from "@/components/groups/GroupTreeSidebar";
+import { AtSign, ChevronDown, FolderPlus, Plus, Search, UserPlus, X } from "lucide-react";
+import type { KeyboardEvent, ReactNode, RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CompanyOptionItems, ProjectOptionItems } from "@/components/common/EntityOptionItems";
-import { Btn, EmptyState, ErrorBox, Field, SkeletonList, inputCls } from "@/components/ui";
-import { createGroup as createCompanyGroup } from "@/lib/company";
+import { GroupTreeSidebar, NewSubgroupForm } from "@/components/groups/GroupTreeSidebar";
+import { Btn, EmptyState, ErrorBox, Field, inputCls, SkeletonList } from "@/components/ui";
 import { createRoom, createRoomFromTemplate, moveGroup } from "@/lib/comm";
-import { groupAvatarEmoji, GROUP_AVATAR_GENERATED_TITLE } from "@/lib/group-avatar";
+import { createGroup as createCompanyGroup } from "@/lib/company";
+import { GROUP_AVATAR_GENERATED_TITLE, groupAvatarEmoji } from "@/lib/group-avatar";
 import { visibleTreeNodes } from "@/lib/groups-tree";
-import { inboxCopyVisible } from "./layout";
 import { errMsg } from "@/lib/http";
 import { hiddenSummary, sectionConversations, unreadLabel } from "@/lib/messages-view";
 import { Avatar } from "./Avatar";
-import { FOCUS_RING } from "./shared";
 import { resolveIdentity } from "./identity";
-import { presenceDotClass, resolvePresence } from "./roster";
 import {
   ATTENTION_LABELS,
+  type AttentionKind,
   FILTER_LABELS,
   inboxEmptyState,
   orderedSections,
@@ -40,8 +30,10 @@ import {
   sectionHeadingId,
   sectionIsOpen,
   withoutGroupRows,
-  type AttentionKind,
 } from "./inbox";
+import { inboxCopyVisible } from "./layout";
+import { presenceDotClass, resolvePresence } from "./roster";
+import { FOCUS_RING } from "./shared";
 import type { Conv, GroupsTab } from "./types";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
@@ -236,11 +228,7 @@ export function ConversationList({
         type="button"
         onClick={() => setSubgroupFor(sel?.kind === "group" ? sel.name : null)}
         disabled={sel?.kind !== "group"}
-        title={
-          sel?.kind === "group"
-            ? `Add a group inside ${sel.name}`
-            : "Open a group first"
-        }
+        title={sel?.kind === "group" ? `Add a group inside ${sel.name}` : "Open a group first"}
         className="w-full flex items-center gap-3 px-3 py-2.5 text-left border-b border-border/40 motion-safe:transition-colors motion-reduce:transition-none dur-fast hover:bg-muted/40 disabled:opacity-50 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 [@media(pointer:coarse)]:min-h-11"
       >
         <span className="size-10 shrink-0 rounded-full bg-muted text-muted-foreground inline-flex items-center justify-center">
@@ -249,9 +237,7 @@ export function ConversationList({
         <span className="flex-1 text-xs font-semibold">
           Add group inside
           {sel?.kind === "group" && (
-            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-              — {sel.name}
-            </span>
+            <span className="ml-1.5 text-xs font-normal text-muted-foreground">— {sel.name}</span>
           )}
         </span>
       </button>
@@ -267,7 +253,10 @@ export function ConversationList({
       {showNewGroup && (
         <div className="px-3 py-2">
           <div className="rounded-xl border border-border/60 p-2.5 space-y-2 bg-card">
-            <Field label="Start from a template" hint="Ops rooms are broadcast: the operator posts, the agents act.">
+            <Field
+              label="Start from a template"
+              hint="Ops rooms are broadcast: the operator posts, the agents act."
+            >
               <select
                 value={createTemplate}
                 onChange={(e) => setCreateTemplate(e.target.value)}
@@ -321,10 +310,7 @@ export function ConversationList({
                 <ProjectOptionItems projects={groupProjects} />
               </select>
             </Field>
-            <Field
-              label="Inside group"
-              hint="Optional. Nest this group under an existing one."
-            >
+            <Field label="Inside group" hint="Optional. Nest this group under an existing one.">
               <select
                 value={newGroupParent}
                 onChange={(e) => setNewGroupParent(e.target.value)}
@@ -342,9 +328,7 @@ export function ConversationList({
             <Field label="Group name">
               <input
                 value={newGroup.name}
-                onChange={(e) =>
-                  setNewGroup({ ...newGroup, name: e.target.value })
-                }
+                onChange={(e) => setNewGroup({ ...newGroup, name: e.target.value })}
                 placeholder="project-atlas"
                 className={`${inputCls} font-mono`}
               />
@@ -352,9 +336,7 @@ export function ConversationList({
             <Field label="Members (comma-separated bot names)">
               <input
                 value={newGroup.members}
-                onChange={(e) =>
-                  setNewGroup({ ...newGroup, members: e.target.value })
-                }
+                onChange={(e) => setNewGroup({ ...newGroup, members: e.target.value })}
                 placeholder="architect, backend, qa"
                 className={inputCls}
               />
@@ -408,7 +390,8 @@ export function ConversationList({
                   } else if (newGroupCompany) {
                     const result = await createCompanyGroup(newGroupCompany, { name, members });
                     const row = result?.["result"] as Record<string, unknown> | undefined;
-                    const created = typeof row?.["name"] === "string" && row["name"] ? row["name"] : name;
+                    const created =
+                      typeof row?.["name"] === "string" && row["name"] ? row["name"] : name;
                     await nest(created);
                   } else if (createTemplate !== "none") {
                     await createRoomFromTemplate({
@@ -445,11 +428,7 @@ export function ConversationList({
   ] as const;
 
   const renderGroupTabs = () => (
-    <div
-      className="flex gap-1 px-3 pt-2 pb-1"
-      role="tablist"
-      aria-label="Group views"
-    >
+    <div className="flex gap-1 px-3 pt-2 pb-1" role="tablist" aria-label="Group views">
       {groupTabs.map((t) => (
         <button
           key={t.key}
@@ -484,17 +463,14 @@ export function ConversationList({
     const unread = rows.filter(
       (c) =>
         c.kind === "group" &&
-        (membersByRoom[c.title.slice(2)] === undefined ||
-          !!membersError[c.title.slice(2)]),
+        (membersByRoom[c.title.slice(2)] === undefined || !!membersError[c.title.slice(2)]),
     );
     if (working.length === 0) {
       return (
         <div className="p-3">
           <EmptyState
             title={
-              unread.length === 0
-                ? "No bots are working right now"
-                : "Nothing shown as working"
+              unread.length === 0 ? "No bots are working right now" : "Nothing shown as working"
             }
             hint={
               unread.length === 0
@@ -509,8 +485,8 @@ export function ConversationList({
       <>
         {unread.length > 0 && (
           <p className="px-3 py-1.5 text-xs text-agent-status-attention">
-            {unread.length} group{unread.length === 1 ? "" : "s"} not shown —
-            presence was not read for {unread.length === 1 ? "it" : "them"}.
+            {unread.length} group{unread.length === 1 ? "" : "s"} not shown — presence was not read
+            for {unread.length === 1 ? "it" : "them"}.
           </p>
         )}
         {working.map(renderConvRow)}
@@ -569,9 +545,7 @@ export function ConversationList({
         )}
         <Avatar
           name={c.title}
-          avatar={
-            c.kind === "group" ? groupAvatarEmoji(c.title.slice(2)) : null
-          }
+          avatar={c.kind === "group" ? groupAvatarEmoji(c.title.slice(2)) : null}
           title={c.kind === "group" ? GROUP_AVATAR_GENERATED_TITLE : undefined}
           group={c.kind === "group"}
           size="lg"
@@ -600,10 +574,7 @@ export function ConversationList({
               {c.title}
             </span>
             {attention && (
-              <span
-                data-attention={attention}
-                className="inline-flex shrink-0 items-center gap-1"
-              >
+              <span data-attention={attention} className="inline-flex shrink-0 items-center gap-1">
                 <span
                   className={`size-1.5 rounded-full ${ATTENTION_DOTS[attention]}`}
                   aria-hidden="true"
@@ -649,8 +620,7 @@ export function ConversationList({
             <span className="flex items-center gap-1 mt-1">
               {c.members.slice(0, 4).map((m) => {
                 const list = membersByRoom[c.title.slice(2)];
-                const read =
-                  list !== undefined && !membersError[c.title.slice(2)];
+                const read = list !== undefined && !membersError[c.title.slice(2)];
                 const entry = list?.find((x) => x.name === m);
                 // The same identity and presence answer the header and the
                 // rail render for this agent.
@@ -670,16 +640,10 @@ export function ConversationList({
                         : `${identity.displayName} — presence not read`
                     }
                   >
-                    <Avatar
-                      name={identity.key}
-                      avatar={identity.avatar}
-                      size="sm"
-                    />
+                    <Avatar name={identity.key} avatar={identity.avatar} size="sm" />
                     <span
                       className={`absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-1 ring-background ${
-                        read
-                          ? presenceDotClass(entry?.state ?? null)
-                          : "bg-muted-foreground/30"
+                        read ? presenceDotClass(entry?.state ?? null) : "bg-muted-foreground/30"
                       }`}
                       aria-hidden="true"
                     />
@@ -699,401 +663,383 @@ export function ConversationList({
   };
 
   return (
-            <nav
-              aria-label="Rooms and threads"
-              className="flex min-h-0 flex-1 flex-col bg-agent-surface-panel/40"
+    <nav
+      aria-label="Rooms and threads"
+      className="flex min-h-0 flex-1 flex-col bg-agent-surface-panel/40"
+    >
+      <div className="p-3 space-y-2 border-b border-border/60">
+        <div className="relative">
+          <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={onSearchKeyDown}
+            placeholder="Search chats…"
+            aria-label="Search chats"
+            className={`${inputCls} pl-8 ${search ? "pr-8" : ""}`}
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={exitSearch}
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-muted text-muted-foreground"
+              title="Clear search"
+              aria-label="Clear search"
             >
-              <div className="p-3 space-y-2 border-b border-border/60">
-                <div className="relative">
-              <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={onSearchKeyDown}
-                placeholder="Search chats…"
-                aria-label="Search chats"
-                className={`${inputCls} pl-8 ${search ? "pr-8" : ""}`}
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={exitSearch}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-muted text-muted-foreground"
-                  title="Clear search"
-                  aria-label="Clear search"
-                >
-                  <X className="size-3.5" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-                        {/* What the filter/search and then the scope hid. The body renders
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        {/* What the filter/search and then the scope hid. The body renders
                 `scopedConvs`, so the sentence is measured against it - a
                 summary counting the pre-scope list contradicted an empty body
                 ("Showing 5 of 12" over "No unread conversations in Direct").
                 The filter's own intermediate count is named when the scope
                 took more, so both narrowings stay legible. `null` when
                 nothing was hidden, so the happy path carries no sentence. */}
-            {(() => {
-              const hidden = hiddenSummary(convs.length, allConvs.length);
-              const scopedHidden = hiddenSummary(
-                scopedConvs.length,
-                allConvs.length,
-              );
-              return hidden ? (
-                <p
-                  className="text-xs text-muted-foreground"
-                  data-messages-hidden-summary
-                >
-                  {scopedHidden ?? hidden}
-                  {scopedHidden && scopedHidden !== hidden
-                    ? ` (${convs.length} left by the filter, before the scope)`
-                    : null}
-                </p>
-              ) : null;
-            })()}
-            {/* A decisions/blockers filter can only search history that was
+        {(() => {
+          const hidden = hiddenSummary(convs.length, allConvs.length);
+          const scopedHidden = hiddenSummary(scopedConvs.length, allConvs.length);
+          return hidden ? (
+            <p className="text-xs text-muted-foreground" data-messages-hidden-summary>
+              {scopedHidden ?? hidden}
+              {scopedHidden && scopedHidden !== hidden
+                ? ` (${convs.length} left by the filter, before the scope)`
+                : null}
+            </p>
+          ) : null;
+        })()}
+        {/* A decisions/blockers filter can only search history that was
                 read. Those rooms are excluded above — excluding them silently
                 would read as "no decisions in this workspace", so the count of
                 rooms that were never searched is stated beside the filter. */}
-            {(filter === "decisions" ||
-              filter === "blockers" ||
-              filter === "needs-you") &&
-              (() => {
-                const unsearched = allConvs.filter((c) => {
-                  const msgs =
-                    c.kind === "group"
-                      ? roomMsgs[c.title.slice(2)]
-                      : dms.find((d) => d.id === c.id)?.messages;
-                  return !msgs;
-                }).length;
-                return unsearched > 0 ? (
-                  <p
-                    className="text-xs text-agent-status-attention"
-                    data-messages-unsearched
-                  >
-                    {unsearched} room{unsearched === 1 ? "" : "s"} excluded —{" "}
-                    {unsearched === 1 ? "its" : "their"} history has not been
-                    read yet, so {unsearched === 1 ? "it was" : "they were"} not
-                    searched. Not a clean result.
-                  </p>
-                ) : null;
-              })()}
-            {/* An empty A→U list has two possible causes, and they are not the
+        {(filter === "decisions" || filter === "blockers" || filter === "needs-you") &&
+          (() => {
+            const unsearched = allConvs.filter((c) => {
+              const msgs =
+                c.kind === "group"
+                  ? roomMsgs[c.title.slice(2)]
+                  : dms.find((d) => d.id === c.id)?.messages;
+              return !msgs;
+            }).length;
+            return unsearched > 0 ? (
+              <p className="text-xs text-agent-status-attention" data-messages-unsearched>
+                {unsearched} room{unsearched === 1 ? "" : "s"} excluded —{" "}
+                {unsearched === 1 ? "its" : "their"} history has not been read yet, so{" "}
+                {unsearched === 1 ? "it was" : "they were"} not searched. Not a clean result.
+              </p>
+            ) : null;
+          })()}
+        {/* An empty A→U list has two possible causes, and they are not the
                 same claim: no agent has written to you, or the rows that did
                 never reported a recipient (the mailbox mapper stores a missing
                 `receiver_name` as ""). Say so when the list is empty, because
                 "no inbound mail" would be the wrong of the two. */}
-            {filter === "a2u" &&
-              convs.length === 0 &&
-              dms.length > 0 && (
-                <p
-                  className="text-xs text-muted-foreground"
-                  data-messages-a2u-note
-                >
-                  A→U counts only mail an agent addressed to you by name. None
-                  of the {dms.length} direct thread{dms.length === 1 ? "" : "s"}{" "}
-                  read here carries one — a message with no reported recipient is
-                  not counted.
-                </p>
-              )}
-            {/* Group creation controls render with the GROUPS section — see
+        {filter === "a2u" && convs.length === 0 && dms.length > 0 && (
+          <p className="text-xs text-muted-foreground" data-messages-a2u-note>
+            A→U counts only mail an agent addressed to you by name. None of the {dms.length} direct
+            thread{dms.length === 1 ? "" : "s"} read here carries one — a message with no reported
+            recipient is not counted.
+          </p>
+        )}
+        {/* Group creation controls render with the GROUPS section — see
                 renderGroupControls — not here in the fixed header. This header
                 keeps only the filters and the per-list read failures. */}
-            <div className="flex gap-2">
-              <div className="relative flex-1 min-w-0">
-                <AtSign
-                  className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  value={newDm}
-                  onChange={(e) => setNewDm(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") startDm();
-                  }}
-                  placeholder="Message an agent directly…"
-                  aria-label="Start direct chat"
-                  className={`${inputCls} pl-8`}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={startDm}
-                disabled={!newDm.trim() || !props.threadId}
-                className={`size-9 shrink-0 rounded-xl bg-muted/60 border border-border/70 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
-                title={
-                  props.threadId
-                    ? "Open a direct chat with this agent"
-                    : "Open a chat first — direct threads live inside one"
-                }
-                aria-label="Open direct chat"
-              >
-                <UserPlus className="size-4" aria-hidden="true" />
-              </button>
-            </div>
-            {!props.threadId && (
-              <p className="text-xs text-muted-foreground">
-                A2A chats live inside a conversation — open or start a chat
-                to unlock them. Groups work anytime.
-              </p>
-            )}
+        <div className="flex gap-2">
+          <div className="relative flex-1 min-w-0">
+            <AtSign
+              className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              value={newDm}
+              onChange={(e) => setNewDm(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") startDm();
+              }}
+              placeholder="Message an agent directly…"
+              aria-label="Start direct chat"
+              className={`${inputCls} pl-8`}
+            />
           </div>
-
-          {/* Per-list failures: shown as unavailable, never as an empty list. */}
-          {(roomsError || dmsError || rosterError) && (
-            <div className="px-3 py-2 space-y-2 border-b border-border/60">
-              {roomsError && (
-                <ErrorBox
-                  message={`Group list unavailable — failed to load, not empty. (${roomsError})`}
-                  onRetry={() => {
-                    void load();
-                  }}
-                />
-              )}
-              {dmsError && (
-                <ErrorBox
-                  message={`A2A threads unavailable — failed to load, not empty. (${dmsError})`}
-                  onRetry={() => {
-                    void load();
-                  }}
-                />
-              )}
-              {rosterError && (
-                <ErrorBox
-                  message={`Agent roster unavailable — statuses may show as unknown. (${rosterError})`}
-                  onRetry={() => {
-                    void load();
-                  }}
-                />
-              )}
-            </div>
-          )}
-
-          <div
-            ref={convListRef}
-            // Keyboard roving is delegated from the focused row buttons; the
-            // wrapper itself is layout only, so it carries no semantics.
-            role="presentation"
-            className="flex-1 overflow-y-auto"
+          <button
+            type="button"
+            onClick={startDm}
+            disabled={!newDm.trim() || !props.threadId}
+            className={`size-9 shrink-0 rounded-xl bg-muted/60 border border-border/70 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-40 motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
+            title={
+              props.threadId
+                ? "Open a direct chat with this agent"
+                : "Open a chat first — direct threads live inside one"
+            }
+            aria-label="Open direct chat"
           >
-            {loading ? (
-              <div className="p-3">
-                <SkeletonList rows={5} />
-              </div>
-            ) : error && convs.length === 0 ? (
-              <div className="p-3">
-                <ErrorBox
-                  message={error}
-                  onRetry={() => {
-                    void load();
-                  }}
-                />
-              </div>
-            ) : convs.length === 0 && (roomsError || dmsError) ? (
-              <div className="p-3">
-                <ErrorBox
-                  message="Conversations couldn't be loaded — this is a fetch failure, not an empty inbox."
-                  onRetry={() => {
-                    void load();
-                  }}
-                />
-              </div>
-            ) : scopedConvs.length === 0 && allConvs.length > 0 ? (
-              /* A filter or scope that hides everything is NOT an empty inbox.
+            <UserPlus className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+        {!props.threadId && (
+          <p className="text-xs text-muted-foreground">
+            A2A chats live inside a conversation — open or start a chat to unlock them. Groups work
+            anytime.
+          </p>
+        )}
+      </div>
+
+      {/* Per-list failures: shown as unavailable, never as an empty list. */}
+      {(roomsError || dmsError || rosterError) && (
+        <div className="px-3 py-2 space-y-2 border-b border-border/60">
+          {roomsError && (
+            <ErrorBox
+              message={`Group list unavailable — failed to load, not empty. (${roomsError})`}
+              onRetry={() => {
+                void load();
+              }}
+            />
+          )}
+          {dmsError && (
+            <ErrorBox
+              message={`A2A threads unavailable — failed to load, not empty. (${dmsError})`}
+              onRetry={() => {
+                void load();
+              }}
+            />
+          )}
+          {rosterError && (
+            <ErrorBox
+              message={`Agent roster unavailable — statuses may show as unknown. (${rosterError})`}
+              onRetry={() => {
+                void load();
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      <div
+        ref={convListRef}
+        // Keyboard roving is delegated from the focused row buttons; the
+        // wrapper itself is layout only, so it carries no semantics.
+        role="presentation"
+        className="flex-1 overflow-y-auto"
+      >
+        {loading ? (
+          <div className="p-3">
+            <SkeletonList rows={5} />
+          </div>
+        ) : error && convs.length === 0 ? (
+          <div className="p-3">
+            <ErrorBox
+              message={error}
+              onRetry={() => {
+                void load();
+              }}
+            />
+          </div>
+        ) : convs.length === 0 && (roomsError || dmsError) ? (
+          <div className="p-3">
+            <ErrorBox
+              message="Conversations couldn't be loaded — this is a fetch failure, not an empty inbox."
+              onRetry={() => {
+                void load();
+              }}
+            />
+          </div>
+        ) : scopedConvs.length === 0 && allConvs.length > 0 ? (
+          /* A filter or scope that hides everything is NOT an empty inbox.
                  The `hiddenSummary` line above already says how many rows are
                  hidden; rendering "No chats yet" under it contradicted that
                  sentence and then prescribed a remedy — create a group — for a
                  problem the operator does not have. The two readings ("you
                  have none" and "you are looking at none") are opposite, so
                  this is a separate state, and each filter names itself. */
-              <div className="p-3">
-                {search ? (
+          <div className="p-3">
+            {search ? (
+              <EmptyState
+                title="Nothing matches this filter"
+                hint={`${allConvs.length} conversation${allConvs.length === 1 ? " is" : "s are"} hidden — this is the filter and search, not an empty inbox.`}
+                action={
+                  <Btn
+                    variant="ghost"
+                    onClick={() => {
+                      setFilter("all");
+                      setSearch("");
+                    }}
+                  >
+                    Clear filter and search
+                  </Btn>
+                }
+              />
+            ) : (
+              (() => {
+                const state = inboxEmptyState(scope, filter);
+                return (
                   <EmptyState
-                    title="Nothing matches this filter"
-                    hint={`${allConvs.length} conversation${allConvs.length === 1 ? " is" : "s are"} hidden — this is the filter and search, not an empty inbox.`}
+                    title={state.title}
+                    hint={state.hint}
                     action={
                       <Btn
                         variant="ghost"
                         onClick={() => {
-                          setFilter("all");
-                          setSearch("");
+                          setScope(state.nextScope);
+                          setFilter(state.nextFilter);
                         }}
                       >
-                        Clear filter and search
+                        {state.actionLabel}
                       </Btn>
                     }
                   />
-                ) : (
-                  (() => {
-                    const state = inboxEmptyState(scope, filter);
-                    return (
-                      <EmptyState
-                        title={state.title}
-                        hint={state.hint}
-                        action={
-                          <Btn
-                            variant="ghost"
-                            onClick={() => {
-                              setScope(state.nextScope);
-                              setFilter(state.nextFilter);
-                            }}
-                          >
-                            {state.actionLabel}
-                          </Btn>
-                        }
-                      />
-                    );
-                  })()
-                )}
-              </div>
-            ) : convs.length === 0 ? (
-              /* No conversations at all — so no Groups section exists to hold
+                );
+              })()
+            )}
+          </div>
+        ) : convs.length === 0 ? (
+          /* No conversations at all — so no Groups section exists to hold
                  the creation controls. This empty state is the one other
                  place they render; the two sites are mutually exclusive. */
-              <div className="p-3 space-y-3">
-                <EmptyState
-                  title="No chats yet"
-                  hint="Create a group to get started, or message an agent directly once a chat is open."
-                />
-                {renderGroupControls()}
-              </div>
-            ) : (
-              /* The inbox's own organization: attention first, then the
+          <div className="p-3 space-y-3">
+            <EmptyState
+              title="No chats yet"
+              hint="Create a group to get started, or message an agent directly once a chat is open."
+            />
+            {renderGroupControls()}
+          </div>
+        ) : (
+          /* The inbox's own organization: attention first, then the
                  structural lists. Group creation and the GROUPS lenses render
                  above the sections they act on; an open lens re-lists the
                  groups, so only group rows are dropped from the sections below
                  it - direct threads and the attention trays stay reachable. */
-              <>
-                {kindSections.map((section) =>
-                  section.key === "groups" ? (
-                    <div key={section.key}>
-                      {renderGroupControls()}
-                      {renderGroupTabs()}
-                    </div>
-                  ) : null,
-                )}
-                <GroupViewsPanel
-                  shown={kindSections.some((section) => section.key === "groups")}
-                  labelledBy={groupTabId(groupsTab)}
-                >
-                {groupsTab !== "all" && scopedGroupRows.length > 0 ? (
-                  groupsTab === "working" ? (
-                    renderWorkingTab(scopedGroupRows)
-                  ) : groupsTab === "tree" ? (
-                    treeError ? (
-                      <>
-                        <div className="p-3">
-                          <ErrorBox
-                            message={`Group structure unavailable — subgroups could not be read, not empty. (${treeError})`}
-                            onRetry={() => {
-                              void load();
-                            }}
-                          />
-                        </div>
-                        {scopedGroupRows.map(renderConvRow)}
-                      </>
-                    ) : tree.length > 0 ? (
-                      <section className="px-1 py-1.5" aria-label="Group structure">
-                        <GroupTreeSidebar
-                          embedded
-                          nodes={groupVisibleTree}
-                          busyByRoom={busyByRoom}
-                          errorsByRoom={membersError}
-                          activeRoom={sel?.kind === "group" ? sel.name : null}
-                          collapsed={collapsed}
-                          onToggle={(id) =>
-                            setCollapsed((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(id)) next.delete(id);
-                              else next.add(id);
-                              return next;
-                            })
-                          }
-                          onOpen={(name) => {
-                            exitSearch();
-                            // The tree lives inside the inbox sheet at
-                            // 768-1023: picking a room is the end of that
-                            // sheet's job, exactly as a row selection is.
-                            setListSheetOpen(false);
-                            void openRoom(name);
+          <>
+            {kindSections.map((section) =>
+              section.key === "groups" ? (
+                <div key={section.key}>
+                  {renderGroupControls()}
+                  {renderGroupTabs()}
+                </div>
+              ) : null,
+            )}
+            <GroupViewsPanel
+              shown={kindSections.some((section) => section.key === "groups")}
+              labelledBy={groupTabId(groupsTab)}
+            >
+              {groupsTab !== "all" && scopedGroupRows.length > 0 ? (
+                groupsTab === "working" ? (
+                  renderWorkingTab(scopedGroupRows)
+                ) : groupsTab === "tree" ? (
+                  treeError ? (
+                    <>
+                      <div className="p-3">
+                        <ErrorBox
+                          message={`Group structure unavailable — subgroups could not be read, not empty. (${treeError})`}
+                          onRetry={() => {
+                            void load();
                           }}
-                          onNewSubgroup={(name) => setSubgroupFor(name)}
-                          onMerge={setMergingRoom}
-                          unreadByRoom={unreadByRoom}
                         />
-                      </section>
-                    ) : (
-                      scopedGroupRows.map(renderConvRow)
-                    )
+                      </div>
+                      {scopedGroupRows.map(renderConvRow)}
+                    </>
+                  ) : tree.length > 0 ? (
+                    <section className="px-1 py-1.5" aria-label="Group structure">
+                      <GroupTreeSidebar
+                        embedded
+                        nodes={groupVisibleTree}
+                        busyByRoom={busyByRoom}
+                        errorsByRoom={membersError}
+                        activeRoom={sel?.kind === "group" ? sel.name : null}
+                        collapsed={collapsed}
+                        onToggle={(id) =>
+                          setCollapsed((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(id)) next.delete(id);
+                            else next.add(id);
+                            return next;
+                          })
+                        }
+                        onOpen={(name) => {
+                          exitSearch();
+                          // The tree lives inside the inbox sheet at
+                          // 768-1023: picking a room is the end of that
+                          // sheet's job, exactly as a row selection is.
+                          setListSheetOpen(false);
+                          void openRoom(name);
+                        }}
+                        onNewSubgroup={(name) => setSubgroupFor(name)}
+                        onMerge={setMergingRoom}
+                        unreadByRoom={unreadByRoom}
+                      />
+                    </section>
                   ) : (
                     scopedGroupRows.map(renderConvRow)
                   )
-                ) : null}
-                {/* The lens above re-lists the groups, so only group rows are
+                ) : (
+                  scopedGroupRows.map(renderConvRow)
+                )
+              ) : null}
+              {/* The lens above re-lists the groups, so only group rows are
                     dropped here: Direct threads, the folded agent-only
                     slice and the attention trays' DM rows stay reachable
                     beside it. */}
-                {orderedSections(
-                  groupsTab === "all"
-                    ? inboxBuckets
-                    : withoutGroupRows(inboxBuckets),
-                ).map((section) => (
-                    <section
-                      key={section.key}
-                      aria-labelledby={sectionHeadingId(section.key)}
+              {orderedSections(
+                groupsTab === "all" ? inboxBuckets : withoutGroupRows(inboxBuckets),
+              ).map((section) => (
+                <section key={section.key} aria-labelledby={sectionHeadingId(section.key)}>
+                  <div className="sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-card border-b border-border/60">
+                    <h3
+                      id={sectionHeadingId(section.key)}
+                      className="text-xs font-bold uppercase tracking-wider text-muted-foreground"
                     >
-                      <div className="sticky top-0 z-10 flex items-baseline gap-2 px-3 py-1.5 bg-card border-b border-border/60">
-                        <h3
-                          id={sectionHeadingId(section.key)}
-                          className="text-xs font-bold uppercase tracking-wider text-muted-foreground"
+                      {section.collapsible ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFolded((prev) => ({
+                              ...prev,
+                              [section.key]: !sectionIsOpen(section, folded),
+                            }))
+                          }
+                          aria-expanded={sectionIsOpen(section, folded)}
+                          aria-controls={sectionBodyId(section.key)}
+                          className={`inline-flex items-center gap-1 hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
                         >
-                          {section.collapsible ? (
-                            <button
-                              type="button"
-                              onClick={() => setFolded((prev) => ({ ...prev, [section.key]: !sectionIsOpen(section, folded) }))}
-                              aria-expanded={sectionIsOpen(section, folded)}
-                              aria-controls={sectionBodyId(section.key)}
-                              className={`inline-flex items-center gap-1 hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${FOCUS_RING}`}
-                            >
-                              <ChevronDown
-                                className={`size-3 motion-safe:transition-transform motion-reduce:transition-none ${sectionIsOpen(section, folded) ? "" : "-rotate-90"}`}
-                                aria-hidden="true"
-                              />
-                              {section.label}
-                            </button>
-                          ) : (
-                            section.label
-                          )}
-                        </h3>
-                        <span className="text-xs text-muted-foreground/80 tabular-nums">
-                          {section.rows.length}
-                        </span>
-                        {section.key === "direct" && !props.threadId && (
-                          <span className="text-xs text-muted-foreground/80">
-                            · open a chat to post
-                          </span>
-                        )}
-                      </div>
-                      {sectionIsOpen(section, folded) && (
-                        <fieldset
-                          id={sectionBodyId(section.key)}
-                          aria-labelledby={sectionHeadingId(section.key)}
-                          className="m-0 min-w-0 border-0 p-0"
-                        >
-                          <VirtualConvRows
-                            rows={section.rows.map((row) => row.conv)}
-                            renderRow={renderConvRow}
-                            scrollRef={convListRef}
+                          <ChevronDown
+                            className={`size-3 motion-safe:transition-transform motion-reduce:transition-none ${sectionIsOpen(section, folded) ? "" : "-rotate-90"}`}
+                            aria-hidden="true"
                           />
-                        </fieldset>
+                          {section.label}
+                        </button>
+                      ) : (
+                        section.label
                       )}
-                    </section>
-                  ))}
-                </GroupViewsPanel>
-              </>
-            )}
-          </div>
-            </nav>
+                    </h3>
+                    <span className="text-xs text-muted-foreground/80 tabular-nums">
+                      {section.rows.length}
+                    </span>
+                    {section.key === "direct" && !props.threadId && (
+                      <span className="text-xs text-muted-foreground/80">
+                        · open a chat to post
+                      </span>
+                    )}
+                  </div>
+                  {sectionIsOpen(section, folded) && (
+                    <fieldset
+                      id={sectionBodyId(section.key)}
+                      aria-labelledby={sectionHeadingId(section.key)}
+                      className="m-0 min-w-0 border-0 p-0"
+                    >
+                      <VirtualConvRows
+                        rows={section.rows.map((row) => row.conv)}
+                        renderRow={renderConvRow}
+                        scrollRef={convListRef}
+                      />
+                    </fieldset>
+                  )}
+                </section>
+              ))}
+            </GroupViewsPanel>
+          </>
+        )}
+      </div>
+    </nav>
   );
 }
 
@@ -1104,18 +1050,10 @@ export function ConversationList({
  * real `tabpanel` exactly then; otherwise the content renders untouched (a
  * panel labelled by a tab that was never drawn would be a dangling reference).
  */
-function GroupViewsPanel(props: {
-  shown: boolean;
-  labelledBy: string;
-  children: ReactNode;
-}) {
+function GroupViewsPanel(props: { shown: boolean; labelledBy: string; children: ReactNode }) {
   if (!props.shown) return <>{props.children}</>;
   return (
-    <div
-      role="tabpanel"
-      id={GROUP_VIEWS_PANEL_ID}
-      aria-labelledby={props.labelledBy}
-    >
+    <div role="tabpanel" id={GROUP_VIEWS_PANEL_ID} aria-labelledby={props.labelledBy}>
       {props.children}
     </div>
   );
@@ -1166,19 +1104,13 @@ function VirtualConvRows({
     const scroller = scrollRef.current;
     if (!list || !scroller) return;
     const margin =
-      list.getBoundingClientRect().top -
-      scroller.getBoundingClientRect().top +
-      scroller.scrollTop;
-    setScrollMargin((previous) =>
-      Math.abs(previous - margin) < 0.5 ? previous : margin,
-    );
+      list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    setScrollMargin((previous) => (Math.abs(previous - margin) < 0.5 ? previous : margin));
   });
 
   const virtualRows = virtualizer.getVirtualItems();
   const renderedKey =
-    virtualRows.length > 0
-      ? `${virtualRows[0]?.index}:${virtualRows.at(-1)?.index}`
-      : "";
+    virtualRows.length > 0 ? `${virtualRows[0]?.index}:${virtualRows.at(-1)?.index}` : "";
 
   useEffect(() => {
     const index = pendingFocusRef.current;
@@ -1212,8 +1144,7 @@ function VirtualConvRows({
       return;
     }
     const index = Number(
-      active.closest("[data-conv-index]")?.getAttribute("data-conv-index") ??
-        Number.NaN,
+      active.closest("[data-conv-index]")?.getAttribute("data-conv-index") ?? Number.NaN,
     );
     if (!Number.isInteger(index)) return;
     const first = virtualRows[0]?.index ?? 0;

@@ -1,13 +1,9 @@
 "use client";
 
+import { ChevronsLeft, ChevronsRight, type LucideIcon } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import { ChevronsLeft, ChevronsRight, type LucideIcon } from "lucide-react";
-import {
-  VIEW_REGISTRY,
-  railGroups,
-  type WorkspaceView,
-} from "@/lib/workspace-view";
+import { railGroups, VIEW_REGISTRY, type WorkspaceView } from "@/lib/workspace-view";
 
 export interface AppRailProps {
   activeView: WorkspaceView;
@@ -94,7 +90,8 @@ export function AppRail({
     const items = [...railRef.current.querySelectorAll<HTMLButtonElement>("[data-rail-item]")];
     if (items.length === 0) return;
     event.preventDefault();
-    const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+    const active =
+      document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
     const current = active ? items.indexOf(active) : -1;
     const next =
       current === -1

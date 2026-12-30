@@ -7,17 +7,13 @@
 // never becomes a request; the server's rejection is kept and rendered inline
 // beside the fields rather than replacing the sheet with an error page.
 
-import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { Dialog } from "@/components/primitives/overlays/Dialog";
 import { Btn, Field, inputCls } from "@/components/ui";
 import type { RoomPoll } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
-import {
-  POLL_MAX_OPTIONS,
-  POLL_MIN_OPTIONS,
-  submitPollDraft,
-} from "./poll-card";
+import { POLL_MAX_OPTIONS, POLL_MIN_OPTIONS, submitPollDraft } from "./poll-card";
 
 /** Option field placeholders, A through J (the maximum), then the number. */
 const OPTION_LETTERS = "ABCDEFGHIJ";
@@ -69,7 +65,11 @@ export function PollComposer(props: {
     setServerError(null);
     setSubmitting(true);
     try {
-      const result = await submitPollDraft(question, options.map((row) => row.text), props.onCreate);
+      const result = await submitPollDraft(
+        question,
+        options.map((row) => row.text),
+        props.onCreate,
+      );
       if (!result.ok) {
         setValidation(result.reason);
         return;
@@ -131,9 +131,7 @@ export function PollComposer(props: {
                 variant="ghost"
                 ariaLabel={`Remove option ${index + 1}`}
                 disabled={submitting || options.length <= POLL_MIN_OPTIONS}
-                onClick={() =>
-                  setOptions((prev) => prev.filter((_, i) => i !== index))
-                }
+                onClick={() => setOptions((prev) => prev.filter((_, i) => i !== index))}
               >
                 <Trash2 className="size-3.5" aria-hidden="true" />
               </Btn>

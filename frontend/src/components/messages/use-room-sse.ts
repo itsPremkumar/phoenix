@@ -8,15 +8,15 @@
 // the selection, the poll list and the room reads the stream triggers.
 
 import {
-  useEffect,
-  useRef,
-  useState,
   type Dispatch,
   type RefObject,
   type SetStateAction,
+  useEffect,
+  useRef,
+  useState,
 } from "react";
 import { objectOr, text } from "@/lib/api-envelope";
-import { OPERATOR, subscribeRoomEvents, type RoomPoll } from "@/lib/comm";
+import { OPERATOR, type RoomPoll, subscribeRoomEvents } from "@/lib/comm";
 import { skipFirstOpen } from "@/lib/sse-channel";
 import { TYPING_CLEAR_MS } from "@/lib/timings";
 import type { Selection } from "./types";
@@ -66,7 +66,9 @@ export function useRoomSse({
   setPollsLoading,
 }: RoomSseInput) {
   /** Live-stream state for the open room: the status is the single source. */
-  const [roomStreamStatus, setRoomStreamStatus] = useState<"connecting" | "online" | "offline">("offline");
+  const [roomStreamStatus, setRoomStreamStatus] = useState<"connecting" | "online" | "offline">(
+    "offline",
+  );
   const roomLive = roomStreamStatus === "online";
   /** Who is typing in the open room right now (live SSE + TTL). */
   const [typingWho, setTypingWho] = useState<string | null>(null);
@@ -108,41 +110,46 @@ export function useRoomSse({
     // already read the room when it was opened; only an actual reconnect
     // needs the refetch.
     const reloadAfterReconnect = skipFirstOpen(reloadRoom);
-    const close = subscribeRoomEvents(name, (event) => {
-      const kind = text(event["type"]);
-      if (kind === "resync") {
-        reloadRoom();
-        return;
-      }
-      if (kind === "typing") {
-        const actor = text(event["actor"]);
-        if (actor && actor !== OPERATOR) {
-          // The frame is {type:"typing", actor, data:{is_typing}}. A
-          // retraction is the actor saying they stopped; showing them for
-          // another 3 seconds contradicts it. Only an explicit false
-          // retracts - a legacy frame without the field still means typing.
-          const payload: TypingFrameData = objectOr(event["data"]);
-          const isTyping = payload.is_typing;
-          if (isTyping === false) {
-            setTypingWho((prev) => (prev === actor ? null : prev));
-            if (typingTimer.current) {
-              window.clearTimeout(typingTimer.current);
-              typingTimer.current = null;
-            }
-          } else {
-            setTypingWho(actor);
-            if (typingTimer.current) window.clearTimeout(typingTimer.current);
-            typingTimer.current = window.setTimeout(() => setTypingWho(null), TYPING_CLEAR_MS);
-          }
+    const close = subscribeRoomEvents(
+      name,
+      (event) => {
+        const kind = text(event["type"]);
+        if (kind === "resync") {
+          reloadRoom();
+          return;
         }
-        return;
-      }
-      if (kind === "poll" || kind === "poll_vote" || kind === "poll_closed") {
-        void loadPolls(name);
-        return;
-      }
-      reloadRoom();
-    }, setRoomStreamStatus, reloadAfterReconnect);
+        if (kind === "typing") {
+          const actor = text(event["actor"]);
+          if (actor && actor !== OPERATOR) {
+            // The frame is {type:"typing", actor, data:{is_typing}}. A
+            // retraction is the actor saying they stopped; showing them for
+            // another 3 seconds contradicts it. Only an explicit false
+            // retracts - a legacy frame without the field still means typing.
+            const payload: TypingFrameData = objectOr(event["data"]);
+            const isTyping = payload.is_typing;
+            if (isTyping === false) {
+              setTypingWho((prev) => (prev === actor ? null : prev));
+              if (typingTimer.current) {
+                window.clearTimeout(typingTimer.current);
+                typingTimer.current = null;
+              }
+            } else {
+              setTypingWho(actor);
+              if (typingTimer.current) window.clearTimeout(typingTimer.current);
+              typingTimer.current = window.setTimeout(() => setTypingWho(null), TYPING_CLEAR_MS);
+            }
+          }
+          return;
+        }
+        if (kind === "poll" || kind === "poll_vote" || kind === "poll_closed") {
+          void loadPolls(name);
+          return;
+        }
+        reloadRoom();
+      },
+      setRoomStreamStatus,
+      reloadAfterReconnect,
+    );
     void loadPolls(name);
     return () => {
       close();

@@ -15,18 +15,18 @@
 // No server, no browser, no DOM: components are rendered with react-dom/server
 // and clients run against a stubbed ./http.
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
-import { readFileSync, readdirSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
-import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
+import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import {
   confirmDialogStubUrl,
   initialLoadStubUrl,
   pendingFeedbackModuleUrl,
 } from "../support/test-modules.mjs";
+import { rewriteLibImports } from "../support/transitive-import-stubs.mjs";
 
 const require = createRequire(import.meta.url);
 const resolveUrl = (spec) => pathToFileURL(require.resolve(spec)).href;
@@ -107,10 +107,10 @@ const scalarValueUrl = toUrl(transpile(read("../../src/lib/scalar-value.ts")));
 
 const compileTs = (name, deps = {}) => {
   let src = read(`../../src/lib/${name}.ts`);
+  // The lib imports its siblings both ways over its history (`./spec` and
+  // the long `../../src/lib/spec` form), and a data: URL module cannot
+  // resolve a relative specifier at all, so rewrite every spelling.
   for (const [spec, url] of Object.entries(deps))
-    // The lib imports its siblings both ways over its history (`./spec` and
-    // the long `../../src/lib/spec` form), and a data: URL module cannot
-    // resolve a relative specifier at all, so rewrite every spelling.
     src = src
       .replaceAll(`from "./${spec}"`, `from "${url}"`)
       .replaceAll(`from "../../src/lib/${spec}"`, `from "${url}"`);
@@ -119,14 +119,20 @@ const compileTs = (name, deps = {}) => {
 };
 const groupRoomsClientUrl = toUrl(compileTs("group-rooms", { http: httpStubUrl }));
 
-const kanbanUrl = toUrl(compileTs("kanban", { http: httpStubUrl, "sse-channel": sseChannelStubUrl }));
-const kanban = await load(compileTs("kanban", { http: httpStubUrl, "sse-channel": sseChannelStubUrl }));
+const kanbanUrl = toUrl(
+  compileTs("kanban", { http: httpStubUrl, "sse-channel": sseChannelStubUrl }),
+);
+const kanban = await load(
+  compileTs("kanban", { http: httpStubUrl, "sse-channel": sseChannelStubUrl }),
+);
 const board = await load(compileTs("kanban-board", { kanban: kanbanUrl }));
-const teamops = await load(compileTs("teamops", {
-  http: httpStubUrl,
-  "api-envelope": canonicalEnvelopeUrl,
-  "group-rooms": groupRoomsClientUrl,
-}));
+const teamops = await load(
+  compileTs("teamops", {
+    http: httpStubUrl,
+    "api-envelope": canonicalEnvelopeUrl,
+    "group-rooms": groupRoomsClientUrl,
+  }),
+);
 const subagents = await load(compileTs("subagents", { http: httpStubUrl }));
 // The real classifier, not a stub: the sections below branch on what it
 // returns, so a stub would test the stub. Only its `./http` dependency is
@@ -192,10 +198,7 @@ test("a real server card in a column-less status is still shown, not dropped", a
   // over the four old columns matched 1 of these 3.
   const columns = kanban.KANBAN_COLUMNS.map((c) => c.id);
   for (const col of columns) {
-    assert.ok(
-      columns.includes(col),
-      `column ${col} must be a real server status`,
-    );
+    assert.ok(columns.includes(col), `column ${col} must be a real server status`);
   }
   const placed = tasks.filter((t) => columns.includes(t.status));
   const unmapped = kanban.unmappedKanbanTasks(tasks);
@@ -218,14 +221,7 @@ test("a real server card in a column-less status is still shown, not dropped", a
 
 test("every column id is a status the server's TaskStatus enum can hold", () => {
   // alpha/company/kanban.py:18-25
-  const serverEnum = [
-    "backlog",
-    "todo",
-    "in_progress",
-    "review",
-    "done",
-    "blocked",
-  ];
+  const serverEnum = ["backlog", "todo", "in_progress", "review", "done", "blocked"];
   for (const col of kanban.KANBAN_COLUMNS) {
     assert.ok(
       serverEnum.includes(col.id),
@@ -265,13 +261,7 @@ test("a move from a column-less status is refused, not silently rewritten to To 
   // `todo` was a *real* server status with no column then; it is the first
   // column now, so it is checked in the "real column" test below. What must
   // never resolve to a move is a status the board cannot represent.
-  for (const unmapped of [
-    "backlog",
-    "blocked",
-    "",
-    "awaiting_approval",
-    "ready",
-  ]) {
+  for (const unmapped of ["backlog", "blocked", "", "awaiting_approval", "ready"]) {
     assert.equal(
       kanban.nextKanbanStatus(unmapped, 1),
       null,
@@ -316,11 +306,7 @@ test("a card an agent moved on the server shows the server's stage, not a stale 
 
   const once = board.mergeServerCards(board.loadCards(), tasks);
   assert.equal(once.length, 1);
-  assert.equal(
-    once[0].status,
-    "done",
-    "the server owns the stage of a card it owns",
-  );
+  assert.equal(once[0].status, "done", "the server owns the stage of a card it owns");
 
   // And it must STAY that way, or the next merge re-introduces the lie.
   const twice = board.mergeServerCards(once, tasks);
@@ -349,11 +335,7 @@ test("a local edit the server has no field for still wins", async () => {
     "Edited by the operator",
     "a local field the server does not carry must survive",
   );
-  assert.equal(
-    merged[0].status,
-    "in_progress",
-    "but the stage is the server's",
-  );
+  assert.equal(merged[0].status, "in_progress", "but the stage is the server's");
 });
 
 /* ══ 4. A mirrored card claimed 0% and a creation time it never had ═════ */
@@ -396,11 +378,7 @@ test("a server-mirrored card claims no progress and no invented creation time", 
 test("an absent server timestamp leaves the field absent rather than inventing one", async () => {
   setHttpHandler(() => [{ id: "x", title: "t", status: "todo" }]);
   const [t] = await kanban.listKanbanTasks();
-  assert.equal(
-    t.createdAt,
-    null,
-    "an absent created_at must not become a number",
-  );
+  assert.equal(t.createdAt, null, "an absent created_at must not become a number");
   assert.equal(t.updatedAt, null);
   assert.equal(t.priority, null, "an absent priority must not become a string");
   assert.equal(t.result, null, "an empty result must not become a string");
@@ -449,9 +427,7 @@ test("a local-only stage is refused with a reason instead of being posted and 50
   );
   for (const p of posted) {
     assert.ok(
-      ["backlog", "todo", "in_progress", "review", "done", "blocked"].includes(
-        p.new_status,
-      ),
+      ["backlog", "todo", "in_progress", "review", "done", "blocked"].includes(p.new_status),
     );
   }
 });
@@ -471,10 +447,7 @@ test("a down Gateway makes the subagent reads reject instead of resolving empty"
     /Network error/,
     "a down Gateway must not look like a fleet with no helpers",
   );
-  await assert.rejects(
-    () => subagents.fetchLiveSubagentsStrict(),
-    /Network error/,
-  );
+  await assert.rejects(() => subagents.fetchLiveSubagentsStrict(), /Network error/);
   await assert.rejects(
     () => subagents.subagentResult("sa-1"),
     /Network error/,
@@ -560,8 +533,7 @@ test("the enum the server actually declares is the one the tone map covers", () 
     serverEnum,
     "the client's list of known statuses must match the server's enum exactly",
   );
-  for (const s of serverEnum)
-    assert.equal(subagents.isKnownSubagentStatus(s), true);
+  for (const s of serverEnum) assert.equal(subagents.isKnownSubagentStatus(s), true);
   assert.equal(
     subagents.isKnownSubagentStatus("awaiting_approval"),
     false,
@@ -571,11 +543,7 @@ test("the enum the server actually declares is the one the tone map covers", () 
 
 test("the same rule holds for batch and batch-item badges", () => {
   for (const s of ["cancelled", "partial", "stalled", "brand_new_state", ""]) {
-    assert.notEqual(
-      subagents.batchStatusTone(s),
-      "green",
-      `batch "${s}" must not read as success`,
-    );
+    assert.notEqual(subagents.batchStatusTone(s), "green", `batch "${s}" must not read as success`);
     assert.notEqual(
       subagents.batchItemStatusTone(s),
       "green",
@@ -595,16 +563,10 @@ test("an absent enabled flag is unknown, not enabled", async () => {
     null,
     "Boolean(pick(s, ['enabled'], true)) made an absent flag TRUE, drawn as a green 'on' badge",
   );
-  assert.equal(
-    c.model,
-    "",
-    "an absent model must not be invented as the literal 'inherit'",
-  );
+  assert.equal(c.model, "", "an absent model must not be invented as the literal 'inherit'");
 
   setHttpHandler(() => ({
-    subagents: [
-      { name: "scout", description: "d", enabled: true, model: "inherit" },
-    ],
+    subagents: [{ name: "scout", description: "d", enabled: true, model: "inherit" }],
   }));
   const [on] = await subagents.listSubagentCatalog();
   assert.equal(on.enabled, true, "a real true is still true");
@@ -645,10 +607,7 @@ test("absent swarm counters are unknown, never a zero", () => {
   assert.equal(p.running.count, null);
   assert.equal(p.percent, null, "no ratio is drawn from a missing numerator");
   // Before the fix this produced the aria-label "7 of 7 tasks complete".
-  assert.equal(
-    teamops.swarmProgressLabel(p),
-    "Completed count not reported by the server",
-  );
+  assert.equal(teamops.swarmProgressLabel(p), "Completed count not reported by the server");
 });
 
 test("an unmeasured progress block yields no ratio and says so", () => {
@@ -659,10 +618,7 @@ test("an unmeasured progress block yields no ratio and says so", () => {
   ]) {
     assert.equal(p.measured, false);
     assert.equal(p.percent, null);
-    assert.equal(
-      teamops.swarmProgressLabel(p),
-      "Task progress not reported by the server",
-    );
+    assert.equal(teamops.swarmProgressLabel(p), "Task progress not reported by the server");
   }
   // The exact string the old code produced from `?? 0` on both counters.
   assert.doesNotMatch(
@@ -700,11 +656,7 @@ test("the swarm list preserves the server's enum and stops fabricating ids", asy
     },
   ]);
   const [s] = await teamops.listSwarms();
-  assert.equal(
-    s.status,
-    "awaiting_approval",
-    "a newer-Gateway status is preserved verbatim",
-  );
+  assert.equal(s.status, "awaiting_approval", "a newer-Gateway status is preserved verbatim");
   assert.equal(s.id, "swm-1", "the plan's own id is used");
   assert.equal(
     s.revision,
@@ -716,11 +668,7 @@ test("the swarm list preserves the server's enum and stops fabricating ids", asy
 
   setHttpHandler(() => [{ goal: "no id key" }]);
   const [noId] = await teamops.listSwarms();
-  assert.equal(
-    noId.id,
-    "",
-    "an absent id must not become a fabricated `swarm-0`",
-  );
+  assert.equal(noId.id, "", "an absent id must not become a fabricated `swarm-0`");
   assert.equal(noId.status, "", "an absent status must not become a known one");
 });
 
@@ -762,14 +710,10 @@ test("kanbanEvents rejects rather than resolving an empty feed", async () => {
 
 /* ══ 11. The rendered markup, not the source text ═══════════════════════ */
 
-
-
 // UI primitives import browser focus/scroll helpers. Server-rendered section
 // tests do not exercise those effects, so supply explicit no-op hooks rather
 // than leaving the `@/lib/a11y` alias unresolved from a data-URL module.
-const a11yUrl = toUrl(
-  "export function useFocusTrap() {} export function useScrollLock() {}",
-);
+const a11yUrl = toUrl("export function useFocusTrap() {} export function useScrollLock() {}");
 // ui.tsx renders the shared tab pill from primitives/Tabs; this suite does
 // not exercise the strip, so the import only has to resolve.
 const tabsUrl = toUrl(
@@ -781,10 +725,7 @@ const uiUrl = toUrl(
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
     .replace(/from\s+"@\/lib\/a11y"/, `from "${a11yUrl}"`)
     .replace(/from\s+"\.\/primitives\/Tabs"/, `from "${tabsUrl}"`)
-    .replace(
-      /from\s+"react\/jsx-runtime"/,
-      `from "${resolveUrl("react/jsx-runtime")}"`,
-    ),
+    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`),
 );
 const timeUrl = toUrl(transpile(read("../../src/lib/time.ts")));
 const teamopsProgressUrl = toUrl(transpile(read("../../src/lib/teamops-progress.ts")));
@@ -803,16 +744,19 @@ const swarmStructureViewUrl = toUrl(
   rewriteLibImports(transpile(read("../../src/lib/swarm-structure-view.ts"))),
 );
 const groupRoomsUrl = groupRoomsClientUrl;
-const teamopsUrl = toUrl(compileTs("teamops", {
-  http: httpStubUrl,
-  "api-envelope": canonicalEnvelopeUrl,
-  "group-rooms": groupRoomsUrl,
-}));
+const teamopsUrl = toUrl(
+  compileTs("teamops", {
+    http: httpStubUrl,
+    "api-envelope": canonicalEnvelopeUrl,
+    "group-rooms": groupRoomsUrl,
+  }),
+);
 // The run-scoped task projection client (3.5), whose only import is ./http.
 const runTasksUrl = toUrl(compileTs("tasks", { http: httpStubUrl }));
 // The mention composer (2.6) and its two lib deps, as data URLs.
 const apiClientUrl = toUrl("export function apiUrl(p) { return p; }");
-const envelopeUrl = toUrl(`export function rows(body) { return Array.isArray(body) ? body : (body?.data ?? body?.links ?? body?.goals ?? []); }
+const envelopeUrl =
+  toUrl(`export function rows(body) { return Array.isArray(body) ? body : (body?.data ?? body?.links ?? body?.goals ?? []); }
 export function firstString(row, keys, fallback = "") { for (const k of keys) if (typeof row?.[k] === "string") return row[k]; return fallback; }`);
 const groupsProfileUrl = toUrl(
   compileTs("groups-profile", { "sse-channel": sseChannelStubUrl })
@@ -829,10 +773,7 @@ const mentionComposerUrl = toUrl(
     jsx: ts.JsxEmit.ReactJSX,
   })
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(
-      /from\s+"react\/jsx-runtime"/,
-      `from "${resolveUrl("react/jsx-runtime")}"`,
-    )
+    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
     .replace(/from\s+"lucide-react"/, `from "${LUCIDE}"`)
     .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
     .replace(/from\s+"@\/lib\/agent-mentions"/, `from "${agentMentionsUrl}"`)
@@ -907,10 +848,7 @@ const localSectionUrls = new Map();
 const rewriteSectionImports = (code) => {
   const rewritten = code
     .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-    .replace(
-      /from\s+"react\/jsx-runtime"/,
-      `from "${resolveUrl("react/jsx-runtime")}"`,
-    )
+    .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
     .replace(/from\s+"lucide-react"/, `from "${LUCIDE}"`)
     .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
     .replace(/from\s+"@\/components\/patterns"/, `from "${patternsUrl}"`)
@@ -925,27 +863,15 @@ const rewriteSectionImports = (code) => {
     .replace(/from\s+"\.\/SectionTabPanel"/, `from "${sectionTabPanelUrl}"`)
     .replace(/from\s+"\.\/section-tabs"/, `from "${sectionTabsUrl}"`)
     .replace(/from\s+"\.\/section-helpers"/, `from "${sectionHelpersUrl}"`)
-    .replace(
-      /from\s+"@\/lib\/teamops-progress"/,
-      `from "${teamopsProgressUrl}"`,
-    )
-    .replace(
-      /from\s+"@\/lib\/swarm-structure-view"/,
-      `from "${swarmStructureViewUrl}"`,
-    )
+    .replace(/from\s+"@\/lib\/teamops-progress"/, `from "${teamopsProgressUrl}"`)
+    .replace(/from\s+"@\/lib\/swarm-structure-view"/, `from "${swarmStructureViewUrl}"`)
     .replace(/from\s+"@\/lib\/teamops"/, `from "${teamopsUrl}"`)
     .replace(/from\s+"@\/lib\/kanban"/, `from "${kanbanUrl}"`)
     .replace(/from\s+"@\/lib\/kanban-board"/, `from "${kanbanBoardUrl}"`)
     .replace(/from\s+"@\/lib\/subagents"/, `from "${subagentsUrl}"`)
     .replace(/from\s+"@\/lib\/inbox"/, `from "${inboxUrl}"`)
-    .replace(
-      /from\s+"@\/components\/teamops\/arena-panel"/,
-      `from "${arenaPanelUrl}"`,
-    )
-    .replace(
-      /from\s+"@\/components\/groups\/MentionComposer"/,
-      `from "${mentionComposerUrl}"`,
-    )
+    .replace(/from\s+"@\/components\/teamops\/arena-panel"/, `from "${arenaPanelUrl}"`)
+    .replace(/from\s+"@\/components\/groups\/MentionComposer"/, `from "${mentionComposerUrl}"`)
     .replace(
       /from\s+"@\/components\/primitives\/overlays\/ConfirmDialog"/,
       `from "${confirmDialogUrl}"`,
@@ -965,9 +891,7 @@ const localSectionUrl = (name) => {
     } catch {
       continue;
     }
-    const url = toUrl(
-      rewriteSectionImports(transpile(text, { jsx: ts.JsxEmit.ReactJSX })),
-    );
+    const url = toUrl(rewriteSectionImports(transpile(text, { jsx: ts.JsxEmit.ReactJSX })));
     localSectionUrls.set(name, url);
     return url;
   }
@@ -1059,8 +983,7 @@ test("the Team Ops board renders real cards in unmapped statuses instead of hidi
     items: tasks.filter((t) => t.status === c.id),
   }));
   const other = kanban.unmappedKanbanTasks(tasks);
-  const rendered =
-    columns.reduce((n, c) => n + c.items.length, 0) + other.length;
+  const rendered = columns.reduce((n, c) => n + c.items.length, 0) + other.length;
   assert.equal(rendered, 4, "every card reaches a rendered bucket");
   assert.deepEqual(
     columns.find((c) => c.id === "in_progress").items.map((t) => t.id),
@@ -1097,15 +1020,9 @@ test("the source no longer contains the bare '?' move-button glyph or the '??' a
     /<User className="size-3" aria-hidden="true" \/> \{t\.assignee\}/,
     "the assignee must be rendered with a real glyph, not a bare '??'",
   );
-  assert.match(
-    code,
-    /lucide|aria-label/,
-    "the controls must carry a glyph and a name",
-  );
+  assert.match(code, /lucide|aria-label/, "the controls must carry a glyph and a name");
   // Both move controls are named, and each name carries the card it acts on.
-  const moveButtons = [...code.matchAll(/aria-label=\{[^}]*Move[^}]*\}/g)].map(
-    (m) => m[0],
-  );
+  const moveButtons = [...code.matchAll(/aria-label=\{[^}]*Move[^}]*\}/g)].map((m) => m[0]);
   assert.ok(
     moveButtons.length >= 2,
     `both move buttons carry an aria-label, found ${moveButtons.length}`,
@@ -1168,22 +1085,10 @@ test("the swarm lifecycle verbs are locked while a request is in flight", () => 
   // `run-async` starts a background runner and `step` advances a scheduler
   // tick; a double-click on either previously did it twice.
   assert.match(code, /busySwarm/, "the swarm row needs an in-flight flag");
-  assert.match(
-    code,
-    /disabled=\{busy\}/,
-    "the lifecycle buttons must disable while in flight",
-  );
+  assert.match(code, /disabled=\{busy\}/, "the lifecycle buttons must disable while in flight");
   assert.match(code, /setBusySwarm\(id\)/);
-  assert.match(
-    code,
-    /setBusySwarm\(null\)/,
-    "the lock must be released in a finally",
-  );
-  assert.match(
-    code,
-    /if \(busySwarm\) return;/,
-    "a second press must be refused, not queued",
-  );
+  assert.match(code, /setBusySwarm\(null\)/, "the lock must be released in a finally");
+  assert.match(code, /if \(busySwarm\) return;/, "a second press must be refused, not queued");
 });
 
 test("an unrecognised swarm status is not given the full verb set", async () => {
@@ -1196,12 +1101,7 @@ test("an unrecognised swarm status is not given the full verb set", async () => 
   // cancel, so a brand-new terminal state offered "Run".
   assert.deepEqual(mod.swarmActions("awaiting_approval"), ["cancel"]);
   assert.deepEqual(mod.swarmActions(""), ["cancel"]);
-  assert.deepEqual(mod.swarmActions("planning"), [
-    "run-async",
-    "step",
-    "pause",
-    "cancel",
-  ]);
+  assert.deepEqual(mod.swarmActions("planning"), ["run-async", "step", "pause", "cancel"]);
 });
 
 test("every Team Ops read is inside an allSettled or its own try, so no list is silently empty", () => {
@@ -1224,12 +1124,12 @@ test("every Team Ops read is inside an allSettled or its own try, so no list is 
   // 500 blanked the group and swarm lists too.
   assert.match(
     body,
-    /Promise\.allSettled\(\[listGroups\(\), listWorkers\(\), listSwarms\(\), listJobs\(\)\]\)/,
+    /Promise\.allSettled\(\s*\[\s*listGroups\(\),\s*listWorkers\(\),\s*listSwarms\(\),\s*listJobs\(\),?\s*\]\s*\)/,
     "the groups/swarms/jobs reads must settle independently, so one failure cannot discard the rest",
   );
   assert.match(
     body,
-    /Promise\.allSettled\(\[executiveDigest\(\), companyKpis\(\)\]\)/,
+    /Promise\.allSettled\(\s*\[\s*executiveDigest\(\),\s*companyKpis\(\),?\s*\]\s*\)/,
     "the digest and KPI reads must settle independently too",
   );
   assert.match(
@@ -1255,10 +1155,7 @@ test("the section reports each read's own failure rather than one shared error",
   }
   // A tab count must not read 0 when nothing was measured.
   assert.match(code, /const tabCount = \(n: number, key: string\) =>/);
-  assert.match(
-    code,
-    /loading \? "…" : readErrors\[key\] \? "\?" : String\(n\)/,
-  );
+  assert.match(code, /loading \? "…" : readErrors\[key\] \? "\?" : String\(n\)/);
   // A KPI the server sent with no value rendered an EMPTY bold slot, next to
   // an invented name. Both are claims the server never made.
   assert.match(
@@ -1362,16 +1259,8 @@ test("SubagentsSection distinguishes a failed item read from an empty batch", ()
   assert.match(code, /Items could not be read/);
   assert.match(code, /batchStatusTone\(b\.status\)/);
   assert.match(code, /batchItemStatusTone\(it\.status\)/);
-  assert.match(
-    code,
-    /busyBatch/,
-    "a batch verb must be locked while in flight",
-  );
-  assert.match(
-    code,
-    /if \(busyBatch\) return;/,
-    "a second press must be refused, not queued",
-  );
+  assert.match(code, /busyBatch/, "a batch verb must be locked while in flight");
+  assert.match(code, /if \(busyBatch\) return;/, "a second press must be refused, not queued");
   // Scoped to the batch block AND tied to each handler: a loose search for
   // `disabled={busy}` would still match the sibling button and pass even if one
   // of them had lost its lock.
@@ -1384,9 +1273,7 @@ test("SubagentsSection distinguishes a failed item read from an empty batch", ()
     // and a literal `indexOf` then failed while the control it guards was still
     // present and still owned by its `<Btn`. The claim is "this verb is invoked
     // inside the per-batch handler", so that is what is matched.
-    const at = block.search(
-      new RegExp(`act\\(b,\\s*\\(\\)\\s*=>\\s*${verb}\\(`),
-    );
+    const at = block.search(new RegExp(`act\\(b,\\s*\\(\\)\\s*=>\\s*${verb}\\(`));
     assert.ok(at > 0, `expected the ${verb} control`);
     // Walk back to the opening `<Btn` that owns this handler.
     const open = block.lastIndexOf("<Btn", at);
@@ -1473,11 +1360,7 @@ test("MessagesSection distinguishes a failed room read from an empty room", () =
     "POST /groups/{name}/runs mints a new run per request; the control must be locked",
   );
   assert.match(code, /if \(!text \|\| startingRun\) return;/);
-  assert.match(
-    code,
-    /postingVerdict/,
-    "posting a verdict twice is two messages in the room log",
-  );
+  assert.match(code, /postingVerdict/, "posting a verdict twice is two messages in the room log");
   assert.match(
     code,
     /disabled=\{props\.postingVerdict\}/,
@@ -1587,7 +1470,9 @@ test("every details block is view-only by default and writes only on request", (
   for (const state of ["editingLinks", "editingGoals", "linkingProject", "cloneFormOpen"]) {
     assert.match(
       code,
-      new RegExp(`\\[${state}, set${state[0].toUpperCase()}${state.slice(1)}\\] = useState\\(false\\)`),
+      new RegExp(
+        `\\[${state}, set${state[0].toUpperCase()}${state.slice(1)}\\] = useState\\(false\\)`,
+      ),
       `${state} must default to closed — the block arrives as a details read`,
     );
   }
@@ -1627,8 +1512,11 @@ test("every details block is view-only by default and writes only on request", (
   );
   assert.match(code, /setProjectRead\(true\)/, "a successful read must record the answer");
   // A room switch closes every block — the next room never inherits the last.
-  assert.match(code, /setEditingLinks\(false\)[\s\S]{0,160}?setCloneFormOpen\(false\)/,
-    "the room-change effect must reset every edit gate");
+  assert.match(
+    code,
+    /setEditingLinks\(false\)[\s\S]{0,160}?setCloneFormOpen\(false\)/,
+    "the room-change effect must reset every edit gate",
+  );
 });
 
 test("the details pane's action forms are staged, not live", () => {
@@ -1688,10 +1576,26 @@ test("the room preview read is never cancelled by its own in-flight flag", () =>
     code.indexOf("const authoritativeStatus"),
   );
   assert.ok(slice.length > 0, "the preview slice must be found");
-  assert.match(slice, /useAsyncRead<MentionPreviewResponse>/, "the preview read goes through the shared hook");
-  assert.doesNotMatch(slice, /let cancelled/, "the site keeps no private cancelled flag — the hook owns it");
-  assert.match(slice, /deps: \[sel, draft\]/, "the read re-runs on the selection or the draft, nothing else");
-  assert.match(slice, /enabled: previewEnabled/, "the group/tokens guard gates the load, not an in-flight flag");
+  assert.match(
+    slice,
+    /useAsyncRead<MentionPreviewResponse>/,
+    "the preview read goes through the shared hook",
+  );
+  assert.doesNotMatch(
+    slice,
+    /let cancelled/,
+    "the site keeps no private cancelled flag — the hook owns it",
+  );
+  assert.match(
+    slice,
+    /deps: \[sel, draft\]/,
+    "the read re-runs on the selection or the draft, nothing else",
+  );
+  assert.match(
+    slice,
+    /enabled: previewEnabled/,
+    "the group/tokens guard gates the load, not an in-flight flag",
+  );
 });
 
 /* ══ 13. Recorded as CORRECT — pinned so they cannot silently regress ═══ */
@@ -1713,10 +1617,7 @@ test("the group auto-run control was already guarded, and stays guarded", () => 
   // the `runningGroup` lock from the start, and it must not be lost.
   const code = codeOnly(groupsSrc);
   assert.match(code, /runningGroup/);
-  assert.match(
-    code,
-    /disabled=\{!groupObjective\.trim\(\) \|\| runningGroup === g\.name\}/,
-  );
+  assert.match(code, /disabled=\{!groupObjective\.trim\(\) \|\| runningGroup === g\.name\}/);
 });
 
 test("the swarm blackboard keeps its post lock, sender gate and honest empty state", () => {
@@ -1750,12 +1651,12 @@ test("rendered: `enabled=false` says the Agents API is off by configuration, not
     /Agents API is disabled by configuration/,
     "the disabled state must name the configuration, in the Gateway's own terms",
   );
-  assert.match(text, /agents_api\.enabled=true/, "the render must carry the config key the Gateway named");
-  assert.doesNotMatch(
+  assert.match(
     text,
-    /Agent management is switched off/,
-    "the old vague copy must be gone",
+    /agents_api\.enabled=true/,
+    "the render must carry the config key the Gateway named",
   );
+  assert.doesNotMatch(text, /Agent management is switched off/, "the old vague copy must be gone");
 });
 
 test("rendered: `enabled=null` is 'not reported' — a failed /features read is not a config toggle", () => {

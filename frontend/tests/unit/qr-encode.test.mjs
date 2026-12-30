@@ -48,7 +48,8 @@ test("a longer payload picks a larger version and never shrinks", () => {
 });
 
 test("encoding is deterministic — the same string yields an identical matrix", () => {
-  const text = "alpha://connect?v=1&a=alpha-test&u=http://10.0.0.5:8001&e=1700000900&ep=3&k=secret-value";
+  const text =
+    "alpha://connect?v=1&a=alpha-test&u=http://10.0.0.5:8001&e=1700000900&ep=3&k=secret-value";
   const a = qr.encodeQr(text);
   const b = qr.encodeQr(text);
   assert.equal(a.version, b.version);
@@ -74,7 +75,10 @@ test("qrToSvgPath emits one merged run per horizontal dark segment", () => {
   // Far fewer commands than dark modules, because runs are merged.
   const darkModules = matrix.modules.flat().filter(Boolean).length;
   assert.ok(commands.length > 0);
-  assert.ok(commands.length < darkModules, `expected merged runs (${commands.length}) < modules (${darkModules})`);
+  assert.ok(
+    commands.length < darkModules,
+    `expected merged runs (${commands.length}) < modules (${darkModules})`,
+  );
   assert.ok(path.startsWith("M0 "));
 });
 

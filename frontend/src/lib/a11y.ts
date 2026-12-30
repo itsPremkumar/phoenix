@@ -146,7 +146,9 @@ function focusableStops(container: HTMLElement | null): HTMLElement[] {
     // `offsetParent` is null for `display:none`, but a fixed-position element
     // reports null too — so fall back to the rect for the `fixed` case.
     const isHidden =
-      el.offsetParent === null && getComputedStyle(el).position !== "fixed" && el.getClientRects().length === 0;
+      el.offsetParent === null &&
+      getComputedStyle(el).position !== "fixed" &&
+      el.getClientRects().length === 0;
     return !isHidden;
   });
 }

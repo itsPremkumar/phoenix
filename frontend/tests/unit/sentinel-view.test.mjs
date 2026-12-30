@@ -110,7 +110,7 @@ test("the page opens with PageHeader and groups its domains in PageTabs", () => 
   assert.match(section, /<SectionTabPanels<SentinelTab>/);
   assert.match(
     sectionTabs,
-    /<SectionTabPanel key=\{item\.id\} id=\{item\.id\} active=\{props\.activeId === item\.id\} baseId=\{props\.baseId\}>/,
+    /<SectionTabPanel\s+key=\{item\.id\}\s+id=\{item\.id\}\s+active=\{props\.activeId === item\.id\}\s+baseId=\{props\.baseId\}\s*>/,
   );
   assert.match(panelFrame, /role="tabpanel"/);
   assert.match(panelFrame, /const ids = pageTabIds\(props\.baseId, props\.id\);/);
@@ -473,7 +473,7 @@ test("no repair control is offered: the server refuses auto_heal and runs observ
 
 test("the safety model states observe-only: no repair, verification or revert", () => {
   assert.match(section, /performs no repair, verification or revert/);
-  assert.match(section, /escalated, never guessed at/);
+  assert.match(section, /escalated, never guessed\s+at/);
   // The old paragraph promised a checkpoint/bounded-fix/verify/revert cycle
   // the server does not have.
   assert.doesNotMatch(section, /checkpoints the files/);

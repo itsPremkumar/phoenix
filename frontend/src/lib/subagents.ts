@@ -1,4 +1,4 @@
-import { get, send, asList, pick } from "./http";
+import { asList, get, pick, send } from "./http";
 
 /**
  * The contract nested under a managed-subagent row.
@@ -166,42 +166,28 @@ export interface SubagentDef {
  * dropped rather than stringified: `"12"` is not a tool name, and rendering it
  * as one would put an un-callable chip in the tool list.
  */
-function asStringList(
-  s: Record<string, unknown>,
-  key: string,
-): string[] | null {
+function asStringList(s: Record<string, unknown>, key: string): string[] | null {
   const v = pick<unknown>(s, [key], null);
   if (!Array.isArray(v)) return null;
   return v.filter((x): x is string => typeof x === "string" && x !== "");
 }
 
 /** A count the server sent, or `null` — never a locally-invented default. */
-function asNumberOrNull(
-  s: Record<string, unknown>,
-  key: string,
-): number | null {
+function asNumberOrNull(s: Record<string, unknown>, key: string): number | null {
   const v = pick<unknown>(s, [key], null);
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
 /** A non-empty string the server sent, or `null` — never `""` as a fact. */
-function asStringOrNull(
-  s: Record<string, unknown>,
-  key: string,
-): string | null {
+function asStringOrNull(s: Record<string, unknown>, key: string): string | null {
   const v = pick<unknown>(s, [key], null);
   return typeof v === "string" && v !== "" ? v : null;
 }
 
 /** A nested object the server sent, or `null` for anything else. */
-function asRecordOrNull(
-  s: Record<string, unknown>,
-  key: string,
-): Record<string, unknown> | null {
+function asRecordOrNull(s: Record<string, unknown>, key: string): Record<string, unknown> | null {
   const v = pick<unknown>(s, [key], null);
-  return v && typeof v === "object" && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null;
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
 
 /**
@@ -210,14 +196,9 @@ function asRecordOrNull(
  * An unrecognised word (a newer Gateway's vocabulary) is not coerced into one
  * of the four known ones and certainly not into `live`.
  */
-function asLivenessOrNull(
-  s: Record<string, unknown>,
-  key: string,
-): SubagentLiveness | null {
+function asLivenessOrNull(s: Record<string, unknown>, key: string): SubagentLiveness | null {
   const v = pick<unknown>(s, [key], null);
-  return v === "live" || v === "stale" || v === "unknown" || v === "settled"
-    ? v
-    : null;
+  return v === "live" || v === "stale" || v === "unknown" || v === "settled" ? v : null;
 }
 
 /**
@@ -271,9 +252,7 @@ export async function listSubagentCatalog(): Promise<SubagentDef[]> {
           objective: asStringOrNull(contractRow, "objective"),
           role: String(pick(contractRow, ["role"], "")),
           instructions:
-            typeof contractRow["instructions"] === "string"
-              ? contractRow["instructions"]
-              : null,
+            typeof contractRow["instructions"] === "string" ? contractRow["instructions"] : null,
           timeoutSeconds: asNumberOrNull(contractRow, "timeout_seconds"),
         }
       : null;
@@ -284,8 +263,7 @@ export async function listSubagentCatalog(): Promise<SubagentDef[]> {
     // fields `subagent_json` always sends, so their presence identifies the
     // shape without guessing from a name.
     const managed = contract !== null || state !== "";
-    const objective =
-      asStringOrNull(s, "objective") ?? contract?.objective ?? null;
+    const objective = asStringOrNull(s, "objective") ?? contract?.objective ?? null;
     const legacyDescription = String(pick(s, ["description"], ""));
     const legacyPrompt =
       typeof pick<unknown>(s, ["system_prompt"], null) === "string"
@@ -311,10 +289,7 @@ export async function listSubagentCatalog(): Promise<SubagentDef[]> {
       // "inherit" on the server's behalf.
       model: String(pick(s, ["model"], "")),
       maxTurns: asNumberOrNull(s, "max_turns"),
-      timeoutSeconds:
-        asNumberOrNull(s, "timeout_seconds") ??
-        contract?.timeoutSeconds ??
-        null,
+      timeoutSeconds: asNumberOrNull(s, "timeout_seconds") ?? contract?.timeoutSeconds ?? null,
       enabled: typeof s["enabled"] === "boolean" ? s["enabled"] : null,
       source: String(pick(s, ["source"], "")) || (managed ? "managed" : ""),
       editable: typeof s["editable"] === "boolean" ? s["editable"] : false,
@@ -469,10 +444,7 @@ export async function spawnSubagent(
   });
 }
 
-export async function cancelSubagent(
-  id: string,
-  reason = "Cancelled from UI",
-): Promise<void> {
+export async function cancelSubagent(id: string, reason = "Cancelled from UI"): Promise<void> {
   await send(`/subagents/control/${encodeURIComponent(id)}/cancel`, "POST", {
     reason,
   });
@@ -492,9 +464,7 @@ export async function cancelSubagent(
  * Callers must render the rejection. `null` now means one thing only: the
  * server answered and reported no result.
  */
-export async function subagentResult(
-  id: string,
-): Promise<Record<string, unknown> | null> {
+export async function subagentResult(id: string): Promise<Record<string, unknown> | null> {
   const d = await get<Record<string, unknown>>(
     `/subagents/control/${encodeURIComponent(id)}/result`,
   );
@@ -503,8 +473,7 @@ export async function subagentResult(
   // (subagent_control.py:124). An explicit null `result` is therefore the
   // server's own "no deliverable" answer and nothing else — a payload without
   // that key IS the deliverable and is shown verbatim.
-  if (d && typeof d === "object" && "result" in d && d["result"] === null)
-    return null;
+  if (d && typeof d === "object" && "result" in d && d["result"] === null) return null;
   return d;
 }
 
@@ -527,16 +496,12 @@ export async function subagentResult(
  * The rule now: a status this build does not name gets the neutral tone and is
  * flagged as unrecognised, never the success colour.
  */
-export function subagentStatusTone(
-  status: string,
-): "green" | "amber" | "blue" | "red" | undefined {
+export function subagentStatusTone(status: string): "green" | "amber" | "blue" | "red" | undefined {
   if (status === "running") return "blue";
   if (status === "completed") return "green";
   if (["failed", "error", "stalled", "expired"].includes(status)) return "red";
-  if (["blocked", "waiting", "cancelled", "archived"].includes(status))
-    return "amber";
-  if (["created", "initializing", "ready", "recovering"].includes(status))
-    return "blue";
+  if (["blocked", "waiting", "cancelled", "archived"].includes(status)) return "amber";
+  if (["created", "initializing", "ready", "recovering"].includes(status)) return "blue";
   return undefined;
 }
 
@@ -563,12 +528,9 @@ export function isKnownSubagentStatus(status: string): boolean {
 }
 
 /** The same rule for a work batch, whose statuses the Gateway owns separately. */
-export function batchStatusTone(
-  status: string,
-): "green" | "amber" | "blue" | "red" | undefined {
+export function batchStatusTone(status: string): "green" | "amber" | "blue" | "red" | undefined {
   if (status === "running") return "blue";
-  if (["completed", "done", "succeeded", "success"].includes(status))
-    return "green";
+  if (["completed", "done", "succeeded", "success"].includes(status)) return "green";
   if (["failed", "error", "stalled", "expired"].includes(status)) return "red";
   if (["blocked", "cancelled", "partial"].includes(status)) return "amber";
   if (["pending", "queued", "created"].includes(status)) return "blue";

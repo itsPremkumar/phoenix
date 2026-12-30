@@ -49,14 +49,7 @@ export type TabCategory = "core" | "collaboration" | "operations" | "system";
  * pinned id-for-id in `app-shell-rail.test.mjs`.
  */
 export type RailGroup =
-  | "home"
-  | "agents"
-  | "work"
-  | "collaborate"
-  | "knowledge"
-  | "company"
-  | "platform"
-  | "settings";
+  "home" | "agents" | "work" | "collaborate" | "knowledge" | "company" | "platform" | "settings";
 
 /** The rail's groups, in the order the rail renders them. */
 export const RAIL_GROUPS: ReadonlyArray<{ id: RailGroup; label: string }> = [
@@ -466,7 +459,8 @@ export const VIEW_REGISTRY = [
     id: "execution-modes",
     label: "Execution modes",
     icon: Route,
-    blurb: "Arena, council, tier and orchestration modes - and which values the Gateway actually reports",
+    blurb:
+      "Arena, council, tier and orchestration modes - and which values the Gateway actually reports",
     category: "operations",
     isPrimary: false,
     tabOrder: 26,
@@ -477,7 +471,8 @@ export const VIEW_REGISTRY = [
     id: "harness-lab",
     label: "Harness Lab",
     icon: FlaskConical,
-    blurb: "Recursive harness improvement: candidate bundles, contrasts, the promotion ladder & budgets",
+    blurb:
+      "Recursive harness improvement: candidate bundles, contrasts, the promotion ladder & budgets",
     category: "system",
     isPrimary: false,
     tabOrder: 38,
@@ -637,9 +632,7 @@ export function workspaceViewUrl(
  * ignoring the click. So the allowed set is declared per view and every other
  * parameter is dropped on navigation.
  */
-export const WORKSPACE_VIEW_PARAMS: Readonly<
-  Partial<Record<WorkspaceView, readonly string[]>>
-> = {
+export const WORKSPACE_VIEW_PARAMS: Readonly<Partial<Record<WorkspaceView, readonly string[]>>> = {
   projects: ["project"],
   kanban: ["project", "assignee"],
   company: ["company", "panel"],

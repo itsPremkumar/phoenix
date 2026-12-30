@@ -1,6 +1,5 @@
 "use client";
 
-import type React from "react";
 import {
   Activity,
   AlertTriangle,
@@ -11,14 +10,15 @@ import {
   TimerOff,
   TriangleAlert,
 } from "lucide-react";
+import type React from "react";
 import { ErrorBox } from "@/components/ui";
-import { StatTile } from "./StatTile";
 import {
-  healthCountsFromRows,
-  measuredFleetHealthScore,
   type BotHealthRow,
   type FleetHealthSummary,
+  healthCountsFromRows,
+  measuredFleetHealthScore,
 } from "@/lib/bot-working-status";
+import { StatTile } from "./StatTile";
 
 /**
  * The fleet liveness strip: the server's own verdict about each bot, summed.
@@ -84,11 +84,7 @@ function Count(props: {
     <StatTile
       icon={props.icon}
       value={
-        reported ? (
-          props.value
-        ) : (
-          <span title="The Gateway did not report this counter">—</span>
-        )
+        reported ? props.value : <span title="The Gateway did not report this counter">—</span>
       }
       label={reported ? props.label : `${props.label} — not reported`}
       tone={props.tone}
@@ -141,10 +137,9 @@ export function BotLivenessStrip({
   // A score is only meaningful over measured heartbeats. With none in the
   // rows, the number the Gateway may still send (1.00 in the reported case) is
   // not shown at all - it would claim the heartbeat side was read.
-  const score = rowCounts
-    ? measuredFleetHealthScore(rows)
-    : overview.fleet_health_score;
-  const stalledNames = overview.stalled_workers?.map((w) => w.bot_name)
+  const score = rowCounts ? measuredFleetHealthScore(rows) : overview.fleet_health_score;
+  const stalledNames = overview.stalled_workers
+    ?.map((w) => w.bot_name)
     .filter((n): n is string => typeof n === "string" && n.length > 0);
   // Every row is accounted for: the grid has cells for healthy/stale/stalled/
   // dead/sleeping/idle, and anything else (paused, suspended, archived, or a
@@ -222,24 +217,18 @@ export function BotLivenessStrip({
           <Gauge className="size-3.5 opacity-60" />
           Fleet health score{" "}
           {score !== null ? (
-            <span className="font-semibold text-foreground">
-              {score.toFixed(2)}
-            </span>
+            <span className="font-semibold text-foreground">{score.toFixed(2)}</span>
           ) : rowCounts ? (
             <span title="No bot in this fleet reported a heartbeat, so a health score cannot be measured">
               not measurable
             </span>
           ) : (
-            <span title="The Gateway did not report a fleet health score">
-              not reported
-            </span>
+            <span title="The Gateway did not report a fleet health score">not reported</span>
           )}
         </span>
         {overview.timestamp && <span>· measured {overview.timestamp}</span>}
         {stalledNames && stalledNames.length > 0 && (
-          <span className="text-destructive">
-            · stalled: {stalledNames.join(", ")}
-          </span>
+          <span className="text-destructive">· stalled: {stalledNames.join(", ")}</span>
         )}
         {overview.stalled_workers === null && (s.stalled ?? 0) > 0 && (
           <span title="The Gateway did not report the stalled-worker detail list">

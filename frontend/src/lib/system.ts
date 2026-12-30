@@ -1,13 +1,13 @@
-import { get } from "./http";
-import { fetchConsoleStats } from "./workspace";
-import { fetchMemory } from "./memory";
-import { listCompanies } from "./company";
-import { listSkills } from "./skills";
-import { listScheduledTasks } from "./scheduled";
 import { channelStatus } from "./channels";
-import { watchdogDetail, parseFleetWorkers, observedReason, isWatching } from "./supervision";
+import { listCompanies } from "./company";
+import { get } from "./http";
 import { fetchMcpConfig } from "./mcp";
+import { fetchMemory } from "./memory";
 import { getCapabilities } from "./multimodal";
+import { listScheduledTasks } from "./scheduled";
+import { listSkills } from "./skills";
+import { isWatching, observedReason, parseFleetWorkers, watchdogDetail } from "./supervision";
+import { fetchConsoleStats } from "./workspace";
 
 export interface Probe {
   key: string;
@@ -29,7 +29,13 @@ export function probeReason(e: unknown): string {
   return "The Gateway gave no reason.";
 }
 
-async function runProbe<T>(key: string, label: string, blurb: string, fn: () => Promise<T>, summarize: (v: T) => string): Promise<Probe> {
+async function runProbe<T>(
+  key: string,
+  label: string,
+  blurb: string,
+  fn: () => Promise<T>,
+  summarize: (v: T) => string,
+): Promise<Probe> {
   const started = Date.now();
   try {
     const v = await fn();
@@ -108,34 +114,86 @@ export async function probeAll(): Promise<Probe[]> {
     }))
     .catch(() => null);
   return Promise.all([
-    runProbe("gateway", "Gateway", "Core API answering", async () => {
-      if (!feats) throw new Error("Server not reachable");
-      return true;
-    }, () => "online"),
-    runProbe("agentsApi", "Custom agents API", "Agent builder endpoints", async () => {
-      if (!feats) throw notReported("agents_api.enabled");
-      if (feats.agentsApi === null) throw notReported("agents_api.enabled");
-      if (!feats.agentsApi) throw new Error("Switched off (agents_api.enabled=false)");
-      return true;
-    }, () => "enabled"),
-    runProbe("browser", "Live browser", "Agent drives a real browser tab", async () => {
-      if (!feats) throw notReported("browser_control.enabled");
-      if (feats.browserControl === null) throw notReported("browser_control.enabled");
-      if (!feats.browserControl) throw new Error("browser_control.enabled=false — no live browser routes on this Gateway");
-      return true;
-    }, () => "available"),
-    runProbe("webResearch", "Web research", "Agent searches and reads public web pages", async () => {
-      if (!feats) throw notReported("web_search.enabled and web_read.enabled");
-      if (feats.webSearch === null || feats.webRead === null)
-        throw notReported("web_search.enabled and web_read.enabled");
-      if (!feats.webSearch)
-        throw new Error("web_search.enabled=false — set `tools.web = true`; if toolsets are restricted, include `web` in `tools.enabled_toolsets`; then restart the Gateway");
-      return feats.webRead;
-    }, (canRead) => canRead ? "search and page reading enabled" : "search enabled; page reading disabled"),
-    runProbe("database", "History & usage", "SQL-backed runs, tokens, cost", async () => fetchConsoleStats(), (s) => `${s.runs} runs • ${s.threads} chats`),
-    runProbe("memory", "Memory", "Facts the agent remembers", async () => fetchMemory(), (m) => `${m.facts.length} ${m.facts.length === 1 ? "fact" : "facts"}`),
-    runProbe("skills", "Skills", "Toggleable abilities", async () => listSkills(), (s) => `${s.length} ${s.length === 1 ? "skill" : "skills"}`),
-    runProbe("scheduled", "Scheduler", "Recurring background work", async () => listScheduledTasks(), (t) => `${t.length} ${t.length === 1 ? "schedule" : "schedules"}`),
+    runProbe(
+      "gateway",
+      "Gateway",
+      "Core API answering",
+      async () => {
+        if (!feats) throw new Error("Server not reachable");
+        return true;
+      },
+      () => "online",
+    ),
+    runProbe(
+      "agentsApi",
+      "Custom agents API",
+      "Agent builder endpoints",
+      async () => {
+        if (!feats) throw notReported("agents_api.enabled");
+        if (feats.agentsApi === null) throw notReported("agents_api.enabled");
+        if (!feats.agentsApi) throw new Error("Switched off (agents_api.enabled=false)");
+        return true;
+      },
+      () => "enabled",
+    ),
+    runProbe(
+      "browser",
+      "Live browser",
+      "Agent drives a real browser tab",
+      async () => {
+        if (!feats) throw notReported("browser_control.enabled");
+        if (feats.browserControl === null) throw notReported("browser_control.enabled");
+        if (!feats.browserControl)
+          throw new Error("browser_control.enabled=false — no live browser routes on this Gateway");
+        return true;
+      },
+      () => "available",
+    ),
+    runProbe(
+      "webResearch",
+      "Web research",
+      "Agent searches and reads public web pages",
+      async () => {
+        if (!feats) throw notReported("web_search.enabled and web_read.enabled");
+        if (feats.webSearch === null || feats.webRead === null)
+          throw notReported("web_search.enabled and web_read.enabled");
+        if (!feats.webSearch)
+          throw new Error(
+            "web_search.enabled=false — set `tools.web = true`; if toolsets are restricted, include `web` in `tools.enabled_toolsets`; then restart the Gateway",
+          );
+        return feats.webRead;
+      },
+      (canRead) =>
+        canRead ? "search and page reading enabled" : "search enabled; page reading disabled",
+    ),
+    runProbe(
+      "database",
+      "History & usage",
+      "SQL-backed runs, tokens, cost",
+      async () => fetchConsoleStats(),
+      (s) => `${s.runs} runs • ${s.threads} chats`,
+    ),
+    runProbe(
+      "memory",
+      "Memory",
+      "Facts the agent remembers",
+      async () => fetchMemory(),
+      (m) => `${m.facts.length} ${m.facts.length === 1 ? "fact" : "facts"}`,
+    ),
+    runProbe(
+      "skills",
+      "Skills",
+      "Toggleable abilities",
+      async () => listSkills(),
+      (s) => `${s.length} ${s.length === 1 ? "skill" : "skills"}`,
+    ),
+    runProbe(
+      "scheduled",
+      "Scheduler",
+      "Recurring background work",
+      async () => listScheduledTasks(),
+      (t) => `${t.length} ${t.length === 1 ? "schedule" : "schedules"}`,
+    ),
     // Count CONNECTED LINKS, never the roster size. `/api/channels` returns all
     // ten supported platforms with `{enabled:false, running:false}` on a default
     // install, so the old `${c.length} running` rendered a green "10 running"
@@ -152,9 +210,16 @@ export async function probeAll(): Promise<Probe[]> {
         const connected = c.filter((ch) => ch.connected);
         if (connected.length === 0) return "none connected";
         return `${connected.length} connected`;
-      }
+      },
     ),
-    runProbe("mcp", "App connections (MCP)", "External tool servers", async () => fetchMcpConfig(), (s) => (s.length === 0 ? "none added" : `${s.length} ${s.length === 1 ? "server" : "servers"}`)),
+    runProbe(
+      "mcp",
+      "App connections (MCP)",
+      "External tool servers",
+      async () => fetchMcpConfig(),
+      (s) =>
+        s.length === 0 ? "none added" : `${s.length} ${s.length === 1 ? "server" : "servers"}`,
+    ),
     // `fetchFleetWorkers` (the strict reader) rather than `supervisionFleet`, so
     // a failed read rejects with the Gateway's own reason instead of arriving as
     // a `null` the probe then has to describe in words of its own. The detail is
@@ -174,7 +239,11 @@ export async function probeAll(): Promise<Probe[]> {
       "Worker health + self-heal",
       async () => {
         const body = await get<unknown>("/supervision/fleet");
-        return { workers: parseFleetWorkers(body), reason: observedReason(body), watching: isWatching(body) };
+        return {
+          workers: parseFleetWorkers(body),
+          reason: observedReason(body),
+          watching: isWatching(body),
+        };
       },
       ({ workers, reason, watching }) => {
         const detail = watchdogDetail(workers);
@@ -219,7 +288,8 @@ export async function probeAll(): Promise<Probe[]> {
           throw new Error("voice.enabled=false — switched off by configuration");
         }
         const t3 = (cap: string) =>
-          report.rows.find((r) => r.capability === cap && r.tier === "T3")?.status ?? "not_installed";
+          report.rows.find((r) => r.capability === cap && r.tier === "T3")?.status ??
+          "not_installed";
         const stt = t3("stt") === "available";
         const tts = t3("tts") === "available";
         if (stt && tts) return "local STT + TTS ready";
@@ -228,8 +298,7 @@ export async function probeAll(): Promise<Probe[]> {
         // Enabled but nothing usable: name the command that fixes it, so the row
         // is actionable rather than merely red.
         throw new Error("no local speech models installed — run `make voice-setup`");
-      }
+      },
     ),
   ]);
 }
-

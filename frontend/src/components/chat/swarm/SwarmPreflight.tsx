@@ -37,10 +37,7 @@ const PROMPT_PREVIEW_LENGTH = 140;
 
 /** The catalog's label for a topology, or the raw value when undeclared. */
 function topologyLabel(mode: string): string {
-  return (
-    chatModesByGroup("swarm").find((candidate) => candidate.value === mode)
-      ?.label ?? mode
-  );
+  return chatModesByGroup("swarm").find((candidate) => candidate.value === mode)?.label ?? mode;
 }
 
 /** The worker ceiling in words; `0` is automatic, never zero workers. */
@@ -58,11 +55,7 @@ function promptPreview(prompt: string): string {
     : goal;
 }
 
-export function SwarmPreflight({
-  prompt,
-  mode,
-  concurrency,
-}: SwarmPreflightProps) {
+export function SwarmPreflight({ prompt, mode, concurrency }: SwarmPreflightProps) {
   const goal = prompt.trim();
   return (
     <div
@@ -71,10 +64,7 @@ export function SwarmPreflight({
       aria-label="Swarm send preflight"
       data-swarm-preflight
     >
-      <Network
-        className="size-3.5 shrink-0 text-agent-accent-1"
-        aria-hidden="true"
-      />
+      <Network className="size-3.5 shrink-0 text-agent-accent-1" aria-hidden="true" />
       <span className="font-medium text-agent-ink-primary">Swarm send</span>
       <span aria-hidden="true">·</span>
       <span>{topologyLabel(mode)} topology</span>
@@ -84,10 +74,7 @@ export function SwarmPreflight({
       <span className="text-agent-status-attention">
         multi-agent send, costlier than one answer
       </span>
-      <span
-        className="w-full truncate text-agent-ink-tertiary"
-        title={goal || undefined}
-      >
+      <span className="w-full truncate text-agent-ink-tertiary" title={goal || undefined}>
         Will run: {promptPreview(prompt)}
       </span>
     </div>

@@ -49,7 +49,10 @@ export function pick(obj, keys, fallback) {
 `;
 const httpUrl = toDataUrl(httpStub);
 
-const code = transpile(read("../../src/lib/channels.ts")).replace(/from\s+"\.\/http"/, `from "${httpUrl}"`);
+const code = transpile(read("../../src/lib/channels.ts")).replace(
+  /from\s+"\.\/http"/,
+  `from "${httpUrl}"`,
+);
 const { channelStatus, listProviders } = await import(toDataUrl(code));
 
 /* ══ 1. The master switch is no longer discarded ════════════════════════ */
@@ -57,7 +60,11 @@ const { channelStatus, listProviders } = await import(toDataUrl(code));
 test("listProviders reports the subsystem as DISABLED, not as an empty catalog", async () => {
   // This is the live default-install response.
   const catalog = await listProviders();
-  assert.equal(catalog.enabled, false, "the switch is the reason the list is empty and must survive the read");
+  assert.equal(
+    catalog.enabled,
+    false,
+    "the switch is the reason the list is empty and must survive the read",
+  );
   assert.deepEqual(catalog.providers, []);
 });
 
@@ -69,7 +76,9 @@ test("a switch that is on is distinguished from one that was never reported", as
   );
   const url2 = toDataUrl(httpStub2);
   const mod2 = await import(
-    toDataUrl(transpile(read("../../src/lib/channels.ts")).replace(/from\s+"\.\/http"/, `from "${url2}"`))
+    toDataUrl(
+      transpile(read("../../src/lib/channels.ts")).replace(/from\s+"\.\/http"/, `from "${url2}"`),
+    )
   );
   const catalog = await mod2.listProviders();
   assert.equal(catalog.enabled, true);
@@ -82,9 +91,17 @@ test("an omitted enabled field is unknown, never guessed to either value", async
     'if (path === "/channels/providers") return { providers: [] };',
   );
   const url = toDataUrl(stub);
-  const mod = await import(toDataUrl(transpile(read("../../src/lib/channels.ts")).replace(/from\s+"\.\/http"/, `from "${url}"`)));
+  const mod = await import(
+    toDataUrl(
+      transpile(read("../../src/lib/channels.ts")).replace(/from\s+"\.\/http"/, `from "${url}"`),
+    )
+  );
   const catalog = await mod.listProviders();
-  assert.equal(catalog.enabled, null, "the Gateway said nothing; the client must not invent a switch state");
+  assert.equal(
+    catalog.enabled,
+    null,
+    "the Gateway said nothing; the client must not invent a switch state",
+  );
 });
 
 test("a disabled subsystem is still a real, non-failing read", async () => {
@@ -106,7 +123,11 @@ test("the live roster is 10 channels with none running", async () => {
 
 test("ChannelsSection does not head a non-running roster with 'Running channels'", () => {
   const src = read("../../src/components/sections/ChannelsSection.tsx");
-  assert.doesNotMatch(src, />Running channels \(\{/, "the heading must not present the total count as a running count");
+  assert.doesNotMatch(
+    src,
+    />Running channels \(\{/,
+    "the heading must not present the total count as a running count",
+  );
   // It must state the running count separately, and disclose a zero.
   assert.match(src, /runningChannels/);
   assert.match(src, /is running|None of these/);
@@ -114,7 +135,11 @@ test("ChannelsSection does not head a non-running roster with 'Running channels'
 
 test("ChannelsSection keeps the switch and renders a disabled catalog with its reason", () => {
   const src = read("../../src/components/sections/ChannelsSection.tsx");
-  assert.match(src, /providerCatalog\.enabled === false/, "an empty catalog with the switch off must say 'switched off'");
+  assert.match(
+    src,
+    /providerCatalog\.enabled === false/,
+    "an empty catalog with the switch off must say 'switched off'",
+  );
   assert.match(src, /switched off/i, "the reason the list is empty must be named");
 });
 
@@ -124,7 +149,11 @@ test("ChannelsSection disables the connect control while a connect is in flight"
   const src = read("../../src/components/sections/ChannelsSection.tsx");
   assert.match(src, /runAction\(busyKey\("connect", providerId\), async \(\) =>/);
   const runner = src.slice(src.indexOf("const runAction"), src.indexOf("const onActivate"));
-  assert.match(runner, /if \(!beginAction\(key\)\) return;/, "the shared action runner must synchronously refuse a second click of the same action");
+  assert.match(
+    runner,
+    /if \(!beginAction\(key\)\) return;/,
+    "the shared action runner must synchronously refuse a second click of the same action",
+  );
   // The busy lock is one of the reasons the control is disabled; a provider the
   // server reports as non-connectable is another, so the assertion pins the
   // busy guard without forbidding the second honest reason.
@@ -136,24 +165,51 @@ test("the busy lock is per action, not one global flag", () => {
   // The old `isBusy` ignored its key (`busyAction !== null`), so one request
   // disabled every control on the page. The lock now answers for its own key.
   const src = read("../../src/components/sections/ChannelsSection.tsx");
-  assert.match(src, /const isBusy = \(key: string\) => busyActions\[key\] === true;/, "isBusy must compare the key");
+  assert.match(
+    src,
+    /const isBusy = \(key: string\) => busyActions\[key\] === true;/,
+    "isBusy must compare the key",
+  );
   assert.doesNotMatch(src, /busyAction !== null/, "no control may render from a global busy flag");
-  assert.match(src, /const beginAction = \(key: string\): boolean => \{/, "the synchronous lock is keyed");
-  assert.match(src, /if \(busyRef\.current\[key\]\) return false;/, "a second click of the SAME action is refused");
+  assert.match(
+    src,
+    /const beginAction = \(key: string\): boolean => \{/,
+    "the synchronous lock is keyed",
+  );
+  assert.match(
+    src,
+    /if \(busyRef\.current\[key\]\) return false;/,
+    "a second click of the SAME action is refused",
+  );
 });
 
 test("restart and unlink hold the same lock as connect", () => {
   // Same defect class in the same section: a second restart POSTs twice, and a
   // second DELETE for a link the server already removed 404s.
   const src = read("../../src/components/sections/ChannelsSection.tsx");
-  assert.match(src, /runAction\(busyKey\("restart", name\), async \(\) =>/, "restart must use its action-specific lock");
-  assert.match(src, /runAction\(busyKey\("unplug", connectionId\), async \(\) =>/, "unlink must use its action-specific lock");
+  assert.match(
+    src,
+    /runAction\(busyKey\("restart", name\), async \(\) =>/,
+    "restart must use its action-specific lock",
+  );
+  assert.match(
+    src,
+    /runAction\(busyKey\("unplug", connectionId\), async \(\) =>/,
+    "unlink must use its action-specific lock",
+  );
   assert.match(src, /const onRestart = async/);
   assert.match(src, /const onDisconnect = async/);
   const runner = src.slice(src.indexOf("const runAction"), src.indexOf("const onActivate"));
-  assert.match(runner, /await work\(\);\s*await load\(\);/, "the shared runner must re-read after a confirmed action");
+  assert.match(
+    runner,
+    /await work\(\);\s*await load\(\);/,
+    "the shared runner must re-read after a confirmed action",
+  );
   const restart = src.slice(src.indexOf("const onRestart"), src.indexOf("const onDisconnect"));
   assert.match(restart, /restartChannel\(name\)/);
-  const unplug = src.slice(src.indexOf("const onDisconnect"), src.indexOf("const onSaveRuntimeConfig"));
+  const unplug = src.slice(
+    src.indexOf("const onDisconnect"),
+    src.indexOf("const onSaveRuntimeConfig"),
+  );
   assert.match(unplug, /disconnectConnection\(connectionId\)/);
 });

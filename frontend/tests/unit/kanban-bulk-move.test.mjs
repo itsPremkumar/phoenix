@@ -14,7 +14,10 @@ const component = readFileSync(
   new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url),
   "utf8",
 );
-const move = component.slice(component.indexOf("const move = async"), component.indexOf("const loadRecurring"));
+const move = component.slice(
+  component.indexOf("const move = async"),
+  component.indexOf("const loadRecurring"),
+);
 const bulkMove = component.slice(
   component.indexOf('aria-label="Bulk move selection"'),
   component.indexOf('aria-label="Bulk set company"'),
@@ -44,9 +47,5 @@ test("the bulk move collects every reported failure into its summary", () => {
     /move\(card, to, \(reason\) =>\s*failed\.push\(/,
     "each card's move reports into the bulk summary",
   );
-  assert.match(
-    bulkMove,
-    /failed\.slice\(0, 3\)/,
-    "the summary names the cards that failed",
-  );
+  assert.match(bulkMove, /failed\.slice\(0, 3\)/, "the summary names the cards that failed");
 });

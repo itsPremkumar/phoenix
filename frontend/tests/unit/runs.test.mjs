@@ -13,7 +13,9 @@ import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs"
 const stubUrl = controllableHttpStubUrl();
 
 const runUsage = await import(moduleUrl("run-usage"));
-const runs = await import(moduleUrl("runs", { stubs: { "./http": stubUrl, "./run-usage": moduleUrl("run-usage") } }));
+const runs = await import(
+  moduleUrl("runs", { stubs: { "./http": stubUrl, "./run-usage": moduleUrl("run-usage") } })
+);
 const { setHttpHandler } = await import(stubUrl);
 
 test("run usage projection is shared and preserves absent totals", () => {
@@ -64,7 +66,14 @@ test("listThreadRuns keeps every token field the Gateway reports", async () => {
         message_count: 4,
         stop_reason: null,
         error: null,
-        token_usage_by_model: { "vendor/model-a": { input_tokens: 100, output_tokens: 20, total_tokens: 120, cache_read_tokens: 40 } },
+        token_usage_by_model: {
+          "vendor/model-a": {
+            input_tokens: 100,
+            output_tokens: 20,
+            total_tokens: 120,
+            cache_read_tokens: 40,
+          },
+        },
       },
     ];
   });
@@ -75,20 +84,27 @@ test("listThreadRuns keeps every token field the Gateway reports", async () => {
   assert.equal(list[0].llm_call_count, 2);
   assert.equal(list[0].message_count, 4);
   assert.deepEqual(list[0].token_usage_by_model, {
-    "vendor/model-a": { input_tokens: 100, output_tokens: 20, total_tokens: 120, cache_read_tokens: 40 },
+    "vendor/model-a": {
+      input_tokens: 100,
+      output_tokens: 20,
+      total_tokens: 120,
+      cache_read_tokens: 40,
+    },
   });
 });
 
 test("listThreadRuns maps the Rust API state and token field names", async () => {
-  setHttpHandler(() => [{
-    id: "run-rust",
-    thread_id: "t-1",
-    state: "completed",
-    tokens_in: 12,
-    tokens_out: 8,
-    ended_at: "2026-10-24T00:01:00Z",
-    created_at: "2026-10-24T00:00:00Z",
-  }]);
+  setHttpHandler(() => [
+    {
+      id: "run-rust",
+      thread_id: "t-1",
+      state: "completed",
+      tokens_in: 12,
+      tokens_out: 8,
+      ended_at: "2026-10-24T00:01:00Z",
+      created_at: "2026-10-24T00:00:00Z",
+    },
+  ]);
   const [run] = await runs.listThreadRuns("t-1");
   assert.equal(run.run_id, "run-rust");
   assert.equal(run.status, "completed");
@@ -122,7 +138,9 @@ test("run inspection uses the Rust API run routes", async () => {
 });
 
 test("an older Gateway that omits token totals maps them to unknown, not zero", async () => {
-  setHttpHandler(() => [{ run_id: "r-legacy", thread_id: "t-1", status: "success", created_at: "x" }]);
+  setHttpHandler(() => [
+    { run_id: "r-legacy", thread_id: "t-1", status: "success", created_at: "x" },
+  ]);
 
   const [run] = await runs.listThreadRuns("t-1");
   assert.equal(run.total_tokens, null);
@@ -130,7 +148,9 @@ test("an older Gateway that omits token totals maps them to unknown, not zero", 
   assert.equal(run.llm_call_count, null);
   assert.equal(run.token_usage_by_model, null);
   // A real zero stays a real zero — only absent fields become null.
-  setHttpHandler(() => [{ run_id: "r-zero", thread_id: "t-1", status: "success", total_tokens: 0, llm_call_count: 0 }]);
+  setHttpHandler(() => [
+    { run_id: "r-zero", thread_id: "t-1", status: "success", total_tokens: 0, llm_call_count: 0 },
+  ]);
   const [zero] = await runs.listThreadRuns("t-1");
   assert.equal(zero.total_tokens, 0);
   assert.equal(zero.llm_call_count, 0);
@@ -161,24 +181,26 @@ test("run event retrieval maps the Rust event fields and accepts the relay alias
   const paths = [];
   setHttpHandler((path) => {
     paths.push(path);
-    return { data: [
-      {
-        seq: 7,
-        kind: "run.error",
-        severity: "error",
-        message: "model call failed",
-        payload: { task_id: "task-7", provider: "local" },
-        created_at: "2026-01-01T00:00:00Z",
-      },
-      {
-        seq: 8,
-        event_type: "llm.ai.response",
-        category: "message",
-        content: { type: "ai", content: "answer" },
-        metadata: { task_id: "task-8" },
-        created_at: "2026-01-01T00:00:01Z",
-      },
-    ] };
+    return {
+      data: [
+        {
+          seq: 7,
+          kind: "run.error",
+          severity: "error",
+          message: "model call failed",
+          payload: { task_id: "task-7", provider: "local" },
+          created_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          seq: 8,
+          event_type: "llm.ai.response",
+          category: "message",
+          content: { type: "ai", content: "answer" },
+          metadata: { task_id: "task-8" },
+          created_at: "2026-01-01T00:00:01Z",
+        },
+      ],
+    };
   });
 
   const page = await runs.fetchRunEventsPage("thread-1", "run-1", {
@@ -190,7 +212,7 @@ test("run event retrieval maps the Rust event fields and accepts the relay alias
 
   assert.equal(
     paths[0],
-    "/threads/thread-1/runs/run-1/events?limit=25&event_types=run.error,llm.error&task_id=task-7&after_seq=4"
+    "/threads/thread-1/runs/run-1/events?limit=25&event_types=run.error,llm.error&task_id=task-7&after_seq=4",
   );
   assert.deepEqual(page.events, [
     {
@@ -216,10 +238,19 @@ test("run event retrieval maps the Rust event fields and accepts the relay alias
 });
 
 test("an explicit null event content stays null while an omitted field can use the message alias", async () => {
-  setHttpHandler(() => ({ data: [
-    { seq: 1, event_type: "run.start", category: "trace", content: null, metadata: {}, created_at: null },
-    { seq: 2, kind: "agent.progress", severity: "info", message: "legacy payload", payload: {} },
-  ] }));
+  setHttpHandler(() => ({
+    data: [
+      {
+        seq: 1,
+        event_type: "run.start",
+        category: "trace",
+        content: null,
+        metadata: {},
+        created_at: null,
+      },
+      { seq: 2, kind: "agent.progress", severity: "info", message: "legacy payload", payload: {} },
+    ],
+  }));
 
   const page = await runs.fetchRunEventsPage("thread-1", "run-1");
   assert.equal(page.events[0].content, null);
@@ -287,7 +318,7 @@ test("the errors-only read asks the server for the failure-bearing event types",
   // the Gateway decodes before splitting on ",".
   assert.equal(
     paths[0],
-    "/threads/t-1/runs/r-1/events?limit=100&event_types=run.error,llm.error,subagent.end,middleware%3Asafety_termination,middleware%3Aloop_detection&task_id=task-7"
+    "/threads/t-1/runs/r-1/events?limit=100&event_types=run.error,llm.error,subagent.end,middleware%3Asafety_termination,middleware%3Aloop_detection&task_id=task-7",
   );
 });
 
@@ -336,23 +367,43 @@ test("severity separates failures from interventions from ordinary steps", () =>
   assert.equal(runs.runEventSeverity(ev("subagent.end", { status: "timed_out" })), "error");
   assert.equal(runs.runEventSeverity(ev("subagent.end", { status: "cancelled" })), "warn");
   assert.equal(runs.runEventSeverity(ev("subagent.end", { status: "completed" })), "info");
-  assert.equal(runs.runEventSeverity(ev("middleware:safety_termination", { action: "suppress_tool_calls" })), "warn");
-  assert.equal(runs.runEventSeverity(ev("middleware:loop_detection", { action: "hard_stop" })), "error");
+  assert.equal(
+    runs.runEventSeverity(ev("middleware:safety_termination", { action: "suppress_tool_calls" })),
+    "warn",
+  );
+  assert.equal(
+    runs.runEventSeverity(ev("middleware:loop_detection", { action: "hard_stop" })),
+    "error",
+  );
   assert.equal(runs.runEventSeverity(ev("middleware:loop_detection", { action: "warn" })), "warn");
   assert.equal(runs.runEventSeverity(ev("llm.ai.response", { content: "hi" })), "info");
 
   // The errors-only predicate is exactly severity === "error".
   assert.equal(runs.isRunIssueEvent(ev("subagent.end", { status: "completed" })), false);
   assert.equal(runs.isRunIssueEvent(ev("subagent.end", { status: "failed" })), true);
-  assert.equal(runs.isRunIssueEvent(ev("middleware:loop_detection", { action: "hard_stop" })), true);
+  assert.equal(
+    runs.isRunIssueEvent(ev("middleware:loop_detection", { action: "hard_stop" })),
+    true,
+  );
 });
 
 test("event summaries are bounded one-liners", () => {
-  const ev = (content) => ({ seq: 1, event_type: "llm.ai.response", category: "message", content, metadata: {}, created_at: null, task_id: null });
+  const ev = (content) => ({
+    seq: 1,
+    event_type: "llm.ai.response",
+    category: "message",
+    content,
+    metadata: {},
+    created_at: null,
+    task_id: null,
+  });
 
   assert.equal(runs.summarizeRunEvent(ev("plain error text")), "plain error text");
   assert.equal(runs.summarizeRunEvent(ev({ text: "multi\n  line" })), "multi line");
-  assert.equal(runs.summarizeRunEvent(ev({ tool_calls: [{ name: "write_file" }, { name: "bash" }] })), "tool call: write_file, bash");
+  assert.equal(
+    runs.summarizeRunEvent(ev({ tool_calls: [{ name: "write_file" }, { name: "bash" }] })),
+    "tool call: write_file, bash",
+  );
   const long = runs.summarizeRunEvent(ev("x".repeat(500)), 40);
   assert.equal(long.length, 41);
   assert.match(long, /^x{40}…$/);
@@ -375,8 +426,22 @@ test("fetchRunUsage maps per-model and per-call usage, preserving absent cost", 
       subagent_tokens: 580,
       middleware_tokens: 0,
       by_model: [
-        { model: "vendor/model-a", input_tokens: 600, output_tokens: 100, total_tokens: 700, cache_read_tokens: 40, cost: 0.0042 },
-        { model: "vendor/unpriced", input_tokens: 0, output_tokens: 0, total_tokens: 0, cache_read_tokens: null, cost: null },
+        {
+          model: "vendor/model-a",
+          input_tokens: 600,
+          output_tokens: 100,
+          total_tokens: 700,
+          cache_read_tokens: 40,
+          cost: 0.0042,
+        },
+        {
+          model: "vendor/unpriced",
+          input_tokens: 0,
+          output_tokens: 0,
+          total_tokens: 0,
+          cache_read_tokens: null,
+          cost: null,
+        },
       ],
       by_model_source: "per_model",
       calls: [
@@ -438,7 +503,12 @@ test("fetchRunUsage maps per-model and per-call usage, preserving absent cost", 
 });
 
 test("an unpriced or unreadable usage payload never becomes zero", async () => {
-  setHttpHandler(() => ({ run_id: "r-1", thread_id: "t-1", by_model_source: "unavailable", calls_complete: false }));
+  setHttpHandler(() => ({
+    run_id: "r-1",
+    thread_id: "t-1",
+    by_model_source: "unavailable",
+    calls_complete: false,
+  }));
 
   const usage = await runs.fetchRunUsage("t-1", "r-1");
   assert.equal(usage.total_tokens, null);

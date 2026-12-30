@@ -15,15 +15,15 @@ import {
   CircleDashed,
   CircleSlash,
   HelpCircle,
+  type LucideIcon,
   OctagonAlert,
   XCircle,
-  type LucideIcon,
 } from "lucide-react";
-import type { ToolStatusState } from "./tool-status";
 import type { ApexChipTone } from "./apex";
-
 /** The Tailwind accent tones used by cards, chips and dots. */
 import type { Tone } from "./tone";
+import type { ToolStatusState } from "./tool-status";
+
 export type { Tone };
 
 /** Tone → text colour (icon + label accent). */

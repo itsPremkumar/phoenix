@@ -48,7 +48,10 @@ test("evaluateBudget accepts growth within tolerance and flags overruns", () => 
     budget,
   );
   // 160 <= 150 + 10: tolerated. Missing chunks are reported, not failures.
-  assert.deepEqual(within.overages.map((o) => o.name), []);
+  assert.deepEqual(
+    within.overages.map((o) => o.name),
+    [],
+  );
   assert.ok(within.rows.some((r) => r.name === "react.js" && r.status === "gone"));
 
   const over = evaluateBudget(
@@ -61,9 +64,12 @@ test("evaluateBudget accepts growth within tolerance and flags overruns", () => 
 test("evaluateBudget flags a new chunk with no budget entry", () => {
   const result = evaluateBudget(
     collectSizes([{ name: "brand-new-aaaaaaaa.js", bytes: 1, gzip: 1 }]),
-    { ...budget, chunks: {} , total_js: 10_000 },
+    { ...budget, chunks: {}, total_js: 10_000 },
   );
-  assert.deepEqual(result.overages.map((o) => [o.name, o.status]), [["brand-new.js", "new"]]);
+  assert.deepEqual(
+    result.overages.map((o) => [o.name, o.status]),
+    [["brand-new.js", "new"]],
+  );
 });
 
 test("evaluateBudget flags total JS and CSS overruns", () => {
@@ -73,7 +79,15 @@ test("evaluateBudget flags total JS and CSS overruns", () => {
       { name: "b-aaaaaaaa.js", bytes: 200, gzip: 1 },
       { name: "c-aaaaaaaa.css", bytes: 100, gzip: 1 },
     ]),
-    { tolerance_bytes: 0, total_js: 399, total_css: 99, chunks: { "a.js": 200, "b.js": 200, "c.css": 100 } },
+    {
+      tolerance_bytes: 0,
+      total_js: 399,
+      total_css: 99,
+      chunks: { "a.js": 200, "b.js": 200, "c.css": 100 },
+    },
   );
-  assert.deepEqual(result.overages.map((o) => o.name), ["total js", "total css"]);
+  assert.deepEqual(
+    result.overages.map((o) => o.name),
+    ["total js", "total css"],
+  );
 });

@@ -117,7 +117,10 @@ test("full-row controls opt out so they cannot eat the next row's clicks", () =>
   // and its overflow would land squarely on the neighbouring row. The opt-out
   // must be `content: none`, not a narrower min-*, or the region still paints
   // a (transparent) target.
-  assert.match(css, /\[data-dense-controls\]\s+button\[data-hit-row\]::after\s*\{\s*content:\s*none/);
+  assert.match(
+    css,
+    /\[data-dense-controls\]\s+button\[data-hit-row\]::after\s*\{\s*content:\s*none/,
+  );
   // And it must be narrower than the general rule so it wins on specificity.
   const general = css.indexOf("button::after");
   const optOut = css.indexOf("[data-hit-row]");
@@ -143,7 +146,7 @@ test("every region that opts into the floor is a real dense container", () => {
  * would flag horizontal toolbar rows that can never overlap vertically.
  */
 function verticalStackGap(className) {
-  const spacing = { "0.5": 2, "1": 4, "1.5": 6, "2": 8, "2.5": 10, "3": 12, "4": 16 };
+  const spacing = { 0.5: 2, 1: 4, 1.5: 6, 2: 8, 2.5: 10, 3: 12, 4: 16 };
   for (const [suffix, px] of Object.entries(spacing)) {
     if (new RegExp(`(?:space-y|gap-y)-${suffix}(?![\\d.])`).test(className)) return px;
   }
@@ -168,7 +171,10 @@ test("the sidebar's stacked rows leave room for the overshoot", () => {
   const groupStack = [...threadSidebar.matchAll(/className="([^"]*space-y-0\.5[^"]*)"/g)].map(
     (m) => m[1],
   );
-  assert.ok(groupStack.length > 0, "expected the conversation-group stack to still use space-y-0.5");
+  assert.ok(
+    groupStack.length > 0,
+    "expected the conversation-group stack to still use space-y-0.5",
+  );
 
   for (const cls of groupStack) {
     const gap = verticalStackGap(cls);

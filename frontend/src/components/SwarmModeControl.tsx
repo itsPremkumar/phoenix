@@ -1,18 +1,14 @@
 "use client";
 
+import { Power, Settings2 } from "lucide-react";
 import { useEffect, useRef } from "react";
-import {
-  Power,
-  Settings2,
-} from "lucide-react";
-
+import { chatModesByGroup } from "@/lib/chat-modes";
 import {
   defaultStorage,
   readStoredSwarmPreference,
   reconcileSwarmMode,
   storeSwarmPreference,
 } from "@/lib/swarm-preference";
-import { chatModesByGroup } from "@/lib/chat-modes";
 
 /**
  * Compact swarm control for the composer.
@@ -101,9 +97,7 @@ export function useSwarmPreferenceSync({
     }
     // The snapshot is the RAW stored value: a mode the build dropped is
     // reconciled above and then written back as the correction.
-    snapshot.current = JSON.stringify(
-      stored ?? { enabled: false, mode: "auto", concurrency: 4 },
-    );
+    snapshot.current = JSON.stringify(stored ?? { enabled: false, mode: "auto", concurrency: 4 });
     restored.current = true;
   }, []);
 
@@ -144,7 +138,11 @@ export function SwarmModeControl({
         disabled={disabled}
         onClick={() => onEnabledChange(!enabled)}
         className="inline-flex items-center min-h-6 gap-1 font-medium"
-        title={enabled ? "The next prompt is dispatched as a coordinator swarm" : "Send the next prompt as a coordinator swarm"}
+        title={
+          enabled
+            ? "The next prompt is dispatched as a coordinator swarm"
+            : "Send the next prompt as a coordinator swarm"
+        }
         aria-pressed={enabled}
       >
         <Power className={`size-3 ${enabled ? "text-emerald-500" : ""}`} />
@@ -154,7 +152,9 @@ export function SwarmModeControl({
       {enabled && (
         <>
           <span className="text-border/60">|</span>
-          <label className="sr-only" htmlFor="composer-swarm-mode">Swarm topology</label>
+          <label className="sr-only" htmlFor="composer-swarm-mode">
+            Swarm topology
+          </label>
           <select
             id="composer-swarm-mode"
             value={mode}
@@ -170,7 +170,9 @@ export function SwarmModeControl({
             ))}
           </select>
           <span className="text-border/60">|</span>
-          <label className="sr-only" htmlFor="composer-swarm-concurrency">Swarm concurrency</label>
+          <label className="sr-only" htmlFor="composer-swarm-concurrency">
+            Swarm concurrency
+          </label>
           <input
             id="composer-swarm-concurrency"
             type="number"
@@ -186,7 +188,9 @@ export function SwarmModeControl({
             aria-label="Maximum concurrent swarm workers; 0 selects automatic sizing"
             title="Worker ceiling: 0 = auto, 1-1000 = requested maximum. Task graph width and runtime/provider capacity can lower actual concurrency."
           />
-          <span className="text-[9px] text-muted-foreground">{concurrency === 0 ? "auto" : "workers max"}</span>
+          <span className="text-[9px] text-muted-foreground">
+            {concurrency === 0 ? "auto" : "workers max"}
+          </span>
           <Settings2 className="size-3 opacity-50" aria-hidden="true" />
         </>
       )}

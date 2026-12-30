@@ -20,8 +20,8 @@
  * green on the strength of one gateway probe.
  */
 
-import type { AIModel } from "@/types/chat";
 import type { FreeProviderHealth } from "@/lib/freeModels";
+import type { AIModel } from "@/types/chat";
 
 /** The order the menu renders its groups in — free first, because it is what the picker exists to surface. */
 export const MODEL_GROUP_ORDER = ["keyless", "quota", "standard"] as const;
@@ -178,7 +178,10 @@ interface QuotaClaimsResponse {
  * holding the original array/object reference sees the served data without
  * any caller needing to change how it imports them.
  */
-export const KEY_PROVIDER_TIER_LABELS: Record<KeyProviderTier, string> = {} as Record<KeyProviderTier, string>;
+export const KEY_PROVIDER_TIER_LABELS: Record<KeyProviderTier, string> = {} as Record<
+  KeyProviderTier,
+  string
+>;
 export const QUICK_KEY_PROVIDERS: KeyProviderOption[] = [];
 
 /** Catalog tier names → the three optgroups the composer renders. */
@@ -207,9 +210,14 @@ function claimToOption(claim: QuotaClaimProvider): KeyProviderOption | null {
   if (!claim || typeof claim.id !== "string" || !claim.id) return null;
   const tier = typeof claim.tier === "string" ? UI_TIER_BY_CLAIM_TIER[claim.tier] : undefined;
   if (!tier) return null;
-  const name = typeof claim.label === "string" && claim.label.trim() ? claim.label.trim() : claim.id;
+  const name =
+    typeof claim.label === "string" && claim.label.trim() ? claim.label.trim() : claim.id;
   const detail = typeof claim.claim === "string" ? claim.claim.trim() : "";
-  return { id: claim.id, label: detail && !name.includes(detail) ? `${name} (${detail})` : name, tier };
+  return {
+    id: claim.id,
+    label: detail && !name.includes(detail) ? `${name} (${detail})` : name,
+    tier,
+  };
 }
 
 /** Replace the exported containers in place; no server data, no rows. */
@@ -296,7 +304,10 @@ export function keyProviderTiers(providers: KeyProviderOption[]): KeyProviderTie
  * glyph would be a claim the server never made. This is the same tri-state
  * resolver the Settings cards use, so the two surfaces cannot disagree.
  */
-export function modelMarks(_m: AIModel, caps: { vision: boolean | null; tools: boolean | null; reasoningEffort: boolean | null }): string {
+export function modelMarks(
+  _m: AIModel,
+  caps: { vision: boolean | null; tools: boolean | null; reasoningEffort: boolean | null },
+): string {
   const marks: string[] = [];
   if (caps.vision === true) marks.push("👁");
   if (caps.tools === true) marks.push("🔧");
@@ -305,7 +316,10 @@ export function modelMarks(_m: AIModel, caps: { vision: boolean | null; tools: b
 }
 
 /** Row label: name plus capability marks. */
-export function modelMenuLabel(m: AIModel, caps: { vision: boolean | null; tools: boolean | null; reasoningEffort: boolean | null }): string {
+export function modelMenuLabel(
+  m: AIModel,
+  caps: { vision: boolean | null; tools: boolean | null; reasoningEffort: boolean | null },
+): string {
   const marks = modelMarks(m, caps);
   return marks ? `${m.name} ${marks}` : m.name;
 }
@@ -319,11 +333,22 @@ export function modelMenuLabel(m: AIModel, caps: { vision: boolean | null; tools
  */
 export function modelMenuTitle(
   m: AIModel,
-  caps: { vision: boolean | null; tools: boolean | null; reasoningEffort: boolean | null; contextWindow: number | null },
+  caps: {
+    vision: boolean | null;
+    tools: boolean | null;
+    reasoningEffort: boolean | null;
+    contextWindow: number | null;
+  },
   contextWindowText: string | null,
 ): string {
-  const label = (state: boolean | null, yes: string, no: string) => (state === null ? `${yes}: not reported` : `${yes}: ${state ? "yes" : no}`);
-  const parts: string[] = [m.name, label(caps.vision, "image input", "no"), label(caps.tools, "tools", "no"), label(caps.reasoningEffort, "reasoning effort", "no")];
+  const label = (state: boolean | null, yes: string, no: string) =>
+    state === null ? `${yes}: not reported` : `${yes}: ${state ? "yes" : no}`;
+  const parts: string[] = [
+    m.name,
+    label(caps.vision, "image input", "no"),
+    label(caps.tools, "tools", "no"),
+    label(caps.reasoningEffort, "reasoning effort", "no"),
+  ];
   if (contextWindowText) parts.push(`context: ${contextWindowText} tokens`);
   return parts.join(" · ");
 }
@@ -337,7 +362,10 @@ export function modelMenuTitle(
  * chip honest — a model with no identifiable provider shows no chip rather
  * than inheriting the verdict of whichever provider happened to be first.
  */
-export function findProviderForModel(providers: FreeProviderHealth[], model: AIModel): FreeProviderHealth | null {
+export function findProviderForModel(
+  providers: FreeProviderHealth[],
+  model: AIModel,
+): FreeProviderHealth | null {
   const lowerId = model.id.toLowerCase();
   for (const p of providers) {
     if (p.modelIds.some((id) => id.toLowerCase() === lowerId)) return p;
@@ -377,11 +405,16 @@ const HEALTH_DOT: Record<ProviderHealthKey, string> = {
  * green, and never folded into `failing`. A server that has not measured a
  * gateway is reporting an absence of evidence, not evidence of a problem.
  */
-export function healthyChip(providers: FreeProviderHealth[], model: AIModel): ProviderHealthChip | null {
+export function healthyChip(
+  providers: FreeProviderHealth[],
+  model: AIModel,
+): ProviderHealthChip | null {
   const provider = findProviderForModel(providers, model);
   if (!provider) return null;
-  if (provider.healthy === true) return { key: "healthy", label: "provider healthy", dotClass: HEALTH_DOT.healthy };
-  if (provider.healthy === false) return { key: "failing", label: "provider failing", dotClass: HEALTH_DOT.failing };
+  if (provider.healthy === true)
+    return { key: "healthy", label: "provider healthy", dotClass: HEALTH_DOT.healthy };
+  if (provider.healthy === false)
+    return { key: "failing", label: "provider failing", dotClass: HEALTH_DOT.failing };
   return { key: "not_probed", label: "provider not probed", dotClass: HEALTH_DOT.not_probed };
 }
 
@@ -394,7 +427,13 @@ interface ProbeSummary {
 }
 
 export function probeCounts(providers: FreeProviderHealth[]): ProbeSummary {
-  const counts: ProbeSummary = { healthy: 0, failing: 0, notProbed: 0, total: providers.length, eligible: 0 };
+  const counts: ProbeSummary = {
+    healthy: 0,
+    failing: 0,
+    notProbed: 0,
+    total: providers.length,
+    eligible: 0,
+  };
   for (const p of providers) {
     if (p.healthy === true) counts.healthy += 1;
     else if (p.healthy === false) counts.failing += 1;
@@ -414,7 +453,9 @@ export function probeCounts(providers: FreeProviderHealth[]): ProbeSummary {
  */
 export function probeSummaryText(providers: FreeProviderHealth[], readFailed: boolean): string {
   if (providers.length === 0) {
-    return readFailed ? "The catalog read failed, so no provider was measured." : "The server reported no free providers.";
+    return readFailed
+      ? "The catalog read failed, so no provider was measured."
+      : "The server reported no free providers.";
   }
   const c = probeCounts(providers);
   const bits: string[] = [`${c.healthy} of ${c.total} providers healthy`];
@@ -425,7 +466,8 @@ export function probeSummaryText(providers: FreeProviderHealth[], readFailed: bo
 }
 
 /** The disclosure that keeps inline chips honest. Rendered once per menu, never per row. */
-export const HEALTH_SCOPE_DISCLOSURE = "Health is measured per provider, not per model — a listed model is served by a gateway in that state, not individually proven.";
+export const HEALTH_SCOPE_DISCLOSURE =
+  "Health is measured per provider, not per model — a listed model is served by a gateway in that state, not individually proven.";
 
 /** The trigger's own label for the current selection. */
 export function selectedModelLabel(models: AIModel[], selectedId: string): string | null {

@@ -10,7 +10,7 @@
 //   "failed"    — the production client ran but every candidate failed (no output exists)
 //   "simulated" — the model client was a stub/injection; the text is NOT model output
 // The UI must render the kind and its note verbatim; it never re-labels a run.
-import { get, send, pick } from "./http";
+import { get, pick, send } from "./http";
 
 export interface MoaStatus {
   capability_id: string;
@@ -79,13 +79,18 @@ export interface MoaRunResult {
  * engine's MAX_ADVISORS, re-checks `model:use` authorization for every one,
  * redacts the prompt, and discloses `evidence_kind` honestly.
  */
-export async function runMoaRound(body: { prompt: string; candidate_models: string[] }): Promise<MoaRunResult> {
+export async function runMoaRound(body: {
+  prompt: string;
+  candidate_models: string[];
+}): Promise<MoaRunResult> {
   const d = await send<Record<string, unknown>>("/models/moa/run", "POST", {
     prompt: body.prompt,
     candidate_models: body.candidate_models,
   });
   const total = Number(pick(d, ["total_duration_ms"], 0));
-  const candidates = Array.isArray(d["candidates"]) ? (d["candidates"] as Array<Record<string, unknown>>) : [];
+  const candidates = Array.isArray(d["candidates"])
+    ? (d["candidates"] as Array<Record<string, unknown>>)
+    : [];
   return {
     prompt: String(pick(d, ["prompt"], "")),
     consensus_response: String(pick(d, ["consensus_response"], "")),
@@ -99,7 +104,9 @@ export async function runMoaRound(body: { prompt: string; candidate_models: stri
         duration_ms: Number.isFinite(duration) ? duration : 0,
       };
     }),
-    candidate_models: Array.isArray(d["candidate_models"]) ? d["candidate_models"].map((m) => String(m)) : [],
+    candidate_models: Array.isArray(d["candidate_models"])
+      ? d["candidate_models"].map((m) => String(m))
+      : [],
     total_duration_ms: Number.isFinite(total) ? total : 0,
     evidence_kind: String(pick(d, ["evidence_kind"], "unknown")),
     evidence_note: String(pick(d, ["evidence_note"], "")),

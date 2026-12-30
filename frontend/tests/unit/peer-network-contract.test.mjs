@@ -61,7 +61,12 @@ test("peer detail maps the {pairing, trust, auto_reply} envelope", async () => {
     "/peer-network/peers/peer-a": {
       peer_id: "peer-a",
       pairing: PAIRING,
-      trust: { peer_id: "peer-a", trust: "blocked", note: "manual block", updated_at: "2026-01-02T00:00:00Z" },
+      trust: {
+        peer_id: "peer-a",
+        trust: "blocked",
+        note: "manual block",
+        updated_at: "2026-01-02T00:00:00Z",
+      },
       auto_reply: { peer_id: "peer-a", enabled: true, updated_at: "2026-01-03T00:00:00Z" },
     },
   });
@@ -83,7 +88,12 @@ test("peer detail maps the {pairing, trust, auto_reply} envelope", async () => {
 
 test("peer detail keeps absent trust and auto-reply rows null, not blank strings", async () => {
   const { fetchPeer } = loadPeerNetwork({
-    "/peer-network/peers/peer-a": { peer_id: "peer-a", pairing: PAIRING, trust: null, auto_reply: null },
+    "/peer-network/peers/peer-a": {
+      peer_id: "peer-a",
+      pairing: PAIRING,
+      trust: null,
+      auto_reply: null,
+    },
   });
   const detail = await fetchPeer("peer-a");
   assert.equal(detail.trust, null);
@@ -129,5 +139,8 @@ test("a PATCH answer without a record body rejects instead of fabricating a peer
     "PATCH /peer-network/peers/peer-a/auto-reply": { id: "peer-a", body: null },
   });
   await assert.rejects(() => setPeerTrust("peer-a", "blocked"), /did not return the trust record/);
-  await assert.rejects(() => setPeerAutoReply("peer-a", true), /did not return the auto-reply record/);
+  await assert.rejects(
+    () => setPeerAutoReply("peer-a", true),
+    /did not return the auto-reply record/,
+  );
 });

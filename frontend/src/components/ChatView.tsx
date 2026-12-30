@@ -1,177 +1,142 @@
 "use client";
 
+import { Check, ClipboardList, Copy, FileDown, PanelRight, Search, Shrink } from "lucide-react";
 import {
-  useState,
+  Suspense,
+  startTransition,
+  useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
-  useCallback,
-  useEffectEvent,
-  startTransition,
-  Suspense,
+  useState,
 } from "react";
+import { ActivityStatus } from "@/components/ActivityStatus";
+import { AgentToolBlocks } from "@/components/agent-ui/AgentToolBlocks";
+import { ConversationGoalPanel } from "@/components/ConversationGoalPanel";
+import { ChatHeader } from "@/components/chat/ChatHeader";
+import { CHAT_INSPECTOR_TABS } from "@/components/chat/ChatInspector";
+import { ChatInspectorColumn } from "@/components/chat/ChatInspectorColumn";
+import { ComposerFooter } from "@/components/chat/ComposerFooter";
+import {
+  cancelQueuedSend,
+  emptyQueuedSends,
+  enqueueQueuedSend,
+  type QueuedSend,
+  type QueuedSendState,
+  takeNextQueuedSend,
+} from "@/components/chat/composer/queued-send";
+import { useThreadDraft } from "@/components/chat/composer/use-thread-draft";
+import { hideConfirmedEmptyDrafts, startHistoryArchive } from "@/components/chat/history-archive";
+import { WorkspaceVitals } from "@/components/chat/lazy-vitals";
+import { registryBotOptions } from "@/components/chat/registry-bots";
+import { admitDraftThread } from "@/components/chat/send-thread-admission";
+import { useBotsWiring } from "@/components/chat/use-bots-wiring";
+import { useDraftScope } from "@/components/chat/use-draft-scope";
+import { useInspectorWiring } from "@/components/chat/use-inspector-wiring";
+import { useNavigationWiring } from "@/components/chat/use-navigation-wiring";
+import { useProjectsWiring } from "@/components/chat/use-projects-wiring";
+import { useSendMessage } from "@/components/chat/use-send-message";
+import { useSurfaceRequests } from "@/components/chat/use-surface-requests";
+import { useThreadOwner } from "@/components/chat/use-thread-owner";
+import { useTranscriptSearch } from "@/components/chat/use-transcript-search";
+import { useTranscriptTools } from "@/components/chat/use-transcript-tools";
+import { useTranscriptWiring } from "@/components/chat/use-transcript-wiring";
+import { useVoiceConversation, type VoiceSendMessage } from "@/components/chat/voice-conversation";
+import { WorkspaceNavHeader } from "@/components/chat/WorkspaceNavHeader";
+import {
+  RegistrySection,
+  SectionFallback,
+  WorkspaceSections,
+} from "@/components/chat/WorkspaceSections";
+import { ChatShellEmptyState, WorkspaceTopBar } from "@/components/chat-shell/ChatShell";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { LION_PET_ENABLED } from "@/components/lion-pet/lion-pet-config";
+import { useLionPetActivity } from "@/components/lion-pet/useLionPetActivity";
+import { MessageItem } from "@/components/MessageItem";
+import { useSwarmPreferenceSync } from "@/components/SwarmModeControl";
+import { AppRail, CommandPaletteHost } from "@/components/shell";
+import { ThreadSidebar } from "@/components/ThreadSidebar";
+import { Btn, ErrorBox } from "@/components/ui";
+import { hasOpenOverlay, isEditableTarget } from "@/lib/a11y";
+import { currentTurn, deriveActivity, silenceNotice } from "@/lib/activity";
+import {
+  fetchAvailableModels,
+  fetchModelCatalog,
+  fetchThreadHistoryResult,
+  fetchThreadsResult,
+} from "@/lib/api";
+import { polishDraft, suggestionsEnabled } from "@/lib/assist";
+import { fetchBotsResult } from "@/lib/bots";
+import { branding } from "@/lib/branding";
+import { inspectorShortcutTab } from "@/lib/chat-experience";
+import { chatRequestErrorMessage } from "@/lib/chat-request-error";
+import { subscribeClock } from "@/lib/clock";
+import { executeCommand, listCommands, type SlashCommand } from "@/lib/commands";
+import { hasDelegationNesting } from "@/lib/delegation-graph";
+import { DEFAULT_DELEGATION_MODE } from "@/lib/delegation-preference";
 // `next/dynamic`, not `React.lazy`: a lazy section cannot be server-rendered, so the
 // server shipped the Suspense fallback and React discarded the whole server tree on
 // hydration (error #418 on every non-chat view). `dynamic` participates in the App
 // Router module graph and renders the real section on the server.
 import dynamic from "@/lib/dynamic";
-import { ThreadSidebar } from "@/components/ThreadSidebar";
-import { MessageItem } from "@/components/MessageItem";
-import { ConversationGoalPanel } from "@/components/ConversationGoalPanel";
-import { ActivityStatus } from "@/components/ActivityStatus";
-import { AgentToolBlocks } from "@/components/agent-ui/AgentToolBlocks";
-import { hasDelegationNesting } from "@/lib/delegation-graph";
-import { DEFAULT_DELEGATION_MODE } from "@/lib/delegation-preference";
-import {
-  cancelQueuedSend,
-  emptyQueuedSends,
-  enqueueQueuedSend,
-  takeNextQueuedSend,
-  type QueuedSend,
-  type QueuedSendState,
-} from "@/components/chat/composer/queued-send";
-import { readServerPreference, writeServerPreference } from "@/lib/preferences";
-import {
-  earlierLabel,
-  revealEarlier,
-} from "@/lib/transcript-window";
-import type { SubagentTask } from "@/lib/sse-reducer";
-import { emptyTodoPlan, type TodoPlan } from "@/lib/sse-reducer";
-import { currentTurn, deriveActivity, silenceNotice } from "@/lib/activity";
-
-import { useSwarmPreferenceSync } from "@/components/SwarmModeControl";
-import { AppRail, CommandPaletteHost } from "@/components/shell";
-import { WorkspaceVitals } from "@/components/chat/lazy-vitals";
-import {
-  workspaceViewUrlFor,
-  type WorkspaceView,
-} from "@/lib/workspace-view";
-import { SECTION_LOADERS } from "@/lib/workspace-registry";
-import type { ChatMessage, Thread, AIModel } from "@/types/chat";
-import type { ToolCall } from "@/types/chat";
-import type { BotProfile } from "@/types/bots";
-import {
-  fetchThreadsResult,
-  fetchThreadHistoryResult,
-  fetchAvailableModels,
-  fetchModelCatalog,
-} from "@/lib/api";
-import {
-  DEFAULT_EFFORT,
-  reconcileEffortForModel,
-  type EffortChoice,
-} from "@/lib/reasoning-effort";
+import { rateMessage } from "@/lib/feedback";
+import { uploadFiles } from "@/lib/files";
 import type { FrameBatcher } from "@/lib/frame-batch";
-import {
-  chatRequestErrorMessage,
-} from "@/lib/chat-request-error";
-import { branding } from "@/lib/branding";
-
-import { initialSelectedModel } from "@/lib/model-menu";
+import { type FreeCatalogTone, freeCatalogTone } from "@/lib/freeCatalogTone";
 import { freeCatalogHeadline } from "@/lib/freeCatalogView";
-import { currentOperatorIdentity, subscribeOperatorName } from "@/lib/operator";
-import { LION_PET_ENABLED } from "@/components/lion-pet/lion-pet-config";
-import { useLionPetActivity } from "@/components/lion-pet/useLionPetActivity";
-import { fetchBotsResult } from "@/lib/bots";
-import { fetchFeatures, fetchOpsStatus, type FeatureFlags } from "@/lib/workspace";
+import { type FreeProviderHealth, fetchFreeCatalog } from "@/lib/freeModels";
 import {
-  listThreadRuns,
+  appendLocalMessages,
+  exportStoreJson,
+  importStoreJson,
+  loadStore,
+  removeLocalThread,
+  setLocalMessages,
+  setThreadMeta,
+  type ThreadMeta,
+  updateLocalMessage,
+  upsertLocalThread,
+} from "@/lib/history-store";
+import { errMsg } from "@/lib/http";
+import { initialSelectedModel } from "@/lib/model-menu";
+import { currentOperatorIdentity, subscribeOperatorName } from "@/lib/operator";
+import { readServerPreference, writeServerPreference } from "@/lib/preferences";
+import { listProjects, type Project } from "@/lib/projects";
+import { DEFAULT_EFFORT, type EffortChoice, reconcileEffortForModel } from "@/lib/reasoning-effort";
+import {
   cancelRun,
   fetchRun,
-  prepareRegenerate,
+  listThreadRuns,
   prepareEditRegenerate,
+  prepareRegenerate,
 } from "@/lib/runs";
+import { cancelSpeech } from "@/lib/speech";
+import type { SubagentTask } from "@/lib/sse-reducer";
+import { emptyTodoPlan, type TodoPlan } from "@/lib/sse-reducer";
 import {
   createThreadReads,
   httpStatusOf,
   isUnusableThreadStatus,
   ThreadGoneError,
 } from "@/lib/thread-reads";
-import { rateMessage } from "@/lib/feedback";
 import {
-  suggestionsEnabled,
-  polishDraft,
-} from "@/lib/assist";
-import { listCommands, executeCommand, type SlashCommand } from "@/lib/commands";
-import {
-  cancelSpeech,
-} from "@/lib/speech";
-import {
-  loadStore,
-  upsertLocalThread,
-  appendLocalMessages,
-  setLocalMessages,
-  updateLocalMessage,
-  removeLocalThread,
-  setThreadMeta,
-  exportStoreJson,
-  importStoreJson,
-  type ThreadMeta,
-} from "@/lib/history-store";
-import { uploadFiles } from "@/lib/files";
-import {
-  fetchGoal,
-  setGoal,
   clearGoal,
   compactThread,
-  fetchTokenUsage,
-  type TokenUsage,
-  type ThreadGoal,
   deleteThread,
+  fetchGoal,
+  fetchTokenUsage,
+  setGoal,
+  type ThreadGoal,
+  type TokenUsage,
 } from "@/lib/threads-ext";
-import { listProjects, type Project } from "@/lib/projects";
-import { fetchFreeCatalog, type FreeProviderHealth } from "@/lib/freeModels";
-import { freeCatalogTone, type FreeCatalogTone } from "@/lib/freeCatalogTone";
-import { ErrorBoundary } from "@/components/ErrorBoundary";
-import {
-  ChatShellEmptyState,
-  WorkspaceTopBar,
-} from "@/components/chat-shell/ChatShell";
-import { ChatHeader } from "@/components/chat/ChatHeader";
-import { ChatInspectorColumn } from "@/components/chat/ChatInspectorColumn";
-import { registryBotOptions } from "@/components/chat/registry-bots";
-import { ComposerFooter } from "@/components/chat/ComposerFooter";
-import { admitDraftThread } from "@/components/chat/send-thread-admission";
-import {
-  RegistrySection,
-  SectionFallback,
-  WorkspaceSections,
-} from "@/components/chat/WorkspaceSections";
-import { WorkspaceNavHeader } from "@/components/chat/WorkspaceNavHeader";
-import { hideConfirmedEmptyDrafts, startHistoryArchive } from "@/components/chat/history-archive";
-import { useVoiceConversation, type VoiceSendMessage } from "@/components/chat/voice-conversation";
-import { useThreadDraft } from "@/components/chat/composer/use-thread-draft";
-import { useInspectorWiring } from "@/components/chat/use-inspector-wiring";
-import { useBotsWiring } from "@/components/chat/use-bots-wiring";
-import { useProjectsWiring } from "@/components/chat/use-projects-wiring";
-import { useNavigationWiring } from "@/components/chat/use-navigation-wiring";
-import { useSurfaceRequests } from "@/components/chat/use-surface-requests";
-import { useDraftScope } from "@/components/chat/use-draft-scope";
-import { useThreadOwner } from "@/components/chat/use-thread-owner";
-import { useSendMessage } from "@/components/chat/use-send-message";
-import { useTranscriptWiring } from "@/components/chat/use-transcript-wiring";
-import { useTranscriptSearch } from "@/components/chat/use-transcript-search";
-import { useTranscriptTools } from "@/components/chat/use-transcript-tools";
-import {
-  CHAT_INSPECTOR_TABS,
-} from "@/components/chat/ChatInspector";
-import { hasOpenOverlay, isEditableTarget } from "@/lib/a11y";
-import {
-  inspectorShortcutTab,
-} from "@/lib/chat-experience";
-import { subscribeClock } from "@/lib/clock";
+import { earlierLabel, revealEarlier } from "@/lib/transcript-window";
 import { followVisibility } from "@/lib/visibility";
-import { Btn, ErrorBox } from "@/components/ui";
-import { errMsg } from "@/lib/http";
-import {
-  Shrink,
-  ClipboardList,
-  Search,
-  Copy,
-  Check,
-  FileDown,
-  PanelRight,
-} from "lucide-react";
+import { type FeatureFlags, fetchFeatures, fetchOpsStatus } from "@/lib/workspace";
+import { SECTION_LOADERS } from "@/lib/workspace-registry";
+import { type WorkspaceView, workspaceViewUrlFor } from "@/lib/workspace-view";
+import type { BotProfile } from "@/types/bots";
+import type { AIModel, ChatMessage, Thread, ToolCall } from "@/types/chat";
 
 // Surfaces that only mount on demand: the bot drawer and the Ctrl+K palette.
 // Each is its own chunk now instead of riding in the chat shell's first paint.
@@ -180,7 +145,8 @@ const BotDetailPanel = dynamic(
   { loading: () => null },
 );
 const OmnisearchModal = dynamic(
-  () => import("@/components/chat-shell/OmnisearchModal").then((m) => ({ default: m.OmnisearchModal })),
+  () =>
+    import("@/components/chat-shell/OmnisearchModal").then((m) => ({ default: m.OmnisearchModal })),
   { loading: () => null },
 );
 
@@ -209,7 +175,8 @@ const SwarmBoard = dynamic(
   { loading: () => null },
 );
 const DelegationGraph = dynamic(
-  () => import("@/components/agent-ui/DelegationGraph").then((m) => ({ default: m.DelegationGraph })),
+  () =>
+    import("@/components/agent-ui/DelegationGraph").then((m) => ({ default: m.DelegationGraph })),
   { loading: () => null },
 );
 const SubagentList = dynamic(
@@ -217,7 +184,8 @@ const SubagentList = dynamic(
   { loading: () => null },
 );
 const ThreadBatchRunBoard = dynamic(
-  () => import("@/components/ThreadBatchRunBoard").then((m) => ({ default: m.ThreadBatchRunBoard })),
+  () =>
+    import("@/components/ThreadBatchRunBoard").then((m) => ({ default: m.ThreadBatchRunBoard })),
   { loading: () => null },
 );
 // The lion companion is behind LION_PET_ENABLED (off today); its animation
@@ -238,8 +206,8 @@ const LionPet = dynamic(
  */
 export {
   FREE_TONE_DOT,
-  freeCatalogTone,
   type FreeCatalogTone,
+  freeCatalogTone,
 } from "@/lib/freeCatalogTone";
 
 /**
@@ -296,10 +264,7 @@ const IN_FLIGHT_RUN_STATES: ReadonlySet<string> = new Set([
 function inFlightRun(
   runs: readonly { run_id: string; status: string }[],
 ): { run_id: string; status: string } | null {
-  return (
-    runs.find((run) => IN_FLIGHT_RUN_STATES.has(run.status.toLowerCase())) ??
-    null
-  );
+  return runs.find((run) => IN_FLIGHT_RUN_STATES.has(run.status.toLowerCase())) ?? null;
 }
 
 export default function ChatView({
@@ -313,9 +278,7 @@ export default function ChatView({
 } = {}) {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(true);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(
-    initialThreadId ?? null,
-  );
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(initialThreadId ?? null);
   // Async mutations may settle after the operator switches conversations.
   // Keep the committed render's selection available to those callbacks so they
   // can archive their result under the owning thread without repainting the
@@ -348,8 +311,7 @@ export default function ChatView({
    * selected model on every change, so the trigger never shows a rung the
    * server would clamp.
    */
-  const [reasoningEffort, setReasoningEffort] =
-    useState<EffortChoice>(DEFAULT_EFFORT);
+  const [reasoningEffort, setReasoningEffort] = useState<EffortChoice>(DEFAULT_EFFORT);
   // The composer draft for this conversation, persisted per thread.
   const { input, setInput, draftValueRef } = useThreadDraft(
     initialThreadId ?? null,
@@ -375,13 +337,16 @@ export default function ChatView({
   }, [queuedSends]);
   /** The id already tried, so a refused dispatch waits instead of looping. */
   const lastQueuedDispatchRef = useRef<string | null>(null);
-  const queueCurrentMessage = useCallback((text: string) => {
-    queuedSendSequenceRef.current += 1;
-    const id = `queued-${queuedSendSequenceRef.current}`;
-    setQueuedSends((current) =>
-      enqueueQueuedSend(current, { id, text, threadId: activeThreadId }),
-    );
-  }, [activeThreadId]);
+  const queueCurrentMessage = useCallback(
+    (text: string) => {
+      queuedSendSequenceRef.current += 1;
+      const id = `queued-${queuedSendSequenceRef.current}`;
+      setQueuedSends((current) =>
+        enqueueQueuedSend(current, { id, text, threadId: activeThreadId }),
+      );
+    },
+    [activeThreadId],
+  );
   /**
    * Keep the selected model addressable in the picker's list.
    *
@@ -425,8 +390,7 @@ export default function ChatView({
   // reported for THIS turn only, so a previous turn's tool calls are never
   // counted as current work. Absent (`null`) whenever no run is in flight.
   const activity = useMemo(
-    () =>
-      isLoading ? deriveActivity(messages.slice(currentTurn(messages))) : null,
+    () => (isLoading ? deriveActivity(messages.slice(currentTurn(messages))) : null),
     [messages, isLoading],
   );
 
@@ -476,8 +440,7 @@ export default function ChatView({
     if (lastByteAtRef.current === null) lastByteAtRef.current = Date.now();
     const tick = () => {
       const now = Date.now();
-      if (runStartedAtRef.current !== null)
-        setElapsedMs(now - runStartedAtRef.current);
+      if (runStartedAtRef.current !== null) setElapsedMs(now - runStartedAtRef.current);
       // Same value every second until silence crosses the threshold, so this
       // costs no re-render in the normal case.
       setSilence(silenceNotice(lastByteAtRef.current, now));
@@ -539,11 +502,7 @@ export default function ChatView({
    * change, so Back/Forward walk the sections the operator actually visited.
    */
   const applyView = useCallback(
-    (
-      next: WorkspaceView,
-      query: Readonly<Record<string, string>>,
-      mode: "push" | "replace",
-    ) => {
+    (next: WorkspaceView, query: Readonly<Record<string, string>>, mode: "push" | "replace") => {
       // A view switch mounts a whole workspace section; marking it as a
       // transition keeps typing in the composer urgent while that render is
       // prepared, instead of blocking the keystroke behind it.
@@ -716,7 +675,6 @@ export default function ChatView({
     setNotice,
   });
 
-
   // Platform state.
   //
   // Every flag starts `null` — "not reported yet" — because `false` is a
@@ -758,9 +716,7 @@ export default function ChatView({
    * tri-state lets the toggle below say *unknown* rather than assert a value
    * nobody reported.
    */
-  const [suggestionsServerState, setSuggestionsServerState] = useState<
-    boolean | null
-  >(null);
+  const [suggestionsServerState, setSuggestionsServerState] = useState<boolean | null>(null);
   const [polishing, setPolishing] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [planMode, setPlanMode] = useState(false);
@@ -832,8 +788,7 @@ export default function ChatView({
   // Which swarm's full board the run card has open, keyed by swarm id rather
   // than a boolean: a stale open flag can never mount the next swarm's board.
   const [openSwarmBoardFor, setOpenSwarmBoardFor] = useState<string | null>(null);
-  const swarmBoardOpen =
-    openSwarmBoardFor !== null && openSwarmBoardFor === pinnedSwarmId;
+  const swarmBoardOpen = openSwarmBoardFor !== null && openSwarmBoardFor === pinnedSwarmId;
   // Safe per-run defaults. The Gateway applies the same middleware ceilings and
   // clamps these against process capacity; these settings only narrow them.
   const [subagentConcurrency, setSubagentConcurrency] = useState(1);
@@ -872,9 +827,7 @@ export default function ChatView({
   const attachmentLockRef = useRef(false);
   // Server conversation-list failure reason. Null means "the list loaded".
   const [bootstrapErrors, setBootstrapErrors] = useState<string[]>([]);
-  const [serverHistoryError, setServerHistoryError] = useState<string | null>(
-    null,
-  );
+  const [serverHistoryError, setServerHistoryError] = useState<string | null>(null);
   // Free-model catalog status (dynamic, auto-refreshed server-side TTL 300s).
   const [freeNote, setFreeNote] = useState<string | null>(null);
   const [freeRefreshing, setFreeRefreshing] = useState(false);
@@ -896,9 +849,7 @@ export default function ChatView({
    */
   const [freeReadError, setFreeReadError] = useState<string | null>(null);
   /** Verbatim server prose about candidate selection and its disclaimer. */
-  const [freeSelectionMethod, setFreeSelectionMethod] = useState<string | null>(
-    null,
-  );
+  const [freeSelectionMethod, setFreeSelectionMethod] = useState<string | null>(null);
   const [freeDisclaimer, setFreeDisclaimer] = useState<string | null>(null);
   /**
    * Health of the keyless catalog, derived from the server's own per-provider
@@ -945,17 +896,19 @@ export default function ChatView({
   // below, so a per-render function would re-run them for no reason.
   const flash = useCallback((msg: string) => {
     setNotice(msg);
-    if (noticeTimerRef.current !== null)
-      window.clearTimeout(noticeTimerRef.current);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = window.setTimeout(() => {
       setNotice(null);
       noticeTimerRef.current = null;
     }, 4500);
   }, []);
   // Clear a pending notice timer on unmount so it cannot setState afterwards.
-  useEffect(() => () => {
-    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    },
+    [],
+  );
 
   // Voice conversation lifecycle: state, scope invalidation and resume live in
   // their own module; the shell supplies the run lock, stream abort and send path.
@@ -974,19 +927,22 @@ export default function ChatView({
    * optimistically so the selector feels immediate, but the previous choice is
    * restored when the backend rejects the write.
    */
-  const persistComposerPreference = useCallback(async (
-    previous: { model: string; effort: EffortChoice },
-    payload: { selected_model: string; reasoning_effort: string | null },
-  ) => {
-    try {
-      await writeServerPreference("composer.model", payload, () => {
-        setSelectedModel(previous.model);
-        setReasoningEffort(previous.effort);
-      });
-    } catch {
-      flash("Model settings could not be saved — previous choice restored.");
-    }
-  }, [flash]);
+  const persistComposerPreference = useCallback(
+    async (
+      previous: { model: string; effort: EffortChoice },
+      payload: { selected_model: string; reasoning_effort: string | null },
+    ) => {
+      try {
+        await writeServerPreference("composer.model", payload, () => {
+          setSelectedModel(previous.model);
+          setReasoningEffort(previous.effort);
+        });
+      } catch {
+        flash("Model settings could not be saved — previous choice restored.");
+      }
+    },
+    [flash],
+  );
 
   // Gateway connectivity is a changing fact, not a mount-time snapshot. It used
   // to be probed exactly once, inside the mount effect: the offline banner and
@@ -1043,21 +999,15 @@ export default function ChatView({
   useEffect(() => {
     let disposed = false;
     const refreshSnapshot = async () => {
-      if (
-        disposed ||
-        document.visibilityState !== "visible" ||
-        freeRefreshInFlightRef.current
-      )
+      if (disposed || document.visibilityState !== "visible" || freeRefreshInFlightRef.current)
         return;
       const generation = ++freeCatalogReadGenerationRef.current;
       try {
         const catalog = await fetchFreeCatalog();
-        if (disposed || generation !== freeCatalogReadGenerationRef.current)
-          return;
+        if (disposed || generation !== freeCatalogReadGenerationRef.current) return;
         applyFreeCatalog(catalog);
       } catch (error) {
-        if (disposed || generation !== freeCatalogReadGenerationRef.current)
-          return;
+        if (disposed || generation !== freeCatalogReadGenerationRef.current) return;
         setFreeReadError(errMsg(error));
         setFreeNote("Free catalog unreachable — keyless router may be down.");
         setFreeTone("unknown");
@@ -1075,33 +1025,29 @@ export default function ChatView({
 
   // Stable identity: effects list it as a dependency, and a new function per
   // render would re-run them (and their reads) on every keystroke.
-  const persistLocalHistory = useCallback(async (
-    operation: () => Promise<void>,
-    failureMessage: string,
-  ): Promise<boolean> => {
-    try {
-      await operation();
-      return true;
-    } catch (error) {
-      flash(`${failureMessage} ${errMsg(error)}`);
-      return false;
-    }
-  }, [flash]);
+  const persistLocalHistory = useCallback(
+    async (operation: () => Promise<void>, failureMessage: string): Promise<boolean> => {
+      try {
+        await operation();
+        return true;
+      } catch (error) {
+        flash(`${failureMessage} ${errMsg(error)}`);
+        return false;
+      }
+    },
+    [flash],
+  );
 
-  const persistGoalMetadata = useCallback((
-    threadId: string,
-    goal: string | null,
-    failureMessage: string,
-  ) => {
-    localThreadMetaRef.current[threadId] = {
-      ...(localThreadMetaRef.current[threadId] || { botName: null, goal: null }),
-      goal,
-    };
-    void persistLocalHistory(
-      () => setThreadMeta(threadId, { goal }),
-      failureMessage,
-    );
-  }, [persistLocalHistory]);
+  const persistGoalMetadata = useCallback(
+    (threadId: string, goal: string | null, failureMessage: string) => {
+      localThreadMetaRef.current[threadId] = {
+        ...(localThreadMetaRef.current[threadId] || { botName: null, goal: null }),
+        goal,
+      };
+      void persistLocalHistory(() => setThreadMeta(threadId, { goal }), failureMessage);
+    },
+    [persistLocalHistory],
+  );
 
   /**
    * The server's own reason for a failed run, read from the durable record.
@@ -1109,10 +1055,7 @@ export default function ChatView({
    * Best-effort: a run that cannot be read adds no reason rather than a
    * guessed one, and never hides the failure card itself.
    */
-  const readRunFailure = async (
-    threadId: string,
-    runId: string,
-  ): Promise<string | null> => {
+  const readRunFailure = async (threadId: string, runId: string): Promise<string | null> => {
     try {
       const run = await fetchRun(threadId, runId);
       return run.error;
@@ -1170,22 +1113,17 @@ export default function ChatView({
       flash("Free catalog refresh failed.");
     } finally {
       freeRefreshInFlightRef.current = false;
-      if (generation === freeCatalogReadGenerationRef.current)
-        setFreeRefreshing(false);
+      if (generation === freeCatalogReadGenerationRef.current) setFreeRefreshing(false);
     }
   };
 
-  const {
-    activeProjectId,
-    activeProject,
-    draftProjectScope,
-    draftScopeGenerationRef,
-  } = useProjectsWiring({
-    projects,
-    threads,
-    activeThreadId,
-    pendingProjectId,
-  });
+  const { activeProjectId, activeProject, draftProjectScope, draftScopeGenerationRef } =
+    useProjectsWiring({
+      projects,
+      threads,
+      activeThreadId,
+      pendingProjectId,
+    });
 
   // Draft scope: the project-repair, pick and New Chat handlers live in their
   // own module; the generation ref they guard on is shared with the composer.
@@ -1211,8 +1149,6 @@ export default function ChatView({
     stopVoiceForNavigation,
   });
 
-
-
   // The thread the network-bubble timeline is read for. `local-*` ids are
   // browser-only archive rows, and the outage timeline is a server-side durable
   // record, so there is nothing to read for them and asking would be a guaranteed
@@ -1231,10 +1167,7 @@ export default function ChatView({
   // Keep the resolved identity in step with Settings, and with other browser
   // tabs. `storage` never fires in the tab that wrote the value, so the module
   // also dispatches its own event; subscribing to both covers every case.
-  useEffect(
-    () => subscribeOperatorName(() => setOperator(currentOperatorIdentity())),
-    [],
-  );
+  useEffect(() => subscribeOperatorName(() => setOperator(currentOperatorIdentity())), []);
 
   /**
    * Union of server + locally stored threads.
@@ -1256,9 +1189,7 @@ export default function ChatView({
     } catch (error) {
       console.error("Local chat metadata is unavailable:", error);
     }
-    const byId = new Map<string, Thread>(
-      localThreads.map((thread) => [thread.thread_id, thread]),
-    );
+    const byId = new Map<string, Thread>(localThreads.map((thread) => [thread.thread_id, thread]));
     for (const serverThread of serverList) {
       const local = byId.get(serverThread.thread_id);
       const merged: Thread = { ...(local ?? ({} as Thread)) };
@@ -1271,10 +1202,7 @@ export default function ChatView({
       try {
         await upsertLocalThread(merged);
       } catch (error) {
-        console.error(
-          `Local metadata write failed for thread ${serverThread.thread_id}:`,
-          error,
-        );
+        console.error(`Local metadata write failed for thread ${serverThread.thread_id}:`, error);
       }
     }
     return Array.from(byId.values()).sort((a, b) =>
@@ -1309,14 +1237,17 @@ export default function ChatView({
         }
         return preference;
       });
-      const publishThreads = (snapshot: Thread[]) => setThreads((current) => {
-        if (runGenerationRef.current === selectionGeneration) return snapshot;
-        // A late hydration snapshot must not erase a thread admitted or edited
-        // while initialization was awaiting the archive/runtime.
-        const byId = new Map(snapshot.map((thread) => [thread.thread_id, thread]));
-        for (const thread of current) byId.set(thread.thread_id, thread);
-        return Array.from(byId.values()).sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
-      });
+      const publishThreads = (snapshot: Thread[]) =>
+        setThreads((current) => {
+          if (runGenerationRef.current === selectionGeneration) return snapshot;
+          // A late hydration snapshot must not erase a thread admitted or edited
+          // while initialization was awaiting the archive/runtime.
+          const byId = new Map(snapshot.map((thread) => [thread.thread_id, thread]));
+          for (const thread of current) byId.set(thread.thread_id, thread);
+          return Array.from(byId.values()).sort((a, b) =>
+            (b.updated_at || "").localeCompare(a.updated_at || ""),
+          );
+        });
       let localMessages: Record<string, ChatMessage[]> | undefined;
       try {
         const local = await loadStore();
@@ -1355,27 +1286,27 @@ export default function ChatView({
           suggestionsEnabled(),
         ]);
       const failed: string[] = [];
-      const threadResult = threadsSettled.status === "fulfilled"
-        ? threadsSettled.value
-        : { ok: false as const, error: errMsg(threadsSettled.reason) };
-      const effortCatalog = catalogSettled.status === "fulfilled"
-        ? catalogSettled.value
-        : null;
-      const bList = botsSettled.status === "fulfilled"
-        ? botsSettled.value
-        : { ok: false as const, error: errMsg(botsSettled.reason) };
-      const feats = featuresSettled.status === "fulfilled"
-        ? featuresSettled.value
-        : null;
+      const threadResult =
+        threadsSettled.status === "fulfilled"
+          ? threadsSettled.value
+          : { ok: false as const, error: errMsg(threadsSettled.reason) };
+      const effortCatalog = catalogSettled.status === "fulfilled" ? catalogSettled.value : null;
+      const bList =
+        botsSettled.status === "fulfilled"
+          ? botsSettled.value
+          : { ok: false as const, error: errMsg(botsSettled.reason) };
+      const feats = featuresSettled.status === "fulfilled" ? featuresSettled.value : null;
       const suggOn = suggSettled.status === "fulfilled" ? suggSettled.value : null;
-      if (catalogSettled.status === "rejected") failed.push(`Model catalog: ${errMsg(catalogSettled.reason)}`);
-      if (featuresSettled.status === "rejected") failed.push(`Workspace capabilities: ${errMsg(featuresSettled.reason)}`);
-      if (suggSettled.status === "rejected") failed.push(`Follow-up setting: ${errMsg(suggSettled.reason)}`);
+      if (catalogSettled.status === "rejected")
+        failed.push(`Model catalog: ${errMsg(catalogSettled.reason)}`);
+      if (featuresSettled.status === "rejected")
+        failed.push(`Workspace capabilities: ${errMsg(featuresSettled.reason)}`);
+      if (suggSettled.status === "rejected")
+        failed.push(`Follow-up setting: ${errMsg(suggSettled.reason)}`);
       setBootstrapErrors(failed);
       const mList = effortCatalog?.models ?? [];
       const serverThreads = threadResult.ok
-        ? (await hideConfirmedEmptyDrafts(threadResult.value, localMessages))
-            .visible
+        ? (await hideConfirmedEmptyDrafts(threadResult.value, localMessages)).visible
         : [];
       if (!threadResult.ok) {
         setServerHistoryError(threadResult.error);
@@ -1383,16 +1314,13 @@ export default function ChatView({
       } else {
         setServerHistoryError(null);
         if (threadResult.incomplete) {
-          flash(
-            `Chat list is incomplete — ${threadResult.incomplete}. Showing what loaded.`,
-          );
+          flash(`Chat list is incomplete — ${threadResult.incomplete}. Showing what loaded.`);
         }
       }
       const merged = await mergeThreads(serverThreads);
       publishThreads(merged);
       // Keep the whole history on this computer without blocking first paint.
-      if (threadResult.ok)
-        startHistoryArchive(serverThreads, archiveInFlightRef, flash);
+      if (threadResult.ok) startHistoryArchive(serverThreads, archiveInFlightRef, flash);
       if (effortCatalog) setModels(mList);
       if (effortCatalog?.reasoningEffortLevels.length)
         setEffortLadder(effortCatalog.reasoningEffortLevels);
@@ -1428,17 +1356,17 @@ export default function ChatView({
           );
         }
       } else {
-        flash(`Composer preferences could not be read. ${composerPref.reason} — current choices kept.`);
+        flash(
+          `Composer preferences could not be read. ${composerPref.reason} — current choices kept.`,
+        );
       }
       setSelectedModel(initialModel);
       setReasoningEffort(initialEffort);
-      setActiveThreadId(
-        (prev) => {
-          if (runGenerationRef.current !== selectionGeneration) return prev;
-          const firstThread = merged[0];
-          return prev || (firstThread ? firstThread.thread_id : null);
-        },
-      );
+      setActiveThreadId((prev) => {
+        if (runGenerationRef.current !== selectionGeneration) return prev;
+        const firstThread = merged[0];
+        return prev || (firstThread ? firstThread.thread_id : null);
+      });
       // A failed roster read is disclosed, never turned into an empty fleet. The `@`
       // tag palette reads this: "no agents available" after a failed read is a
       // claim about the workspace that nothing measured.
@@ -1481,8 +1409,7 @@ export default function ChatView({
             applyFreeCatalog(catalog);
         })
         .catch((error) => {
-          if (freeCatalogGeneration !== freeCatalogReadGenerationRef.current)
-            return;
+          if (freeCatalogGeneration !== freeCatalogReadGenerationRef.current) return;
           setFreeReadError(errMsg(error));
           setFreeNote("Free catalog unreachable — keyless router may be down.");
           // A failed read is not a healthy catalog. The old code left the
@@ -1534,7 +1461,6 @@ export default function ChatView({
     return () => cancelIdleCallback(id);
   }, []);
 
-
   const reloadThreads = async (selectId?: string) => {
     setThreadsLoading(true);
     try {
@@ -1547,9 +1473,7 @@ export default function ChatView({
       setServerHistoryError(null);
       const { visible, notes } = await hideConfirmedEmptyDrafts(result.value);
       if (result.incomplete) {
-        flash(
-          `Chat list is incomplete — ${result.incomplete}. Showing what loaded.`,
-        );
+        flash(`Chat list is incomplete — ${result.incomplete}. Showing what loaded.`);
       } else if (notes.length > 0) {
         const firstNote = notes[0];
         if (firstNote !== undefined) flash(firstNote);
@@ -1557,15 +1481,11 @@ export default function ChatView({
       const merged = await mergeThreads(visible);
       setThreads(merged);
       if (selectId) setActiveThreadId(selectId);
-      else if (
-        activeThreadId &&
-        !merged.some((thread) => thread.thread_id === activeThreadId)
-      ) {
+      else if (activeThreadId && !merged.some((thread) => thread.thread_id === activeThreadId)) {
         const firstThread = merged[0];
         setActiveThreadId(firstThread ? firstThread.thread_id : null);
       }
-      if (!archiveInFlightRef.current)
-        startHistoryArchive(visible, archiveInFlightRef, flash);
+      if (!archiveInFlightRef.current) startHistoryArchive(visible, archiveInFlightRef, flash);
     } finally {
       setThreadsLoading(false);
     }
@@ -1605,9 +1525,13 @@ export default function ChatView({
       clearThreadViewState();
       // Admission-in-flight drafts have no server identity. Existing local-only
       // archives may hydrate locally, but must never query the runtime.
-      if (!isLoading) void loadStore().then((store) => {
-        if (historyLoadGenerationRef.current === generation) setMessages(store.messages[draftId] || []);
-      }).catch((error) => flash(`The local draft history could not be read. ${errMsg(error)}`));
+      if (!isLoading)
+        void loadStore()
+          .then((store) => {
+            if (historyLoadGenerationRef.current === generation)
+              setMessages(store.messages[draftId] || []);
+          })
+          .catch((error) => flash(`The local draft history could not be read. ${errMsg(error)}`));
       return;
     }
     // Narrowed once, outside the loader: inside the nested function the state
@@ -1629,9 +1553,7 @@ export default function ChatView({
        */
       const recoverMissingThread = () => {
         if (!threadReads.claimRecovery(threadId)) return;
-        setThreads((previous) =>
-          previous.filter((thread) => thread.thread_id !== threadId),
-        );
+        setThreads((previous) => previous.filter((thread) => thread.thread_id !== threadId));
         delete localThreadMetaRef.current[threadId];
         setActiveThreadId(null);
         if (typeof window !== "undefined") {
@@ -1752,17 +1674,13 @@ export default function ChatView({
         try {
           cached = (await loadStore()).messages[threadId] || [];
         } catch (error) {
-          flash(
-            `Server history loaded, but the local archive could not be read. ${errMsg(error)}`,
-          );
+          flash(`Server history loaded, but the local archive could not be read. ${errMsg(error)}`);
         }
         if (historyLoadGenerationRef.current !== generation) return;
         // A partial page is real history: show what arrived, but say so, and
         // still archive it so the local copy keeps the messages we do have.
         if (history.incomplete) {
-          flash(
-            `This chat's history is only partially loaded — ${history.incomplete}.`,
-          );
+          flash(`This chat's history is only partially loaded — ${history.incomplete}.`);
         }
         setMessages(history.value.length > 0 ? history.value : cached);
         if (history.value.length > 0) {
@@ -1786,9 +1704,7 @@ export default function ChatView({
         }
         if (historyLoadGenerationRef.current !== generation) return;
         setMessages(cached);
-        flash(
-          `Showing the saved local copy because server history failed. ${history.error}`,
-        );
+        flash(`Showing the saved local copy because server history failed. ${history.error}`);
       }
 
       try {
@@ -1798,15 +1714,23 @@ export default function ChatView({
           () => fetchTokenUsage(threadId),
           historyReloadToken,
         );
-        if (historyLoadGenerationRef.current === generation)
-          setUsage(tokenUsage);
+        if (historyLoadGenerationRef.current === generation) setUsage(tokenUsage);
       } catch {
         if (historyLoadGenerationRef.current === generation) setUsage(null);
       }
       if (historyLoadGenerationRef.current === generation) setSuggestions([]);
     }
     void loadMessages();
-  }, [activeThreadId, historyReloadToken, threadReads, persistLocalHistory, persistGoalMetadata, clearThreadViewState, isLoading, flash]);
+  }, [
+    activeThreadId,
+    historyReloadToken,
+    threadReads,
+    persistLocalHistory,
+    persistGoalMetadata,
+    clearThreadViewState,
+    isLoading,
+    flash,
+  ]);
 
   /**
    * A run admitted before this page loaded keeps executing on the server, but
@@ -1832,9 +1756,7 @@ export default function ChatView({
     }
     const threadId = activeThreadId;
     const watchedRunId = () =>
-      watchedRunRef.current?.threadId === threadId
-        ? watchedRunRef.current.runId
-        : null;
+      watchedRunRef.current?.threadId === threadId ? watchedRunRef.current.runId : null;
     let cancelled = false;
     let timer: number | null = null;
     const poll = async () => {
@@ -1844,9 +1766,7 @@ export default function ChatView({
       if (threadReads.isGone(threadId)) return;
       let runs: Awaited<ReturnType<typeof listThreadRuns>>;
       try {
-        runs = await threadReads.read("runs", threadId, () =>
-          listThreadRuns(threadId),
-        );
+        runs = await threadReads.read("runs", threadId, () => listThreadRuns(threadId));
       } catch (error) {
         // A 400 or 404 is a verdict about the id, not a transient failure:
         // remember it so the history recovery clears the thread, and never
@@ -1863,9 +1783,7 @@ export default function ChatView({
       if (cancelled) return;
       // A run that already settled once is not watched again: a momentarily
       // stale list must not turn the completion into a reload loop.
-      const live = inFlightRun(
-        runs.filter((run) => !settledRunsRef.current.has(run.run_id)),
-      );
+      const live = inFlightRun(runs.filter((run) => !settledRunsRef.current.has(run.run_id)));
       const watched = watchedRunId();
       if (watched !== null) {
         if (live && live.run_id === watched) {
@@ -1877,9 +1795,7 @@ export default function ChatView({
         const settled = runs.find((run) => run.run_id === watched);
         const status = settled?.status.toLowerCase() ?? "";
         if (settled?.error && (status === "failed" || status === "cancelled")) {
-          const lastUser = messagesRef.current
-            .filter((message) => message.role === "user")
-            .at(-1);
+          const lastUser = messagesRef.current.filter((message) => message.role === "user").at(-1);
           setRequestError({
             threadId,
             message: chatRequestErrorMessage({
@@ -1926,38 +1842,43 @@ export default function ChatView({
     }
     if (!goalRunWasLoadingRef.current) return;
     goalRunWasLoadingRef.current = false;
-    if (!activeThreadId || activeThreadId.startsWith("local-") || activeThreadId.startsWith("new-")) return;
+    if (!activeThreadId || activeThreadId.startsWith("local-") || activeThreadId.startsWith("new-"))
+      return;
 
     let cancelled = false;
     const threadId = activeThreadId;
     // The thread is already known dead: the history recovery owns it, and a
     // goal read here would only produce another 404.
     if (threadReads.isGone(threadId)) return;
-    void fetchGoal(threadId).then((threadGoal) => {
-      if (cancelled) return;
-      setGoalReadError(null);
-      setGoalDetails(threadGoal.goal ? threadGoal : null);
-      setGoalText(threadGoal.goal);
-      if (threadGoal.goal) {
-        // Captured in a const: the archive callback below runs after this
-        // block, when property narrowing on `threadGoal` no longer applies.
-        const goalText = threadGoal.goal;
-        persistGoalMetadata(
-          threadId,
-          goalText,
-          "The latest goal status loaded, but its local copy could not be updated.",
-        );
-      } else {
-        persistGoalMetadata(
-          threadId,
-          null,
-          "The server confirmed that this chat has no active goal, but the local copy could not be cleared.",
-        );
-      }
-    }).catch((error) => {
-      if (!cancelled) setGoalReadError(errMsg(error));
-    });
-    return () => { cancelled = true; };
+    void fetchGoal(threadId)
+      .then((threadGoal) => {
+        if (cancelled) return;
+        setGoalReadError(null);
+        setGoalDetails(threadGoal.goal ? threadGoal : null);
+        setGoalText(threadGoal.goal);
+        if (threadGoal.goal) {
+          // Captured in a const: the archive callback below runs after this
+          // block, when property narrowing on `threadGoal` no longer applies.
+          const goalText = threadGoal.goal;
+          persistGoalMetadata(
+            threadId,
+            goalText,
+            "The latest goal status loaded, but its local copy could not be updated.",
+          );
+        } else {
+          persistGoalMetadata(
+            threadId,
+            null,
+            "The server confirmed that this chat has no active goal, but the local copy could not be cleared.",
+          );
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) setGoalReadError(errMsg(error));
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeThreadId, isLoading, threadReads, persistGoalMetadata]);
 
   // Thread ownership (server metadata, local cache fallback) and the bot
@@ -1970,7 +1891,6 @@ export default function ChatView({
     setActiveBot,
     localThreadMetaRef,
   });
-
 
   // The transcript window, its refs and auto-follow, and the composer's effort
   // catalog live in their own module; this shell keeps the render tree.
@@ -1988,11 +1908,8 @@ export default function ChatView({
     setEffortLabels,
   } = useTranscriptWiring({ messages, activeThreadId, search });
 
-
   // Copy/export actions and their transient "done" flag.
-  const { exported, downloadTranscript, copyTranscript } =
-    useTranscriptTools(messages);
-
+  const { exported, downloadTranscript, copyTranscript } = useTranscriptTools(messages);
 
   /**
    * The global shortcut handler.
@@ -2083,7 +2000,6 @@ export default function ChatView({
   const handlePickStarter = (prompt: string) => {
     setInput(prompt);
   };
-
 
   const {
     rememberBot,
@@ -2277,14 +2193,18 @@ export default function ChatView({
     });
     const currentThreadId = admission.threadId;
     if (admission.admissionError) {
-      flash(`Could not create a server chat, so the shortcut was not run. ${errMsg(admission.admissionError)}`);
+      flash(
+        `Could not create a server chat, so the shortcut was not run. ${errMsg(admission.admissionError)}`,
+      );
       setInput(command);
       setIsLoading(false);
       activeRunRef.current = false;
       return;
     }
     if (currentThreadId.startsWith("local-")) {
-      flash("Could not create a server chat, so the shortcut was not run. The command is still in the composer.");
+      flash(
+        "Could not create a server chat, so the shortcut was not run. The command is still in the composer.",
+      );
       setInput(command);
       setIsLoading(false);
       activeRunRef.current = false;
@@ -2338,19 +2258,14 @@ export default function ChatView({
 
   /** Stop button: halt the stream, then cancel the run server-side (best effort). */
   const handleStop = async () => {
-    updateLion(
-      "waiting",
-      "Stopping safely. Checking the last safe checkpoint...",
-    );
+    updateLion("waiting", "Stopping safely. Checking the last safe checkpoint...");
     abortRef.current?.abort();
     cancelSpeech();
     voice.stopTurn();
     if (activeThreadId) {
       try {
         const runs = await listThreadRuns(activeThreadId);
-        const live = runs.find(
-          (r) => r.status === "running" || r.status === "pending",
-        );
+        const live = runs.find((r) => r.status === "running" || r.status === "pending");
         if (live) await cancelRun(activeThreadId, live.run_id);
         flash(
           live
@@ -2376,9 +2291,7 @@ export default function ChatView({
     if (!activeThreadId) return;
     const userIndex = messages.map((m) => m.role).lastIndexOf("user");
     if (userIndex < 0) return;
-    const assistantIndex = messages.findIndex(
-      (m, i) => i > userIndex && m.role === "assistant",
-    );
+    const assistantIndex = messages.findIndex((m, i) => i > userIndex && m.role === "assistant");
     if (assistantIndex < 0) {
       flash("There is no answer to regenerate yet.");
       return;
@@ -2391,10 +2304,7 @@ export default function ChatView({
     }
     const supersedeIds = messages.slice(assistantIndex).map((m) => m.id);
     try {
-      const prepared = await prepareRegenerate(
-        activeThreadId,
-        assistantMessage.id,
-      );
+      const prepared = await prepareRegenerate(activeThreadId, assistantMessage.id);
       if (!prepared) {
         flash("This Gateway has no regenerate endpoint, so nothing was sent.");
         return;
@@ -2425,11 +2335,7 @@ export default function ChatView({
     if (index < 0) return;
     const supersedeIds = messages.slice(index).map((m) => m.id);
     try {
-      const prepared = await prepareEditRegenerate(
-        activeThreadId,
-        messageId,
-        replacement,
-      );
+      const prepared = await prepareEditRegenerate(activeThreadId, messageId, replacement);
       if (!prepared) {
         flash("This Gateway has no edit-replay endpoint, so nothing was sent.");
         return;
@@ -2448,17 +2354,12 @@ export default function ChatView({
     const next = msg.rating === rating ? undefined : rating;
     try {
       if (next) await rateMessage(activeThreadId, msg.runId, next);
-      setMessages((prev) =>
-        prev.map((m) => (m.id === messageId ? { ...m, rating: next } : m)),
-      );
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, rating: next } : m)));
       await persistLocalHistory(
         () => updateLocalMessage(activeThreadId, messageId, { rating: next }),
         "The rating is saved on the server, but its local copy could not be updated.",
       );
-      if (next)
-        flash(
-          next === 1 ? "Thanks — rated helpful." : "Noted — rated not helpful.",
-        );
+      if (next) flash(next === 1 ? "Thanks — rated helpful." : "Noted — rated not helpful.");
     } catch {
       flash("Couldn't save your rating right now.");
     }
@@ -2468,16 +2369,9 @@ export default function ChatView({
     if (!input.trim() || polishing) return;
     setPolishing(true);
     try {
-      const { text, changed } = await polishDraft(
-        input,
-        activeThreadId ?? undefined,
-      );
+      const { text, changed } = await polishDraft(input, activeThreadId ?? undefined);
       setInput(text);
-      flash(
-        changed
-          ? "Draft improved — review and send."
-          : "Draft already looks good.",
-      );
+      flash(changed ? "Draft improved — review and send." : "Draft already looks good.");
     } catch {
       flash("Couldn't polish right now — send as-is.");
     } finally {
@@ -2532,7 +2426,9 @@ export default function ChatView({
       draftLocalId = admission.localThreadId;
       if (draftLocalId && threadId !== draftLocalId) draftServerId = threadId;
       if (admission.admissionError) {
-        flash(`Could not create a server chat, so the files were not uploaded. ${errMsg(admission.admissionError)}`);
+        flash(
+          `Could not create a server chat, so the files were not uploaded. ${errMsg(admission.admissionError)}`,
+        );
         setUploading(false);
         return;
       }
@@ -2563,21 +2459,15 @@ export default function ChatView({
             if (draftServerId) await removeLocalThread(draftServerId);
             setThreads((previous) =>
               previous.filter(
-                (thread) =>
-                  thread.thread_id !== draftLocalId &&
-                  thread.thread_id !== draftServerId,
+                (thread) => thread.thread_id !== draftLocalId && thread.thread_id !== draftServerId,
               ),
             );
             setActiveThreadId((current) =>
-              current === draftLocalId || current === draftServerId
-                ? null
-                : current,
+              current === draftLocalId || current === draftServerId ? null : current,
             );
             setMessages([]);
             setPendingProjectId(draftScope.projectId);
-            flash(
-              `Upload failed: ${uploadError}. The empty draft was removed.`,
-            );
+            flash(`Upload failed: ${uploadError}. The empty draft was removed.`);
           } catch (localCleanupFailure) {
             cleanupError = errMsg(localCleanupFailure);
           }
@@ -2623,9 +2513,11 @@ export default function ChatView({
         setGoalEditing(false);
         setGoalDetailsOpen(false);
       }
-      flash(savedGoal.goal
-        ? "Goal saved — automatic continuation follows the configured turn budget and runtime availability."
-        : "The Gateway accepted the request but reported no active goal; no goal is shown.");
+      flash(
+        savedGoal.goal
+          ? "Goal saved — automatic continuation follows the configured turn budget and runtime availability."
+          : "The Gateway accepted the request but reported no active goal; no goal is shown.",
+      );
     } catch (error) {
       if (activeThreadIdRef.current === threadId) setGoalSaveError(errMsg(error));
       flash(`Couldn't save the goal: ${errMsg(error)}`);
@@ -2663,11 +2555,7 @@ export default function ChatView({
 
   const handleCompact = async () => {
     if (!activeThreadId) return;
-    if (
-      !window.confirm(
-        "Summarize older messages to free context? Recent messages stay intact.",
-      )
-    )
+    if (!window.confirm("Summarize older messages to free context? Recent messages stay intact."))
       return;
     try {
       const summary = await compactThread(activeThreadId);
@@ -2718,9 +2606,7 @@ export default function ChatView({
       a.download = `alpha-history-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      flash(
-        "Complete local history downloaded — keep it safe or move it to another browser.",
-      );
+      flash("Complete local history downloaded — keep it safe or move it to another browser.");
     } catch (error) {
       flash(`Couldn't export history. ${errMsg(error)}`);
     }
@@ -2737,13 +2623,9 @@ export default function ChatView({
       return `Imported ${tCount} chats and ${mCount} messages. Server refresh is unavailable.`;
     }
     setServerHistoryError(null);
-    const { visible, notes } = await hideConfirmedEmptyDrafts(
-      threadResult.value,
-    );
+    const { visible, notes } = await hideConfirmedEmptyDrafts(threadResult.value);
     if (threadResult.incomplete)
-      flash(
-        `Chat list is incomplete — ${threadResult.incomplete}. Showing what loaded.`,
-      );
+      flash(`Chat list is incomplete — ${threadResult.incomplete}. Showing what loaded.`);
     else if (notes.length > 0) {
       const firstNote = notes[0];
       if (firstNote !== undefined) flash(firstNote);
@@ -2753,9 +2635,7 @@ export default function ChatView({
     return `Imported ${tCount} chats and ${mCount} messages.`;
   };
 
-  const lastAssistantId = [...messages]
-    .reverse()
-    .find((m) => m.role === "assistant")?.id;
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
   const selectedModelName =
     selectedModel === "default"
       ? "Default (auto-routed)"
@@ -2832,10 +2712,7 @@ export default function ChatView({
       />
 
       {/* ── Keyboard shortcut legend (?) ── */}
-      <ShortcutLegend
-        open={shortcutLegendOpen}
-        onClose={() => setShortcutLegendOpen(false)}
-      />
+      <ShortcutLegend open={shortcutLegendOpen} onClose={() => setShortcutLegendOpen(false)} />
 
       {/* ui.shell_v2: the command palette host; off leaves the classic shell. */}
       {shellV2 && <CommandPaletteHost onOpenView={handleViewChange} />}
@@ -2848,25 +2725,17 @@ export default function ChatView({
             collapsed={railCollapsed}
             onToggleCollapse={toggleRail}
             badge={{ bots: bots.length, projects: projects.length }}
-            footer={
-              <WorkspaceVitals compact onOpenVitals={() => setView("vitals")} />
-            }
+            footer={<WorkspaceVitals compact onOpenVitals={() => setView("vitals")} />}
           />
         )}
         {view === "chat" && (
           <ThreadSidebar
             roster
-            threads={
-              activeBot
-                ? threads.filter((t) => threadOwner(t) === activeBot.name)
-                : threads
-            }
+            threads={activeBot ? threads.filter((t) => threadOwner(t) === activeBot.name) : threads}
             threadsLoading={threadsLoading}
             threadsError={serverHistoryError}
             activeThreadId={activeThreadId}
-            scopeLabel={
-              activeBot ? activeBot.display_name || activeBot.name : null
-            }
+            scopeLabel={activeBot ? activeBot.display_name || activeBot.name : null}
             scopeAvatar={activeBot?.avatar || ""}
             ownerLabel={(t) => {
               const o = threadOwner(t);
@@ -2907,9 +2776,7 @@ export default function ChatView({
             onProjectsChanged={() => {
               void listProjects()
                 .then((next) => setProjects(next))
-                .catch((error: unknown) =>
-                  flash(`Could not refresh projects. ${errMsg(error)}`),
-                );
+                .catch((error: unknown) => flash(`Could not refresh projects. ${errMsg(error)}`));
             }}
           />
         )}
@@ -2948,10 +2815,7 @@ export default function ChatView({
               bots={bots}
               project={activeProject}
               projectKnown={!activeProjectId || activeProject !== null}
-              thread={
-                threads.find((thread) => thread.thread_id === activeThreadId) ??
-                null
-              }
+              thread={threads.find((thread) => thread.thread_id === activeThreadId) ?? null}
               onSelectBot={rememberBot}
               onNewConversation={(projectId) => handleNewChat(projectId)}
               onNewProject={() => setView("projects")}
@@ -2993,11 +2857,9 @@ export default function ChatView({
                 <span className="flex-1 min-w-0">
                   <strong>Backend not connected.</strong>{" "}
                   <span className="text-muted-foreground">
-                    Chats stay in this browser until the Gateway runs — the
-                    conversation list below is the complete local copy, not a
-                    confirmed empty history. Start it with{" "}
-                    <code className="font-mono">.\start.ps1</code>, then
-                    refresh.
+                    Chats stay in this browser until the Gateway runs — the conversation list below
+                    is the complete local copy, not a confirmed empty history. Start it with{" "}
+                    <code className="font-mono">.\start.ps1</code>, then refresh.
                   </span>
                 </span>
                 <button
@@ -3032,8 +2894,8 @@ export default function ChatView({
                 <span className="flex-1 min-w-0">
                   <strong>Server conversation list unavailable.</strong>{" "}
                   <span className="text-muted-foreground">
-                    {serverHistoryError} — you are seeing the bounded local copy
-                    saved on this computer, not a confirmed empty history.
+                    {serverHistoryError} — you are seeing the bounded local copy saved on this
+                    computer, not a confirmed empty history.
                   </span>
                 </span>
                 <button
@@ -3061,7 +2923,10 @@ export default function ChatView({
 
           {bootstrapErrors.length > 0 && (
             <div className="shrink-0 px-4 pt-2">
-              <div role="alert" className="max-w-4xl mx-auto rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+              <div
+                role="alert"
+                className="max-w-4xl mx-auto rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs"
+              >
                 <strong>Some workspace surfaces could not be read.</strong>{" "}
                 <span className="text-muted-foreground">
                   {bootstrapErrors.join(" · ")} — other surfaces loaded normally.
@@ -3143,112 +3008,122 @@ export default function ChatView({
               persistComposerPreference={persistComposerPreference}
               setModels={setModels}
               renderChatColumn={() => (
-              <div
-                className={
-                  activeContextTab === "files" ||
-                  activeContextTab === "tasks" ||
-                  activeContextTab === "knowledge" ||
-                  view === "chat"
-                    ? "flex-1 flex overflow-hidden min-h-0"
-                    : "hidden"
-                }
-              >
-                {view !== "chat" && activeContextTab === "files" ? (
-                  <Suspense fallback={<SectionFallback />}>
-                    <RegistrySection id="files" threadId={activeThreadId} />
-                  </Suspense>
-                ) : view !== "chat" && activeContextTab === "tasks" ? (
-                  <Suspense fallback={<SectionFallback />}>
-                    <RegistrySection id="kanban"
-                      bots={registryBotOptions(bots)}
-                      onOpenProjectDetails={openProjectDetails}
-                    />
-                  </Suspense>
-                ) : view !== "chat" && activeContextTab === "knowledge" ? (
-                  <Suspense fallback={<SectionFallback />}>
-                    <RegistrySection id="memory" />
-                  </Suspense>
-                ) : view === "chat" ? (
-                  /* The chat column renders ONLY in the chat view.
-                   *
-                   * This branch was the bare `else` of the `activeContextTab`
-                   * chain, and `activeContextTab` is chat-scoped state, so for any
-                   * view whose id is not one of `files` / `tasks` / `knowledge` it
-                   * fell through to `else` and drew the transcript viewport, the
-                   * empty-state hero and the composer — in a view that had already
-                   * rendered its own section from its own `{view === X ? … : null}`
-                   * block above.
-                   *
-                   * The damage was structural, not cosmetic. `<main>` is
-                   * `flex flex-col h-full overflow-hidden`, so the section and a
-                   * `flex-1` transcript competed for one screen and the section was
-                   * clipped. Measured on Overview: the atlas was cut through the
-                   * middle of its first card row, with the chat hero and a complete
-                   * composer drawn underneath it. Every non-chat tab was affected
-                   * and chat looked correct, which is why it read as a per-section
-                   * styling bug rather than a layout one.
-                   *
-                   * The three sibling alternatives stay ungated because those tabs
-                   * are reachable both as their own workspace view and as a chat
-                   * sub-tab; `view === "chat"` would have made the latter
-                   * unreachable. */
-                  <div className="flex-1 flex flex-col h-full overflow-hidden min-w-0">
-                    {/* Active-bot banner */}
-                    {activeBot && (
-                      <div className="shrink-0 px-4 pt-3">
-                        <div className="max-w-4xl mx-auto flex items-center gap-2.5 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
-                          <div className="size-7 rounded-lg bg-primary/10 flex items-center justify-center font-bold overflow-hidden shrink-0">
-                            {activeBot.avatar ||
-                              (activeBot.display_name || activeBot.name)
-                                .slice(0, 2)
-                                .toUpperCase()}
-                          </div>
-                          {/* Name only. The role used to be printed inline here
+                <div
+                  className={
+                    activeContextTab === "files" ||
+                    activeContextTab === "tasks" ||
+                    activeContextTab === "knowledge" ||
+                    view === "chat"
+                      ? "flex-1 flex overflow-hidden min-h-0"
+                      : "hidden"
+                  }
+                >
+                  {view !== "chat" && activeContextTab === "files" ? (
+                    <Suspense fallback={<SectionFallback />}>
+                      <RegistrySection id="files" threadId={activeThreadId} />
+                    </Suspense>
+                  ) : view !== "chat" && activeContextTab === "tasks" ? (
+                    <Suspense fallback={<SectionFallback />}>
+                      <RegistrySection
+                        id="kanban"
+                        bots={registryBotOptions(bots)}
+                        onOpenProjectDetails={openProjectDetails}
+                      />
+                    </Suspense>
+                  ) : view !== "chat" && activeContextTab === "knowledge" ? (
+                    <Suspense fallback={<SectionFallback />}>
+                      <RegistrySection id="memory" />
+                    </Suspense>
+                  ) : view === "chat" ? (
+                    /* The chat column renders ONLY in the chat view.
+                     *
+                     * This branch was the bare `else` of the `activeContextTab`
+                     * chain, and `activeContextTab` is chat-scoped state, so for any
+                     * view whose id is not one of `files` / `tasks` / `knowledge` it
+                     * fell through to `else` and drew the transcript viewport, the
+                     * empty-state hero and the composer — in a view that had already
+                     * rendered its own section from its own `{view === X ? … : null}`
+                     * block above.
+                     *
+                     * The damage was structural, not cosmetic. `<main>` is
+                     * `flex flex-col h-full overflow-hidden`, so the section and a
+                     * `flex-1` transcript competed for one screen and the section was
+                     * clipped. Measured on Overview: the atlas was cut through the
+                     * middle of its first card row, with the chat hero and a complete
+                     * composer drawn underneath it. Every non-chat tab was affected
+                     * and chat looked correct, which is why it read as a per-section
+                     * styling bug rather than a layout one.
+                     *
+                     * The three sibling alternatives stay ungated because those tabs
+                     * are reachable both as their own workspace view and as a chat
+                     * sub-tab; `view === "chat"` would have made the latter
+                     * unreachable. */
+                    <div className="flex-1 flex flex-col h-full overflow-hidden min-w-0">
+                      {/* Active-bot banner */}
+                      {activeBot && (
+                        <div className="shrink-0 px-4 pt-3">
+                          <div className="max-w-4xl mx-auto flex items-center gap-2.5 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
+                            <div className="size-7 rounded-lg bg-primary/10 flex items-center justify-center font-bold overflow-hidden shrink-0">
+                              {activeBot.avatar ||
+                                (activeBot.display_name || activeBot.name)
+                                  .slice(0, 2)
+                                  .toUpperCase()}
+                            </div>
+                            {/* Name only. The role used to be printed inline here
                               AND in the empty-state sentence below, so the same
                               "System Architect & Technical Lead" appeared twice
                               in one viewport. It now lives on hover, where a
                               reader who wants it can get it without it costing
                               every reader a line of width. */}
-                          <strong
-                            title={activeBot.role || undefined}
-                            className="min-w-0 truncate"
-                          >
-                            {activeBot.display_name || activeBot.name}
-                          </strong>
-                          <button
-                            type="button"
-                            onClick={() => rememberBot(null)}
-                            className="ml-auto text-[11px] font-medium text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg hover:bg-muted shrink-0"
-                          >
-                            Use default
-                          </button>
+                            <strong
+                              title={activeBot.role || undefined}
+                              className="min-w-0 truncate"
+                            >
+                              {activeBot.display_name || activeBot.name}
+                            </strong>
+                            <button
+                              type="button"
+                              onClick={() => rememberBot(null)}
+                              className="ml-auto text-[11px] font-medium text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg hover:bg-muted shrink-0"
+                            >
+                              Use default
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    <ConversationGoalPanel
-                      threadId={activeThreadId && !activeThreadId.startsWith("local-") && !activeThreadId.startsWith("new-") ? activeThreadId : null}
-                      goal={goal}
-                      details={goalDetails}
-                      readError={goalReadError}
-                      saveError={goalSaveError}
-                      loading={goalLoading}
-                      editing={goalEditing}
-                      detailsOpen={goalDetailsOpen}
-                      draft={goalDraft}
-                      onDraftChange={(value) => { setGoalDraft(value); setGoalSaveError(null); }}
-                      onEditingChange={setGoalEditing}
-                      onDetailsOpenChange={setGoalDetailsOpen}
-                      onSaveErrorClear={() => setGoalSaveError(null)}
-                      onSave={() => {
-                        void handleSaveGoal();
-                      }}
-                      onClear={() => {
-                        void handleClearGoal();
-                      }}
-                    />
+                      <ConversationGoalPanel
+                        threadId={
+                          activeThreadId &&
+                          !activeThreadId.startsWith("local-") &&
+                          !activeThreadId.startsWith("new-")
+                            ? activeThreadId
+                            : null
+                        }
+                        goal={goal}
+                        details={goalDetails}
+                        readError={goalReadError}
+                        saveError={goalSaveError}
+                        loading={goalLoading}
+                        editing={goalEditing}
+                        detailsOpen={goalDetailsOpen}
+                        draft={goalDraft}
+                        onDraftChange={(value) => {
+                          setGoalDraft(value);
+                          setGoalSaveError(null);
+                        }}
+                        onEditingChange={setGoalEditing}
+                        onDetailsOpenChange={setGoalDetailsOpen}
+                        onSaveErrorClear={() => setGoalSaveError(null)}
+                        onSave={() => {
+                          void handleSaveGoal();
+                        }}
+                        onClear={() => {
+                          void handleClearGoal();
+                        }}
+                      />
 
-                    {/* Messages Viewport.
+                      {/* Messages Viewport.
 
                 The scroller is `flex-1`, so it always fills the space between
                 the header and the composer. Its children were laid out from the
@@ -3264,127 +3139,132 @@ export default function ChatView({
                 transcript is unchanged. `space-y-4` became the inner wrapper's
                 `gap-4` because `space-y` on a flex column adds top margins that
                 a bottom-anchored layout would render as leading blank. */}
-                    {/* `role="log"` + polite live region: without it a screen reader
+                      {/* `role="log"` + polite live region: without it a screen reader
                 gets the transcript as inert markup and hears nothing when an
                 answer arrives. It is a focusable region too, so the scroller can
                 be driven from the keyboard (WCAG 2.1.1) — which also makes the
                 "I scrolled up" state reachable without a pointer, and that state
                 is what disarms auto-follow below. */}
-                    <div
-                      data-lion-pet-keepout=""
-                      className="flex-1 overflow-y-auto px-4 py-6"
-                      ref={transcriptRef}
-                      onScroll={handleTranscriptScroll}
-                      role="log"
-                      aria-live="polite"
-                      aria-relevant="additions"
-                      aria-label="Conversation transcript"
-                    >
-                      <div className="min-h-full flex flex-col justify-end gap-4">
-                        {/* `section` with a name is a region, which supports
+                      <div
+                        data-lion-pet-keepout=""
+                        className="flex-1 overflow-y-auto px-4 py-6"
+                        ref={transcriptRef}
+                        onScroll={handleTranscriptScroll}
+                        role="log"
+                        aria-live="polite"
+                        aria-relevant="additions"
+                        aria-label="Conversation transcript"
+                      >
+                        <div className="min-h-full flex flex-col justify-end gap-4">
+                          {/* `section` with a name is a region, which supports
                             `aria-label`; a bare `div` (generic role) does not. */}
-                        {messages.length === 0 ? (
-                          <section
-                            className="h-full flex flex-col items-center justify-center text-center max-w-4xl mx-auto space-y-4 w-full px-3"
-                            aria-label={branding.name}
-                          >
-                            {/* No wordmark here any more. The landing below draws
+                          {messages.length === 0 ? (
+                            <section
+                              className="h-full flex flex-col items-center justify-center text-center max-w-4xl mx-auto space-y-4 w-full px-3"
+                              aria-label={branding.name}
+                            >
+                              {/* No wordmark here any more. The landing below draws
                                 the agent's own avatar directly beneath it, so the
                                 product logo stacked on top of the specialist's face
                                 was two identities for one empty screen — and the
                                 wordmark repeats what the sidebar rail and browser
                                 tab already say. The container keeps `aria-label`,
                                 so this region is still named for assistive tech. */}
-                            <div className="w-full pt-1">
-                              <ChatShellEmptyState
-                                botName={
-                                  activeBot
-                                    ? activeBot.display_name || activeBot.name
-                                    : null
-                                }
-                                {...(activeBot?.role !== undefined ? { botRole: activeBot.role } : {})}
-                                {...(activeBot?.avatar !== undefined ? { botAvatar: activeBot.avatar } : {})}
-                                userName={operator.name}
-                                returning={threads.length > 0}
-                                compact={activeThreadId !== null}
-                                onPickStarter={handlePickStarter}
-                              />
-                            </div>
-                          </section>
-                        ) : (
-                          <>
-                            {windowStart > 0 && (
-                              <div className="flex justify-center">
-                                <Btn
-                                  variant="ghost"
-                                  onClick={() =>
-                                    setWindowState({
-                                      threadId: activeThreadId,
-                                      start: revealEarlier(windowStart),
-                                      pinned: true,
-                                    })
+                              <div className="w-full pt-1">
+                                <ChatShellEmptyState
+                                  botName={
+                                    activeBot ? activeBot.display_name || activeBot.name : null
                                   }
-                                >
-                                  {earlierLabel(windowStart)}
-                                </Btn>
+                                  {...(activeBot?.role !== undefined
+                                    ? { botRole: activeBot.role }
+                                    : {})}
+                                  {...(activeBot?.avatar !== undefined
+                                    ? { botAvatar: activeBot.avatar }
+                                    : {})}
+                                  userName={operator.name}
+                                  returning={threads.length > 0}
+                                  compact={activeThreadId !== null}
+                                  onPickStarter={handlePickStarter}
+                                />
                               </div>
-                            )}
-                            {messages.slice(windowStart).map((msg) => (
-                              <MessageItem
-                                key={msg.id}
-                                message={msg}
-                                onRate={(messageId, rating) => {
-                                  void handleRate(messageId, rating);
-                                }}
-                                onRegenerate={() => {
-                                  void handleRegenerate();
-                                }}
-                                showRegenerate={
-                                  msg.id === lastAssistantId &&
-                                  msg.role === "assistant"
-                                }
-                                regenerating={isLoading}
-                                onEdit={(messageId, newContent) => {
-                                  void handleEditResend(messageId, newContent);
-                                }}
-                                streaming={
-                                  isLoading &&
-                                  msg.role === "assistant" &&
-                                  msg.id === lastAssistantId
-                                }
-                                searchHit={search.current?.messageId === msg.id}
-                                threadId={activeThreadId}
-                              />
-                            ))}
-                          </>
-                        )}
+                            </section>
+                          ) : (
+                            <>
+                              {windowStart > 0 && (
+                                <div className="flex justify-center">
+                                  <Btn
+                                    variant="ghost"
+                                    onClick={() =>
+                                      setWindowState({
+                                        threadId: activeThreadId,
+                                        start: revealEarlier(windowStart),
+                                        pinned: true,
+                                      })
+                                    }
+                                  >
+                                    {earlierLabel(windowStart)}
+                                  </Btn>
+                                </div>
+                              )}
+                              {messages.slice(windowStart).map((msg) => (
+                                <MessageItem
+                                  key={msg.id}
+                                  message={msg}
+                                  onRate={(messageId, rating) => {
+                                    void handleRate(messageId, rating);
+                                  }}
+                                  onRegenerate={() => {
+                                    void handleRegenerate();
+                                  }}
+                                  showRegenerate={
+                                    msg.id === lastAssistantId && msg.role === "assistant"
+                                  }
+                                  regenerating={isLoading}
+                                  onEdit={(messageId, newContent) => {
+                                    void handleEditResend(messageId, newContent);
+                                  }}
+                                  streaming={
+                                    isLoading &&
+                                    msg.role === "assistant" &&
+                                    msg.id === lastAssistantId
+                                  }
+                                  searchHit={search.current?.messageId === msg.id}
+                                  threadId={activeThreadId}
+                                />
+                              ))}
+                            </>
+                          )}
 
-                        {requestError &&
-                          requestError.threadId === activeThreadId && (
+                          {requestError && requestError.threadId === activeThreadId && (
                             <div className="max-w-4xl mx-auto space-y-2">
                               <div role="alert">
                                 {requestError.approvalId ? (
-                                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-xs" data-approval-pause={requestError.approvalId}>
+                                  <div
+                                    className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3 text-xs"
+                                    data-approval-pause={requestError.approvalId}
+                                  >
                                     <p>{requestError.message}</p>
-                                    <a className="mt-2 inline-block font-semibold text-primary hover:underline"
-                                      href={`/?view=utilities&approval=${encodeURIComponent(requestError.approvalId)}`}>
+                                    <a
+                                      className="mt-2 inline-block font-semibold text-primary hover:underline"
+                                      href={`/?view=utilities&approval=${encodeURIComponent(requestError.approvalId)}`}
+                                    >
                                       Review approval
                                     </a>
                                   </div>
-                                ) : <ErrorBox
-                                  message={requestError.message}
-                                  onRetry={
-                                    !isLoading
-                                      ? () => {
-                                          void sendMessage(
-                                            input.trim()
-                                              ? input
-                                              : requestError.draft,
-                                          );
-                                        }
-                                      : undefined
-                                  }
-                                />}
+                                ) : (
+                                  <ErrorBox
+                                    message={requestError.message}
+                                    onRetry={
+                                      !isLoading
+                                        ? () => {
+                                            void sendMessage(
+                                              input.trim() ? input : requestError.draft,
+                                            );
+                                          }
+                                        : undefined
+                                    }
+                                  />
+                                )}
                               </div>
                               {requestError.partial && (
                                 <div className="rounded-xl border border-destructive/40 p-3 text-xs">
@@ -3399,38 +3279,44 @@ export default function ChatView({
                                   </pre>
                                 </div>
                               )}
-                              {requestError.partialTools && requestError.partialTools.length > 0 && (
-                                <div className="rounded-xl border border-destructive/40 p-3 text-xs">
-                                  <p className="font-semibold">Tool evidence from the incomplete run</p>
-                                  <AgentToolBlocks toolCalls={requestError.partialTools} live={false} />
-                                </div>
-                              )}
+                              {requestError.partialTools &&
+                                requestError.partialTools.length > 0 && (
+                                  <div className="rounded-xl border border-destructive/40 p-3 text-xs">
+                                    <p className="font-semibold">
+                                      Tool evidence from the incomplete run
+                                    </p>
+                                    <AgentToolBlocks
+                                      toolCalls={requestError.partialTools}
+                                      live={false}
+                                    />
+                                  </div>
+                                )}
                             </div>
                           )}
 
-                        {isLoading && activity && (
-                          <div className="max-w-4xl mx-auto">
-                            <ActivityStatus
-                              state={activity}
-                              elapsedMs={elapsedMs}
-                              silence={silence}
-                              reconnect={streamReconnect}
-                              {...(activeThreadId
-                                ? {
-                                    onReloadHistory: () =>
-                                      setHistoryReloadToken((token) => token + 1),
-                                  }
-                                : {})}
-                              actor={
-                                activeBot
-                                  ? activeBot.display_name || activeBot.name
-                                  : branding.assistantLabel
-                              }
-                            />
-                          </div>
-                        )}
+                          {isLoading && activity && (
+                            <div className="max-w-4xl mx-auto">
+                              <ActivityStatus
+                                state={activity}
+                                elapsedMs={elapsedMs}
+                                silence={silence}
+                                reconnect={streamReconnect}
+                                {...(activeThreadId
+                                  ? {
+                                      onReloadHistory: () =>
+                                        setHistoryReloadToken((token) => token + 1),
+                                    }
+                                  : {})}
+                                actor={
+                                  activeBot
+                                    ? activeBot.display_name || activeBot.name
+                                    : branding.assistantLabel
+                                }
+                              />
+                            </div>
+                          )}
 
-                        {/* The agent's own report on connectivity, in the transcript it
+                          {/* The agent's own report on connectivity, in the transcript it
                     belongs to. It is deliberately NOT gated on isLoading: a run
                     that parked on a dead link is terminal from the run's point of
                     view, so a loading-only mount would make the one moment the
@@ -3443,330 +3329,339 @@ export default function ChatView({
                     `local-*` threads are browser-only archive rows with no server
                     id, so a park could never have been recorded for them; polling
                     one would just be a guaranteed 404 on every tick. */}
-                        {networkWaitThreadId && (
-                          <div className="max-w-4xl mx-auto">
-                            <NetworkWaitBubbles threadId={networkWaitThreadId} />
-                          </div>
-                        )}
+                          {networkWaitThreadId && (
+                            <div className="max-w-4xl mx-auto">
+                              <NetworkWaitBubbles threadId={networkWaitThreadId} />
+                            </div>
+                          )}
 
-                        {/* The agent's own plan, live. It sits ABOVE the transcript because a plan is
+                          {/* The agent's own plan, live. It sits ABOVE the transcript because a plan is
                     read while the run is happening, not after: the user is
                     watching to see what is left. The task receipt below stays
                     where it is because it is read afterwards. */}
-                        {livePlan.reportedAtAll && (
-                          <div className="max-w-4xl mx-auto">
-                            <TaskList
-                              todos={livePlan.items}
-                              progress={livePlan.progress}
-                              reported={livePlan.reported}
-                              truncated={livePlan.truncated}
-                              reportedAtAll={livePlan.reportedAtAll}
-                              variant="panel"
-                              title={
-                                isLoading
-                                  ? "Working through this"
-                                  : "Plan for this answer"
-                              }
-                            />
-                          </div>
-                        )}
+                          {livePlan.reportedAtAll && (
+                            <div className="max-w-4xl mx-auto">
+                              <TaskList
+                                todos={livePlan.items}
+                                progress={livePlan.progress}
+                                reported={livePlan.reported}
+                                truncated={livePlan.truncated}
+                                reportedAtAll={livePlan.reportedAtAll}
+                                variant="panel"
+                                title={isLoading ? "Working through this" : "Plan for this answer"}
+                              />
+                            </div>
+                          )}
 
-                        {/* Subagent progress survives the run that produced it, so the
+                          {/* Subagent progress survives the run that produced it, so the
                     answer lands next to the receipt of the work behind it,
                     and only the next prompt clears it. A wave of two or
                     more concurrent delegations gets the swarm board first —
                     the parallel overview — with the per-task rows beneath. */}
-                        {subagentTasks.length >= 2 && (
-                          <div className="max-w-4xl mx-auto">
-                            <SwarmBoard tasks={subagentTasks} />
-                          </div>
-                        )}
-                        {/* Nested delegation renders as the tree the run
+                          {subagentTasks.length >= 2 && (
+                            <div className="max-w-4xl mx-auto">
+                              <SwarmBoard tasks={subagentTasks} />
+                            </div>
+                          )}
+                          {/* Nested delegation renders as the tree the run
                     reported — an edge only between task ids this stream saw,
                     an unseen or missing parent at the top level. A flat run
                     keeps the ordinary card list. */}
-                        {subagentTasks.length > 0 && hasDelegationNesting(subagentTasks) ? (
-                          <div className="max-w-4xl mx-auto">
-                            <DelegationGraph tasks={subagentTasks} />
-                          </div>
-                        ) : (
-                          subagentTasks.length > 0 && (
+                          {subagentTasks.length > 0 && hasDelegationNesting(subagentTasks) ? (
                             <div className="max-w-4xl mx-auto">
-                              <SubagentList tasks={subagentTasks} />
+                              <DelegationGraph tasks={subagentTasks} />
                             </div>
-                          )
-                        )}
-                        {/* Coordinator swarms run in the Gateway's swarm runtime,
+                          ) : (
+                            subagentTasks.length > 0 && (
+                              <div className="max-w-4xl mx-auto">
+                                <SubagentList tasks={subagentTasks} />
+                              </div>
+                            )
+                          )}
+                          {/* Coordinator swarms run in the Gateway's swarm runtime,
                     not as in-turn delegation, so no stream event describes
                     them. The pinned board is a read-only monitor docked above
                     the composer now (see the footer), opened on demand from the
                     run card so an idle conversation never renders it. */}
-                        <ThreadBatchRunBoard
-                          threadId={networkWaitThreadId}
-                          onOpenTeamOps={() => handleViewChange("team")}
-                        />
-                        {/* The "Latest" pill: sticky to the scroller's bottom edge,
+                          <ThreadBatchRunBoard
+                            threadId={networkWaitThreadId}
+                            onOpenTeamOps={() => handleViewChange("team")}
+                          />
+                          {/* The "Latest" pill: sticky to the scroller's bottom edge,
                     visible only while auto-follow is disarmed. One click
                     re-arms following and jumps to the live tail. */}
-                        {scrolledUp && messages.length > 0 && (
-                          <div className="sticky bottom-2 z-10 flex justify-center pointer-events-none">
-                            <button
-                              type="button"
-                              onClick={jumpToLatest}
-                              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-card px-3 py-1.5 text-[11px] font-medium text-primary shadow-lg elev-2 hover:bg-primary/10 motion-safe:transition-colors motion-reduce:transition-none"
-                              title="Jump to the latest message and resume auto-follow"
-                            >
-                              ↓ Latest
-                              {isLoading && (
-                                <span
-                                  className="size-1.5 motion-safe:animate-pulse motion-reduce:animate-none rounded-full bg-primary"
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </button>
-                          </div>
-                        )}
-                        <div ref={messagesEndRef} />
-                      </div>
-                    </div>
-
-                    {/* Transcript search bar, pinned above the composer. */}
-                    {search.open && messages.length > 0 && (
-                      <div className="shrink-0 px-3 pb-1">
-                        <TranscriptSearch
-                          open={search.open}
-                          query={search.query}
-                          onQuery={search.setQuery}
-                          matches={search.matches}
-                          current={search.currentIndex}
-                          onStep={search.stepSearch}
-                          onClose={search.closeSearch}
-                        />
-                      </div>
-                    )}
-
-                    {/* Follow-up suggestions */}
-                    {suggestions.length > 0 && !isLoading && (
-                      <div className="shrink-0 px-3 pb-1">
-                        <div className="max-w-4xl mx-auto flex gap-1.5 flex-wrap">
-                          {suggestions.map((s) => (
-                            <button
-                              key={s}
-                              type="button"
-                              onClick={() => {
-                                void sendMessage(s);
-                              }}
-                              className="text-[11px] px-2.5 py-1.5 rounded-full border border-border/70 text-muted-foreground hover:text-foreground hover:border-primary/40 motion-safe:transition-colors motion-reduce:transition-none text-left"
-                            >
-                              {s}
-                            </button>
-                          ))}
+                          {scrolledUp && messages.length > 0 && (
+                            <div className="sticky bottom-2 z-10 flex justify-center pointer-events-none">
+                              <button
+                                type="button"
+                                onClick={jumpToLatest}
+                                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-card px-3 py-1.5 text-[11px] font-medium text-primary shadow-lg elev-2 hover:bg-primary/10 motion-safe:transition-colors motion-reduce:transition-none"
+                                title="Jump to the latest message and resume auto-follow"
+                              >
+                                ↓ Latest
+                                {isLoading && (
+                                  <span
+                                    className="size-1.5 motion-safe:animate-pulse motion-reduce:animate-none rounded-full bg-primary"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </button>
+                            </div>
+                          )}
+                          <div ref={messagesEndRef} />
                         </div>
                       </div>
-                    )}
 
-                    {/* Context toolbar */}
-                    {activeThreadId && (
-                      <div className="shrink-0 px-1 pb-1 sm:px-3">
-                        <div
-                          role="toolbar"
-                          aria-label="Conversation actions"
-                          className="mx-auto flex min-w-0 max-w-4xl flex-wrap items-center justify-end gap-0.5 whitespace-nowrap text-[11px] text-muted-foreground"
-                        >
-                          {usage && (
-                            <span
-                              className="mr-auto hidden shrink-0 font-mono sm:inline"
-                              title="Token usage"
+                      {/* Transcript search bar, pinned above the composer. */}
+                      {search.open && messages.length > 0 && (
+                        <div className="shrink-0 px-3 pb-1">
+                          <TranscriptSearch
+                            open={search.open}
+                            query={search.query}
+                            onQuery={search.setQuery}
+                            matches={search.matches}
+                            current={search.currentIndex}
+                            onStep={search.stepSearch}
+                            onClose={search.closeSearch}
+                          />
+                        </div>
+                      )}
+
+                      {/* Follow-up suggestions */}
+                      {suggestions.length > 0 && !isLoading && (
+                        <div className="shrink-0 px-3 pb-1">
+                          <div className="max-w-4xl mx-auto flex gap-1.5 flex-wrap">
+                            {suggestions.map((s) => (
+                              <button
+                                key={s}
+                                type="button"
+                                onClick={() => {
+                                  void sendMessage(s);
+                                }}
+                                className="text-[11px] px-2.5 py-1.5 rounded-full border border-border/70 text-muted-foreground hover:text-foreground hover:border-primary/40 motion-safe:transition-colors motion-reduce:transition-none text-left"
+                              >
+                                {s}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Context toolbar */}
+                      {activeThreadId && (
+                        <div className="shrink-0 px-1 pb-1 sm:px-3">
+                          <div
+                            role="toolbar"
+                            aria-label="Conversation actions"
+                            className="mx-auto flex min-w-0 max-w-4xl flex-wrap items-center justify-end gap-0.5 whitespace-nowrap text-[11px] text-muted-foreground"
+                          >
+                            {usage && (
+                              <span
+                                className="mr-auto hidden shrink-0 font-mono sm:inline"
+                                title="Token usage"
+                              >
+                                {usage.totalTokens > 0
+                                  ? `${(usage.totalTokens / 1000).toFixed(1)}k tokens`
+                                  : "fresh context"}
+                                {usage.contextPercent !== null
+                                  ? ` • ${usage.contextPercent}% of window`
+                                  : ""}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void handleCompact();
+                              }}
+                              aria-label="Compact"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted hover:text-foreground"
+                              title="Summarize context"
                             >
-                              {usage.totalTokens > 0
-                                ? `${(usage.totalTokens / 1000).toFixed(1)}k tokens`
-                                : "fresh context"}
-                              {usage.contextPercent !== null
-                                ? ` • ${usage.contextPercent}% of window`
-                                : ""}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void handleCompact();
-                            }}
-                            aria-label="Compact"
-                            className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted hover:text-foreground"
-                            title="Summarize context"
-                          >
-                            <Shrink className="size-3.5" />
-                            <span className="hidden sm:inline">Compact</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPlanMode((v) => !v)}
-                            title={
-                              planMode
-                                ? "Plan mode: agent plans work"
-                                : "Turn on multi-step planning"
-                            }
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted ${planMode ? "text-primary font-semibold" : ""}`}
-                            aria-pressed={planMode}
-                          >
-                            <ClipboardList className="size-3.5" /> Plan{" "}
-                            {planMode ? "on" : "off"}
-                          </button>
-                          {/* This toggle is a per-session client switch, not the
+                              <Shrink className="size-3.5" />
+                              <span className="hidden sm:inline">Compact</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPlanMode((v) => !v)}
+                              title={
+                                planMode
+                                  ? "Plan mode: agent plans work"
+                                  : "Turn on multi-step planning"
+                              }
+                              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted ${planMode ? "text-primary font-semibold" : ""}`}
+                              aria-pressed={planMode}
+                            >
+                              <ClipboardList className="size-3.5" /> Plan {planMode ? "on" : "off"}
+                            </button>
+                            {/* This toggle is a per-session client switch, not the
                       server setting. The server owns the capability, so when it
                       reports "off" the control is disabled with the reason
                       rather than letting the operator flip a switch that cannot
                       do anything; when the read failed it says "unknown"
                       instead of implying "off". */}
-                          <button
-                            type="button"
-                            onClick={() => setSuggestionsOn((v) => !v)}
-                            disabled={suggestionsServerState !== true}
-                            aria-pressed={suggestionsOn}
-                            className="shrink-0 rounded-lg px-1 py-1 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
-                            title={
-                              suggestionsServerState === false
-                                ? "Gateway settings disable suggestions."
-                                : suggestionsServerState === null
-                                  ? "Gateway did not report this setting."
-                                  : "Toggle suggestions."
-                            }
-                          >
-                            {suggestionsServerState === null
-                              ? "Suggestions unknown"
-                              : suggestionsServerState === false
-                                ? "Suggestions off"
-                                : suggestionsOn
-                                  ? "Suggestions on"
-                                  : "Suggestions off"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              search.open
-                                ? search.closeSearch()
-                                : search.openSearch()
-                            }
-                            disabled={messages.length === 0}
-                            aria-pressed={search.open}
-                            aria-label="Search chat"
-                            title="Find (Ctrl+F)"
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted disabled:opacity-40 ${search.open ? "text-primary font-semibold" : ""}`}
-                          >
-                            <Search className="size-3.5" />
-                            <span className="hidden sm:inline">Search</span>
-                          </button>
-                          <details className="relative shrink-0">
-                            <summary
-                              className="inline-flex cursor-pointer list-none items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted hover:text-foreground"
+                            <button
+                              type="button"
+                              onClick={() => setSuggestionsOn((v) => !v)}
+                              disabled={suggestionsServerState !== true}
+                              aria-pressed={suggestionsOn}
+                              className="shrink-0 rounded-lg px-1 py-1 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                              title={
+                                suggestionsServerState === false
+                                  ? "Gateway settings disable suggestions."
+                                  : suggestionsServerState === null
+                                    ? "Gateway did not report this setting."
+                                    : "Toggle suggestions."
+                              }
                             >
-                              <span aria-hidden="true">⋯</span> More
-                            </summary>
-                            <div className="absolute bottom-full right-0 z-30 mb-1 min-w-40 rounded-xl border border-border bg-card p-1.5 shadow-lg elev-2">
-                              {([
-                                ["Copy chat", exported ? Check : Copy, messages.length === 0, () => void copyTranscript()],
-                                ["Export", exported ? Check : FileDown, messages.length === 0, downloadTranscript],
-                                [
-                                  "Workspace",
-                                  PanelRight,
-                                  false,
-                                  () => inspectorVisible && activeContextTab === "agent" ? closeWorkspace() : openWorkspace(),
-                                  inspectorVisible && activeContextTab === "agent",
-                                  workspaceContent.total,
-                                ],
-                              ] as const).map(([label, Icon, disabled, onSelect, pressed, count]) => (
-                                <button
-                                  key={label}
-                                  type="button"
-                                  onClick={(event) => {
-                                    event.currentTarget.closest("details")?.removeAttribute("open");
-                                    onSelect();
-                                  }}
-                                  disabled={disabled}
-                                  aria-pressed={pressed}
-                                  className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted disabled:opacity-40"
-                                >
-                                  <Icon className="size-3.5" /> {label}{count ? ` (${count})` : ""}
-                                </button>
-                              ))}
-                            </div>
-                          </details>
+                              {suggestionsServerState === null
+                                ? "Suggestions unknown"
+                                : suggestionsServerState === false
+                                  ? "Suggestions off"
+                                  : suggestionsOn
+                                    ? "Suggestions on"
+                                    : "Suggestions off"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                search.open ? search.closeSearch() : search.openSearch()
+                              }
+                              disabled={messages.length === 0}
+                              aria-pressed={search.open}
+                              aria-label="Search chat"
+                              title="Find (Ctrl+F)"
+                              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted disabled:opacity-40 ${search.open ? "text-primary font-semibold" : ""}`}
+                            >
+                              <Search className="size-3.5" />
+                              <span className="hidden sm:inline">Search</span>
+                            </button>
+                            <details className="relative shrink-0">
+                              <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-lg px-1 py-1 hover:bg-muted hover:text-foreground">
+                                <span aria-hidden="true">⋯</span> More
+                              </summary>
+                              <div className="absolute bottom-full right-0 z-30 mb-1 min-w-40 rounded-xl border border-border bg-card p-1.5 shadow-lg elev-2">
+                                {(
+                                  [
+                                    [
+                                      "Copy chat",
+                                      exported ? Check : Copy,
+                                      messages.length === 0,
+                                      () => void copyTranscript(),
+                                    ],
+                                    [
+                                      "Export",
+                                      exported ? Check : FileDown,
+                                      messages.length === 0,
+                                      downloadTranscript,
+                                    ],
+                                    [
+                                      "Workspace",
+                                      PanelRight,
+                                      false,
+                                      () =>
+                                        inspectorVisible && activeContextTab === "agent"
+                                          ? closeWorkspace()
+                                          : openWorkspace(),
+                                      inspectorVisible && activeContextTab === "agent",
+                                      workspaceContent.total,
+                                    ],
+                                  ] as const
+                                ).map(([label, Icon, disabled, onSelect, pressed, count]) => (
+                                  <button
+                                    key={label}
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.currentTarget
+                                        .closest("details")
+                                        ?.removeAttribute("open");
+                                      onSelect();
+                                    }}
+                                    disabled={disabled}
+                                    aria-pressed={pressed}
+                                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-xs hover:bg-muted disabled:opacity-40"
+                                  >
+                                    <Icon className="size-3.5" /> {label}
+                                    {count ? ` (${count})` : ""}
+                                  </button>
+                                ))}
+                              </div>
+                            </details>
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    <ComposerFooter
-                      pinnedSwarmId={pinnedSwarmId}
-                      swarmBoardOpen={swarmBoardOpen}
-                      setOpenSwarmBoardFor={setOpenSwarmBoardFor}
-                      handleViewChange={handleViewChange}
-                      swarmModeEnabled={swarmModeEnabled}
-                      input={input}
-                      swarmMode={swarmMode}
-                      swarmConcurrency={swarmConcurrency}
-                      activeProject={activeProject}
-                      projects={projects}
-                      onSwitchProject={(projectId) => void handlePickProject(projectId)}
-                      onNewConversation={(projectId) => handleNewChat(projectId)}
-                      conversationHasMessages={messages.length > 0}
-                      activeBot={activeBot}
-                      setInput={setInput}
-                      handleSubmit={handleSubmit}
-                      handleStop={handleStop}
-                      isLoading={isLoading}
-                      delegationMode={delegationMode}
-                      setDelegationMode={setDelegationMode}
-                      setView={setView}
-                      subagentConcurrency={subagentConcurrency}
-                      setSubagentConcurrency={setSubagentConcurrency}
-                      subagentTotal={subagentTotal}
-                      setSubagentTotal={setSubagentTotal}
-                      setSwarmModeEnabled={setSwarmModeEnabled}
-                      setSwarmMode={setSwarmMode}
-                      setSwarmConcurrency={setSwarmConcurrency}
-                      models={modelChoices}
-                      selectedModel={selectedModel}
-                      setSelectedModel={setSelectedModel}
-                      setReasoningEffort={setReasoningEffort}
-                      reasoningEffort={reasoningEffort}
-                      persistComposerPreference={persistComposerPreference}
-                      effortLadder={effortLadder}
-                      effortLabels={effortLabels}
-                      handlePolish={handlePolish}
-                      polishing={polishing}
-                      handleAttach={handleAttach}
-                      uploading={uploading}
-                      flash={flash}
-                      handleVoiceTranscript={handleVoiceTranscript}
-                      voiceConversationEnabled={voice.enabled}
-                      view={view}
-                      activeThreadId={activeThreadId}
-                      voiceTurnActive={voice.turnActive}
-                      voiceResumeToken={voice.resumeToken}
-                      voiceConversationEnabledRef={voice.enabledRef}
-                      setVoiceConversationEnabled={voice.setEnabled}
-                      freeNote={freeNote}
-                      freeProviders={freeProviders}
-                      freeReadError={freeReadError}
-                      refreshFreeCatalog={refreshFreeCatalog}
-                      freeRefreshing={freeRefreshing}
-                      setSettingsInitialTab={setSettingsInitialTab}
-                      setModels={setModels}
-                      slashCommands={slashCommands}
-                      slashCommandsError={slashCommandsError}
-                      mentionAgents={mentionAgents}
-                      mentionAgentsState={mentionAgentsState}
-                      botsError={botsError}
-                      switchAgentFromTag={switchAgentFromTag}
-                      queuedSends={queuedSends.pending}
-                      onCancelQueuedSend={(id) =>
-                        setQueuedSends((current) => cancelQueuedSend(current, id))
-                      }
-                    />
-                  </div>
-                ) : null}
+                      <ComposerFooter
+                        pinnedSwarmId={pinnedSwarmId}
+                        swarmBoardOpen={swarmBoardOpen}
+                        setOpenSwarmBoardFor={setOpenSwarmBoardFor}
+                        handleViewChange={handleViewChange}
+                        swarmModeEnabled={swarmModeEnabled}
+                        input={input}
+                        swarmMode={swarmMode}
+                        swarmConcurrency={swarmConcurrency}
+                        activeProject={activeProject}
+                        projects={projects}
+                        onSwitchProject={(projectId) => void handlePickProject(projectId)}
+                        onNewConversation={(projectId) => handleNewChat(projectId)}
+                        conversationHasMessages={messages.length > 0}
+                        activeBot={activeBot}
+                        setInput={setInput}
+                        handleSubmit={handleSubmit}
+                        handleStop={handleStop}
+                        isLoading={isLoading}
+                        delegationMode={delegationMode}
+                        setDelegationMode={setDelegationMode}
+                        setView={setView}
+                        subagentConcurrency={subagentConcurrency}
+                        setSubagentConcurrency={setSubagentConcurrency}
+                        subagentTotal={subagentTotal}
+                        setSubagentTotal={setSubagentTotal}
+                        setSwarmModeEnabled={setSwarmModeEnabled}
+                        setSwarmMode={setSwarmMode}
+                        setSwarmConcurrency={setSwarmConcurrency}
+                        models={modelChoices}
+                        selectedModel={selectedModel}
+                        setSelectedModel={setSelectedModel}
+                        setReasoningEffort={setReasoningEffort}
+                        reasoningEffort={reasoningEffort}
+                        persistComposerPreference={persistComposerPreference}
+                        effortLadder={effortLadder}
+                        effortLabels={effortLabels}
+                        handlePolish={handlePolish}
+                        polishing={polishing}
+                        handleAttach={handleAttach}
+                        uploading={uploading}
+                        flash={flash}
+                        handleVoiceTranscript={handleVoiceTranscript}
+                        voiceConversationEnabled={voice.enabled}
+                        view={view}
+                        activeThreadId={activeThreadId}
+                        voiceTurnActive={voice.turnActive}
+                        voiceResumeToken={voice.resumeToken}
+                        voiceConversationEnabledRef={voice.enabledRef}
+                        setVoiceConversationEnabled={voice.setEnabled}
+                        freeNote={freeNote}
+                        freeProviders={freeProviders}
+                        freeReadError={freeReadError}
+                        refreshFreeCatalog={refreshFreeCatalog}
+                        freeRefreshing={freeRefreshing}
+                        setSettingsInitialTab={setSettingsInitialTab}
+                        setModels={setModels}
+                        slashCommands={slashCommands}
+                        slashCommandsError={slashCommandsError}
+                        mentionAgents={mentionAgents}
+                        mentionAgentsState={mentionAgentsState}
+                        botsError={botsError}
+                        switchAgentFromTag={switchAgentFromTag}
+                        queuedSends={queuedSends.pending}
+                        onCancelQueuedSend={(id) =>
+                          setQueuedSends((current) => cancelQueuedSend(current, id))
+                        }
+                      />
+                    </div>
+                  ) : null}
 
-                {/* One inspector, chat-only.
+                  {/* One inspector, chat-only.
 
             It shares a flex row with the chat column, so it has to be gated
             explicitly: ungated it became the row's only child in every other
@@ -3783,20 +3678,22 @@ export default function ChatView({
             of competing for the row. `inspectorOpen` and `workspaceOpen` stay
             mutually exclusive - each opener clears the other - so exactly one
             of the gates below renders it. */}
-                {view === "chat" && inspectorOpen && (chatInspector)}
-                {view === "chat" && !inspectorOpen && inspectorVisible && (chatInspector)}
-              </div>
+                  {view === "chat" && inspectorOpen && chatInspector}
+                  {view === "chat" && !inspectorOpen && inspectorVisible && chatInspector}
+                </div>
               )}
             />
           </ErrorBoundary>
         </main>
       </div>
 
-      {LION_PET_ENABLED && <LionPet
-        state={lionState}
-        {...(lionMessage ? { message: lionMessage } : {})}
-        onOpenChat={() => setView("chat")}
-      />}
+      {LION_PET_ENABLED && (
+        <LionPet
+          state={lionState}
+          {...(lionMessage ? { message: lionMessage } : {})}
+          onOpenChat={() => setView("chat")}
+        />
+      )}
 
       <BotDetailPanel
         bot={inspectedBot}

@@ -4,9 +4,7 @@ import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const { parseExecutionModeStatus } = await import(moduleUrl("plan"));
-const { parseFleetWorkers, observedReason, isWatching } = await import(
-  moduleUrl("supervision")
-);
+const { parseFleetWorkers, observedReason, isWatching } = await import(moduleUrl("supervision"));
 const { parseLiveSubagents } = await import(moduleUrl("subagents"));
 
 const panelSource = readFileSync(
@@ -119,16 +117,11 @@ test("fleet: keyed map parses into workers with absent metrics staying null", ()
 test("fleet: an empty map is a genuinely empty fleet, envelopes and arrays are accepted", () => {
   assert.deepEqual(parseFleetWorkers({}), []);
   assert.deepEqual(
-    parseFleetWorkers([{ worker_id: "w9", status: "stalled" }]).map((w) => [
-      w.worker_id,
-      w.status,
-    ]),
+    parseFleetWorkers([{ worker_id: "w9", status: "stalled" }]).map((w) => [w.worker_id, w.status]),
     [["w9", "stalled"]],
   );
   assert.deepEqual(
-    parseFleetWorkers({ workers: [{ worker_id: "w7", status: "failed" }] }).map(
-      (w) => w.worker_id,
-    ),
+    parseFleetWorkers({ workers: [{ worker_id: "w7", status: "failed" }] }).map((w) => w.worker_id),
     ["w7"],
   );
 });
@@ -190,10 +183,7 @@ test("fleet: the live no-workers payload is READ, not rejected as unreadable", (
 
   // The reason the server attached is the operator-facing sentence. Losing it is
   // the second half of the same defect.
-  assert.equal(
-    observedReason(live),
-    "no_worker_has_posted_a_heartbeat_to_this_process",
-  );
+  assert.equal(observedReason(live), "no_worker_has_posted_a_heartbeat_to_this_process");
   assert.equal(isWatching(live), false);
 });
 
@@ -212,11 +202,7 @@ test("fleet: reserved metadata keys are stripped from a NON-empty fleet too", ()
     ["w1"],
     "the reserved keys are not workers",
   );
-  assert.equal(
-    workers.length,
-    1,
-    "and observed_worker_count must not be counted as one",
-  );
+  assert.equal(workers.length, 1, "and observed_worker_count must not be counted as one");
 });
 
 test("subagents: bare arrays and envelopes map id, status and parent", () => {
@@ -269,8 +255,7 @@ test("subagents: the REAL control-plane payload nests objective and role under c
       parent_task_id: null,
       depth: 1,
       contract: {
-        objective:
-          "control-plane probe: confirm which execution path registers here",
+        objective: "control-plane probe: confirm which execution path registers here",
         role: "specialist",
         instructions: "",
         timeout_seconds: 600,

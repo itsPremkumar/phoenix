@@ -42,7 +42,7 @@ test("blackboard and due cards disclose their read failure before claiming an em
 test("the parametric badge says 'not reported' when its read failed", () => {
   const at = src.indexOf("Parametric model registry");
   const region = src.slice(at, at + 900);
-  assert.match(region, /auxErrors\.parametric \? "not reported" :/);
+  assert.match(region, /auxErrors\.parametric\s*\?\s*"not reported"/);
   assert.match(region, /Parametric registry could not be read — not confirmed empty/);
 });
 

@@ -1,110 +1,108 @@
 "use client";
-import { useNoticeTimer } from "@/lib/use-notice";
-import { SectionTabPanel } from "./SectionTabPanel";
-
-import { useEffect, useRef, useState } from "react";
 import {
-  fetchMemory,
-  addFact,
-  deleteFact,
-  reloadMemory,
-  fetchMemoryStatus,
-  summarizeTierBreakdown,
-  fetchProspectiveMemory,
-  transitionProspectiveMemory,
-  fetchCognitiveOverview,
-  recallCognitiveMemory,
-  fetchWorkingMemory,
-  addWorkingMemory,
-  clearWorkingMemory,
-  fetchSemanticGraph,
-  fetchSemanticConflictEvidence,
-  addSemanticBelief,
-  deleteSemanticBelief,
-  fetchProceduralSkills,
-  registerProceduralSkill,
-  deleteProceduralSkill,
-  triggerConsolidation,
-  triggerBeliefReconciliation,
-  type MemoryFact,
-  type MemoryStatus,
-  type CognitiveOverview,
-  type RecallResult,
-  type WorkingMemoryItem,
-  type SemanticEdgeItem,
-  type SemanticNodeItem,
-  type ProceduralSkillItem,
-  type ProspectiveMemoryItem,
-  type ConsolidationResult,
-  type ReconciliationResult,
-  type SemanticConflictEvidence,
-  fetchSubstrateRecords,
-  fetchSubstrateDetail,
-  rememberSubstrateRecord,
-  recallSubstrateRecords,
-  forgetSubstrateRecord,
-  corroborateSubstrateRecord,
-  recordSubstrateOutcome,
-  fetchBlackboardSection,
-  postBlackboardEntry,
-  clearBlackboardSection,
-  fetchDueIntentions,
-  fetchParametricRegistry,
-  upsertParametricEntry,
-  fetchLifecycleWatermark,
-  promoteSensoryFrame,
-  triggerSubstrateLifecyclePass,
-  recordSubstrateRecallFeedback,
-  exportSubstrateBundle,
-  importSubstrateBundle,
-  runSubstrateBenchmark,
-  type LifecycleWatermark,
-  type SubstrateRecord,
-  type SubstrateDetail,
-  type SubstrateRecallHit,
-  type SubstrateBlackboardEntry,
-  type ParametricRegistryItem,
-  type SubstrateBundle,
-  type SubstrateImportReport,
-  type StrategyBenchmarkReport,
-} from "@/lib/memory";
-import {
-  StatCard,
-  EmptyState,
-  ErrorBox,
-  Notice,
-  Btn,
-  Field,
-  SkeletonList,
-  inputCls,
-  Badge,
-} from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
-import { followVisibility } from "@/lib/visibility";
-import { errMsg } from "@/lib/http";
-import { relTime } from "@/lib/time";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import {
+  Brain,
+  CheckCircle2,
+  Moon,
   Plus,
-  Trash2,
   RefreshCw,
   Search,
-  Brain,
   Sparkles,
+  Trash2,
   Zap,
-  Moon,
-  CheckCircle2,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import {
+  Badge,
+  Btn,
+  EmptyState,
+  ErrorBox,
+  Field,
+  inputCls,
+  Notice,
+  SkeletonList,
+  StatCard,
+} from "@/components/ui";
+import { errMsg } from "@/lib/http";
+import {
+  addFact,
+  addSemanticBelief,
+  addWorkingMemory,
+  type CognitiveOverview,
+  type ConsolidationResult,
+  clearBlackboardSection,
+  clearWorkingMemory,
+  corroborateSubstrateRecord,
+  deleteFact,
+  deleteProceduralSkill,
+  deleteSemanticBelief,
+  exportSubstrateBundle,
+  fetchBlackboardSection,
+  fetchCognitiveOverview,
+  fetchDueIntentions,
+  fetchLifecycleWatermark,
+  fetchMemory,
+  fetchMemoryStatus,
+  fetchParametricRegistry,
+  fetchProceduralSkills,
+  fetchProspectiveMemory,
+  fetchSemanticConflictEvidence,
+  fetchSemanticGraph,
+  fetchSubstrateDetail,
+  fetchSubstrateRecords,
+  fetchWorkingMemory,
+  forgetSubstrateRecord,
+  importSubstrateBundle,
+  type LifecycleWatermark,
+  type MemoryFact,
+  type MemoryStatus,
+  type ParametricRegistryItem,
+  type ProceduralSkillItem,
+  type ProspectiveMemoryItem,
+  postBlackboardEntry,
+  promoteSensoryFrame,
+  type RecallResult,
+  type ReconciliationResult,
+  recallCognitiveMemory,
+  recallSubstrateRecords,
+  recordSubstrateOutcome,
+  recordSubstrateRecallFeedback,
+  registerProceduralSkill,
+  reloadMemory,
+  rememberSubstrateRecord,
+  runSubstrateBenchmark,
+  type SemanticConflictEvidence,
+  type SemanticEdgeItem,
+  type SemanticNodeItem,
+  type StrategyBenchmarkReport,
+  type SubstrateBlackboardEntry,
+  type SubstrateBundle,
+  type SubstrateDetail,
+  type SubstrateImportReport,
+  type SubstrateRecallHit,
+  type SubstrateRecord,
+  summarizeTierBreakdown,
+  transitionProspectiveMemory,
+  triggerBeliefReconciliation,
+  triggerConsolidation,
+  triggerSubstrateLifecyclePass,
+  upsertParametricEntry,
+  type WorkingMemoryItem,
+} from "@/lib/memory";
+import { relTime } from "@/lib/time";
+import { useNoticeTimer } from "@/lib/use-notice";
+import { followVisibility } from "@/lib/visibility";
+import { SectionTabPanel } from "./SectionTabPanel";
 
 type ActiveTab =
-  | "overview"
-  | "recall"
-  | "beliefs"
-  | "skills"
-  | "working"
-  | "facts"
-  | "prospective"
-  | "substrate";
+  "overview" | "recall" | "beliefs" | "skills" | "working" | "facts" | "prospective" | "substrate";
 
 type SubstrateTab = "records" | "write" | "coordination" | "maintenance";
 
@@ -171,7 +169,13 @@ function prospectiveTone(state: string): "blue" | "green" | "gray" | "amber" {
   return "amber";
 }
 
-function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; error: string | null }) {
+function MemoryRuntimeCard({
+  status,
+  error,
+}: {
+  status: MemoryStatus | null;
+  error: string | null;
+}) {
   if (error) {
     return (
       <SettingsCard title="Runtime memory settings">
@@ -185,9 +189,11 @@ function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; err
             unknown — not zero and not healthy.
           </p>
           <p className="text-xs text-muted-foreground">
-            To enable it, set <code className="text-foreground">[memory] retrieval_enabled = true</code>{" "}
-            in <code className="text-foreground">phoenix.toml</code>, keep the <code className="text-foreground">memory</code>{" "}
-            feature reported available by <code className="text-foreground">/api/features</code>, and restart the Gateway.
+            To enable it, set{" "}
+            <code className="text-foreground">[memory] retrieval_enabled = true</code> in{" "}
+            <code className="text-foreground">phoenix.toml</code>, keep the{" "}
+            <code className="text-foreground">memory</code> feature reported available by{" "}
+            <code className="text-foreground">/api/features</code>, and restart the Gateway.
           </p>
         </div>
       </SettingsCard>
@@ -236,14 +242,14 @@ function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; err
         <p className="text-xs font-medium">Memory plugin tier breakdown</p>
         <p className="text-xs text-muted-foreground">
           Tiers the memory plugin consults, as it reported them. A tier absent here was not
-          consulted (retrieval disabled or the type unsupported), which is not the same as
-          measured zero; legacy rows may be capped. This breakdown is a separate source
-          from the active-record count above and is never summed with it.
+          consulted (retrieval disabled or the type unsupported), which is not the same as measured
+          zero; legacy rows may be capped. This breakdown is a separate source from the
+          active-record count above and is never summed with it.
         </p>
         {status.tiers.length === 0 ? (
           <p className="text-xs text-muted-foreground">
-            The plugin listed no tier rows. That is not zero memory — the record count above
-            is a different read.
+            The plugin listed no tier rows. That is not zero memory — the record count above is a
+            different read.
           </p>
         ) : (
           <ul className="flex flex-wrap gap-1.5" aria-label="Memory plugin tier breakdown">
@@ -299,7 +305,15 @@ function ConsolidationCard({ result }: { result: ConsolidationResult | null }) {
   );
 }
 
-function ReconciliationCard({ result, evidence, evidenceError }: { result: ReconciliationResult | null; evidence: SemanticConflictEvidence[]; evidenceError: string | null }) {
+function ReconciliationCard({
+  result,
+  evidence,
+  evidenceError,
+}: {
+  result: ReconciliationResult | null;
+  evidence: SemanticConflictEvidence[];
+  evidenceError: string | null;
+}) {
   return (
     <SettingsCard
       title="Reconciliation"
@@ -313,22 +327,36 @@ function ReconciliationCard({ result, evidence, evidenceError }: { result: Recon
         {result ? (
           <>
             <div className="flex flex-wrap gap-2 text-xs">
-              <Badge tone="amber">conflicts found {countText(result.conflicts_detected_count)}</Badge>
+              <Badge tone="amber">
+                conflicts found {countText(result.conflicts_detected_count)}
+              </Badge>
               <Badge tone="blue">conflicts reconciled {countText(result.reconciled_count)}</Badge>
               <Badge tone="gray">expired working {countText(result.expired_working)}</Badge>
               <Badge tone="gray">cleared working {countText(result.cleared_working)}</Badge>
-              <Badge tone="amber">cancelled intentions {countText(result.cancelled_intentions)}</Badge>
+              <Badge tone="amber">
+                cancelled intentions {countText(result.cancelled_intentions)}
+              </Badge>
             </div>
             {result.details.length > 0 ? (
-              <ul className="space-y-1 border-t border-border/50 pt-2 text-xs" aria-label="Semantic conflicts found">
+              <ul
+                className="space-y-1 border-t border-border/50 pt-2 text-xs"
+                aria-label="Semantic conflicts found"
+              >
                 {result.details.slice(0, 5).map((conflict, index) => (
-                  <li key={`${conflict.first_id ?? index}:${conflict.second_id ?? index}`} className="rounded-lg bg-muted/30 p-2">
-                    <p className="text-foreground">{conflict.n1} ↔ {conflict.n2}</p>
+                  <li
+                    key={`${conflict.first_id ?? index}:${conflict.second_id ?? index}`}
+                    className="rounded-lg bg-muted/30 p-2"
+                  >
+                    <p className="text-foreground">
+                      {conflict.n1} ↔ {conflict.n2}
+                    </p>
                     <p className="text-muted-foreground">{conflict.reason}</p>
                   </li>
                 ))}
                 {result.conflicts_truncated === true ? (
-                  <li className="text-agent-status-attention">The scan reached its safety limit; run reconciliation again to continue.</li>
+                  <li className="text-agent-status-attention">
+                    The scan reached its safety limit; run reconciliation again to continue.
+                  </li>
                 ) : null}
               </ul>
             ) : null}
@@ -342,14 +370,20 @@ function ReconciliationCard({ result, evidence, evidenceError }: { result: Recon
       <div className="space-y-1 py-3">
         <p className="text-xs font-medium">Saved reconciliation evidence</p>
         {evidenceError ? (
-          <p className="text-xs text-agent-status-attention">Saved evidence is unavailable: {evidenceError}</p>
+          <p className="text-xs text-agent-status-attention">
+            Saved evidence is unavailable: {evidenceError}
+          </p>
         ) : evidence.length ? (
           <ul className="space-y-1 text-xs" aria-label="Saved semantic conflict evidence">
             {evidence.slice(0, 5).map((item) => (
               <li key={item.id} className="rounded-lg bg-muted/30 p-2">
-                <p className="text-foreground">{item.subject} · {item.predicate} · {item.outcome}</p>
+                <p className="text-foreground">
+                  {item.subject} · {item.predicate} · {item.outcome}
+                </p>
                 <p className="text-muted-foreground">{item.detail}</p>
-                <p className="text-muted-foreground">Records {item.record_a} and {item.record_b}</p>
+                <p className="text-muted-foreground">
+                  Records {item.record_a} and {item.record_b}
+                </p>
               </li>
             ))}
           </ul>
@@ -373,7 +407,9 @@ export function MemorySection() {
   const [workingItems, setWorkingItems] = useState<WorkingMemoryItem[]>([]);
   const [semanticNodes, setSemanticNodes] = useState<SemanticNodeItem[]>([]);
   const [semanticEdges, setSemanticEdges] = useState<SemanticEdgeItem[]>([]);
-  const [semanticConflictEvidence, setSemanticConflictEvidence] = useState<SemanticConflictEvidence[]>([]);
+  const [semanticConflictEvidence, setSemanticConflictEvidence] = useState<
+    SemanticConflictEvidence[]
+  >([]);
   const [semanticConflictError, setSemanticConflictError] = useState<string | null>(null);
   const [proceduralSkills, setProceduralSkills] = useState<ProceduralSkillItem[]>([]);
   const [prospectiveItems, setProspectiveItems] = useState<ProspectiveMemoryItem[]>([]);
@@ -385,7 +421,9 @@ export function MemorySection() {
   const [searching, setSearching] = useState(false);
 
   const [consolidationResult, setConsolidationResult] = useState<ConsolidationResult | null>(null);
-  const [reconciliationResult, setReconciliationResult] = useState<ReconciliationResult | null>(null);
+  const [reconciliationResult, setReconciliationResult] = useState<ReconciliationResult | null>(
+    null,
+  );
 
   const [draftFact, setDraftFact] = useState("");
 
@@ -611,7 +649,9 @@ export function MemorySection() {
         salience: Number.isFinite(sal) ? sal : 0.8,
         modality: sensoryModality.trim() || "text",
       });
-      flash(`Promoted sensory frame ${res.frame_id ?? sensoryFrameId.trim()} into record ${res.record_id ?? "ok"}.`);
+      flash(
+        `Promoted sensory frame ${res.frame_id ?? sensoryFrameId.trim()} into record ${res.record_id ?? "ok"}.`,
+      );
       setSensoryFrameId("");
       setSensoryContent("");
       await loadSubstrate();
@@ -785,7 +825,9 @@ export function MemorySection() {
         useful: helpful,
         hit_count: subRecallHits.length,
       });
-      flash(`Recorded feedback (${helpful ? "+1 useful" : "0 unhelpful"}) for strategy ${subRecallStrategy}.`);
+      flash(
+        `Recorded feedback (${helpful ? "+1 useful" : "0 unhelpful"}) for strategy ${subRecallStrategy}.`,
+      );
     } catch (e) {
       setSubstrateActionError(errMsg(e));
     } finally {
@@ -797,7 +839,9 @@ export function MemorySection() {
     setActionBusy(true);
     try {
       const res = await triggerSubstrateLifecyclePass(watermarkWorkspace.trim() || undefined);
-      flash(`Lifecycle pass completed (watermark saved: ${res.report?.watermark_saved ? "yes" : "no"}).`);
+      flash(
+        `Lifecycle pass completed (watermark saved: ${res.report?.watermark_saved ? "yes" : "no"}).`,
+      );
       await loadWatermark();
       await loadSubstrate();
     } catch (e) {
@@ -812,7 +856,9 @@ export function MemorySection() {
     try {
       const bundle = await exportSubstrateBundle({ limit: 500 });
       setBundleJsonText(JSON.stringify(bundle, null, 2));
-      flash(`Exported substrate bundle (${bundle.records.length} records, ${bundle.associations.length} associations).`);
+      flash(
+        `Exported substrate bundle (${bundle.records.length} records, ${bundle.associations.length} associations).`,
+      );
     } catch (e) {
       setSubstrateActionError(errMsg(e));
     } finally {
@@ -854,7 +900,7 @@ export function MemorySection() {
       setActionBusy(false);
     }
   };
-    // 5-second refresh while the tab is open, stopped as soon as it closes.
+  // 5-second refresh while the tab is open, stopped as soon as it closes.
   // The loaders are read through a ref so the poll starts on a tab change, not
   // on every render caused by the state it writes.
   const loadersRef = useRef({ loadSubstrate, loadSubstrateAuxiliary });
@@ -869,7 +915,9 @@ export function MemorySection() {
     // it, so the poll pauses and catches up on show.
     return followVisibility(
       () => window.setInterval(() => void loadersRef.current.loadSubstrate(), 5000),
-      () => { void loadersRef.current.loadSubstrate(); },
+      () => {
+        void loadersRef.current.loadSubstrate();
+      },
     );
   }, [tab]);
 
@@ -958,7 +1006,10 @@ export function MemorySection() {
     }
   };
 
-  const onTransitionProspective = async (item: ProspectiveMemoryItem, action: "complete" | "cancel") => {
+  const onTransitionProspective = async (
+    item: ProspectiveMemoryItem,
+    action: "complete" | "cancel",
+  ) => {
     setActionBusy(true);
     try {
       await transitionProspectiveMemory(item.id, action);
@@ -1162,12 +1213,24 @@ export function MemorySection() {
     { id: "skills", label: TAB_LABELS.skills, count: skillsError ? null : proceduralSkills.length },
     { id: "working", label: TAB_LABELS.working, count: workingError ? null : workingItems.length },
     { id: "facts", label: TAB_LABELS.facts, count: factsError ? null : facts.length },
-    { id: "substrate", label: TAB_LABELS.substrate, count: substrateError ? null : substrateRecords.length },
-    { id: "prospective", label: TAB_LABELS.prospective, count: prospectiveError ? null : prospectiveItems.length },
+    {
+      id: "substrate",
+      label: TAB_LABELS.substrate,
+      count: substrateError ? null : substrateRecords.length,
+    },
+    {
+      id: "prospective",
+      label: TAB_LABELS.prospective,
+      count: prospectiveError ? null : prospectiveItems.length,
+    },
   ];
 
   const substrateTabItems = [
-    { id: "records", label: SUBSTRATE_TAB_LABELS.records, count: substrateError ? null : substrateRecords.length },
+    {
+      id: "records",
+      label: SUBSTRATE_TAB_LABELS.records,
+      count: substrateError ? null : substrateRecords.length,
+    },
     { id: "write", label: SUBSTRATE_TAB_LABELS.write },
     { id: "coordination", label: SUBSTRATE_TAB_LABELS.coordination },
     { id: "maintenance", label: SUBSTRATE_TAB_LABELS.maintenance },
@@ -1215,13 +1278,30 @@ export function MemorySection() {
           }
           actions={
             <>
-              <Btn variant="ghost" onClick={() => void reloadMemory().then(loadAll).catch((e) => setError(errMsg(e)))}>
+              <Btn
+                variant="ghost"
+                onClick={() =>
+                  void reloadMemory()
+                    .then(loadAll)
+                    .catch((e) => setError(errMsg(e)))
+                }
+              >
                 <RefreshCw className="size-3.5" /> Reload
               </Btn>
-              <Btn variant="ghost" onClick={() => void onTriggerConsolidation()} disabled={actionBusy} ariaLabel="Run consolidation: move eligible episodic memories into semantic facts">
+              <Btn
+                variant="ghost"
+                onClick={() => void onTriggerConsolidation()}
+                disabled={actionBusy}
+                ariaLabel="Run consolidation: move eligible episodic memories into semantic facts"
+              >
                 <Moon className="size-3.5 text-agent-accent-2" /> Run consolidation
               </Btn>
-              <Btn variant="ghost" onClick={() => void onTriggerReconciliation()} disabled={actionBusy} ariaLabel="Reconcile: clear expired working memory and due reminders">
+              <Btn
+                variant="ghost"
+                onClick={() => void onTriggerReconciliation()}
+                disabled={actionBusy}
+                ariaLabel="Reconcile: clear expired working memory and due reminders"
+              >
                 <Sparkles className="size-3.5 text-agent-status-attention" /> Reconcile
               </Btn>
             </>
@@ -1240,7 +1320,8 @@ export function MemorySection() {
         {notice && <Notice message={notice} />}
         {statusError && (
           <output className="block rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
-            Memory status is unavailable: {statusError}. Retrieval settings and tier counts stay unknown until the status read succeeds.
+            Memory status is unavailable: {statusError}. Retrieval settings and tier counts stay
+            unknown until the status read succeeds.
           </output>
         )}
 
@@ -1279,7 +1360,9 @@ export function MemorySection() {
                               key={tier.tier}
                               label={tierLabel(tier.tier)}
                               value={countText(tier.count)}
-                              sub={tier.count === null ? "count not reported" : `tier: ${tier.tier}`}
+                              sub={
+                                tier.count === null ? "count not reported" : `tier: ${tier.tier}`
+                              }
                             />
                           ))}
                         </div>
@@ -1290,7 +1373,11 @@ export function MemorySection() {
 
                 <div className="grid gap-3 xl:grid-cols-2">
                   <ConsolidationCard result={consolidationResult} />
-                  <ReconciliationCard result={reconciliationResult} evidence={semanticConflictEvidence} evidenceError={semanticConflictError} />
+                  <ReconciliationCard
+                    result={reconciliationResult}
+                    evidence={semanticConflictEvidence}
+                    evidenceError={semanticConflictError}
+                  />
                 </div>
               </SectionTabPanel>
             )}
@@ -1301,10 +1388,17 @@ export function MemorySection() {
                   title="Reminders & Commitments"
                   description="Rows returned by GET /api/memory/prospective. The server's state word is shown verbatim."
                 >
-                  <fieldset className="m-0 min-w-0 border-0 p-0 space-y-3 py-3" aria-label="Manage reminders and commitments">
+                  <fieldset
+                    className="m-0 min-w-0 border-0 p-0 space-y-3 py-3"
+                    aria-label="Manage reminders and commitments"
+                  >
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-xs font-semibold">Stored reminders</span>
-                      <Btn variant="ghost" onClick={() => void loadProspective()} disabled={actionBusy}>
+                      <Btn
+                        variant="ghost"
+                        onClick={() => void loadProspective()}
+                        disabled={actionBusy}
+                      >
                         <RefreshCw className="size-3.5" /> Refresh
                       </Btn>
                     </div>
@@ -1328,23 +1422,37 @@ export function MemorySection() {
                           const due = item.due_at ? timeText(item.due_at) : null;
                           const active = item.state === "pending";
                           return (
-                            <article key={item.id || item.intent} className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                            <article
+                              key={item.id || item.intent}
+                              className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-2"
+                            >
                               <div className="flex flex-wrap items-start justify-between gap-3">
                                 <div className="min-w-0 space-y-1">
-                                  <p className="text-sm whitespace-pre-wrap break-words">{item.intent || "Intent not reported"}</p>
+                                  <p className="text-sm whitespace-pre-wrap break-words">
+                                    {item.intent || "Intent not reported"}
+                                  </p>
                                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                                     <Badge tone={prospectiveTone(item.state)}>{item.state}</Badge>
                                     {due && <span>Due {due}</span>}
                                     <span>Created {timeText(item.created_at)}</span>
-                                    {item.completed_at && <span>Completed {timeText(item.completed_at)}</span>}
+                                    {item.completed_at && (
+                                      <span>Completed {timeText(item.completed_at)}</span>
+                                    )}
                                   </div>
                                 </div>
                                 {active && (
                                   <div className="flex shrink-0 gap-2">
-                                    <Btn onClick={() => void onTransitionProspective(item, "complete")} disabled={actionBusy}>
+                                    <Btn
+                                      onClick={() => void onTransitionProspective(item, "complete")}
+                                      disabled={actionBusy}
+                                    >
                                       <CheckCircle2 className="size-3.5" /> Complete
                                     </Btn>
-                                    <Btn variant="ghost" onClick={() => void onTransitionProspective(item, "cancel")} disabled={actionBusy}>
+                                    <Btn
+                                      variant="ghost"
+                                      onClick={() => void onTransitionProspective(item, "cancel")}
+                                      disabled={actionBusy}
+                                    >
                                       <Trash2 className="size-3.5" /> Cancel
                                     </Btn>
                                   </div>
@@ -1367,7 +1475,10 @@ export function MemorySection() {
                   description="The runtime searches episodic, semantic, procedural, working, and prospective rows by text."
                 >
                   <div className="py-3">
-                    <Field label="Recall query" hint="Enter a query, choose how many hits to return, then run it.">
+                    <Field
+                      label="Recall query"
+                      hint="Enter a query, choose how many hits to return, then run it."
+                    >
                       <div className="flex flex-col gap-2 sm:flex-row">
                         <input
                           value={recallQuery}
@@ -1387,7 +1498,10 @@ export function MemorySection() {
                             className="w-20 bg-card border border-border/70 rounded-xl px-2 py-2 text-xs"
                           />
                         </label>
-                        <Btn onClick={() => void onRunRecall()} disabled={searching || !recallQuery.trim()}>
+                        <Btn
+                          onClick={() => void onRunRecall()}
+                          disabled={searching || !recallQuery.trim()}
+                        >
                           <Search className="size-3.5" /> Recall
                         </Btn>
                       </div>
@@ -1413,9 +1527,15 @@ export function MemorySection() {
                       empty={recallResult === null || recallResult.hits.length === 0}
                       emptyState={
                         recallResult === null ? (
-                          <EmptyState title="No recall run yet" hint="Enter a query and press Recall." />
+                          <EmptyState
+                            title="No recall run yet"
+                            hint="Enter a query and press Recall."
+                          />
                         ) : (
-                          <EmptyState title="No matches found" hint="The runtime returned zero hits for this query." />
+                          <EmptyState
+                            title="No matches found"
+                            hint="The runtime returned zero hits for this query."
+                          />
                         )
                       }
                       onRetry={() => void onRunRecall()}
@@ -1423,22 +1543,36 @@ export function MemorySection() {
                       <div className="space-y-2">
                         {recallResult?.hits.map((item) => {
                           const title = item.title ?? (item.content || item.id || "Untitled hit");
-                          const detail = item.content && item.content !== title ? item.content : null;
+                          const detail =
+                            item.content && item.content !== title ? item.content : null;
                           return (
-                            <div key={`${item.tier}-${item.id ?? title}`} className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                            <div
+                              key={`${item.tier}-${item.id ?? title}`}
+                              className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-2"
+                            >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-xs font-semibold text-foreground">{title}</span>
+                                  <span className="text-xs font-semibold text-foreground">
+                                    {title}
+                                  </span>
                                   <Badge tone="blue">{item.tier}</Badge>
-                                  {item.state && <Badge tone={semanticTone(item.state)}>{item.state}</Badge>}
+                                  {item.state && (
+                                    <Badge tone={semanticTone(item.state)}>{item.state}</Badge>
+                                  )}
                                 </div>
                                 <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
-                                  {item.confidence !== null && <span>Confidence {Math.round(item.confidence * 100)}%</span>}
-                                  {item.strength !== null && <span>Strength {Math.round(item.strength * 100)}%</span>}
+                                  {item.confidence !== null && (
+                                    <span>Confidence {Math.round(item.confidence * 100)}%</span>
+                                  )}
+                                  {item.strength !== null && (
+                                    <span>Strength {Math.round(item.strength * 100)}%</span>
+                                  )}
                                 </div>
                               </div>
                               {detail && (
-                                <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">{detail}</p>
+                                <p className="text-xs text-muted-foreground leading-relaxed whitespace-pre-wrap">
+                                  {detail}
+                                </p>
                               )}
                             </div>
                           );
@@ -1478,7 +1612,10 @@ export function MemorySection() {
                       />
                     </div>
                     <div className="flex justify-end">
-                      <Btn onClick={() => void onAddBelief()} disabled={!draftSub.trim() || !draftPred.trim() || !draftObj.trim()}>
+                      <Btn
+                        onClick={() => void onAddBelief()}
+                        disabled={!draftSub.trim() || !draftPred.trim() || !draftObj.trim()}
+                      >
                         <Plus className="size-3.5" /> Save belief
                       </Btn>
                     </div>
@@ -1497,14 +1634,24 @@ export function MemorySection() {
                           : null
                       }
                       empty={semanticNodes.length === 0}
-                      emptyState={<EmptyState title="No semantic beliefs" hint="Add a belief above or consolidate episodic memory." />}
+                      emptyState={
+                        <EmptyState
+                          title="No semantic beliefs"
+                          hint="Add a belief above or consolidate episodic memory."
+                        />
+                      }
                       onRetry={() => void loadBeliefs()}
                     >
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                         {semanticNodes.map((node) => (
-                          <div key={node.id || `${node.subject}-${node.predicate}-${node.object}`} className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-1.5">
+                          <div
+                            key={node.id || `${node.subject}-${node.predicate}-${node.object}`}
+                            className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-1.5"
+                          >
                             <div className="flex items-center justify-between">
-                              <span className="text-xs font-semibold text-foreground">{node.subject || "Subject not reported"}</span>
+                              <span className="text-xs font-semibold text-foreground">
+                                {node.subject || "Subject not reported"}
+                              </span>
                               <div className="flex items-center gap-1.5">
                                 <Badge tone={semanticTone(node.state)}>{node.state}</Badge>
                                 <button
@@ -1518,18 +1665,28 @@ export function MemorySection() {
                               </div>
                             </div>
                             <p className="text-xs text-muted-foreground font-mono">
-                              <span className="text-primary">{node.predicate ?? "predicate not reported"}</span>
+                              <span className="text-primary">
+                                {node.predicate ?? "predicate not reported"}
+                              </span>
                               {" → "}
                               {node.object ?? "object not reported"}
                             </p>
                             {node.superseded_by ? (
-                              <p className="text-xs text-muted-foreground">Superseded by belief {node.superseded_by}</p>
+                              <p className="text-xs text-muted-foreground">
+                                Superseded by belief {node.superseded_by}
+                              </p>
                             ) : null}
-                            {node.content && <p className="text-xs text-muted-foreground whitespace-pre-wrap">{node.content}</p>}
+                            {node.content && (
+                              <p className="text-xs text-muted-foreground whitespace-pre-wrap">
+                                {node.content}
+                              </p>
+                            )}
                             <div className="flex items-center justify-between text-xs text-muted-foreground pt-1">
                               <span>
                                 Confidence:{" "}
-                                {node.confidence === null ? "not reported" : `${Math.round(node.confidence * 100)}%`}
+                                {node.confidence === null
+                                  ? "not reported"
+                                  : `${Math.round(node.confidence * 100)}%`}
                               </span>
                               <span>Updated: {timeText(node.updated_at)}</span>
                             </div>
@@ -1551,20 +1708,29 @@ export function MemorySection() {
                         <Badge tone="gray">{semanticEdges.length}</Badge>
                       </div>
                       {semanticEdges.length === 0 ? (
-                        <p className="text-xs text-muted-foreground">No complete subject–predicate–object relationships are available.</p>
+                        <p className="text-xs text-muted-foreground">
+                          No complete subject–predicate–object relationships are available.
+                        </p>
                       ) : (
                         <ul className="space-y-1.5">
                           {semanticEdges.map((edge) => {
                             return (
-                              <li key={edge.id} className="cv-auto-row flex flex-wrap items-center gap-1.5 text-xs">
+                              <li
+                                key={edge.id}
+                                className="cv-auto-row flex flex-wrap items-center gap-1.5 text-xs"
+                              >
                                 <span className="text-foreground">{edge.from_id}</span>
                                 <span className="text-primary font-mono">{edge.relation}</span>
                                 <span className="text-foreground">{edge.to_id}</span>
                                 {edge.weight !== null && (
-                                  <span className="text-xs text-muted-foreground">weight {edge.weight}</span>
+                                  <span className="text-xs text-muted-foreground">
+                                    weight {edge.weight}
+                                  </span>
                                 )}
                                 {edge.valid_to && (
-                                  <span className="text-xs text-muted-foreground">valid until {timeText(edge.valid_to)}</span>
+                                  <span className="text-xs text-muted-foreground">
+                                    valid until {timeText(edge.valid_to)}
+                                  </span>
                                 )}
                               </li>
                             );
@@ -1606,7 +1772,10 @@ export function MemorySection() {
                       className={inputCls}
                     />
                     <div className="flex justify-end">
-                      <Btn onClick={() => void onRegisterSkill()} disabled={!draftSkillId.trim() || !draftSkillTitle.trim()}>
+                      <Btn
+                        onClick={() => void onRegisterSkill()}
+                        disabled={!draftSkillId.trim() || !draftSkillTitle.trim()}
+                      >
                         <Plus className="size-3.5" /> Save skill
                       </Btn>
                     </div>
@@ -1625,7 +1794,12 @@ export function MemorySection() {
                           : null
                       }
                       empty={proceduralSkills.length === 0}
-                      emptyState={<EmptyState title="No procedural skills" hint="Register a skill above. The runtime returns an empty list when none are stored." />}
+                      emptyState={
+                        <EmptyState
+                          title="No procedural skills"
+                          hint="Register a skill above. The runtime returns an empty list when none are stored."
+                        />
+                      }
                       onRetry={() => void loadSkills()}
                     >
                       <div className="space-y-2">
@@ -1639,15 +1813,26 @@ export function MemorySection() {
                               ? skill.success_count / total
                               : null;
                           return (
-                            <div key={skill.id || skill.skill_id} className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                            <div
+                              key={skill.id || skill.skill_id}
+                              className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-2"
+                            >
                               <div className="flex items-center justify-between">
                                 <div>
-                                  <span className="text-xs font-bold text-foreground">{skill.title || "Title not reported"}</span>
-                                  <span className="ml-2 font-mono text-xs text-muted-foreground">{skill.skill_id}</span>
+                                  <span className="text-xs font-bold text-foreground">
+                                    {skill.title || "Title not reported"}
+                                  </span>
+                                  <span className="ml-2 font-mono text-xs text-muted-foreground">
+                                    {skill.skill_id}
+                                  </span>
                                 </div>
                                 <div className="flex items-center gap-1.5">
-                                  <Badge tone={rate === null ? "gray" : rate >= 0.8 ? "green" : "amber"}>
-                                    {rate === null ? "no outcomes recorded" : `${Math.round(rate * 100)}% success`}
+                                  <Badge
+                                    tone={rate === null ? "gray" : rate >= 0.8 ? "green" : "amber"}
+                                  >
+                                    {rate === null
+                                      ? "no outcomes recorded"
+                                      : `${Math.round(rate * 100)}% success`}
                                   </Badge>
                                   <button
                                     type="button"
@@ -1690,7 +1875,11 @@ export function MemorySection() {
                   <div className="space-y-3 py-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold">Add to working memory</span>
-                      <Btn variant="danger" onClick={onClearWorking} disabled={workingItems.length === 0}>
+                      <Btn
+                        variant="danger"
+                        onClick={onClearWorking}
+                        disabled={workingItems.length === 0}
+                      >
                         <Trash2 className="size-3.5" /> Clear scratchpad
                       </Btn>
                     </div>
@@ -1718,7 +1907,10 @@ export function MemorySection() {
                         placeholder="Value"
                         className={inputCls}
                       />
-                      <Btn onClick={() => void onAddWorking()} disabled={!draftWmTask.trim() || !draftWmValue.trim()}>
+                      <Btn
+                        onClick={() => void onAddWorking()}
+                        disabled={!draftWmTask.trim() || !draftWmValue.trim()}
+                      >
                         <Plus className="size-3.5" /> Add
                       </Btn>
                     </div>
@@ -1737,12 +1929,20 @@ export function MemorySection() {
                           : null
                       }
                       empty={workingItems.length === 0}
-                      emptyState={<EmptyState title="Working memory empty" hint="The runtime returned no working-memory rows." />}
+                      emptyState={
+                        <EmptyState
+                          title="Working memory empty"
+                          hint="The runtime returned no working-memory rows."
+                        />
+                      }
                       onRetry={() => void loadWorking()}
                     >
                       <div className="space-y-2">
                         {workingItems.map((item) => (
-                          <div key={item.id} className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-1">
+                          <div
+                            key={item.id}
+                            className="cv-auto-row rounded-xl border border-border/60 bg-card p-3 space-y-1"
+                          >
                             <div className="flex flex-wrap items-center gap-2">
                               <Badge tone="purple">{item.key || "key not reported"}</Badge>
                               <span className="text-xs text-foreground font-medium whitespace-pre-wrap break-words">
@@ -1787,7 +1987,11 @@ export function MemorySection() {
                 )}
 
                 {substrateTab === "records" && (
-                  <SectionTabPanel label={SUBSTRATE_TAB_LABELS.records} active={true} className="space-y-4">
+                  <SectionTabPanel
+                    label={SUBSTRATE_TAB_LABELS.records}
+                    active={true}
+                    className="space-y-4"
+                  >
                     <SettingsCard
                       title="Canonical memory substrate"
                       description="One memory_item table · pillar / category · tri-temporal rows · auto-refresh every 5s"
@@ -1805,8 +2009,16 @@ export function MemorySection() {
                             aria-label="Filter by trust pillar"
                           >
                             <option value="">All pillars</option>
-                            {["authoritative", "experiential", "elaboration", "reflection", "consolidation"].map((pillar) => (
-                              <option key={pillar} value={pillar}>{pillar}</option>
+                            {[
+                              "authoritative",
+                              "experiential",
+                              "elaboration",
+                              "reflection",
+                              "consolidation",
+                            ].map((pillar) => (
+                              <option key={pillar} value={pillar}>
+                                {pillar}
+                              </option>
                             ))}
                           </select>
                           <select
@@ -1816,8 +2028,20 @@ export function MemorySection() {
                             aria-label="Filter by memory category"
                           >
                             <option value="">All categories</option>
-                            {["episodic", "identity", "knowledge", "context", "instructions", "uncertainty", "procedural", "case", "summary"].map((category) => (
-                              <option key={category} value={category}>{category}</option>
+                            {[
+                              "episodic",
+                              "identity",
+                              "knowledge",
+                              "context",
+                              "instructions",
+                              "uncertainty",
+                              "procedural",
+                              "case",
+                              "summary",
+                            ].map((category) => (
+                              <option key={category} value={category}>
+                                {category}
+                              </option>
                             ))}
                           </select>
                           <Btn onClick={() => void loadSubstrate()}>Refresh</Btn>
@@ -1829,7 +2053,12 @@ export function MemorySection() {
                               : null
                           }
                           empty={substrateRecords.length === 0}
-                          emptyState={<EmptyState title="No canonical records" hint="Remember something through the memory tools and it will appear here." />}
+                          emptyState={
+                            <EmptyState
+                              title="No canonical records"
+                              hint="Remember something through the memory tools and it will appear here."
+                            />
+                          }
                           onRetry={() => void loadSubstrate()}
                         >
                           <div className="space-y-2">
@@ -1847,12 +2076,22 @@ export function MemorySection() {
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <Badge tone="blue">{record.pillar}</Badge>
                                   <Badge tone="gray">{record.category}</Badge>
-                                  <Badge tone={record.state === "active" ? "green" : "gray"}>{record.state}</Badge>
-                                  {record.about && <span className="text-xs text-muted-foreground">about: {record.about}</span>}
+                                  <Badge tone={record.state === "active" ? "green" : "gray"}>
+                                    {record.state}
+                                  </Badge>
+                                  {record.about && (
+                                    <span className="text-xs text-muted-foreground">
+                                      about: {record.about}
+                                    </span>
+                                  )}
                                 </div>
-                                <p className="mt-1.5 text-xs line-clamp-2">{record.content || "Content not reported"}</p>
+                                <p className="mt-1.5 text-xs line-clamp-2">
+                                  {record.content || "Content not reported"}
+                                </p>
                                 <p className="mt-1 text-xs text-muted-foreground">
-                                  {record.source_kind ? `source: ${record.source_kind}` : "source: unstamped"}
+                                  {record.source_kind
+                                    ? `source: ${record.source_kind}`
+                                    : "source: unstamped"}
                                   {record.source_ref ? ` · ${record.source_ref}` : ""}
                                   {record.created_at ? ` · ${timeText(record.created_at)}` : ""}
                                 </p>
@@ -1877,20 +2116,34 @@ export function MemorySection() {
                                 placeholder="Agent id"
                                 className="bg-card border border-border/70 rounded-xl px-2 py-1 text-xs w-28"
                               />
-                              <Btn onClick={() => void onSubstrateCorroborate(detailRecord.id)} disabled={actionBusy}>
+                              <Btn
+                                onClick={() => void onSubstrateCorroborate(detailRecord.id)}
+                                disabled={actionBusy}
+                              >
                                 Corroborate
                               </Btn>
                               {detailRecord.category === "procedural" && (
                                 <>
-                                  <Btn onClick={() => void onSubstrateOutcome(detailRecord.id, true)} disabled={actionBusy}>
+                                  <Btn
+                                    onClick={() => void onSubstrateOutcome(detailRecord.id, true)}
+                                    disabled={actionBusy}
+                                  >
                                     Outcome +1
                                   </Btn>
-                                  <Btn variant="danger" onClick={() => void onSubstrateOutcome(detailRecord.id, false)} disabled={actionBusy}>
+                                  <Btn
+                                    variant="danger"
+                                    onClick={() => void onSubstrateOutcome(detailRecord.id, false)}
+                                    disabled={actionBusy}
+                                  >
                                     Outcome -1
                                   </Btn>
                                 </>
                               )}
-                              <Btn variant="danger" onClick={() => void onSubstrateForget(detailRecord.id)} disabled={actionBusy}>
+                              <Btn
+                                variant="danger"
+                                onClick={() => void onSubstrateForget(detailRecord.id)}
+                                disabled={actionBusy}
+                              >
                                 <Trash2 className="size-3.5" /> Soft-forget
                               </Btn>
                             </div>
@@ -1898,18 +2151,27 @@ export function MemorySection() {
                           {substrateDetail.recent_traces.length > 0 ? (
                             <ul className="space-y-1">
                               {substrateDetail.recent_traces.slice(0, 8).map((trace) => (
-                                <li key={`${trace.at}-${trace.rank}-${trace.query}`} className="text-xs text-muted-foreground">
-                                  #{trace.rank} “{trace.query}” {trace.at ? `· ${timeText(trace.at)}` : ""}
+                                <li
+                                  key={`${trace.at}-${trace.rank}-${trace.query}`}
+                                  className="text-xs text-muted-foreground"
+                                >
+                                  #{trace.rank} “{trace.query}”{" "}
+                                  {trace.at ? `· ${timeText(trace.at)}` : ""}
                                 </li>
                               ))}
                             </ul>
                           ) : (
-                            <p className="text-xs text-muted-foreground">No recall traces for this record yet.</p>
+                            <p className="text-xs text-muted-foreground">
+                              No recall traces for this record yet.
+                            </p>
                           )}
                           {substrateDetail.associations.length > 0 && (
                             <ul className="space-y-1">
                               {substrateDetail.associations.slice(0, 8).map((edge) => (
-                                <li key={`${edge.to}-${edge.kind}`} className="text-xs text-muted-foreground">
+                                <li
+                                  key={`${edge.to}-${edge.kind}`}
+                                  className="text-xs text-muted-foreground"
+                                >
                                   {edge.kind} → {edge.to} ({edge.confidence.toFixed(2)})
                                 </li>
                               ))}
@@ -1922,7 +2184,11 @@ export function MemorySection() {
                 )}
 
                 {substrateTab === "write" && (
-                  <SectionTabPanel label={SUBSTRATE_TAB_LABELS.write} active={true} className="space-y-4">
+                  <SectionTabPanel
+                    label={SUBSTRATE_TAB_LABELS.write}
+                    active={true}
+                    className="space-y-4"
+                  >
                     <SettingsCard
                       title="Remember & reconcile"
                       description="Writes through the calibration gate and reconciles same-about facts automatically."
@@ -1935,8 +2201,16 @@ export function MemorySection() {
                             className={inputCls}
                             aria-label="Remember pillar"
                           >
-                            {["experiential", "authoritative", "elaboration", "reflection", "consolidation"].map((p) => (
-                              <option key={p} value={p}>{p}</option>
+                            {[
+                              "experiential",
+                              "authoritative",
+                              "elaboration",
+                              "reflection",
+                              "consolidation",
+                            ].map((p) => (
+                              <option key={p} value={p}>
+                                {p}
+                              </option>
                             ))}
                           </select>
                           <select
@@ -1945,8 +2219,19 @@ export function MemorySection() {
                             className={inputCls}
                             aria-label="Remember category"
                           >
-                            {["knowledge", "episodic", "identity", "context", "instructions", "procedural", "case", "summary"].map((c) => (
-                              <option key={c} value={c}>{c}</option>
+                            {[
+                              "knowledge",
+                              "episodic",
+                              "identity",
+                              "context",
+                              "instructions",
+                              "procedural",
+                              "case",
+                              "summary",
+                            ].map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
                             ))}
                           </select>
                         </div>
@@ -1971,7 +2256,10 @@ export function MemorySection() {
                             placeholder="Fact, episode, or procedure content…"
                             className={inputCls}
                           />
-                          <Btn onClick={() => void onSubstrateRemember()} disabled={actionBusy || !subRememberContent.trim()}>
+                          <Btn
+                            onClick={() => void onSubstrateRemember()}
+                            disabled={actionBusy || !subRememberContent.trim()}
+                          >
                             <Plus className="size-3.5" /> Write
                           </Btn>
                         </div>
@@ -1990,8 +2278,19 @@ export function MemorySection() {
                             className={inputCls}
                             aria-label="Recall strategy preset"
                           >
-                            {["adaptive", "semantic", "episodic", "procedural", "prospective", "reflective", "graph", "uncertainty"].map((s) => (
-                              <option key={s} value={s}>{s}</option>
+                            {[
+                              "adaptive",
+                              "semantic",
+                              "episodic",
+                              "procedural",
+                              "prospective",
+                              "reflective",
+                              "graph",
+                              "uncertainty",
+                            ].map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
                             ))}
                           </select>
                           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -2011,14 +2310,20 @@ export function MemorySection() {
                             placeholder="Search canonical substrate…"
                             className={inputCls}
                           />
-                          <Btn onClick={() => void onSubstrateRecall()} disabled={actionBusy || !subRecallQuery.trim()}>
+                          <Btn
+                            onClick={() => void onSubstrateRecall()}
+                            disabled={actionBusy || !subRecallQuery.trim()}
+                          >
                             <Search className="size-3.5" /> Recall
                           </Btn>
                         </div>
                         {subRecallHits.length > 0 && (
                           <ul className="space-y-1 pt-1">
                             {subRecallHits.slice(0, 5).map((hit) => (
-                              <li key={hit.record_id} className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs">
+                              <li
+                                key={hit.record_id}
+                                className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs"
+                              >
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="min-w-0 font-medium truncate">{hit.text}</span>
                                   <div className="flex items-center gap-1.5 shrink-0">
@@ -2042,7 +2347,10 @@ export function MemorySection() {
                                   </div>
                                 </div>
                                 <p className="text-xs text-muted-foreground">
-                                  {hit.pillar} · {hit.category} · {hit.confidence == null ? "conf not reported" : `conf ${hit.confidence.toFixed(2)}`}
+                                  {hit.pillar} · {hit.category} ·{" "}
+                                  {hit.confidence == null
+                                    ? "conf not reported"
+                                    : `conf ${hit.confidence.toFixed(2)}`}
                                 </p>
                               </li>
                             ))}
@@ -2106,7 +2414,9 @@ export function MemorySection() {
                           />
                           <Btn
                             onClick={() => void onPromoteSensory()}
-                            disabled={actionBusy || !sensoryFrameId.trim() || !sensoryContent.trim()}
+                            disabled={
+                              actionBusy || !sensoryFrameId.trim() || !sensoryContent.trim()
+                            }
                           >
                             <Plus className="size-3.5" /> Promote
                           </Btn>
@@ -2117,12 +2427,20 @@ export function MemorySection() {
                 )}
 
                 {substrateTab === "coordination" && (
-                  <SectionTabPanel label={SUBSTRATE_TAB_LABELS.coordination} active={true} className="space-y-4">
+                  <SectionTabPanel
+                    label={SUBSTRATE_TAB_LABELS.coordination}
+                    active={true}
+                    className="space-y-4"
+                  >
                     <SettingsCard title={`Swarm blackboard (${bbSection})`}>
                       <div className="space-y-2.5 py-3">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-semibold">Section entries</span>
-                          <Btn variant="danger" onClick={() => void onClearBlackboard()} disabled={actionBusy || bbEntries.length === 0}>
+                          <Btn
+                            variant="danger"
+                            onClick={() => void onClearBlackboard()}
+                            disabled={actionBusy || bbEntries.length === 0}
+                          >
                             Clear section
                           </Btn>
                         </div>
@@ -2145,7 +2463,10 @@ export function MemorySection() {
                             placeholder="Note value"
                             className={inputCls}
                           />
-                          <Btn onClick={() => void onPostBlackboard()} disabled={actionBusy || !bbKey.trim() || !bbValue.trim()}>
+                          <Btn
+                            onClick={() => void onPostBlackboard()}
+                            disabled={actionBusy || !bbKey.trim() || !bbValue.trim()}
+                          >
                             Post
                           </Btn>
                         </div>
@@ -2156,14 +2477,25 @@ export function MemorySection() {
                               : null
                           }
                           empty={bbEntries.length === 0}
-                          emptyState={<p className="text-xs text-muted-foreground">No live entries in section “{bbSection}”.</p>}
+                          emptyState={
+                            <p className="text-xs text-muted-foreground">
+                              No live entries in section “{bbSection}”.
+                            </p>
+                          }
                           onRetry={() => void loadSubstrateAuxiliary()}
                         >
                           <ul className="space-y-1">
                             {bbEntries.slice(0, 6).map((entry) => (
-                              <li key={entry.id || entry.key} className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs">
-                                <span className="font-mono text-xs text-agent-accent-8">{entry.key}</span>
-                                <span className="ml-2 text-muted-foreground">by {entry.written_by}</span>
+                              <li
+                                key={entry.id || entry.key}
+                                className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs"
+                              >
+                                <span className="font-mono text-xs text-agent-accent-8">
+                                  {entry.key}
+                                </span>
+                                <span className="ml-2 text-muted-foreground">
+                                  by {entry.written_by}
+                                </span>
                                 <pre className="mt-1 text-xs text-muted-foreground overflow-x-auto">
                                   {JSON.stringify(entry.payload)}
                                 </pre>
@@ -2179,7 +2511,9 @@ export function MemorySection() {
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-semibold">Registered models</span>
                           <Badge tone={auxErrors.parametric ? "gray" : "blue"}>
-                            {auxErrors.parametric ? "not reported" : `${parametricEntries.length} models`}
+                            {auxErrors.parametric
+                              ? "not reported"
+                              : `${parametricEntries.length} models`}
                           </Badge>
                         </div>
                         {auxErrors.parametric && (
@@ -2214,7 +2548,10 @@ export function MemorySection() {
                               placeholder="Version"
                               className={inputCls}
                             />
-                            <Btn onClick={() => void onUpsertParametric()} disabled={actionBusy || !paramModelId.trim()}>
+                            <Btn
+                              onClick={() => void onUpsertParametric()}
+                              disabled={actionBusy || !paramModelId.trim()}
+                            >
                               Register
                             </Btn>
                           </div>
@@ -2223,7 +2560,9 @@ export function MemorySection() {
                           <ul className="space-y-1">
                             {parametricEntries.slice(0, 4).map((item) => (
                               <li key={item.record_id} className="text-xs text-muted-foreground">
-                                <span className="text-foreground font-medium">{item.model_name ?? item.model_id}</span>
+                                <span className="text-foreground font-medium">
+                                  {item.model_name ?? item.model_id}
+                                </span>
                                 {item.provider ? ` · ${item.provider}` : ""}
                                 {item.version ? ` (${item.version})` : ""}
                               </li>
@@ -2270,8 +2609,14 @@ export function MemorySection() {
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <Badge tone="blue">{item.pillar}</Badge>
                                     <Badge tone="gray">{item.category}</Badge>
-                                    <Badge tone={item.state === "active" ? "amber" : "green"}>{item.state}</Badge>
-                                    {item.about && <span className="text-xs text-muted-foreground">about: {item.about}</span>}
+                                    <Badge tone={item.state === "active" ? "amber" : "green"}>
+                                      {item.state}
+                                    </Badge>
+                                    {item.about && (
+                                      <span className="text-xs text-muted-foreground">
+                                        about: {item.about}
+                                      </span>
+                                    )}
                                   </div>
                                   {item.valid_until && (
                                     <span className="text-xs text-agent-status-attention font-mono">
@@ -2279,7 +2624,9 @@ export function MemorySection() {
                                     </span>
                                   )}
                                 </div>
-                                <p className="text-xs font-medium text-foreground">{item.content || "Intention not reported"}</p>
+                                <p className="text-xs font-medium text-foreground">
+                                  {item.content || "Intention not reported"}
+                                </p>
                                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                                   <span>id: {item.id}</span>
                                   <span>Created: {timeText(item.created_at)}</span>
@@ -2294,14 +2641,22 @@ export function MemorySection() {
                 )}
 
                 {substrateTab === "maintenance" && (
-                  <SectionTabPanel label={SUBSTRATE_TAB_LABELS.maintenance} active={true} className="space-y-4">
+                  <SectionTabPanel
+                    label={SUBSTRATE_TAB_LABELS.maintenance}
+                    active={true}
+                    className="space-y-4"
+                  >
                     <SettingsCard
                       title="Lifecycle watermark & supervision"
                       description="Durable watermark in _lifecycle_watermark blackboard section · survives restart"
                     >
                       <div className="space-y-2 py-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <Badge tone={auxErrors.watermark ? "gray" : lifecycleWatermark ? "green" : "gray"}>
+                          <Badge
+                            tone={
+                              auxErrors.watermark ? "gray" : lifecycleWatermark ? "green" : "gray"
+                            }
+                          >
                             {auxErrors.watermark
                               ? "not reported"
                               : lifecycleWatermark
@@ -2317,9 +2672,15 @@ export function MemorySection() {
                               aria-label="Watermark workspace"
                             />
                             <Btn onClick={() => void loadWatermark()} disabled={watermarkLoading}>
-                              <RefreshCw className={`size-3.5 ${watermarkLoading ? "animate-spin" : ""}`} /> Refresh
+                              <RefreshCw
+                                className={`size-3.5 ${watermarkLoading ? "animate-spin" : ""}`}
+                              />{" "}
+                              Refresh
                             </Btn>
-                            <Btn onClick={() => void onTriggerLifecyclePass()} disabled={actionBusy}>
+                            <Btn
+                              onClick={() => void onTriggerLifecyclePass()}
+                              disabled={actionBusy}
+                            >
                               <Zap className="size-3.5" /> Run Pass
                             </Btn>
                           </div>
@@ -2334,53 +2695,96 @@ export function MemorySection() {
                           <div className="space-y-2">
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                               <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                                <p className="text-xs text-muted-foreground uppercase tracking-wide">Owner / Workspace</p>
+                                <p className="text-xs text-muted-foreground uppercase tracking-wide">
+                                  Owner / Workspace
+                                </p>
                                 <p className="text-xs font-semibold text-foreground truncate">
-                                  {lifecycleWatermark.owner || "default"} / {lifecycleWatermark.workspace || "default"}
+                                  {lifecycleWatermark.owner || "default"} /{" "}
+                                  {lifecycleWatermark.workspace || "default"}
                                 </p>
                               </div>
                               <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                                <p className="text-xs text-muted-foreground uppercase tracking-wide">Passes Completed</p>
+                                <p className="text-xs text-muted-foreground uppercase tracking-wide">
+                                  Passes Completed
+                                </p>
                                 <p className="text-xs font-semibold text-foreground">
                                   {lifecycleWatermark.passes_completed}
                                 </p>
                               </div>
                               <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                                <p className="text-xs text-muted-foreground uppercase tracking-wide">Last Pass At</p>
-                                <p className="text-xs font-semibold text-foreground truncate" title={lifecycleWatermark.last_pass_at}>
+                                <p className="text-xs text-muted-foreground uppercase tracking-wide">
+                                  Last Pass At
+                                </p>
+                                <p
+                                  className="text-xs font-semibold text-foreground truncate"
+                                  title={lifecycleWatermark.last_pass_at}
+                                >
                                   {timeText(lifecycleWatermark.last_pass_at)}
                                 </p>
                               </div>
                               <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
-                                <p className="text-xs text-muted-foreground uppercase tracking-wide">Dispatched Intentions</p>
+                                <p className="text-xs text-muted-foreground uppercase tracking-wide">
+                                  Dispatched Intentions
+                                </p>
                                 <p className="text-xs font-semibold text-foreground">
                                   {lifecycleWatermark.last_dispatched_intentions?.length ?? 0}
                                 </p>
                               </div>
                             </div>
 
-                            {lifecycleWatermark.last_dispatched_intentions && lifecycleWatermark.last_dispatched_intentions.length > 0 && (
-                              <div className="text-xs text-muted-foreground">
-                                <span className="font-medium text-foreground">Recently dispatched intentions: </span>
-                                {lifecycleWatermark.last_dispatched_intentions.join(", ")}
-                              </div>
-                            )}
+                            {lifecycleWatermark.last_dispatched_intentions &&
+                              lifecycleWatermark.last_dispatched_intentions.length > 0 && (
+                                <div className="text-xs text-muted-foreground">
+                                  <span className="font-medium text-foreground">
+                                    Recently dispatched intentions:{" "}
+                                  </span>
+                                  {lifecycleWatermark.last_dispatched_intentions.join(", ")}
+                                </div>
+                              )}
 
                             {lifecycleWatermark.last_report && (
                               <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-xs text-muted-foreground space-y-1">
                                 <div className="flex flex-wrap gap-x-4 gap-y-1">
-                                  <span>Due intentions: <strong className="text-foreground">{lifecycleWatermark.last_report.due_intentions ?? 0}</strong></span>
-                                  <span>Reflections committed: <strong className="text-foreground">{lifecycleWatermark.last_report.reflections_committed ?? 0}</strong></span>
-                                  <span>Open uncertainties: <strong className="text-foreground">{lifecycleWatermark.last_report.open_uncertainties ?? 0}</strong></span>
-                                  <span>Elaborated: <strong className="text-foreground">{lifecycleWatermark.last_report.elaborated_records ?? 0}</strong></span>
-                                  <span>Watermark saved: <strong className="text-foreground">{lifecycleWatermark.last_report.watermark_saved ? "yes" : "no"}</strong></span>
+                                  <span>
+                                    Due intentions:{" "}
+                                    <strong className="text-foreground">
+                                      {lifecycleWatermark.last_report.due_intentions ?? 0}
+                                    </strong>
+                                  </span>
+                                  <span>
+                                    Reflections committed:{" "}
+                                    <strong className="text-foreground">
+                                      {lifecycleWatermark.last_report.reflections_committed ?? 0}
+                                    </strong>
+                                  </span>
+                                  <span>
+                                    Open uncertainties:{" "}
+                                    <strong className="text-foreground">
+                                      {lifecycleWatermark.last_report.open_uncertainties ?? 0}
+                                    </strong>
+                                  </span>
+                                  <span>
+                                    Elaborated:{" "}
+                                    <strong className="text-foreground">
+                                      {lifecycleWatermark.last_report.elaborated_records ?? 0}
+                                    </strong>
+                                  </span>
+                                  <span>
+                                    Watermark saved:{" "}
+                                    <strong className="text-foreground">
+                                      {lifecycleWatermark.last_report.watermark_saved
+                                        ? "yes"
+                                        : "no"}
+                                    </strong>
+                                  </span>
                                 </div>
                               </div>
                             )}
                           </div>
                         ) : (
                           <p className="text-xs text-muted-foreground">
-                            No durable lifecycle watermark recorded yet. Watermarks are persisted automatically after each supervised pass.
+                            No durable lifecycle watermark recorded yet. Watermarks are persisted
+                            automatically after each supervised pass.
                           </p>
                         )}
                       </div>
@@ -2405,7 +2809,10 @@ export function MemorySection() {
                             <Btn onClick={() => void onExportBundle()} disabled={actionBusy}>
                               Export
                             </Btn>
-                            <Btn onClick={() => void onImportBundle()} disabled={actionBusy || !bundleJsonText.trim()}>
+                            <Btn
+                              onClick={() => void onImportBundle()}
+                              disabled={actionBusy || !bundleJsonText.trim()}
+                            >
                               Import
                             </Btn>
                           </div>
@@ -2421,12 +2828,42 @@ export function MemorySection() {
                         {bundleImportReport && (
                           <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-xs text-muted-foreground space-y-1">
                             <div className="flex flex-wrap gap-x-4 gap-y-1">
-                              <span>Committed: <strong className="text-foreground">{bundleImportReport.committed}</strong></span>
-                              <span>Superseded: <strong className="text-foreground">{bundleImportReport.superseded}</strong></span>
-                              <span>Skipped: <strong className="text-foreground">{bundleImportReport.skipped}</strong></span>
-                              <span>Uncertainties: <strong className="text-foreground">{bundleImportReport.uncertain_gated}</strong></span>
-                              <span>Relations: <strong className="text-foreground">{bundleImportReport.relations_restored}</strong></span>
-                              <span>Parametric: <strong className="text-foreground">{bundleImportReport.parametric_restored}</strong></span>
+                              <span>
+                                Committed:{" "}
+                                <strong className="text-foreground">
+                                  {bundleImportReport.committed}
+                                </strong>
+                              </span>
+                              <span>
+                                Superseded:{" "}
+                                <strong className="text-foreground">
+                                  {bundleImportReport.superseded}
+                                </strong>
+                              </span>
+                              <span>
+                                Skipped:{" "}
+                                <strong className="text-foreground">
+                                  {bundleImportReport.skipped}
+                                </strong>
+                              </span>
+                              <span>
+                                Uncertainties:{" "}
+                                <strong className="text-foreground">
+                                  {bundleImportReport.uncertain_gated}
+                                </strong>
+                              </span>
+                              <span>
+                                Relations:{" "}
+                                <strong className="text-foreground">
+                                  {bundleImportReport.relations_restored}
+                                </strong>
+                              </span>
+                              <span>
+                                Parametric:{" "}
+                                <strong className="text-foreground">
+                                  {bundleImportReport.parametric_restored}
+                                </strong>
+                              </span>
                             </div>
                           </div>
                         )}
@@ -2447,24 +2884,48 @@ export function MemorySection() {
                         {benchmarkReport ? (
                           <div className="panel-scroll-contain space-y-2 max-h-60 overflow-y-auto">
                             <div className="flex items-center justify-between text-xs text-muted-foreground">
-                              <span>Evaluated <strong className="text-foreground">{benchmarkReport.strategies_evaluated}</strong> strategies</span>
-                              <Badge tone="blue">p50: {benchmarkReport.latency_p50_ms.toFixed(1)}ms · p95: {benchmarkReport.latency_p95_ms.toFixed(1)}ms</Badge>
+                              <span>
+                                Evaluated{" "}
+                                <strong className="text-foreground">
+                                  {benchmarkReport.strategies_evaluated}
+                                </strong>{" "}
+                                strategies
+                              </span>
+                              <Badge tone="blue">
+                                p50: {benchmarkReport.latency_p50_ms.toFixed(1)}ms · p95:{" "}
+                                {benchmarkReport.latency_p95_ms.toFixed(1)}ms
+                              </Badge>
                             </div>
                             <div className="flex items-center gap-4 text-xs font-semibold text-foreground">
-                              <span>Precision@1: {(benchmarkReport.precision_at_1 * 100).toFixed(0)}%</span>
-                              <span>Recall@K: {(benchmarkReport.recall_at_k * 100).toFixed(0)}%</span>
+                              <span>
+                                Precision@1: {(benchmarkReport.precision_at_1 * 100).toFixed(0)}%
+                              </span>
+                              <span>
+                                Recall@K: {(benchmarkReport.recall_at_k * 100).toFixed(0)}%
+                              </span>
                             </div>
                             <div className="space-y-1 pt-1">
                               {benchmarkReport.entries.map((entry) => (
-                                <div key={entry.strategy} className="rounded-xl border border-border/50 bg-background/50 p-2 text-xs">
+                                <div
+                                  key={entry.strategy}
+                                  className="rounded-xl border border-border/50 bg-background/50 p-2 text-xs"
+                                >
                                   <div className="flex items-center justify-between">
-                                    <span className="font-semibold text-foreground capitalize">{entry.strategy}</span>
-                                    <span className="text-xs text-muted-foreground">{entry.latency_ms.toFixed(1)}ms</span>
+                                    <span className="font-semibold text-foreground capitalize">
+                                      {entry.strategy}
+                                    </span>
+                                    <span className="text-xs text-muted-foreground">
+                                      {entry.latency_ms.toFixed(1)}ms
+                                    </span>
                                   </div>
                                   <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
                                     <span>query: &ldquo;{entry.query}&rdquo;</span>
-                                    <Badge tone={entry.hit_at_1 ? "green" : "gray"}>hit@1: {entry.hit_at_1 ? "yes" : "no"}</Badge>
-                                    <Badge tone={entry.hit_at_k ? "green" : "gray"}>hit@k: {entry.hit_at_k ? "yes" : "no"}</Badge>
+                                    <Badge tone={entry.hit_at_1 ? "green" : "gray"}>
+                                      hit@1: {entry.hit_at_1 ? "yes" : "no"}
+                                    </Badge>
+                                    <Badge tone={entry.hit_at_k ? "green" : "gray"}>
+                                      hit@k: {entry.hit_at_k ? "yes" : "no"}
+                                    </Badge>
                                   </div>
                                 </div>
                               ))}
@@ -2472,7 +2933,8 @@ export function MemorySection() {
                           </div>
                         ) : (
                           <p className="text-xs text-muted-foreground">
-                            No benchmark run recorded yet. Click &ldquo;Benchmark&rdquo; to profile all recall strategies against current corpus.
+                            No benchmark run recorded yet. Click &ldquo;Benchmark&rdquo; to profile
+                            all recall strategies against current corpus.
                           </p>
                         )}
                       </div>
@@ -2489,10 +2951,7 @@ export function MemorySection() {
                   description="Creates a semantic fact through POST /api/memory/cognitive/semantic."
                 >
                   <div className="py-3">
-                    <Field
-                      label="Add a fact"
-                      hint="A short sentence the runtime should remember."
-                    >
+                    <Field label="Add a fact" hint="A short sentence the runtime should remember.">
                       <div className="flex gap-2">
                         <input
                           value={draftFact}
@@ -2522,13 +2981,23 @@ export function MemorySection() {
                           : null
                       }
                       empty={facts.length === 0}
-                      emptyState={<EmptyState title="No facts stored" hint="The runtime returned an empty semantic-facts list." />}
+                      emptyState={
+                        <EmptyState
+                          title="No facts stored"
+                          hint="The runtime returned an empty semantic-facts list."
+                        />
+                      }
                       onRetry={() => void loadAll()}
                     >
                       <div className="space-y-2">
                         {facts.map((fact) => (
-                          <div key={fact.id} className="cv-auto-row rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-2">
-                            <span className="flex-1 text-xs">{fact.content || "Content not reported"}</span>
+                          <div
+                            key={fact.id}
+                            className="cv-auto-row rounded-xl border border-border/60 bg-card px-4 py-2.5 flex items-center gap-2"
+                          >
+                            <span className="flex-1 text-xs">
+                              {fact.content || "Content not reported"}
+                            </span>
                             <button
                               type="button"
                               onClick={() => onDeleteFact(fact.id)}

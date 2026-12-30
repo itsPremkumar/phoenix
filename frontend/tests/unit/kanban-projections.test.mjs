@@ -17,9 +17,9 @@
 //      survives a client restart.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { readFileSync } from "node:fs";
 
 const moduleUrl = (source) =>
   `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
@@ -236,10 +236,14 @@ test("every view resolves the same card to the same id, version and metadata", a
 // ------------------------------------------------------------ fallback path
 
 test("the aggregate is a fallback only, and never renders one durable card twice", async () => {
-  gateway.seed({ cards: [cardRow("task-1")], failBoard: "*", parity: [
-    { id: "TASK-1", title: "the same durable card", status: "todo" },
-    { id: "parity-2", title: "parity only", status: "review" },
-  ] });
+  gateway.seed({
+    cards: [cardRow("task-1")],
+    failBoard: "*",
+    parity: [
+      { id: "TASK-1", title: "the same durable card", status: "todo" },
+      { id: "parity-2", title: "parity only", status: "review" },
+    ],
+  });
   company.seed(
     [
       { company_id: "co-a", state: "active" },
@@ -269,7 +273,10 @@ test("a canonical read failure falls back to the aggregate instead of an empty b
   const kanban = await loadKanban();
 
   const rows = await kanban.listKanbanTasks();
-  assert.deepEqual(rows.map((row) => row.id), ["co-a::TASK-9"]);
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ["co-a::TASK-9"],
+  );
 });
 
 // ------------------------------------------------------------------- moves
@@ -350,9 +357,11 @@ test("a client restart reads the same durable card, not a rebuilt one", async ()
 });
 
 test("a parity-board row keeps its own owner for writes", async () => {
-  gateway.seed({ cards: [], failBoard: "*", parity: [
-    { id: "parity-1", title: "parity card", status: "todo" },
-  ] });
+  gateway.seed({
+    cards: [],
+    failBoard: "*",
+    parity: [{ id: "parity-1", title: "parity card", status: "todo" }],
+  });
   company.seed([], {});
   const kanban = await loadKanban();
   const [row] = await kanban.listKanbanTasks();

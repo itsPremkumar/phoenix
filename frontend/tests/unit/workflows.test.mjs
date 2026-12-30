@@ -24,7 +24,9 @@ test("listWorkflows maps the {workflows,count} envelope verbatim", async () => {
     };
   });
   const list = await wf.listWorkflows();
-  assert.deepEqual(list, [{ id: "wf-1", name: "Demo", version: "1.0.0", description: "d", node_count: 3 }]);
+  assert.deepEqual(list, [
+    { id: "wf-1", name: "Demo", version: "1.0.0", description: "d", node_count: 3 },
+  ]);
 });
 
 test("a non-array workflows payload maps to an empty list — no fabricated rows", async () => {
@@ -121,8 +123,24 @@ test("replay report maps the Rust route envelope {id, replayable, events, histor
       replayable: true,
       events: 2,
       history: [
-        { id: "wre_1", seq: 1, kind: "run.started", node: null, message: null, payload: {}, created_at: "t1" },
-        { id: "wre_2", seq: 2, kind: "node.completed", node: "n1", message: "done", payload: {}, created_at: "t2" },
+        {
+          id: "wre_1",
+          seq: 1,
+          kind: "run.started",
+          node: null,
+          message: null,
+          payload: {},
+          created_at: "t1",
+        },
+        {
+          id: "wre_2",
+          seq: 2,
+          kind: "node.completed",
+          node: "n1",
+          message: "done",
+          payload: {},
+          created_at: "t2",
+        },
       ],
     };
   });
@@ -150,7 +168,15 @@ test("getRunEvents unwraps the {data} envelope and maps event_json", async () =>
     assert.equal(method, "GET");
     return {
       data: [
-        { id: "wre_1", seq: 1, kind: "node.completed", node: "n1", message: null, payload: { ok: true }, created_at: "t1" },
+        {
+          id: "wre_1",
+          seq: 1,
+          kind: "node.completed",
+          node: "n1",
+          message: null,
+          payload: { ok: true },
+          created_at: "t1",
+        },
       ],
     };
   });
@@ -185,7 +211,13 @@ test("durability status: writable:false and write_failures pass through honestly
     assert.equal(path, "/workflows/system/durability");
     return {
       dispatcher: { attached: false, write_failures: 2, last_error: "OSError: disk full" },
-      store: { store_dir: "C:/ws/workflow_store", writable: false, writable_detail: "read-only volume", persisted_runs: ["run_1"], persisted_run_count: 1 },
+      store: {
+        store_dir: "C:/ws/workflow_store",
+        writable: false,
+        writable_detail: "read-only volume",
+        persisted_runs: ["run_1"],
+        persisted_run_count: 1,
+      },
     };
   });
   const d = await wf.getDurabilityStatus();
@@ -306,7 +338,11 @@ test("startWorkflowRun posts the fields the ext start route reads", async () => 
       detail: "the run exists in the runtime's own run table; the runtime advances it",
     };
   });
-  const run = await wf.startWorkflowRun("wf-1", { plan_version: 2, project_id: "proj-1", run_id: "wrun_x" });
+  const run = await wf.startWorkflowRun("wf-1", {
+    plan_version: 2,
+    project_id: "proj-1",
+    run_id: "wrun_x",
+  });
   assert.equal(run.run_id, "wrun_x");
   assert.equal(run.workflow_id, "wf-1");
   assert.equal(run.status, "created");
@@ -329,8 +365,24 @@ test("checkpoints keep test_passed null when tests never ran", async () => {
   setHttpHandler((path) => {
     assert.equal(path, "/checkpoints");
     return [
-      { checkpoint_id: "chk_1", label: "L", created_at: 1760000000.5, files_count: 4, test_passed: null, failure_count: 0, git_ref: null },
-      { checkpoint_id: "chk_2", label: "T", created_at: 1760000001, files_count: 1, test_passed: true, failure_count: 0, git_ref: "refs/alpha-checkpoints/chk_2" },
+      {
+        checkpoint_id: "chk_1",
+        label: "L",
+        created_at: 1760000000.5,
+        files_count: 4,
+        test_passed: null,
+        failure_count: 0,
+        git_ref: null,
+      },
+      {
+        checkpoint_id: "chk_2",
+        label: "T",
+        created_at: 1760000001,
+        files_count: 1,
+        test_passed: true,
+        failure_count: 0,
+        git_ref: "refs/alpha-checkpoints/chk_2",
+      },
     ];
   });
   const list = await wf.listCheckpoints();
@@ -343,8 +395,32 @@ test("jobs: null timestamps stay null (never epoch 0) and metadata title is surf
   setHttpHandler((path) => {
     assert.match(path, /^\/jobs\?/);
     return [
-      { job_id: "job-1", status: "queued", exit_code: 0, stdout: "", stderr: "", execution_seconds: 0, artifacts: [], error: null, started_at: null, completed_at: null, metadata: { title: "Build", priority: "high" } },
-      { job_id: "job-2", status: "completed", exit_code: 1, stdout: "ok\n", stderr: "boom", execution_seconds: 1.25, artifacts: [], error: null, started_at: 100.5, completed_at: 101.75, metadata: {} },
+      {
+        job_id: "job-1",
+        status: "queued",
+        exit_code: 0,
+        stdout: "",
+        stderr: "",
+        execution_seconds: 0,
+        artifacts: [],
+        error: null,
+        started_at: null,
+        completed_at: null,
+        metadata: { title: "Build", priority: "high" },
+      },
+      {
+        job_id: "job-2",
+        status: "completed",
+        exit_code: 1,
+        stdout: "ok\n",
+        stderr: "boom",
+        execution_seconds: 1.25,
+        artifacts: [],
+        error: null,
+        started_at: 100.5,
+        completed_at: 101.75,
+        metadata: {},
+      },
     ];
   });
   const jobs = await wf.listJobs();
@@ -359,7 +435,14 @@ test("jobs: null timestamps stay null (never epoch 0) and metadata title is surf
 test("job logs map stdout/stderr/exit verbatim", async () => {
   setHttpHandler((path) => {
     assert.equal(path, "/jobs/job-1/logs");
-    return { job_id: "job-1", status: "failed", exit_code: 2, stdout: "out", stderr: "err", execution_seconds: 3.5 };
+    return {
+      job_id: "job-1",
+      status: "failed",
+      exit_code: 2,
+      stdout: "out",
+      stderr: "err",
+      execution_seconds: 3.5,
+    };
   });
   const logs = await wf.getJobLogs("job-1");
   assert.equal(logs.exit_code, 2);
@@ -479,13 +562,23 @@ test("replanWorkflowRun posts the required reason and maps the ext request envel
         collection: "workflow_replan_request",
         state: "requested",
         version: 0,
-        body: { run_id: "r1", workflow_id: "w1", plan_version: 3, reason: "node t1 failed", steps: null, requested_at: "t" },
+        body: {
+          run_id: "r1",
+          workflow_id: "w1",
+          plan_version: 3,
+          reason: "node t1 failed",
+          steps: null,
+          requested_at: "t",
+        },
         created_at: "t",
         updated_at: "t",
       },
     };
   });
-  const res = await wf.replanWorkflowRun("r1", { reason: "node t1 failed", steps: [{ op: "retry", node: "t1" }] });
+  const res = await wf.replanWorkflowRun("r1", {
+    reason: "node t1 failed",
+    steps: [{ op: "retry", node: "t1" }],
+  });
   assert.equal(res.request_id, "replan_1");
   assert.equal(res.run_id, "r1");
   assert.equal(res.state, "requested");

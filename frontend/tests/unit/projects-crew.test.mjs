@@ -31,7 +31,14 @@ function crew(overrides = {}) {
         last_activity: "now",
       },
     ],
-    room: { name: "Launch crew", mode: "moderated", moderator: "alice", members: ["alice", "bob"], message_count: 4, parked: false },
+    room: {
+      name: "Launch crew",
+      mode: "moderated",
+      moderator: "alice",
+      members: ["alice", "bob"],
+      message_count: 4,
+      parked: false,
+    },
     collaboration: { ...COLLABORATION },
     shared_memory: {},
     state: {},
@@ -58,11 +65,14 @@ test("the crew, settings, and memory clients use the real project routes", async
   await projects.updateCollaboration("project/1", { orchestration_mode: "quorum" });
   await projects.getProjectMemory("project/1");
 
-  assert.deepEqual(calls.map(({ path, method }) => [path, method]), [
-    ["/projects/project%2F1/crew", "GET"],
-    ["/projects/project%2F1/collaboration", "PATCH"],
-    ["/projects/project%2F1/memory", "GET"],
-  ]);
+  assert.deepEqual(
+    calls.map(({ path, method }) => [path, method]),
+    [
+      ["/projects/project%2F1/crew", "GET"],
+      ["/projects/project%2F1/collaboration", "PATCH"],
+      ["/projects/project%2F1/memory", "GET"],
+    ],
+  );
   assert.deepEqual(calls[1].payload, { orchestration_mode: "quorum" });
 });
 
@@ -120,7 +130,14 @@ test("a parked project room reads as parked, keeping its history", async () => {
     projectRooms: async () => ({
       count: 1,
       rooms: [
-        { name: "old room", status: "paused", memberCount: 1, members: ["alice"], mode: "mention", moderator: null },
+        {
+          name: "old room",
+          status: "paused",
+          memberCount: 1,
+          members: ["alice"],
+          mode: "mention",
+          moderator: null,
+        },
       ],
     }),
   });
@@ -182,7 +199,9 @@ test("an unreadable room is reported, not silently downgraded to 'no room'", asy
 });
 
 test("settings without an orchestration mode reject instead of defaulting to moderated", async () => {
-  const { projects } = loadProjects({ get: async () => crew({ collaboration: { mention_policy: "strict" } }) });
+  const { projects } = loadProjects({
+    get: async () => crew({ collaboration: { mention_policy: "strict" } }),
+  });
   await assert.rejects(projects.getCrew("project/1"), /without an orchestration mode/);
 });
 
@@ -196,7 +215,8 @@ test("an unknown orchestration mode is preserved verbatim, never coerced to a kn
 
 test("crew members keep the server's own status string and null out absent optionals", async () => {
   const { projects } = loadProjects({
-    get: async () => crew({ members: [{ bot_name: "alice", status: "draining", role_in_project: "lead" }] }),
+    get: async () =>
+      crew({ members: [{ bot_name: "alice", status: "draining", role_in_project: "lead" }] }),
   });
   const [member] = (await projects.getCrew("project/1")).members;
   assert.equal(member.status, "draining");
@@ -211,7 +231,14 @@ test("a settings save returns the reconciled crew, so the form renders stored st
     send: async () =>
       crew({
         collaboration: { ...COLLABORATION, orchestration_mode: "quorum" },
-        room: { name: "Launch crew", mode: "quorum", moderator: "alice", members: ["alice", "bob"], message_count: 4, parked: false },
+        room: {
+          name: "Launch crew",
+          mode: "quorum",
+          moderator: "alice",
+          members: ["alice", "bob"],
+          message_count: 4,
+          parked: false,
+        },
       }),
   });
   const view = await projects.updateCollaboration("project/1", { orchestration_mode: "quorum" });
@@ -228,8 +255,7 @@ test("a save acknowledgement re-reads the crew instead of throwing on its count"
       crew: 2,
       collaboration: { ...COLLABORATION, orchestration_mode: "quorum" },
     }),
-    get: async () =>
-      crew({ collaboration: { ...COLLABORATION, orchestration_mode: "quorum" } }),
+    get: async () => crew({ collaboration: { ...COLLABORATION, orchestration_mode: "quorum" } }),
   });
   const view = await projects.updateCollaboration("project/1", { orchestration_mode: "quorum" });
   assert.equal(view.collaboration.orchestration_mode, "quorum");
@@ -256,7 +282,13 @@ test("crew lock strings are parsed into their resource and holder", async () => 
 
 test("structured lock rows from another envelope are kept too", async () => {
   const { projects } = loadProjects({
-    get: async () => crew({ active_locks: [{ resource: "db/schema", holder: "bob" }, { scope: "file", owner_bot: "carol" }] }),
+    get: async () =>
+      crew({
+        active_locks: [
+          { resource: "db/schema", holder: "bob" },
+          { scope: "file", owner_bot: "carol" },
+        ],
+      }),
   });
   const view = await projects.getCrew("project/1");
   assert.deepEqual(view.active_locks, [
@@ -267,10 +299,7 @@ test("structured lock rows from another envelope are kept too", async () => {
 
 test("an unchanged settings form sends nothing instead of a 422-shaped empty patch", async () => {
   const { projects, calls } = loadProjects({ send: async () => crew() });
-  await assert.rejects(
-    projects.updateCollaboration("project/1", {}),
-    /nothing was sent/,
-  );
+  await assert.rejects(projects.updateCollaboration("project/1", {}), /nothing was sent/);
   assert.equal(calls.length, 0);
 });
 
@@ -367,7 +396,10 @@ test("quick-start templates declare roles, never hard-coded bot names", async ()
   const templates = projects.PROJECT_TEMPLATES;
   assert.ok(templates.length >= 4, "expected several starting points");
   for (const template of templates) {
-    assert.ok(template.id && template.name && template.summary, `template ${template.id} is incomplete`);
+    assert.ok(
+      template.id && template.name && template.summary,
+      `template ${template.id} is incomplete`,
+    );
     // Bots are runtime roster data, so a template may only ask for roles.
     for (const role of template.roles) {
       assert.doesNotMatch(role, /@/, `template ${template.id} hard-codes a bot handle`);
@@ -393,7 +425,10 @@ test("an unknown template id falls back to blank rather than throwing", async ()
 
 test("generated templates mirror the seed config rather than hand-written TS data", () => {
   const seed = JSON.parse(
-    readFileSync(new URL("../../../seed/templates/project-templates.json", import.meta.url), "utf8"),
+    readFileSync(
+      new URL("../../../seed/templates/project-templates.json", import.meta.url),
+      "utf8",
+    ),
   );
   const shape = (templates) =>
     templates.map(({ id, name, roles, collaboration }) => ({ id, name, roles, collaboration }));
@@ -415,9 +450,18 @@ test("runtime templates override the generated defaults but still fall back to b
 // ------------------------------------------------------------ component wiring
 
 test("the crew panel is reachable from the Projects view and never claims a save it did not make", () => {
-  const panel = readFileSync(new URL("../../src/components/projects/ProjectCrewPanel.tsx", import.meta.url), "utf8");
-  const section = readFileSync(new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url), "utf8");
-  const detailPanel = readFileSync(new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(
+    new URL("../../src/components/projects/ProjectCrewPanel.tsx", import.meta.url),
+    "utf8",
+  );
+  const section = readFileSync(
+    new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
+    "utf8",
+  );
+  const detailPanel = readFileSync(
+    new URL("../../src/components/projects/project-detail-panel.tsx", import.meta.url),
+    "utf8",
+  );
 
   // A panel nothing renders is dead code.
   assert.match(detailPanel, /ProjectCrewPanel/);
@@ -426,11 +470,17 @@ test("the crew panel is reachable from the Projects view and never claims a save
   // An in-flight save must disable the control so a double-click cannot double-apply.
   assert.match(panel, /saving/);
   // Settings that never reached the server must not be painted as saved.
-  assert.doesNotMatch(panel, /setCollab\(\{[^}]*orchestration_mode: "moderated"\}\);\s*setNotice\(/);
+  assert.doesNotMatch(
+    panel,
+    /setCollab\(\{[^}]*orchestration_mode: "moderated"\}\);\s*setNotice\(/,
+  );
 });
 
 test("a template's coordination settings are actually applied, and a failed half is disclosed", () => {
-  const section = readFileSync(new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url), "utf8");
+  const section = readFileSync(
+    new URL("../../src/components/sections/ProjectsSection.tsx", import.meta.url),
+    "utf8",
+  );
 
   // The project is created first, then its policy is written as a second call.
   assert.match(section, /const created = await createProject\(/);
@@ -446,7 +496,10 @@ test("a template's coordination settings are actually applied, and a failed half
 });
 
 test("the sidebar groups conversations under their project and keeps a no-project group", () => {
-  const sidebar = readFileSync(new URL("../../src/components/ThreadSidebar.tsx", import.meta.url), "utf8");
+  const sidebar = readFileSync(
+    new URL("../../src/components/ThreadSidebar.tsx", import.meta.url),
+    "utf8",
+  );
   // Grouping is driven by the server's project_id on the thread, not a guess.
   assert.match(sidebar, /t\.projectId/);
   assert.match(sidebar, /No project/);
@@ -455,7 +508,10 @@ test("the sidebar groups conversations under their project and keeps a no-projec
 });
 
 test("a failed shared-memory read is shown as an error, never as a pending read", () => {
-  const panel = readFileSync(new URL("../../src/components/projects/ProjectCrewPanel.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(
+    new URL("../../src/components/projects/ProjectCrewPanel.tsx", import.meta.url),
+    "utf8",
+  );
   // "Loading" must come from real request state, not from `memory` being null,
   // or a failed read spins on "Reading…" and hides the error behind it.
   assert.match(panel, /const \[memoryLoading, setMemoryLoading\] = useState\(false\)/);

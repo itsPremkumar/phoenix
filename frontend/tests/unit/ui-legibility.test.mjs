@@ -41,7 +41,12 @@ import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
 import { createInlineTestModuleTools, moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
 import { createRenderHarness } from "./_render-harness.mjs";
 
-const { resolveUrl, read, transpile, importCode: load } = createInlineTestModuleTools(import.meta.url);
+const {
+  resolveUrl,
+  read,
+  transpile,
+  importCode: load,
+} = createInlineTestModuleTools(import.meta.url);
 
 /* ── The real component, rendered for real ──────────────────────────────── */
 
@@ -70,10 +75,7 @@ const vitalsCode = transpile(read("../../src/components/WorkspaceVitals.tsx"), {
   jsx: ts.JsxEmit.ReactJSX,
 })
   .replace(/from\s+"react"/, `from "${resolveUrl("react")}"`)
-  .replace(
-    /from\s+"react\/jsx-runtime"/,
-    `from "${resolveUrl("react/jsx-runtime")}"`,
-  )
+  .replace(/from\s+"react\/jsx-runtime"/, `from "${resolveUrl("react/jsx-runtime")}"`)
   .replace(/from\s+"lucide-react"/, `from "${LUCIDE}"`)
   .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
   // `@/lib/http` and `@/lib/network` came in with the strip's connectivity entry.
@@ -106,10 +108,7 @@ const { VitalsStrip, costView, VITALS_SUBSYSTEM_KEYS } = await load(
   vitalsCode
     .replace(/from\s+"@\/lib\/system"/, `from "${stub("system")}"`)
     .replace(/from\s+"@\/lib\/workspace"/, `from "${stub("workspace")}"`)
-    .replace(
-      /from\s+"@\/lib\/systemMonitor"/,
-      `from "${stub("systemMonitor")}"`,
-    )
+    .replace(/from\s+"@\/lib\/systemMonitor"/, `from "${stub("systemMonitor")}"`)
     // The load meter is shared with the System screen now. These assertions
     // drive the strip's text, not the dot, so an inert component is enough.
     .replace(
@@ -187,8 +186,7 @@ const HEALTHY = {
 const STATS_FAILED = { ...HEALTHY, stats: null };
 
 /** Every rendered `title` attribute, in document order. */
-const titles = (markup) =>
-  [...markup.matchAll(/title="([^"]*)"/g)].map((m) => m[1]);
+const titles = (markup) => [...markup.matchAll(/title="([^"]*)"/g)].map((m) => m[1]);
 
 /**
  * The `title` belonging to the `Metric` labelled `label`.
@@ -212,8 +210,7 @@ const metricTitle = (markup, label) => {
 };
 
 /** The `data-vital` label of each `Metric`, i.e. every named measurement. */
-const vitalLabels = (markup) =>
-  [...markup.matchAll(/data-vital="([^"]*)"/g)].map((m) => m[1]);
+const vitalLabels = (markup) => [...markup.matchAll(/data-vital="([^"]*)"/g)].map((m) => m[1]);
 
 /**
  * Every rendered `Metric`, split into its value and its label.
@@ -254,14 +251,10 @@ test("no label is hidden behind a responsive breakpoint", () => {
     render(STATS_FAILED),
     render({ ...HEALTHY, probesFailed: true }),
   ]) {
-    const hidden = [
-      ...markup.matchAll(/class="[^"]*\bhidden\b[^"]*"[^>]*>([^<]*)</g),
-    ].map((m) => m[1].trim());
-    assert.deepEqual(
-      hidden,
-      [],
-      `labels hidden at narrow widths: ${JSON.stringify(hidden)}`,
+    const hidden = [...markup.matchAll(/class="[^"]*\bhidden\b[^"]*"[^>]*>([^<]*)</g)].map((m) =>
+      m[1].trim(),
     );
+    assert.deepEqual(hidden, [], `labels hidden at narrow widths: ${JSON.stringify(hidden)}`);
   }
 });
 
@@ -359,10 +352,7 @@ test("the readiness ratio carries a title, which it did not before", () => {
   // Measured: `title: null` on the `7/7` element in the live DOM.
   const markup = render(HEALTHY);
   const title = metricTitle(markup, "ready");
-  assert.ok(
-    title,
-    "the 7/7 ratio must carry a title attribute of its own (not the cluster's)",
-  );
+  assert.ok(title, "the 7/7 ratio must carry a title attribute of its own (not the cluster's)");
   assert.match(title, /of 7/, "the title must state the counts");
   assert.match(title, /success/i, "the title must say what counts as ready");
 });
@@ -375,9 +365,7 @@ test("every failing subsystem's reason is carried by the ratio, and routes stay 
   // rather than disappear: it now travels in the readiness ratio's `title`.
   // Asserting only the failing ones is deliberate — a healthy subsurface's
   // count ("24 skills") is exactly the noise the dedup removed.
-  for (const probe of PROBES.filter(
-    (p) => VITALS_SUBSYSTEM_KEYS.includes(p.key) && !p.ok,
-  )) {
+  for (const probe of PROBES.filter((p) => VITALS_SUBSYSTEM_KEYS.includes(p.key) && !p.ok)) {
     assert.ok(
       all.includes(probe.detail),
       `failing subsystem "${probe.label}" must surface its own detail "${probe.detail}"`,
@@ -385,16 +373,8 @@ test("every failing subsystem's reason is carried by the ratio, and routes stay 
   }
   // Units named, sources named.
   assert.match(all, /GiB/, "a RAM entry must name its unit");
-  assert.match(
-    all,
-    /GET \/api\/console\/stats/,
-    "a usage entry must name its route",
-  );
-  assert.match(
-    all,
-    /GET \/api\/system\/vitals/,
-    "a host entry must name its route",
-  );
+  assert.match(all, /GET \/api\/console\/stats/, "a usage entry must name its route");
+  assert.match(all, /GET \/api\/system\/vitals/, "a host entry must name its route");
 });
 
 test("the company directory is counted as an answered subsystem", () => {
@@ -427,23 +407,13 @@ test("the header renders no per-subsystem chip; each subsurface has its own view
 test("an unreported cost says so in words, and never claims a zero", () => {
   const view = costView(null, null);
   assert.equal(view.value, "—");
-  assert.match(
-    view.label,
-    /not reported/i,
-    "the label must carry the disambiguation",
-  );
+  assert.match(view.label, /not reported/i, "the label must carry the disambiguation");
   assert.match(view.title, /total_cost: null/);
   assert.match(view.title, /NOT a measured \$0\.00/);
   // And the rendered row must not read as "$0".
   const text = visibleText(render(HEALTHY));
-  assert.ok(
-    !/\$0\.00/.test(text),
-    "an unreported cost must not render as a priced zero",
-  );
-  assert.ok(
-    text.includes("cost not reported"),
-    `expected the worded cost, got: ${text}`,
-  );
+  assert.ok(!/\$0\.00/.test(text), "an unreported cost must not render as a priced zero");
+  assert.ok(text.includes("cost not reported"), `expected the worded cost, got: ${text}`);
 });
 
 test("a measured cost, including a real zero, renders as a price", () => {
@@ -461,10 +431,7 @@ test("a measured cost, including a real zero, renders as a price", () => {
   });
   const text = visibleText(markup);
   assert.ok(text.includes("$12.50"), `expected the priced cost, got: ${text}`);
-  assert.ok(
-    text.includes("cost in USD"),
-    `expected the currency named, got: ${text}`,
-  );
+  assert.ok(text.includes("cost in USD"), `expected the currency named, got: ${text}`);
   assert.doesNotMatch(text, /cost not reported/);
 });
 
@@ -480,19 +447,14 @@ test("an unreported cost keeps its currency caveat when the server sent one", ()
 test("failed stats render as unknown totals, never as zeros", () => {
   const markup = render(STATS_FAILED);
   const text = visibleText(markup);
-  assert.ok(
-    text.includes("totals not reported"),
-    `expected worded unknown totals, got: ${text}`,
-  );
+  assert.ok(text.includes("totals not reported"), `expected worded unknown totals, got: ${text}`);
   // A failed read must not render counts of zero. Parse the real `Metric`
   // structure instead of regexing text: for each entry, read the value span and
   // the label span, and require that a dash is always accompanied by words
   // saying it means "not reported" — never a bare `0` and never a bare `—`.
   for (const { value, label } of parseMetrics(markup)) {
     if (value === "0" || value === "") {
-      assert.fail(
-        `a failed stats read rendered ${JSON.stringify(value)} for "${label}"`,
-      );
+      assert.fail(`a failed stats read rendered ${JSON.stringify(value)} for "${label}"`);
     }
     if (value === "—") {
       assert.match(
@@ -505,10 +467,7 @@ test("failed stats render as unknown totals, never as zeros", () => {
   // The tooltip must name every stat that is now unknown, not just say so once.
   const all = titles(markup).join("\n");
   for (const noun of ["Runs", "chats", "agents", "tokens", "Cost"]) {
-    assert.ok(
-      all.includes(noun),
-      `missing "${noun}" from the failed-stats tooltip`,
-    );
+    assert.ok(all.includes(noun), `missing "${noun}" from the failed-stats tooltip`);
   }
   assert.match(all, /NOT zero/, "the failed read must say these are not zeros");
 });
@@ -516,15 +475,8 @@ test("failed stats render as unknown totals, never as zeros", () => {
 test("a failed host read renders as unknown load, not 0%", () => {
   const markup = render({ ...HEALTHY, host: null });
   const text = visibleText(markup);
-  assert.ok(
-    text.includes("host load not reported"),
-    `expected worded unknown load, got: ${text}`,
-  );
-  assert.doesNotMatch(
-    text,
-    /CPU 0%|RAM 0G/,
-    "a failed host read must not render zeros",
-  );
+  assert.ok(text.includes("host load not reported"), `expected worded unknown load, got: ${text}`);
+  assert.doesNotMatch(text, /CPU 0%|RAM 0G/, "a failed host read must not render zeros");
   assert.match(titles(markup).join("\n"), /NOT a measured 0%/);
 });
 
@@ -544,11 +496,7 @@ test("a probe that succeeded but reported nothing says so, rather than showing 0
   // denominator is zero, so the ratio carries no information at all.
   const markup = render({ ...HEALTHY, probesFailed: false, probes: [] });
   const text = visibleText(markup);
-  assert.doesNotMatch(
-    text,
-    /0\/0/,
-    "a zero-denominator ratio is not information",
-  );
+  assert.doesNotMatch(text, /0\/0/, "a zero-denominator ratio is not information");
   assert.ok(
     text.includes("none to probe"),
     `expected the empty-but-measured wording, got: ${text}`,
@@ -688,10 +636,15 @@ test("a lost link is red, names the backend's own retry, and offers a Retry", ()
     "the control needs an accessible name",
   );
   const navigableMarkup = renderLinked(offline, { onOpenVitals: () => {} });
-  const clusterLabel = navigableMarkup.indexOf('aria-label="Open the full Vitals page — Backend connection"');
+  const clusterLabel = navigableMarkup.indexOf(
+    'aria-label="Open the full Vitals page — Backend connection"',
+  );
   const clusterEnd = navigableMarkup.indexOf("</button>", clusterLabel);
   const retryButton = navigableMarkup.indexOf('data-internet-retry="idle"');
-  assert.ok(clusterLabel >= 0 && clusterEnd >= 0 && retryButton > clusterEnd, "Retry must be a sibling of the clickable Vitals cluster");
+  assert.ok(
+    clusterLabel >= 0 && clusterEnd >= 0 && retryButton > clusterEnd,
+    "Retry must be a sibling of the clickable Vitals cluster",
+  );
   // A null latency is never drawn as 0 ms.
   assert.doesNotMatch(text, /0 ms internet/);
 });
@@ -709,10 +662,7 @@ test("an unknown link never renders as offline, and still offers Retry", () => {
   );
   const text = visibleText(markup);
   assert.match(markup, /data-connectivity-state="unknown"/);
-  assert.ok(
-    !/offline/.test(text),
-    `unknown must never read as offline, got: ${text}`,
-  );
+  assert.ok(!/offline/.test(text), `unknown must never read as offline, got: ${text}`);
   assert.ok(text.includes("unknown"), `got: ${text}`);
   assert.match(markup, /data-internet-retry="idle"/);
 });
@@ -789,14 +739,8 @@ test("a failed retry surfaces the server's reason rather than swallowing it", ()
 
 test("the strip is three bordered clusters, not one flat run", () => {
   const markup = render(HEALTHY);
-  const groups = [...markup.matchAll(/<fieldset[^>]*aria-label="([^"]+)"/g)].map(
-    (m) => m[1],
-  );
-  assert.deepEqual(groups, [
-    "Backend connection",
-    "Workspace totals",
-    "Subsystem readiness",
-  ]);
+  const groups = [...markup.matchAll(/<fieldset[^>]*aria-label="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(groups, ["Backend connection", "Workspace totals", "Subsystem readiness"]);
   // One border style and one separator style, so the row scans as three things.
   const clusters = markup.split("<fieldset").slice(1);
   for (const cluster of clusters) {
@@ -814,10 +758,7 @@ test("the readiness ratio counts only the seven declared subsurfaces", () => {
   );
   const markup = render(HEALTHY);
   // One company failure out of seven probed subsurfaces.
-  assert.ok(
-    visibleText(markup).includes("7/7 ready"),
-    `expected 7/7, got: ${visibleText(markup)}`,
-  );
+  assert.ok(visibleText(markup).includes("7/7 ready"), `expected 7/7, got: ${visibleText(markup)}`);
   // The seven keys still drive the DENOMINATOR — a subsystem silently dropping
   // out would turn a red row green with no change on the server — but none of
   // them renders a chip in the header any more, because each one already has
@@ -831,9 +772,7 @@ test("the readiness ratio counts only the seven declared subsurfaces", () => {
 
 test("a partially-ready workspace emphasises the ratio and names the failure", () => {
   const failing = PROBES.map((p) =>
-    p.key === "skills"
-      ? { ...p, ok: false, detail: "Skills list failed (HTTP 503)." }
-      : p,
+    p.key === "skills" ? { ...p, ok: false, detail: "Skills list failed (HTTP 503)." } : p,
   );
   const markup = render({ ...HEALTHY, probes: failing });
   const text = visibleText(markup);
@@ -1094,10 +1033,7 @@ test("the invented 'Company engine idle' wording survives nowhere in the UI", ()
  * can be handed straight to `read()`.
  */
 function walkSrc() {
-  const root = fileURLToPath(new URL("../../src/", import.meta.url)).replace(
-    /[\\/]+$/,
-    "",
-  );
+  const root = fileURLToPath(new URL("../../src/", import.meta.url)).replace(/[\\/]+$/, "");
   return readdirSync(root, { withFileTypes: true, recursive: true })
     .filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name))
     .map(
@@ -1202,10 +1138,7 @@ test("the run inspector's file-changes tile marks an unknown as a word, not a gl
   assert.match(tile, /comparison not available for this run/);
   assert.match(tile, /file changes not reported/);
   // The measured branch is a real number, not a dash.
-  assert.match(
-    code,
-    /<div className="text-sm font-bold mt-1">\{changeCount\}<\/div>/,
-  );
+  assert.match(code, /<div className="text-sm font-bold mt-1">\{changeCount\}<\/div>/);
   // NB: this file also uses em-dashes as sentence punctuation inside user-facing
   // prose (e.g. "…detail — messages/file changes are unavailable, not zero").
   // Those are not values and are not what this rule governs, so the test does
@@ -1223,9 +1156,7 @@ test("a formatter dash is always paired with a worded label", () => {
     // files are CRLF on this checkout, so a literal `\n\}` cannot terminate a
     // function body and the extractor would silently return an empty list - a
     // vacuous scan that reads as "nothing to fix".
-    const formatters = [
-      ...code.matchAll(/function (\w+)\([^)]*\)[^{]*\{([\s\S]*?)\r?\n\}/g),
-    ]
+    const formatters = [...code.matchAll(/function (\w+)\([^)]*\)[^{]*\{([\s\S]*?)\r?\n\}/g)]
       .filter(([, , body]) => /return "—"/.test(body))
       .map(([, fn]) => fn);
     for (const fn of formatters) {
@@ -1290,11 +1221,7 @@ test("the recent-runs row renders a zero-token run instead of an empty cell", ()
   // server reported as 0 tokens. Measured on the live app, where the row read
   // `Untitled | — | error` with the token position simply absent.
   const code = stripComments(read(DASH_SURFACES.dashboard));
-  assert.doesNotMatch(
-    code,
-    /tokens > 0 \?/,
-    "a zero-token run still renders nothing",
-  );
+  assert.doesNotMatch(code, /tokens > 0 \?/, "a zero-token run still renders nothing");
   assert.match(code, /\$\{r\.tokens\.toLocaleString\(\)\} tok/);
   // The model column has the same shape of problem: a bare `—` when the server
   // omitted the model name, which collided with every other dash in the UI.
@@ -1322,10 +1249,7 @@ test("Runs keeps its own honest empty and error states", () => {
   // reason, and the unselected state is an explicit EmptyState. Pinned so a
   // later edit cannot quietly regress them.
   const code = stripComments(read(DASH_SURFACES.runs));
-  assert.match(
-    code,
-    /Couldn&#39;t load this run&#39;s detail|Couldn't load this run's detail/,
-  );
+  assert.match(code, /Couldn&#39;t load this run&#39;s detail|Couldn't load this run's detail/);
   assert.match(code, /setDetail\(null\)/);
   assert.match(code, /No conversation selected/);
 });
@@ -1368,18 +1292,12 @@ test("a catalog the server calls 1/10 healthy is not drawn green", () => {
 });
 
 test("zero healthy is red, fully healthy is green, unmeasured is neither", () => {
-  assert.equal(
-    freeCatalogTone([{ healthy: false }, { healthy: false }]),
-    "bad",
-  );
+  assert.equal(freeCatalogTone([{ healthy: false }, { healthy: false }]), "bad");
   assert.equal(FREE_TONE_DOT.bad, "bg-red-500");
   assert.equal(freeCatalogTone([{ healthy: true }, { healthy: true }]), "good");
   assert.equal(FREE_TONE_DOT.good, "bg-emerald-500");
   // The server has not probed any provider: unknown, so it must not be green.
-  assert.equal(
-    freeCatalogTone([{ healthy: null }, { healthy: null }]),
-    "unknown",
-  );
+  assert.equal(freeCatalogTone([{ healthy: null }, { healthy: null }]), "unknown");
   assert.notEqual(FREE_TONE_DOT.unknown, "bg-emerald-500");
   // A mixed measured/unmeasured catalog grades on the measured ones only.
   assert.equal(freeCatalogTone([{ healthy: true }, { healthy: null }]), "good");
@@ -1396,7 +1314,10 @@ test("the hardcoded green dot is no longer in the header markup", () => {
   );
   // Every successful read uses one shared state mapping, including the mount,
   // periodic refresh, and explicit probe paths.
-  assert.equal((chatViewSource.match(/setFreeTone\(freeCatalogTone\(providers\)\)/g) ?? []).length, 1);
+  assert.equal(
+    (chatViewSource.match(/setFreeTone\(freeCatalogTone\(providers\)\)/g) ?? []).length,
+    1,
+  );
   assert.equal((chatViewSource.match(/applyFreeCatalog\(catalog\)/g) ?? []).length, 3);
   assert.match(chatViewSource, /setFreeTone\("unknown"\)/);
 });
@@ -1419,11 +1340,7 @@ test("the settings control is not a bare gear below the lg breakpoint", () => {
   // The word is rendered in a span with no responsive visibility class.
   const label = markup.match(/<span className="([^"]*)">Settings<\/span>/);
   assert.ok(label, `expected an unconditional Settings label in:\n${markup}`);
-  assert.doesNotMatch(
-    label[1],
-    /\bhidden\b/,
-    `the label is still breakpoint-hidden (${label[1]})`,
-  );
+  assert.doesNotMatch(label[1], /\bhidden\b/, `the label is still breakpoint-hidden (${label[1]})`);
   // The model name is preserved, and announced, rather than doubling as the label.
   assert.match(markup, /sr-only/);
   assert.match(chatViewSource, /selectedModel === "default"[\s\S]{0,100}"Default \(auto-routed\)"/);
@@ -1449,9 +1366,7 @@ test("the settings control is not a bare gear below the lg breakpoint", () => {
  * description of a bug rather than the absence of it.
  */
 function stripComments(source) {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/^[ \t]*\/\/.*$/gm, " ");
+  return source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^[ \t]*\/\/.*$/gm, " ");
 }
 
 test("the free-models control has an accessible name and a state-derived dot", () => {
@@ -1463,9 +1378,7 @@ test("the free-models control has an accessible name and a state-derived dot", (
   // covers the panel this one now points away from.
   const source = read("../../src/components/FreeCatalogMenu.tsx");
   const sharedMenu = read("../../src/components/floatingMenuShared.ts");
-  const button = source.match(
-    /<button[\s\S]{0,600}?Free keyless models[\s\S]{0,900}?<\/button>/,
-  );
+  const button = source.match(/<button[\s\S]{0,600}?Free keyless models[\s\S]{0,900}?<\/button>/);
   assert.ok(button, "expected the free-models trigger button");
   assert.match(
     button[0],
@@ -1482,10 +1395,7 @@ test("the free-models control has an accessible name and a state-derived dot", (
   assert.match(button[0], /menuTriggerA11yProps\(\{ open, menuId: MENU_ID, toggle \}\)/);
   assert.match(sharedMenu, /"aria-expanded": opts\.open/);
   assert.match(sharedMenu, /"aria-haspopup": "true"/);
-  assert.match(
-    sharedMenu,
-    /onClick: opts\.toggle/,
-  );
+  assert.match(sharedMenu, /onClick: opts\.toggle/);
 });
 
 /**
@@ -1535,18 +1445,10 @@ test("the transcript is bottom-anchored rather than reserving a screenful", () =
   );
   // The column is the bottom-anchored one inside the viewport region, so it is
   // picked by source position relative to the comment as well as by class.
-  const column = classLists
-    .filter((d) => d.at > at)
-    .find((d) => /\bmin-h-full\b/.test(d.cls));
+  const column = classLists.filter((d) => d.at > at).find((d) => /\bmin-h-full\b/.test(d.cls));
 
-  assert.ok(
-    scroller,
-    "expected a `flex-1 overflow-y-auto` transcript scroller in ChatView",
-  );
-  assert.ok(
-    column,
-    "expected the `min-h-full` inner column beside the messages viewport",
-  );
+  assert.ok(scroller, "expected a `flex-1 overflow-y-auto` transcript scroller in ChatView");
+  assert.ok(column, "expected the `min-h-full` inner column beside the messages viewport");
   // The structural guarantee the old positional lookup gave for free: the
   // bottom-anchored column has to live INSIDE the scroller, because that is what
   // makes `justify-end` bottom-anchor the transcript rather than the page.

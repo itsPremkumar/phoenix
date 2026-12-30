@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { expect, test } from "@playwright/test";
 
 const SCREENSHOTS = join(import.meta.dirname, "..", "..", "test-results", "chat-workspace");
 
@@ -189,9 +189,7 @@ test("chat workspace design, project controls, inspector and responsive transcri
   expect(starterLayout.thirdTop).toBeGreaterThan(starterLayout.secondTop);
   expect(Math.abs(starterLayout.thirdCenter - starterLayout.gridCenter)).toBeLessThan(12);
   await expect(page.getByText("Customer portal", { exact: true }).first()).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Composer project: No project" }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Composer project: No project" })).toBeVisible();
   await expect(
     page
       .locator('[data-shell="project-context"]')
@@ -504,9 +502,7 @@ test("agent and project pickers stay opaque and within a short viewport", async 
     .getByRole("dialog", { name: "Choose conversation project: Security audit 2026" })
     .getByRole("button", { name: "New standalone chat" })
     .click();
-  await expect(
-    page.getByRole("button", { name: "Composer project: No project" }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Composer project: No project" })).toBeVisible();
 
   const standaloneComposer = page.getByRole("textbox", { name: "Message the agent", exact: true });
   await standaloneComposer.fill("Start this conversation without a project.");
@@ -543,7 +539,9 @@ test("agent and project pickers stay opaque and within a short viewport", async 
   await expect(
     projectMoveConfirmation.getByRole("button", { name: "Move conversation" }),
   ).toBeInViewport();
-  await expect(moveToProjectMenu.getByRole("button", { name: "New standalone chat" })).toHaveCount(0);
+  await expect(moveToProjectMenu.getByRole("button", { name: "New standalone chat" })).toHaveCount(
+    0,
+  );
   await capture(page, testInfo, "chat-project-move-confirmation-867x650");
   await projectMoveConfirmation.getByRole("button", { name: "Cancel" }).click();
   await expect(projectMoveConfirmation).toHaveCount(0);
@@ -570,9 +568,7 @@ test("agent and project pickers stay opaque and within a short viewport", async 
   const moveToStandaloneMenu = page.getByRole("dialog", {
     name: "Choose conversation project: Security audit 2026",
   });
-  await moveToStandaloneMenu
-    .getByRole("button", { name: /No project.*standalone chat/ })
-    .click();
+  await moveToStandaloneMenu.getByRole("button", { name: /No project.*standalone chat/ }).click();
   projectMoveConfirmation = moveToStandaloneMenu.getByRole("group", {
     name: "Confirm conversation project change",
   });
@@ -595,7 +591,9 @@ test("agent and project pickers stay opaque and within a short viewport", async 
   const compactProjectMenu = page.getByRole("dialog", {
     name: "Choose conversation project: No project",
   });
-  await expect(compactProjectMenu.getByRole("button", { name: "New standalone chat" })).toBeVisible();
+  await expect(
+    compactProjectMenu.getByRole("button", { name: "New standalone chat" }),
+  ).toBeVisible();
   const compactProjectBounds = await compactProjectMenu.evaluate((menu) => {
     const rect = menu.getBoundingClientRect();
     return { left: rect.left, right: rect.right, viewportWidth: window.innerWidth };

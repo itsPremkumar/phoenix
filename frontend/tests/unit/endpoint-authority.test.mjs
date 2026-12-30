@@ -1,7 +1,7 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { test } from "node:test";
 import { createFrontendRepositoryContext } from "../support/repository-paths.mjs";
 
 // Guards the endpoint authority: the frontend fallback must equal

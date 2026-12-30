@@ -16,7 +16,11 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { assertForbiddenScanDetectsAll, forbiddenFindings, stripComments } from "./forbidden-constructs.mjs";
+import {
+  assertForbiddenScanDetectsAll,
+  forbiddenFindings,
+  stripComments,
+} from "./forbidden-constructs.mjs";
 
 const require = createRequire(import.meta.url);
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -76,7 +80,11 @@ test("the page is built from the shared PageHeader and PageTabs patterns", () =>
     WORKFORCE_SRC.match(/import\s*\{[^}]*\}\s*from\s*"@\/components\/patterns"/s)?.[0] ?? "";
   assert.match(importStatement, /\bPageHeader\b/, "PageHeader comes from @/components/patterns");
   assert.match(importStatement, /\bPageTabs\b/, "PageTabs comes from @/components/patterns");
-  assert.match(WORKFORCE_SRC, /<PageHeader[\s\S]*?title="Workforce"/, "the page opens with the Workforce header");
+  assert.match(
+    WORKFORCE_SRC,
+    /<PageHeader[\s\S]*?title="Workforce"/,
+    "the page opens with the Workforce header",
+  );
   assert.match(
     WORKFORCE_SRC,
     /<PageHeader[\s\S]*?<PageTabs[\s\S]*?aria-label="Workforce queues"/,
@@ -212,7 +220,11 @@ test("the war-room read names the reason, offers a retry, and never renders the 
   assert.match(boundary, /error=\{warRoom\.error\}/, "the reason and a retry");
   assert.match(boundary, /onRetry=\{warRoom\.reload\}/, "the failure is retryable");
   assert.doesNotMatch(boundary, /EmptyState/, "a failed read is never the empty state");
-  assert.doesNotMatch(boundary, /empty=/, "the war-room boundary has no empty state to fall through to");
+  assert.doesNotMatch(
+    boundary,
+    /empty=/,
+    "the war-room boundary has no empty state to fall through to",
+  );
 });
 
 /* ── Queue set ──────────────────────────────────────────────────────────── */
@@ -229,9 +241,17 @@ test("the queue set is explicit, complete, and drives the tab strip", () => {
     assert.ok(queue.hint.length > 0, `${queue.id} keeps its hint`);
   }
   const body = stripComments(WORKFORCE_SRC);
-  assert.match(body, /items=\{queues\.map\(\(queue\) => \(\{ id: queue\.id, label: queue\.label \}\)\)\}/, "the strip renders the filtered roster");
+  assert.match(
+    body,
+    /items=\{queues\.map\(\(queue\) => \(\{ id: queue\.id, label: queue\.label \}\)\)\}/,
+    "the strip renders the filtered roster",
+  );
   assert.match(body, /value=\{selected\}/, "the strip reflects the selected queue");
-  assert.match(body, /const selectedQueue = queues\.find\(\(queue\) => queue\.id === selected\) \?\? null/, "the panel is the selected queue");
+  assert.match(
+    body,
+    /const selectedQueue = queues\.find\(\(queue\) => queue\.id === selected\) \?\? null/,
+    "the panel is the selected queue",
+  );
 });
 
 test("search filters the queue roster by label and hint", () => {
@@ -241,26 +261,54 @@ test("search filters the queue roster by label and hint", () => {
     { id: "inbox", label: "Bot Inbox", hint: "Direct messages" },
     { id: "presence", label: "Presence", hint: "Project roster" },
   ];
-  assert.deepEqual(filterQueues(roster, "inbox").map((queue) => queue.id), ["inbox"]);
-  assert.deepEqual(filterQueues(roster, "  DIRECT  ").map((queue) => queue.id), ["inbox"], "hint match, trimmed and case-insensitive");
+  assert.deepEqual(
+    filterQueues(roster, "inbox").map((queue) => queue.id),
+    ["inbox"],
+  );
+  assert.deepEqual(
+    filterQueues(roster, "  DIRECT  ").map((queue) => queue.id),
+    ["inbox"],
+    "hint match, trimmed and case-insensitive",
+  );
   assert.deepEqual(filterQueues(roster, "zzz"), [], "no match is an explicit empty result");
   assert.deepEqual(filterQueues(roster, ""), roster, "a blank query keeps every queue");
-  assert.match(stripComments(WORKFORCE_SRC), /No queue matches “\{query\}”\. Try “war room”, “inbox”, “skills”, or clear the search\./, "an empty result is stated, never a blank pane");
+  assert.match(
+    stripComments(WORKFORCE_SRC),
+    /No queue matches “\{query\}”\. Try “war room”, “inbox”, “skills”, or clear the search\./,
+    "an empty result is stated, never a blank pane",
+  );
 });
 
 test("both project pickers disclose a failed list, retry it, and never keep a stale roster", () => {
   const body = stripComments(WORKFORCE_SRC);
-  assert.doesNotMatch(body, /\.catch\(\(\) => \{\}\)/, "a failed project read must not be swallowed");
+  assert.doesNotMatch(
+    body,
+    /\.catch\(\(\) => \{\}\)/,
+    "a failed project read must not be swallowed",
+  );
   const projectOptions = body.slice(
     body.indexOf("function useWorkforceProjectOptions"),
     body.indexOf("interface WorkforceQueue"),
   );
-  assert.match(projectOptions, /const \[projectsError, setProjectsError\] = useState<string \| null>\(null\)/);
-  assert.match(projectOptions, /setProjects\(rows\.map\(\(row\) => \(\{ id: row\.id, name: row\.name \}\)\)\)/);
-  assert.match(projectOptions, /setProjectsError\(errMsg\(cause\)\)/, "the server's reason is kept");
+  assert.match(
+    projectOptions,
+    /const \[projectsError, setProjectsError\] = useState<string \| null>\(null\)/,
+  );
+  assert.match(
+    projectOptions,
+    /setProjects\(rows\.map\(\(row\) => \(\{ id: row\.id, name: row\.name \}\)\)\)/,
+  );
+  assert.match(
+    projectOptions,
+    /setProjectsError\(errMsg\(cause\)\)/,
+    "the server's reason is kept",
+  );
   assert.match(projectOptions, /if \(!live \|\| projectsReadKey\.current !== key\) return/);
   assert.match(projectOptions, /retryProjects: \(\) => setProjectsNonce/);
-  const warRoom = body.slice(body.indexOf("function WarRoomTab"), body.indexOf("function QueueDetail"));
+  const warRoom = body.slice(
+    body.indexOf("function WarRoomTab"),
+    body.indexOf("function QueueDetail"),
+  );
   assert.match(warRoom, /useWorkforceProjectOptions\(/, "war room uses the shared project read");
   assert.match(warRoom, /setSelectedProject,\s*true/);
   assert.match(warRoom, /onRetry=\{retryProjects\}/, "the failure is retryable");

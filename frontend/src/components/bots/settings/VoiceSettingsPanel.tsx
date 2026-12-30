@@ -8,7 +8,7 @@
  * Gateway validates and stores them.
  */
 
-import { getCapabilities, type CapabilitiesReport } from "@/lib/multimodal";
+import { type CapabilitiesReport, getCapabilities } from "@/lib/multimodal";
 import { speechOptions } from "@/lib/speech-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 
@@ -26,7 +26,8 @@ export function VoiceSettingsPanel({ name }: { name: string }) {
         return `Voice runtime status could not be read: ${capabilities.read.reason}`;
       case "ok":
         if (speech.engine === "sherpa") return `Local speech engine is available. ${speech.detail}`;
-        if (speech.engine === "http") return `A remote speech provider is configured. ${speech.detail}`;
+        if (speech.engine === "http")
+          return `A remote speech provider is configured. ${speech.detail}`;
         return `No speech engine is available. ${speech.detail}`;
     }
   })();

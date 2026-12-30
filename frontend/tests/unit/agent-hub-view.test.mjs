@@ -126,7 +126,11 @@ test("the overflow menu is keyboard operable and returns focus", () => {
   const header = hub["../../src/components/bots/hub/AgentHubHeader.tsx"];
   assert.match(header, /onKeyDown=\{onMenuKeyDown\}/, "the menu owns its key handling");
   assert.match(header, /event\.key === "Escape"/, "Escape must close the menu");
-  assert.match(header, /moreButtonRef\.current\?\.focus\(\)/, "closing must return focus to the trigger");
+  assert.match(
+    header,
+    /moreButtonRef\.current\?\.focus\(\)/,
+    "closing must return focus to the trigger",
+  );
   assert.match(header, /ArrowDown/, "arrow keys move between menu controls");
   // Destructive actions no longer confirm inline in the menu: they open the
   // shared ConfirmDialog, whose focus policy puts the safe action first.
@@ -141,8 +145,16 @@ test("identity is a definition list and timestamps keep the raw value in title",
   assert.match(view, /<dl\b/, "expected a <dl>");
   assert.match(view, /<dt\b/, "expected <dt> rows");
   assert.match(view, /<dd\b/, "expected <dd> values");
-  assert.match(view, /title=\{raw \?\? undefined\}/, "the raw timestamp must stay available as a title");
-  assert.match(view, /raw=\{b\.created_at\}/, "created_at must pass its raw value beside the readable one");
+  assert.match(
+    view,
+    /title=\{raw \?\? undefined\}/,
+    "the raw timestamp must stay available as a title",
+  );
+  assert.match(
+    view,
+    /raw=\{b\.created_at\}/,
+    "created_at must pass its raw value beside the readable one",
+  );
 });
 
 test("no raw payload is left in an open pre", () => {

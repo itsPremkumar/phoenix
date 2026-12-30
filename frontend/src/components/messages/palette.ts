@@ -36,10 +36,7 @@ export interface PaletteGroups {
  * subtitle and the last line. An empty query lists everything; a query with no
  * match returns empty groups - never the whole list dressed up as a result.
  */
-export function paletteGroups(
-  convs: readonly Conv[],
-  query: string,
-): PaletteGroups {
+export function paletteGroups(convs: readonly Conv[], query: string): PaletteGroups {
   const needle = query.trim().toLowerCase();
   const groups: PaletteGroups = { rooms: [], threads: [] };
   for (const conv of convs) {
@@ -70,11 +67,7 @@ export function flattenPalette(groups: PaletteGroups): PaletteEntry[] {
  * palette is a short, closed set and the operator expects Down from the last
  * row to return to the first.
  */
-export function stepPaletteIndex(
-  index: number,
-  delta: 1 | -1,
-  count: number,
-): number {
+export function stepPaletteIndex(index: number, delta: 1 | -1, count: number): number {
   if (count <= 0) return 0;
   const here = Math.min(Math.max(index, 0), count - 1);
   return (here + delta + count) % count;

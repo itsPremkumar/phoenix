@@ -12,7 +12,7 @@
 
 import { Btn } from "@/components/ui";
 import { fetchBotLearningLedger } from "@/lib/bot-detail";
-import { ownershipRows, type HubRead, type LearningLedgerSummary } from "@/lib/bot-hub-reads";
+import { type HubRead, type LearningLedgerSummary, ownershipRows } from "@/lib/bot-hub-reads";
 import { useAsyncRead } from "@/lib/use-async-read";
 
 import { OwnedResource } from "../detail-primitives";
@@ -52,13 +52,25 @@ export function OwnershipCard({
           ? { state: "error", reason: learning.read.reason }
           : { state: "loading" };
 
-  const rows = ownershipRows({ profileId, memory, skills, mcpServers, delegation, learning: learningRead });
+  const rows = ownershipRows({
+    profileId,
+    memory,
+    skills,
+    mcpServers,
+    delegation,
+    learning: learningRead,
+  });
 
   return (
     <AgentHubCard title={title} span>
       <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
         {rows.map((row) => (
-          <OwnedResource key={row.resource} resource={row.resource} value={row.value} source={row.source} />
+          <OwnedResource
+            key={row.resource}
+            resource={row.resource}
+            value={row.value}
+            source={row.source}
+          />
         ))}
       </dl>
       {learning.read.state === "error" && (
@@ -69,8 +81,8 @@ export function OwnershipCard({
         </div>
       )}
       <p className="mt-2 text-xs text-muted-foreground">
-        Every row is this bot&apos;s own scope or a disclosed cap. &ldquo;not reported&rdquo; means the Gateway
-        sent no value for it - it is never an empty or zero default.
+        Every row is this bot&apos;s own scope or a disclosed cap. &ldquo;not reported&rdquo; means
+        the Gateway sent no value for it - it is never an empty or zero default.
       </p>
     </AgentHubCard>
   );

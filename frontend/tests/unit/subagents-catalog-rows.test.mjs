@@ -20,17 +20,12 @@ import { managedSubagentRow as managedRow } from "../support/subagents-test-fixt
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
 const stubUrl = controllableHttpStubUrl();
-const subagents = await import(
-  moduleUrl("subagents", { stubs: { "./http": stubUrl } })
-);
+const subagents = await import(moduleUrl("subagents", { stubs: { "./http": stubUrl } }));
 const catalogView = await import(moduleUrl("subagent-catalog-view"));
 const { setHttpHandler } = await import(stubUrl);
 
 const section = readFileSync(
-  new URL(
-    "../../src/components/sections/SubagentsSection.tsx",
-    import.meta.url,
-  ),
+  new URL("../../src/components/sections/SubagentsSection.tsx", import.meta.url),
   "utf8",
 );
 
@@ -91,10 +86,7 @@ test("real rows no longer collapse into one 'source not reported' group", async 
 
 test("two rows with the same name keep distinct selection keys", async () => {
   setHttpHandler(() => ({
-    data: [
-      managedRow(),
-      managedRow({ id: "msub_beta", subagent_id: "msub_beta" }),
-    ],
+    data: [managedRow(), managedRow({ id: "msub_beta", subagent_id: "msub_beta" })],
   }));
   const [a, b] = await subagents.listSubagentCatalog();
   assert.equal(a.name, b.name, "the collision needs a shared name");

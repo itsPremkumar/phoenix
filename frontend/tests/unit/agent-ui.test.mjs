@@ -184,10 +184,7 @@ test("extractUrl and extractBrowserAction read the browser fields", () => {
     extractUrl({ action: "navigate", url: "https://example.com" }),
     "https://example.com",
   );
-  assert.equal(
-    extractBrowserAction({ action: "click", x: 10, y: 20 }),
-    "click",
-  );
+  assert.equal(extractBrowserAction({ action: "click", x: 10, y: 20 }), "click");
   assert.equal(extractUrl({}), "");
   assert.equal(extractBrowserAction({}), "");
 });
@@ -276,14 +273,8 @@ test("parseSearchResults reads a plain URL list, one URL per line", () => {
 test("parseSearchResults refuses a half-prose list — all lines must be URLs", () => {
   // One prose line fails the whole parse: half a result list
   // beside raw text would be two competing truths.
-  assert.deepEqual(
-    parseSearchResults("https://example.com/a\nsee also the docs"),
-    [],
-  );
-  assert.deepEqual(
-    parseSearchResults("https://example.com/a\nnot a url at all"),
-    [],
-  );
+  assert.deepEqual(parseSearchResults("https://example.com/a\nsee also the docs"), []);
+  assert.deepEqual(parseSearchResults("https://example.com/a\nnot a url at all"), []);
 });
 
 test("summarizeTurnWork counts per kind and totals reported diffs", () => {
@@ -344,9 +335,7 @@ test("stripExitMarker removes the marker line, keeps pure output", () => {
 /* ----------------------------- parseDiff ----------------------------- */
 
 test("parseDiff counts additions and removals from a real diff", () => {
-  const diff = parseDiff(
-    "@@ -1,3 +1,4 @@\n context\n-removed\n+added\n+also added",
-  );
+  const diff = parseDiff("@@ -1,3 +1,4 @@\n context\n-removed\n+added\n+also added");
   assert.equal(diff.added, 2);
   assert.equal(diff.removed, 1);
   // 1 hunk header + 1 context + 1 removal + 2 additions.

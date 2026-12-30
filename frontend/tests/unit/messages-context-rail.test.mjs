@@ -297,7 +297,7 @@ test("the members list states an unreported presence once, not per row", () => {
     /entry\.state \? entry\.detail \|\| resolvePresence\(entry\.state\)\.label : ""/,
   );
   assert.match(MEMBERS, /unreportedState > 0/);
-  assert.match(MEMBERS, /\{unreportedState\} of\{" "\}/);
+  assert.match(MEMBERS, /\{unreportedState\}\s+of\s+\{activePresence\.length\}/);
   // A row with nothing to say renders no trailing text at all.
   assert.match(moduleSource("MemberRow.tsx"), /props\.detail \?/);
 });

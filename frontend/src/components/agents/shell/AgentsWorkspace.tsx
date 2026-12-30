@@ -1,17 +1,17 @@
-import { useState } from "react";
-import type { JSX } from "react";
 import { Plus, RotateCcw } from "lucide-react";
+import type { JSX } from "react";
+import { useState } from "react";
 import { AgentRosterSidebar } from "@/components/agents/roster/AgentRosterSidebar";
 import { AgentAvatar, StatusDot } from "@/components/agents/shared";
 import { STATUS_LABELS } from "@/components/agents/shared/StatusDot";
-import type { AgentRosterItem } from "@/types/agents";
 import { BotCreateDialog } from "@/components/bots/BotCreateDialog";
-import { fetchAgentRoster, type AgentRosterSnapshot } from "@/lib/agent-roster";
-import { useAsyncRead, type AsyncRead } from "@/lib/use-async-read";
+import { type AgentRosterSnapshot, fetchAgentRoster } from "@/lib/agent-roster";
+import { type AsyncRead, useAsyncRead } from "@/lib/use-async-read";
+import type { AgentRosterItem } from "@/types/agents";
 import {
   AGENTS_DESTINATION_LABELS,
-  AgentsWorkspaceRail,
   type AgentsWorkspaceDestination,
+  AgentsWorkspaceRail,
 } from "./AgentsWorkspaceRail";
 
 export interface AgentsWorkspaceProps {
@@ -76,7 +76,8 @@ function AgentStage(props: {
   if (agent.title) facts.push({ label: "Title", value: agent.title });
   if (agent.machine) facts.push({ label: "Machine", value: agent.machine });
   if (agent.unreadCount !== null) facts.push({ label: "Unread", value: String(agent.unreadCount) });
-  if (agent.lastActive) facts.push({ label: "Last active", value: lastActiveLabel(agent.lastActive) });
+  if (agent.lastActive)
+    facts.push({ label: "Last active", value: lastActiveLabel(agent.lastActive) });
   return (
     <article aria-label={`${agent.displayName} details`} className="flex max-w-2xl flex-col gap-4">
       <header className="flex flex-wrap items-start gap-3">
@@ -168,8 +169,8 @@ export function AgentsWorkspace(props: AgentsWorkspaceProps): JSX.Element {
           {AGENTS_DESTINATION_LABELS[destination]}
         </h2>
         <p className="text-sm text-agent-ink-secondary">
-          This part of the Agents workspace arrives in a later wave. The roster and the
-          agent details are available under Agents.
+          This part of the Agents workspace arrives in a later wave. The roster and the agent
+          details are available under Agents.
         </p>
         <button
           type="button"
@@ -235,10 +236,7 @@ export function AgentsWorkspace(props: AgentsWorkspaceProps): JSX.Element {
           onCreate={() => setCreateOpen(true)}
           onRefresh={reload}
         />
-        <section
-          aria-label="Agent stage"
-          className="flex min-h-0 flex-col bg-agent-surface-canvas"
-        >
+        <section aria-label="Agent stage" className="flex min-h-0 flex-col bg-agent-surface-canvas">
           <header className="flex items-center justify-between gap-2 border-b border-agent-line-subtle px-4 py-2">
             <h1 className="text-sm font-semibold text-agent-ink-primary">
               {AGENTS_DESTINATION_LABELS[destination]}

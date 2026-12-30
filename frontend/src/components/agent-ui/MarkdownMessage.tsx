@@ -16,8 +16,8 @@
  */
 
 import { memo } from "react";
-import ReactMarkdown from "react-markdown";
 import type { Components, UrlTransform } from "react-markdown";
+import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 export interface MarkdownMessageProps {
@@ -35,12 +35,7 @@ export interface MarkdownMessageProps {
   urlTransform?: UrlTransform;
 }
 
-function MarkdownMessage({
-  children,
-  gfm = true,
-  components,
-  urlTransform,
-}: MarkdownMessageProps) {
+function MarkdownMessage({ children, gfm = true, components, urlTransform }: MarkdownMessageProps) {
   return (
     <ReactMarkdown
       remarkPlugins={gfm ? [remarkGfm] : undefined}

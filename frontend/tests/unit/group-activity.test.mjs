@@ -6,8 +6,8 @@
  * must render as unknown rather than snapped to a state the server never sent.
  */
 
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 
 import { moduleUrl } from "../support/test-modules.mjs";
 
@@ -43,7 +43,12 @@ function agent(overrides = {}) {
     health: "healthy",
     last_heartbeat_at: 1000,
     attributed_by: "explicit",
-    evidence: { source: "heartbeat", reason: "heartbeat_fresh", detail: "editing routes", run: null },
+    evidence: {
+      source: "heartbeat",
+      reason: "heartbeat_fresh",
+      detail: "editing routes",
+      run: null,
+    },
     ...overrides,
   });
 }
@@ -114,10 +119,16 @@ test("an unrecognised word sorts last, not first", () => {
 });
 
 test("sortByUrgency does not mutate its input", () => {
-  const input = [agent({ bot_name: "a", activity: "idle" }), agent({ bot_name: "b", activity: "crashed" })];
+  const input = [
+    agent({ bot_name: "a", activity: "idle" }),
+    agent({ bot_name: "b", activity: "crashed" }),
+  ];
   const before = input.map((a) => a.activity);
   sortByUrgency(input);
-  assert.deepEqual(input.map((a) => a.activity), before);
+  assert.deepEqual(
+    input.map((a) => a.activity),
+    before,
+  );
 });
 
 test("sortByUrgency surfaces the crashed agent first", () => {
@@ -154,7 +165,9 @@ test("a numeric epoch stamp and an ISO stamp both parse", () => {
 });
 
 test("an unparseable evidence stamp stays null", () => {
-  const a = agent({ evidence: { source: "heartbeat", reason: "r", detail: "d", last_heartbeat_at: "not-a-time" } });
+  const a = agent({
+    evidence: { source: "heartbeat", reason: "r", detail: "d", last_heartbeat_at: "not-a-time" },
+  });
   assert.equal(a.evidence.last_heartbeat_at, null);
 });
 
@@ -176,7 +189,12 @@ test("a crashed agent keeps its evidence and its run id", () => {
       source: "run_store",
       reason: "recoverable_stop_reason",
       detail: "r7 stopped: orphan_recovered",
-      run: { run_id: "r7", status: "error", stop_reason: "orphan_recovered", error: "lease expired" },
+      run: {
+        run_id: "r7",
+        status: "error",
+        stop_reason: "orphan_recovered",
+        error: "lease expired",
+      },
     },
   });
   assert.equal(a.activity, "crashed");
@@ -199,12 +217,18 @@ test("an unread snapshot says so", () => {
 });
 
 test("a room with no recorded work is not '0 working'", () => {
-  assert.match(activityHeadline(snapshot({ agents: [], count: 0 })), /no members have any recorded work/);
+  assert.match(
+    activityHeadline(snapshot({ agents: [], count: 0 })),
+    /no members have any recorded work/,
+  );
 });
 
 test("the headline names crashed agents and overlapping claims", () => {
   const s = snapshot({
-    agents: [agent({ bot_name: "coder", activity: "crashed" }), agent({ bot_name: "qa", activity: "working" })],
+    agents: [
+      agent({ bot_name: "coder", activity: "crashed" }),
+      agent({ bot_name: "qa", activity: "working" }),
+    ],
     count: 2,
     conflicts: [{ subject: "a.py", holders: ["coder", "qa"], reclaimable: true }],
   });
@@ -220,7 +244,10 @@ test("an unreported count is disclosed rather than defaulted", () => {
 /* --------------------------------------------------------- membership */
 
 test("both membership counts travel together", () => {
-  assert.match(membershipHeadline(snapshot({ direct_count: 2, effective_count: 6 })), /6 members \(2 direct\)/);
+  assert.match(
+    membershipHeadline(snapshot({ direct_count: 2, effective_count: 6 })),
+    /6 members \(2 direct\)/,
+  );
 });
 
 test("a missing count discloses instead of showing a number", () => {

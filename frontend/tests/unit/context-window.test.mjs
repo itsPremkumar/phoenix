@@ -26,7 +26,14 @@ import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs"
 const STUB_URL = controllableHttpStubUrl();
 
 const mod = await import(moduleUrl("context-window", { stubs: { "./http": STUB_URL } }));
-const { toContextWindows, fetchContextWindows, bandLabel, bandTone, modelWindowView, windowSummaryText } = mod;
+const {
+  toContextWindows,
+  fetchContextWindows,
+  bandLabel,
+  bandTone,
+  modelWindowView,
+  windowSummaryText,
+} = mod;
 
 const { setHttpHandler } = await import(STUB_URL);
 
@@ -43,7 +50,13 @@ const seen = [];
 /* ── the route ─────────────────────────────────────────────────────────────── */
 
 test("fetchContextWindows calls the one ops route and rejects with the server reason", async () => {
-  serve({ reported: true, reason: "context_windows_projected", models: [], escalation_enabled: true, notes: [] });
+  serve({
+    reported: true,
+    reason: "context_windows_projected",
+    models: [],
+    escalation_enabled: true,
+    notes: [],
+  });
   await fetchContextWindows();
   assert.deepEqual(seen, ["/ops/context-windows"]);
 
@@ -57,7 +70,17 @@ test("an undeclared window keeps every derived field null", () => {
   const windows = toContextWindows({
     reported: true,
     reason: "context_windows_projected",
-    models: [{ name: "cheap", declared_input_window: null, usable_input_window: null, reserved_tokens: 0, clamped: false, reason: "context_window_not_declared", escalation_candidate: null }],
+    models: [
+      {
+        name: "cheap",
+        declared_input_window: null,
+        usable_input_window: null,
+        reserved_tokens: 0,
+        clamped: false,
+        reason: "context_window_not_declared",
+        escalation_candidate: null,
+      },
+    ],
     escalation_enabled: true,
     notes: [],
   });
@@ -71,7 +94,17 @@ test("a declared window maps every field it reports", () => {
   const windows = toContextWindows({
     reported: true,
     reason: "context_windows_projected",
-    models: [{ name: "union-alpha", declared_input_window: 128000, usable_input_window: 121856, reserved_tokens: 6144, clamped: false, reason: "context_window_declared", escalation_candidate: "big" }],
+    models: [
+      {
+        name: "union-alpha",
+        declared_input_window: 128000,
+        usable_input_window: 121856,
+        reserved_tokens: 6144,
+        clamped: false,
+        reason: "context_window_declared",
+        escalation_candidate: "big",
+      },
+    ],
     escalation_enabled: true,
     notes: [],
   });
@@ -109,7 +142,11 @@ test("the Rust host's ops rows map: id is the name, context_window the declarati
     reason: "not_reported",
     escalationCandidate: null,
   });
-  assert.equal(windows.models[1].declaredInputWindow, null, "a missing window stays unknown, never 0");
+  assert.equal(
+    windows.models[1].declaredInputWindow,
+    null,
+    "a missing window stays unknown, never 0",
+  );
   assert.equal(windows.models[1].maxOutputTokens, null);
 });
 
@@ -137,22 +174,46 @@ test("a declared window with no reserve reported is grey, never green", () => {
 });
 
 test("reported=false is a distinct state from an empty model list", () => {
-  const disabled = toContextWindows({ reported: false, reason: "context_window_disabled", models: [], escalation_enabled: null, notes: ["x"] });
+  const disabled = toContextWindows({
+    reported: false,
+    reason: "context_window_disabled",
+    models: [],
+    escalation_enabled: null,
+    notes: ["x"],
+  });
   assert.equal(disabled.reported, false);
   assert.equal(disabled.reason, "context_window_disabled");
   // `escalation_enabled: null` is "no policy section at all", not "no target".
   assert.equal(disabled.escalationEnabled, null);
   assert.deepEqual(disabled.notes, ["x"]);
 
-  const noneReported = toContextWindows({ reported: true, reason: "context_windows_projected", models: [], escalation_enabled: true, notes: [] });
+  const noneReported = toContextWindows({
+    reported: true,
+    reason: "context_windows_projected",
+    models: [],
+    escalation_enabled: true,
+    notes: [],
+  });
   assert.equal(noneReported.reported, true);
   assert.deepEqual(noneReported.models, []);
 });
 
 test("models:null is not models:[]", () => {
-  const sent = toContextWindows({ reported: true, reason: "r", models: null, escalation_enabled: true, notes: [] });
+  const sent = toContextWindows({
+    reported: true,
+    reason: "r",
+    models: null,
+    escalation_enabled: true,
+    notes: [],
+  });
   assert.equal(sent.models, null);
-  const empty = toContextWindows({ reported: true, reason: "r", models: [], escalation_enabled: true, notes: [] });
+  const empty = toContextWindows({
+    reported: true,
+    reason: "r",
+    models: [],
+    escalation_enabled: true,
+    notes: [],
+  });
   assert.deepEqual(empty.models, []);
 });
 
@@ -245,9 +306,33 @@ test("the headline names how many models declared nothing", () => {
       reported: true,
       reason: "r",
       models: [
-        { name: "a", declared_input_window: 100, usable_input_window: 90, reserved_tokens: 10, clamped: false, reason: "context_window_declared", escalation_candidate: null },
-        { name: "b", declared_input_window: null, usable_input_window: null, reserved_tokens: 0, clamped: false, reason: "context_window_not_declared", escalation_candidate: null },
-        { name: "c", declared_input_window: null, usable_input_window: null, reserved_tokens: 0, clamped: false, reason: "context_window_not_declared", escalation_candidate: null },
+        {
+          name: "a",
+          declared_input_window: 100,
+          usable_input_window: 90,
+          reserved_tokens: 10,
+          clamped: false,
+          reason: "context_window_declared",
+          escalation_candidate: null,
+        },
+        {
+          name: "b",
+          declared_input_window: null,
+          usable_input_window: null,
+          reserved_tokens: 0,
+          clamped: false,
+          reason: "context_window_not_declared",
+          escalation_candidate: null,
+        },
+        {
+          name: "c",
+          declared_input_window: null,
+          usable_input_window: null,
+          reserved_tokens: 0,
+          clamped: false,
+          reason: "context_window_not_declared",
+          escalation_candidate: null,
+        },
       ],
       escalation_enabled: true,
       notes: [],
@@ -258,11 +343,27 @@ test("the headline names how many models declared nothing", () => {
 
 test("the headline distinguishes an unreported policy from an empty catalog", () => {
   assert.equal(
-    windowSummaryText(toContextWindows({ reported: false, reason: "context_window_disabled", models: null, escalation_enabled: null, notes: [] })),
+    windowSummaryText(
+      toContextWindows({
+        reported: false,
+        reason: "context_window_disabled",
+        models: null,
+        escalation_enabled: null,
+        notes: [],
+      }),
+    ),
     "the Gateway reported no context-window policy",
   );
   assert.equal(
-    windowSummaryText(toContextWindows({ reported: true, reason: "no_models_declared", models: [], escalation_enabled: true, notes: [] })),
+    windowSummaryText(
+      toContextWindows({
+        reported: true,
+        reason: "no_models_declared",
+        models: [],
+        escalation_enabled: true,
+        notes: [],
+      }),
+    ),
     "this deployment declares no models",
   );
 });

@@ -1,15 +1,8 @@
 "use client";
 
-import {
-  Activity,
-  AlertTriangle,
-  Circle,
-  Moon,
-  Pause,
-  type LucideIcon,
-} from "lucide-react";
-import type { WorkingStatus, WorkingTone } from "@/lib/bot-working-status";
+import { Activity, AlertTriangle, Circle, type LucideIcon, Moon, Pause } from "lucide-react";
 import type { ReactNode } from "react";
+import type { WorkingStatus, WorkingTone } from "@/lib/bot-working-status";
 
 /**
  * The badge and the detail line that render a `WorkingStatus`.
@@ -61,11 +54,7 @@ function renderStatusIcon(status: WorkingStatus, className: string): ReactNode {
  * The short badge. The full sentence is on `title`, so a truncated narrow card
  * still carries the evidence.
  */
-export function WorkingStatusBadge({
-  status,
-}: {
-  status: WorkingStatus | null | undefined;
-}) {
+export function WorkingStatusBadge({ status }: { status: WorkingStatus | null | undefined }) {
   if (!status) return null;
   return (
     <span
@@ -86,11 +75,7 @@ export function WorkingStatusBadge({
  * engine is the detail — "working on task run_42 with a heartbeat 12s ago"
  * answers a question a green dot cannot.
  */
-export function WorkingStatusDetail({
-  status,
-}: {
-  status: WorkingStatus | null | undefined;
-}) {
+export function WorkingStatusDetail({ status }: { status: WorkingStatus | null | undefined }) {
   if (!status) return null;
   return (
     <div

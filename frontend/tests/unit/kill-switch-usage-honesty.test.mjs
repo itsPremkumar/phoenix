@@ -90,12 +90,38 @@ assert.notEqual(fetchConsoleUsage, teamops.killSwitchState);
 // `days` as a list, `by_model` as a dict keyed by model id.
 const LIVE_USAGE = {
   days: [
-    { date: "2026-09-27", total_tokens: 1200, input_tokens: 1000, output_tokens: 200, runs: 3, cost: 0.0 },
-    { date: "2026-09-28", total_tokens: 2508790, input_tokens: 2504636, output_tokens: 4154, runs: 41, cost: 0.0 },
+    {
+      date: "2026-09-27",
+      total_tokens: 1200,
+      input_tokens: 1000,
+      output_tokens: 200,
+      runs: 3,
+      cost: 0.0,
+    },
+    {
+      date: "2026-09-28",
+      total_tokens: 2508790,
+      input_tokens: 2504636,
+      output_tokens: 4154,
+      runs: 41,
+      cost: 0.0,
+    },
   ],
   by_model: {
-    "kilo:kilo-auto/free": { tokens: 1487750, runs: 20, cost: null, input_tokens: 1400000, cache_read_tokens: 0 },
-    "pollinations:openai-fast": { tokens: 40288, runs: 8, cost: 0.0, input_tokens: 40288, cache_read_tokens: 0 },
+    "kilo:kilo-auto/free": {
+      tokens: 1487750,
+      runs: 20,
+      cost: null,
+      input_tokens: 1400000,
+      cache_read_tokens: 0,
+    },
+    "pollinations:openai-fast": {
+      tokens: 40288,
+      runs: 8,
+      cost: 0.0,
+      input_tokens: 40288,
+      cache_read_tokens: 0,
+    },
   },
   total_tokens: 2508790,
   total_runs: 41,
@@ -107,7 +133,10 @@ test("the daily series is read from `days`, the field the Gateway sends", async 
   httpModule.__set({ ...LIVE_USAGE, failUsage: false });
   const { series } = await fetchConsoleUsage();
   assert.equal(series.length, 2, "a 200 carrying two days must not render as 'No daily data yet.'");
-  assert.deepEqual(series.map((p) => p.day), ["2026-09-27", "2026-09-28"]);
+  assert.deepEqual(
+    series.map((p) => p.day),
+    ["2026-09-27", "2026-09-28"],
+  );
   assert.equal(series[1].tokens, 2508790);
 });
 
@@ -129,7 +158,11 @@ test("an unpriced model keeps cost null rather than becoming 0.00", async () => 
 });
 
 test("an array-shaped by_model is still accepted (older/alternate envelope)", async () => {
-  httpModule.__set({ days: [], by_model: [{ model: "x", tokens: 5, cost: 1.5 }], failUsage: false });
+  httpModule.__set({
+    days: [],
+    by_model: [{ model: "x", tokens: 5, cost: 1.5 }],
+    failUsage: false,
+  });
   const { byModel } = await fetchConsoleUsage();
   assert.deepEqual(byModel, [{ model: "x", tokens: 5, cost: 1.5 }]);
 });
@@ -164,7 +197,12 @@ test("the live kill-switch response maps to a definite 'off'", async () => {
 
 test("an ENGAGED stop is reported as engaged — the case the old lookup could never show", async () => {
   httpModule.__set({
-    kill: { ...LIVE_KILL, global_kill_switch_active: true, reason: "operator halt", paused_count: 18 },
+    kill: {
+      ...LIVE_KILL,
+      global_kill_switch_active: true,
+      reason: "operator halt",
+      paused_count: 18,
+    },
     failKill: false,
   });
   const state = await killSwitchState();
@@ -187,12 +225,20 @@ test("a failed read REJECTS instead of resolving to 'off' (no false all-clear)",
 test("BotOpsSection paints no green badge while the stop state is unknown", () => {
   const src = read("../../src/components/sections/BotOpsSection.tsx");
   // The seed must not be a definite "off" before the first read resolves.
-  assert.match(src, /useState<KillSwitchState>\(\{ active: null/, "the initial state must be unknown, not off");
+  assert.match(
+    src,
+    /useState<KillSwitchState>\(\s*\{\s*active:\s*null/,
+    "the initial state must be unknown, not off",
+  );
   // The badge tone comes from the tri-state view, never from a bare `?:` that
   // collapses an unknown into the green branch.
   assert.match(src, /tone=\{killView\.tone\}/, "the badge must read the tri-state view");
   assert.match(src, /\{killView\.badge\}/);
-  assert.doesNotMatch(src, /<Badge tone=\{kill\.active \? undefined : "green"\}>/, "an unknown stop must never read green");
+  assert.doesNotMatch(
+    src,
+    /<Badge tone=\{kill\.active \? undefined : "green"\}>/,
+    "an unknown stop must never read green",
+  );
   assert.match(src, /state unknown/);
   // And an engaged stop is now reachable in the UI at all.
   assert.match(src, /is ENGAGED/);
@@ -208,14 +254,22 @@ export function asList() { return []; }
 export function pick(o, k, f) { return f; }
 `;
   const url = toDataUrl(stub);
-  const teamops = await import(toDataUrl(rewriteLibImports(transpile(read("../../src/lib/teamops.ts")), {
-    "./http": url,
-    "./api-envelope": envelopeUrl,
-  })));
+  const teamops = await import(
+    toDataUrl(
+      rewriteLibImports(transpile(read("../../src/lib/teamops.ts")), {
+        "./http": url,
+        "./api-envelope": envelopeUrl,
+      }),
+    )
+  );
   await assert.rejects(() => teamops.groupMessages("no-such-room"), /404/);
   // Same stub against the channels client, so a swapped import cannot make this
   // assertion pass vacuously.
-  const ch = await import(toDataUrl(transpile(read("../../src/lib/channels.ts")).replace(/from\s+"\.\/http"/, `from "${url}"`)));
+  const ch = await import(
+    toDataUrl(
+      transpile(read("../../src/lib/channels.ts")).replace(/from\s+"\.\/http"/, `from "${url}"`),
+    )
+  );
   await assert.rejects(() => ch.channelStatus(), /404/);
 });
 
@@ -246,7 +300,11 @@ test("the auto-run button is disabled while its run is in flight", () => {
   // duplicates real autonomous work.
   const src = read("../../src/components/teamops/groups-panel.tsx");
   assert.match(src, /disabled=\{!groupObjective\.trim\(\) \|\| runningGroup === g\.name\}/);
-  assert.match(src, /if \(runningGroup\) return;/, "the handler must refuse a second click before awaiting");
+  assert.match(
+    src,
+    /if \(runningGroup\) return;/,
+    "the handler must refuse a second click before awaiting",
+  );
   assert.match(src, /finally \{[\s\S]*setRunningGroup\(null\)/);
 });
 
@@ -255,6 +313,13 @@ test("the objective is cleared only after the server accepted the run", () => {
   // which is exactly what left the button enabled.
   const src = read("../../src/components/teamops/groups-panel.tsx");
   const fn = src.slice(src.indexOf("const autoRun = async"));
-  assert.ok(fn.indexOf("await startGroupRun(") < fn.indexOf('setGroupObjective("")'), "clear only after the confirmed mutation");
-  assert.doesNotMatch(fn, /\.then\(\(\) => setGroupObjective\(""\)\)/, "the draft must not be cleared in a .then");
+  assert.ok(
+    fn.indexOf("await startGroupRun(") < fn.indexOf('setGroupObjective("")'),
+    "clear only after the confirmed mutation",
+  );
+  assert.doesNotMatch(
+    fn,
+    /\.then\(\(\) => setGroupObjective\(""\)\)/,
+    "the draft must not be cleared in a .then",
+  );
 });

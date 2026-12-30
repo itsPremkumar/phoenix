@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 
 /** Shared class tokens for the composer's portalled menus. */
@@ -29,11 +29,7 @@ export const MENU_EMPTY_CLASS =
  * the toggle/ARIA wiring identical across menus; callers supply their own
  * className, title, label and content.
  */
-export function menuTriggerA11yProps(opts: {
-  open: boolean;
-  menuId: string;
-  toggle: () => void;
-}) {
+export function menuTriggerA11yProps(opts: { open: boolean; menuId: string; toggle: () => void }) {
   return {
     type: "button" as const,
     onClick: opts.toggle,
@@ -85,7 +81,11 @@ export function useDismissMenu(
     const close = () => onCloseRef.current();
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
-      if (containerRef.current && target instanceof Node && !containerRef.current.contains(target)) {
+      if (
+        containerRef.current &&
+        target instanceof Node &&
+        !containerRef.current.contains(target)
+      ) {
         close();
       }
     };

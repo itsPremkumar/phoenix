@@ -1,12 +1,18 @@
 "use client";
 
+import { ChevronDown, ChevronRight, FolderPlus, FolderTree, GitMerge, Layers } from "lucide-react";
 import React, { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, FolderTree, FolderPlus, GitMerge, Layers } from "lucide-react";
-import {
-  buildTree, flattenTree, stateLabel, stateTone, subtreeRooms,
-  type Breadcrumb, type TreeEntry, type TreeNode,
-} from "@/lib/groups-tree";
 import { Btn, inputCls } from "@/components/ui";
+import {
+  type Breadcrumb,
+  buildTree,
+  flattenTree,
+  stateLabel,
+  stateTone,
+  subtreeRooms,
+  type TreeEntry,
+  type TreeNode,
+} from "@/lib/groups-tree";
 import { unreadLabel } from "@/lib/messages-view";
 
 /**
@@ -139,7 +145,9 @@ function TreeRow(props: {
           <span className="size-5 rounded-md bg-muted/70 border border-border/40 inline-flex items-center justify-center shrink-0">
             <FolderTree className="size-3 text-muted-foreground" aria-hidden="true" />
           </span>
-          <span className={`truncate flex-1 ${props.active ? "font-bold" : "font-semibold"}`}>{node.name}</span>
+          <span className={`truncate flex-1 ${props.active ? "font-bold" : "font-semibold"}`}>
+            {node.name}
+          </span>
           {node.scope?.state && node.scope.state !== "active" && (
             <span
               className={`text-[9px] font-bold px-1 py-0.5 rounded ${
@@ -172,7 +180,8 @@ function TreeRow(props: {
             >
               {unreadLabel(props.unread)}
               <span className="sr-only">
-                {" "}unread message{props.unread === 1 ? "" : "s"} in {node.name}
+                {" "}
+                unread message{props.unread === 1 ? "" : "s"} in {node.name}
               </span>
             </span>
           )}
@@ -248,7 +257,12 @@ function TreeRow(props: {
  */
 export function NewSubgroupForm(props: {
   parentName: string;
-  onCreate: (body: { name: string; topic: string; summary: string; inherit: boolean }) => Promise<void>;
+  onCreate: (body: {
+    name: string;
+    topic: string;
+    summary: string;
+    inherit: boolean;
+  }) => Promise<void>;
   onCancel: () => void;
 }) {
   const [name, setName] = useState("");
@@ -261,7 +275,12 @@ export function NewSubgroupForm(props: {
     if (!name.trim() || busy) return;
     setBusy(true);
     try {
-      await props.onCreate({ name: name.trim(), topic: topic.trim(), summary: summary.trim(), inherit });
+      await props.onCreate({
+        name: name.trim(),
+        topic: topic.trim(),
+        summary: summary.trim(),
+        inherit,
+      });
       setName("");
       setTopic("");
       setSummary("");
@@ -300,10 +319,15 @@ export function NewSubgroupForm(props: {
         className={inputCls}
       />
       <label className="flex items-start gap-2 text-[11px] text-muted-foreground cursor-pointer">
-        <input type="checkbox" checked={inherit} onChange={(e) => setInherit(e.target.checked)} className="mt-0.5" />
+        <input
+          type="checkbox"
+          checked={inherit}
+          onChange={(e) => setInherit(e.target.checked)}
+          className="mt-0.5"
+        />
         <span>
-          Start with {props.parentName}&rsquo;s members ({inherit ? "included" : "not included"}). Later additions to the
-          parent are inherited either way.
+          Start with {props.parentName}&rsquo;s members ({inherit ? "included" : "not included"}).
+          Later additions to the parent are inherited either way.
         </span>
       </label>
       <div className="flex gap-2">
@@ -315,14 +339,20 @@ export function NewSubgroupForm(props: {
         >
           {busy ? "Creating…" : "Create group"}
         </Btn>
-        <Btn variant="ghost" onClick={props.onCancel}>Cancel</Btn>
+        <Btn variant="ghost" onClick={props.onCancel}>
+          Cancel
+        </Btn>
       </div>
     </div>
   );
 }
 
 /** The breadcrumb above a nested group's transcript. */
-export function GroupBreadcrumbs(props: { chain: Breadcrumb[]; current: string; onOpen: (name: string) => void }) {
+export function GroupBreadcrumbs(props: {
+  chain: Breadcrumb[];
+  current: string;
+  onOpen: (name: string) => void;
+}) {
   return (
     <nav aria-label="Group location" className="flex items-center gap-0.5 flex-wrap text-[11px]">
       {props.chain.map((crumb) => (

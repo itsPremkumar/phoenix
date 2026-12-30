@@ -58,10 +58,7 @@ export function SettingsRow({
   children,
 }: SettingsRowProps): React.ReactElement {
   return (
-    <div
-      data-slot="settings-row"
-      className="flex flex-wrap items-start justify-between gap-3 py-3"
-    >
+    <div data-slot="settings-row" className="flex flex-wrap items-start justify-between gap-3 py-3">
       <div className="min-w-0">
         <div className="text-sm font-medium text-agent-ink-primary">{label}</div>
         {description ? (

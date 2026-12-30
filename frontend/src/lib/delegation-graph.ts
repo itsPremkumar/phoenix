@@ -87,7 +87,8 @@ export function buildDelegationGraph(tasks: readonly SubagentTask[]): Delegation
     for (const id of stack) done.add(id);
   }
 
-  const attachedParent = (task: SubagentTask): string | null => (detached.has(task.id) ? null : reportedParent(task));
+  const attachedParent = (task: SubagentTask): string | null =>
+    detached.has(task.id) ? null : reportedParent(task);
 
   const nodeById = new Map<string, DelegationNode>();
   const roots: DelegationNode[] = [];

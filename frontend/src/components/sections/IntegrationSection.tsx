@@ -1,25 +1,30 @@
 "use client";
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useNoticeTimer } from "@/lib/use-notice";
-import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
-
+import { Blocks, Bus, Cpu, Layers, Plug, Puzzle, Radio, RefreshCw, Route } from "lucide-react";
 import type React from "react";
 import { useCallback, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
 import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
+import { Badge, Btn, EmptyState, Notice, SkeletonList } from "@/components/ui";
+import { errMsg } from "@/lib/http";
+import {
+  type AutonomyLoopStatus,
+  type ClassCoverage,
   fetchIntegrationHealth,
   fetchPluginInventory,
   type IntegrationHealth,
-  type ClassCoverage,
-  type AutonomyLoopStatus,
   type PluginInventory,
   type PluginInventoryItem,
 } from "@/lib/integration";
-import { EmptyState, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { useNoticeTimer } from "@/lib/use-notice";
 import { SectionTabPanel } from "./SectionTabPanel";
 import { buildSectionTabItems, sectionTabLabel, selectSectionTab } from "./section-helpers";
-import { errMsg } from "@/lib/http";
-import { RefreshCw, Plug, Blocks, Route, Layers, Radio, Cpu, Bus, Puzzle } from "lucide-react";
 
 const SECTION_ICONS: Record<string, React.ReactNode> = {
   tools: <Blocks className="size-3.5" />,
@@ -49,7 +54,9 @@ function CoverageCard(props: { name: string; cov: ClassCoverage; runtimeNote?: R
         {name}
       </div>
       <div className="mt-2 flex items-baseline gap-1.5">
-        <span className={`text-lg font-bold ${complete ? "text-agent-status-online" : "text-foreground"}`}>
+        <span
+          className={`text-lg font-bold ${complete ? "text-agent-status-online" : "text-foreground"}`}
+        >
           {cov.wired}
         </span>
         <span className="text-xs text-muted-foreground">/ {cov.total} wired</span>
@@ -64,7 +71,10 @@ function CoverageCard(props: { name: string; cov: ClassCoverage; runtimeNote?: R
       ) : (
         <>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-            <div className={`h-full rounded-full ${complete ? "bg-agent-status-online" : "bg-primary"}`} style={{ width: `${pct}%` }} />
+            <div
+              className={`h-full rounded-full ${complete ? "bg-agent-status-online" : "bg-primary"}`}
+              style={{ width: `${pct}%` }}
+            />
           </div>
           <progress
             className="sr-only"
@@ -77,7 +87,9 @@ function CoverageCard(props: { name: string; cov: ClassCoverage; runtimeNote?: R
       {runtimeNote && <div className="mt-1.5 text-xs text-muted-foreground">{runtimeNote}</div>}
       {(cov.intentionally_unwired > 0 || cov.excluded > 0) && (
         <div className="mt-1.5 text-xs text-muted-foreground">
-          {cov.intentionally_unwired > 0 && <span>{cov.intentionally_unwired} intentionally unwired </span>}
+          {cov.intentionally_unwired > 0 && (
+            <span>{cov.intentionally_unwired} intentionally unwired </span>
+          )}
           {cov.excluded > 0 && <span>{cov.excluded} excluded</span>}
         </div>
       )}
@@ -129,15 +141,20 @@ export function AutonomyLoopRow({ loop }: { loop: AutonomyLoopStatus }) {
         <span className="text-xs font-semibold font-mono">{loop.id}</span>
         <Badge tone={tone}>{state}</Badge>
         <span className="text-xs text-muted-foreground ml-auto">
-          {counter(loop.runs, "runs")} · {counter(loop.failures, "failures")} · {secondsSince(loop.last_run_at)}
+          {counter(loop.runs, "runs")} · {counter(loop.failures, "failures")} ·{" "}
+          {secondsSince(loop.last_run_at)}
         </span>
       </div>
-      {loop.description && <div className="mt-1 text-xs text-muted-foreground">{loop.description}</div>}
+      {loop.description && (
+        <div className="mt-1 text-xs text-muted-foreground">{loop.description}</div>
+      )}
       {loop.last_error && (
         <div className="mt-1 text-xs text-destructive break-all">last error: {loop.last_error}</div>
       )}
       {loop.last_summary && (
-        <div className="mt-1 text-xs text-muted-foreground break-all">last summary: {loop.last_summary}</div>
+        <div className="mt-1 text-xs text-muted-foreground break-all">
+          last summary: {loop.last_summary}
+        </div>
       )}
     </li>
   );
@@ -148,8 +165,9 @@ export function AutonomyPanel({ health }: { health: IntegrationHealth }) {
   if (!autonomy.reported) {
     return (
       <div className="rounded-xl border border-border/60 p-3 text-xs text-muted-foreground">
-        Autonomy supervisor state was not reported by <code>GET /api/ops/integration-health</code> — this is an
-        unmeasured reading, not an idle supervisor. The manifest coverage is a separate, declared fact.
+        Autonomy supervisor state was not reported by <code>GET /api/ops/integration-health</code> —
+        this is an unmeasured reading, not an idle supervisor. The manifest coverage is a separate,
+        declared fact.
       </div>
     );
   }
@@ -159,7 +177,12 @@ export function AutonomyPanel({ health }: { health: IntegrationHealth }) {
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Badge tone={autonomy.enabled ? "green" : "gray"}>
-          supervisor {autonomy.enabled === null ? "state not reported" : autonomy.enabled ? "enabled" : "disabled"}
+          supervisor{" "}
+          {autonomy.enabled === null
+            ? "state not reported"
+            : autonomy.enabled
+              ? "enabled"
+              : "disabled"}
         </Badge>
         <Badge tone={enabled === autonomy.loops.length && enabled > 0 ? "green" : "gray"}>
           {autonomy.loops.length === 0
@@ -168,7 +191,10 @@ export function AutonomyPanel({ health }: { health: IntegrationHealth }) {
         </Badge>
         {parked.length > 0 && <Badge tone="amber">{parked.length} parked</Badge>}
         <span className="text-muted-foreground">
-          started {autonomy.started_at === null ? "not reported" : secondsSince(autonomy.started_at).replace("last run ", "")}
+          started{" "}
+          {autonomy.started_at === null
+            ? "not reported"
+            : secondsSince(autonomy.started_at).replace("last run ", "")}
         </span>
       </div>
       {autonomy.loops.length === 0 ? (
@@ -190,15 +216,18 @@ export function AutonomyPanel({ health }: { health: IntegrationHealth }) {
           <span className="text-muted-foreground">state not reported</span>
         ) : (
           <>
-            <Badge tone={bus.enabled ? "green" : "gray"}>{bus.enabled ? "enabled" : "disabled"}</Badge>
+            <Badge tone={bus.enabled ? "green" : "gray"}>
+              {bus.enabled ? "enabled" : "disabled"}
+            </Badge>
             <span className="text-muted-foreground">
-              {counter(bus.published, "events published")} · {counter(bus.dropped_total, "dropped")} ·{" "}
-              {counter(bus.subscribers, "subscribers")}
+              {counter(bus.published, "events published")} · {counter(bus.dropped_total, "dropped")}{" "}
+              · {counter(bus.subscribers, "subscribers")}
             </span>
           </>
         )}
         <span className="text-muted-foreground">
-          peer network {peers.reported ? (peers.enabled ? "enabled" : "disabled") : "state not reported"}
+          peer network{" "}
+          {peers.reported ? (peers.enabled ? "enabled" : "disabled") : "state not reported"}
         </span>
       </div>
     </div>
@@ -223,28 +252,47 @@ export function UnwiredBadge(props: { manifestFound: boolean | null; count: numb
 
 function pluginStateTone(state: string): "green" | "red" | "gray" | undefined {
   switch (state) {
-    case "active": return "green";
-    case "failed": return "red";
+    case "active":
+      return "green";
+    case "failed":
+      return "red";
     case "disabled":
-    case "stopped": return "gray";
-    default: return undefined;
+    case "stopped":
+      return "gray";
+    default:
+      return undefined;
   }
 }
 
 export function PluginInventoryRows({ inventory }: { inventory: PluginInventory }) {
   if (inventory.plugins.length === 0) {
-    return <EmptyState title="No plugins" hint="The host answered with an empty inventory - a measured zero, not a failed read." />;
+    return (
+      <EmptyState
+        title="No plugins"
+        hint="The host answered with an empty inventory - a measured zero, not a failed read."
+      />
+    );
   }
   return (
     <ul className="mt-2 space-y-1.5" data-plugin-inventory>
       {inventory.plugins.map((plugin) => (
-        <PluginInventoryRow key={plugin.id} plugin={plugin} healthReported={inventory.health_reported} />
+        <PluginInventoryRow
+          key={plugin.id}
+          plugin={plugin}
+          healthReported={inventory.health_reported}
+        />
       ))}
     </ul>
   );
 }
 
-function PluginInventoryRow({ plugin, healthReported }: { plugin: PluginInventoryItem; healthReported: boolean }) {
+function PluginInventoryRow({
+  plugin,
+  healthReported,
+}: {
+  plugin: PluginInventoryItem;
+  healthReported: boolean;
+}) {
   const health = plugin.health;
   const healthApplicable = plugin.state === "active";
   return (
@@ -265,7 +313,9 @@ function PluginInventoryRow({ plugin, healthReported }: { plugin: PluginInventor
           </Badge>
         )}
         {healthReported && !health && (
-          <Badge tone="gray">{healthApplicable ? "health not reported" : "health not applicable"}</Badge>
+          <Badge tone="gray">
+            {healthApplicable ? "health not reported" : "health not applicable"}
+          </Badge>
         )}
         {!healthReported && <Badge tone="gray">health unavailable</Badge>}
       </div>
@@ -279,11 +329,15 @@ function PluginInventoryRow({ plugin, healthReported }: { plugin: PluginInventor
         Capabilities: {plugin.capabilities.length ? plugin.capabilities.join(", ") : "none"}
       </div>
       <div className="text-xs text-muted-foreground break-words">
-        Permissions requested: {plugin.requested_permissions.length ? plugin.requested_permissions.join(", ") : "none"}
-        {" · "}granted: {plugin.granted_permissions.length ? plugin.granted_permissions.join(", ") : "none"}
+        Permissions requested:{" "}
+        {plugin.requested_permissions.length ? plugin.requested_permissions.join(", ") : "none"}
+        {" · "}granted:{" "}
+        {plugin.granted_permissions.length ? plugin.granted_permissions.join(", ") : "none"}
       </div>
       {plugin.failure_reason && (
-        <div className="mt-1 text-xs text-destructive break-all">Failure: {plugin.failure_reason}</div>
+        <div className="mt-1 text-xs text-destructive break-all">
+          Failure: {plugin.failure_reason}
+        </div>
       )}
       {health && !health.healthy && health.message && (
         <div className="mt-1 text-xs text-destructive break-all">Health: {health.message}</div>
@@ -321,7 +375,12 @@ function PluginInventoryPanel() {
       description="Backend-reported lifecycle state, category, dependencies, capabilities, permissions, and live health."
       footer={
         <div className="flex justify-end">
-          <Btn onClick={() => { void load(); }} disabled={loading}>
+          <Btn
+            onClick={() => {
+              void load();
+            }}
+            disabled={loading}
+          >
             <RefreshCw className="size-3.5" /> Refresh plugins
           </Btn>
         </div>
@@ -331,7 +390,9 @@ function PluginInventoryPanel() {
         <StateBoundary
           loading={loading && inventory === null}
           error={error}
-          onRetry={() => { void load(); }}
+          onRetry={() => {
+            void load();
+          }}
           skeleton={<SkeletonList rows={3} />}
         >
           {inventory !== null && <PluginInventoryRows inventory={inventory} />}
@@ -358,7 +419,9 @@ function integrationTabLabel(id: IntegrationTab): string {
 
 function kindFilterButtonClass(active: boolean, extra = ""): string {
   return `px-2 py-0.5 rounded-lg text-xs font-semibold ${extra}${
-    active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"
+    active
+      ? "bg-primary text-primary-foreground"
+      : "bg-muted text-muted-foreground hover:text-foreground"
   }`.trim();
 }
 
@@ -434,7 +497,9 @@ export function IntegrationSection() {
   /** Narrow a PageTabs selection back to the section's own tab union. */
   const selectTab = (id: string) => selectSectionTab(INTEGRATION_TABS, id, setTab);
 
-  const retry = () => { void load(); };
+  const retry = () => {
+    void load();
+  };
 
   /*
    * One health read feeds three domains, so each domain gets the same four
@@ -460,7 +525,12 @@ export function IntegrationSection() {
           title="Integration"
           description="Every capability Phoenix ships and whether it is actually wired: manifest coverage, autonomy loops, the event bus, and opt-in subsystems."
           actions={
-            <Btn onClick={() => { void load(); flash("Refreshed."); }}>
+            <Btn
+              onClick={() => {
+                void load();
+                flash("Refreshed.");
+              }}
+            >
               <RefreshCw className="size-3.5" /> Refresh
             </Btn>
           }
@@ -478,7 +548,11 @@ export function IntegrationSection() {
         {notice && <Notice message={notice} />}
 
         {/* ── Manifest coverage ─────────────────────────────────────────── */}
-        <SectionTabPanel label={integrationTabLabel("coverage")} active={tab === "coverage"} className="space-y-4">
+        <SectionTabPanel
+          label={integrationTabLabel("coverage")}
+          active={tab === "coverage"}
+          className="space-y-4"
+        >
           {healthBoundary(
             health !== null && (
               <>
@@ -527,7 +601,10 @@ export function IntegrationSection() {
                     )}
                   </SettingsRow>
                   <SettingsRow label="Unwired entries">
-                    <UnwiredBadge manifestFound={health.manifest_found} count={health.unwired.length} />
+                    <UnwiredBadge
+                      manifestFound={health.manifest_found}
+                      count={health.unwired.length}
+                    />
                   </SettingsRow>
                   {health.plugins !== null && (
                     <SettingsRow label="Plugin lifecycle">
@@ -541,13 +618,16 @@ export function IntegrationSection() {
                   {health.unwired.length > 0 && (
                     <div className="py-3">
                       <div className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 p-2 text-xs">
-                        <strong className="font-semibold">Unwired:</strong> {health.unwired.slice(0, 10).join(", ")}
+                        <strong className="font-semibold">Unwired:</strong>{" "}
+                        {health.unwired.slice(0, 10).join(", ")}
                         {health.unwired.length > 10 && ` … +${health.unwired.length - 10} more`}
                       </div>
                     </div>
                   )}
                   <SettingsRow label="Capabilities">
-                    <span className="text-xs text-muted-foreground">{capabilitySummary(health)}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {capabilitySummary(health)}
+                    </span>
                   </SettingsRow>
                   {health.generated_at && (
                     <SettingsRow label="Generated">
@@ -562,7 +642,11 @@ export function IntegrationSection() {
         </SectionTabPanel>
 
         {/* ── Autonomy & event bus ──────────────────────────────────────── */}
-        <SectionTabPanel label={integrationTabLabel("runtime")} active={tab === "runtime"} className="space-y-4">
+        <SectionTabPanel
+          label={integrationTabLabel("runtime")}
+          active={tab === "runtime"}
+          className="space-y-4"
+        >
           {healthBoundary(
             health !== null && (
               <SettingsCard
@@ -579,7 +663,11 @@ export function IntegrationSection() {
         </SectionTabPanel>
 
         {/* ── Opt-in capabilities ───────────────────────────────────────── */}
-        <SectionTabPanel label={integrationTabLabel("capabilities")} active={tab === "capabilities"} className="space-y-4">
+        <SectionTabPanel
+          label={integrationTabLabel("capabilities")}
+          active={tab === "capabilities"}
+          className="space-y-4"
+        >
           {healthBoundary(
             health !== null && (
               <SettingsCard
@@ -587,11 +675,15 @@ export function IntegrationSection() {
                 description="Every capability the Gateway reports, on or off, with the module and target that backs it."
                 footer={
                   <span className="text-xs text-muted-foreground">
-                    Enable a capability under <code>capabilities:</code> in <code>config.yaml</code>, then restart the gateway.
+                    Enable a capability under <code>capabilities:</code> in <code>config.yaml</code>
+                    , then restart the gateway.
                   </span>
                 }
               >
-                <SettingsRow label="Filter by kind" description="All capabilities, or only one kind.">
+                <SettingsRow
+                  label="Filter by kind"
+                  description="All capabilities, or only one kind."
+                >
                   <div className="flex gap-1 flex-wrap">
                     <button
                       type="button"
@@ -629,24 +721,43 @@ export function IntegrationSection() {
                     />
                   )}
                   {shown.map((c) => (
-                    <div key={c.id} className="rounded-xl border border-border bg-card p-2.5 flex items-start gap-2.5">
+                    <div
+                      key={c.id}
+                      className="rounded-xl border border-border bg-card p-2.5 flex items-start gap-2.5"
+                    >
                       <span
                         className={`mt-0.5 size-2.5 rounded-full shrink-0 ${
-                          !c.enabled ? "bg-muted-foreground/40" : c.loadable ? "bg-agent-status-online" : "bg-destructive"
+                          !c.enabled
+                            ? "bg-muted-foreground/40"
+                            : c.loadable
+                              ? "bg-agent-status-online"
+                              : "bg-destructive"
                         }`}
-                        title={!c.enabled ? "disabled" : c.loadable ? "enabled and loadable" : "enabled but failed to load"}
+                        title={
+                          !c.enabled
+                            ? "disabled"
+                            : c.loadable
+                              ? "enabled and loadable"
+                              : "enabled but failed to load"
+                        }
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-xs font-semibold">{c.id}</span>
-                          <Badge tone={c.enabled ? "green" : "gray"}>{c.enabled ? "on" : "off"}</Badge>
-                          <span className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground capitalize">{c.kind}</span>
+                          <Badge tone={c.enabled ? "green" : "gray"}>
+                            {c.enabled ? "on" : "off"}
+                          </Badge>
+                          <span className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground capitalize">
+                            {c.kind}
+                          </span>
                         </div>
                         <div className="text-xs text-muted-foreground">{c.description}</div>
                         <code className="text-xs text-muted-foreground break-all">
                           {c.module}:{c.target}
                         </code>
-                        {c.error && <div className="text-xs text-destructive break-all">{c.error}</div>}
+                        {c.error && (
+                          <div className="text-xs text-destructive break-all">{c.error}</div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -658,7 +769,11 @@ export function IntegrationSection() {
         </SectionTabPanel>
 
         {/* ── Plugins ───────────────────────────────────────────────────── */}
-        <SectionTabPanel label={integrationTabLabel("plugins")} active={tab === "plugins"} className="space-y-4">
+        <SectionTabPanel
+          label={integrationTabLabel("plugins")}
+          active={tab === "plugins"}
+          className="space-y-4"
+        >
           <PluginInventoryPanel />
         </SectionTabPanel>
       </div>

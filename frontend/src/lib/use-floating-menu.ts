@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isEditableTarget } from "./a11y";
 import { placeFloatingPanel } from "./workspace-menu-geometry";
 
@@ -401,7 +401,8 @@ export function useFloatingMenu(
     if (!options.open) return;
 
     function handleClickOutside(event: MouseEvent) {
-      if (!isOutsideFloatingMenu(event.target as Node | null, triggerRef.current, panelRef.current)) return;
+      if (!isOutsideFloatingMenu(event.target as Node | null, triggerRef.current, panelRef.current))
+        return;
       const current = optionsRef.current;
       // Dismissal never touches focus: the click itself decides where focus
       // goes next.

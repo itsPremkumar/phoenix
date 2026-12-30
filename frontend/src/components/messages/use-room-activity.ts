@@ -8,7 +8,7 @@
 // die?", plus the 10s workspace refresh that follows the window's visibility.
 
 import { useCallback, useEffect, useState } from "react";
-import { roomActivity, type RoomActivity } from "@/lib/comm";
+import { type RoomActivity, roomActivity } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
 import { followVisibility } from "@/lib/visibility";
 import type { Selection } from "./types";
@@ -32,14 +32,9 @@ export function useRoomActivity({ sel, live }: RoomActivityInput) {
    * A key that is absent means "not read yet" — which the panel renders as
    * *reading…*, never as an empty room. A failed read records its reason.
    */
-  const [activityByRoom, setActivityByRoom] = useState<
-    Record<string, RoomActivity>
-  >({});
-  const [activityError, setActivityError] = useState<Record<string, string>>(
-    {},
-  );
+  const [activityByRoom, setActivityByRoom] = useState<Record<string, RoomActivity>>({});
+  const [activityError, setActivityError] = useState<Record<string, string>>({});
   const [activityBusy, setActivityBusy] = useState(false);
-
 
   /**
    * Re-read one room's live activity. Deliberately a **third** state alongside

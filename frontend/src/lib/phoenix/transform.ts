@@ -85,13 +85,23 @@ export function threadList(body: unknown): Record<string, unknown> {
 export function threadTokenUsage(body: unknown): Record<string, unknown> {
   const source = record(body);
   const usage = { ...source };
-  if (!("total_input_tokens" in source) && "tokens_in" in source) usage["total_input_tokens"] = source["tokens_in"];
-  if (!("total_output_tokens" in source) && "tokens_out" in source) usage["total_output_tokens"] = source["tokens_out"];
+  if (!("total_input_tokens" in source) && "tokens_in" in source)
+    usage["total_input_tokens"] = source["tokens_in"];
+  if (!("total_output_tokens" in source) && "tokens_out" in source)
+    usage["total_output_tokens"] = source["tokens_out"];
   const input = usage["total_input_tokens"];
   const output = usage["total_output_tokens"];
-  if (!("total_tokens" in source) && typeof input === "number" && typeof output === "number"
-      && Number.isSafeInteger(input) && Number.isSafeInteger(output) && input >= 0 && output >= 0
-      && Number.isSafeInteger(input + output)) usage["total_tokens"] = input + output;
+  if (
+    !("total_tokens" in source) &&
+    typeof input === "number" &&
+    typeof output === "number" &&
+    Number.isSafeInteger(input) &&
+    Number.isSafeInteger(output) &&
+    input >= 0 &&
+    output >= 0 &&
+    Number.isSafeInteger(input + output)
+  )
+    usage["total_tokens"] = input + output;
   return usage;
 }
 
@@ -150,7 +160,10 @@ export function searchThreadsRequest(body: unknown): Record<string, unknown> {
  * The API returns an already paged list with metadata. Older runtimes that
  * return an unpaged data array retain the relay-side offset fallback.
  */
-export function searchThreadsResponse(body: unknown, context?: { body?: unknown }): Record<string, unknown> {
+export function searchThreadsResponse(
+  body: unknown,
+  context?: { body?: unknown },
+): Record<string, unknown> {
   const request = record(context?.body);
   const offset = num(request["offset"]) ?? 0;
   const limit = num(request["limit"]) ?? 200;
@@ -263,7 +276,8 @@ export function toMessageRow(row: unknown, seq: number): Record<string, unknown>
   }
   return {
     seq,
-    event_type: kind === "human" ? "human_message" : kind === "tool" ? "tool_message" : "ai_message",
+    event_type:
+      kind === "human" ? "human_message" : kind === "tool" ? "tool_message" : "ai_message",
     content,
     created_at: str(source["created_at"]),
     ...(runId ? { run_id: runId } : {}),
@@ -273,7 +287,9 @@ export function toMessageRow(row: unknown, seq: number): Record<string, unknown>
 /** A message list as the contract's client reads it. */
 export function messageList(body: unknown, offset = 0): Record<string, unknown> {
   return {
-    messages: rows(body, "data", "messages").map((row, index) => toMessageRow(row, offset + index + 1)),
+    messages: rows(body, "data", "messages").map((row, index) =>
+      toMessageRow(row, offset + index + 1),
+    ),
   };
 }
 
@@ -326,7 +342,9 @@ export function agentList(body: unknown): Record<string, unknown> {
   const source = record(body);
   return {
     agents: rows(source, "data", "agents"),
-    ...(num(source["max_concurrency"]) === null ? {} : { max_concurrency: source["max_concurrency"] }),
+    ...(num(source["max_concurrency"]) === null
+      ? {}
+      : { max_concurrency: source["max_concurrency"] }),
   };
 }
 
@@ -410,7 +428,8 @@ export function createScheduledTaskRequest(body: unknown): Record<string, unknow
   // empty cron so the runtime's validation answers with its reason; this
   // bridge never invents a schedule the operator did not choose.
   const interval =
-    (source["schedule_type"] === "interval" || source["schedule_type"] === "every") && every !== null;
+    (source["schedule_type"] === "interval" || source["schedule_type"] === "every") &&
+    every !== null;
   const schedule = interval
     ? { kind: "every", every_seconds: every }
     : { kind: "cron", expr: cron };
@@ -418,7 +437,9 @@ export function createScheduledTaskRequest(body: unknown): Record<string, unknow
     name: str(source["title"]) || "Scheduled task",
     schedule,
     ...(timezone ? { timezone } : {}),
-    payload: prompt ? { kind: "agent_message", message: prompt } : { kind: "system_event", text: prompt },
+    payload: prompt
+      ? { kind: "agent_message", message: prompt }
+      : { kind: "system_event", text: prompt },
     session_target: "isolated",
   };
 }

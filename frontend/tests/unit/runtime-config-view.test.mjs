@@ -9,8 +9,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 import { createHttpHandlerHarness } from "../support/http-answer-harness.mjs";
+import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
 const httpUrl = controllableHttpStubUrl();
 const mod = await import(
@@ -44,7 +44,9 @@ test("section parser accepts the sections envelope and a bare section map", () =
   assert.equal(model.source, "models.toml");
   assert.equal(model.updatedAt, "2026-12-06T00:00:00Z");
   assert.deepEqual(model.value, { models: ["a"] });
-  assert.deepEqual(mod.runtimeSection(enveloped, "operator_selections").value, { default_model: "a" });
+  assert.deepEqual(mod.runtimeSection(enveloped, "operator_selections").value, {
+    default_model: "a",
+  });
 
   const bare = mod.normalizeRuntimeConfig({ limits: { value: { max_body: 1024 } } });
   assert.deepEqual(mod.runtimeSection(bare, "limits").value, { max_body: 1024 });
@@ -78,8 +80,14 @@ test("the canonical catalogue matches the sections the Gateway accepts", () => {
   );
   // `security`/`limits` are boot-config subsections, not runtime-config
   // sections: the server's Section::ALL has no such rows and PUT rejects them.
-  assert.equal(mod.RUNTIME_CONFIG_SECTIONS.some((definition) => definition.id === "security"), false);
-  assert.equal(mod.RUNTIME_CONFIG_SECTIONS.some((definition) => definition.id === "limits"), false);
+  assert.equal(
+    mod.RUNTIME_CONFIG_SECTIONS.some((definition) => definition.id === "security"),
+    false,
+  );
+  assert.equal(
+    mod.RUNTIME_CONFIG_SECTIONS.some((definition) => definition.id === "limits"),
+    false,
+  );
 });
 
 test("unknown sections the Gateway reports are kept after the canonical list", () => {
@@ -99,8 +107,20 @@ test("the Rust host's sections array is normalised to the section map", () => {
   // section render "not reported" while the server had sent them all.
   const config = mod.normalizeRuntimeConfig({
     sections: [
-      { section: "model_catalog", version: 3, source: "admin", updated_at: "2026-12-17T00:00:00Z", value: { models: ["a"] } },
-      { section: "workspace_settings", version: 1, source: "admin", updated_at: null, value: { ui: { theme_id: "dark" } } },
+      {
+        section: "model_catalog",
+        version: 3,
+        source: "admin",
+        updated_at: "2026-12-17T00:00:00Z",
+        value: { models: ["a"] },
+      },
+      {
+        section: "workspace_settings",
+        version: 1,
+        source: "admin",
+        updated_at: null,
+        value: { ui: { theme_id: "dark" } },
+      },
     ],
     count: 2,
   });
@@ -109,7 +129,9 @@ test("the Rust host's sections array is normalised to the section map", () => {
   assert.equal(model.source, "admin");
   assert.equal(model.updatedAt, "2026-12-17T00:00:00Z");
   assert.deepEqual(model.value, { models: ["a"] });
-  assert.deepEqual(mod.runtimeSection(config, "workspace_settings").value, { ui: { theme_id: "dark" } });
+  assert.deepEqual(mod.runtimeSection(config, "workspace_settings").value, {
+    ui: { theme_id: "dark" },
+  });
   // The array items are sections - not a section called "sections" plus a
   // metadata row called "count".
   assert.deepEqual(
@@ -231,7 +253,11 @@ test("every section write is sanitised and carries expected_version only when kn
 
   respond(() => ({ value: { max: 1 }, version: 4 }));
   await mod.saveRuntimeConfigSection("model_catalog", { max: 1 }, null);
-  assert.equal("expected_version" in calls[0].payload, false, "an unknown version is omitted, never sent as 0");
+  assert.equal(
+    "expected_version" in calls[0].payload,
+    false,
+    "an unknown version is omitted, never sent as 0",
+  );
 });
 
 test("a save keeps token measurements unchanged", async () => {
@@ -288,7 +314,11 @@ test("adding a key never echoes the secret, even when the server does", async ()
   assert.doesNotMatch(JSON.stringify(receipt), /sk-live/);
   assert.equal(calls[0].method, "POST");
   assert.equal(calls[0].path, "/admin/providers/openai/keys");
-  assert.deepEqual(calls[0].payload, { key: "sk-live-1234567890" }, "the key is write-only input, sent once");
+  assert.deepEqual(
+    calls[0].payload,
+    { key: "sk-live-1234567890" },
+    "the key is write-only input, sent once",
+  );
 });
 
 test("provider ids and key refs are URL-encoded on every route", async () => {
@@ -404,7 +434,11 @@ test("ui defaults: an unknown theme or locale is rejected, never applied", () =>
 
 test("ui defaults: a valid per-user override wins; an invalid one is ignored", () => {
   const defaults = mod.normalizeUiDefaults({ theme_id: "dark", locale: "en", page_size: 25 });
-  const effective = mod.resolveUiDefaults(defaults, { themeId: "light", locale: "de-DE", pageSize: 10 });
+  const effective = mod.resolveUiDefaults(defaults, {
+    themeId: "light",
+    locale: "de-DE",
+    pageSize: 10,
+  });
   assert.equal(effective.themeId.value, "light");
   assert.equal(effective.themeId.source, "override");
   assert.equal(effective.locale.value, "de-DE");
@@ -429,7 +463,9 @@ test("ui defaults: page size and refresh cadences are bounded", () => {
     ),
   );
   assert.ok(
-    problems({ refresh: { list_refresh_ms: 999 } }).some((p) => p.field === "ui.refresh.list_refresh_ms"),
+    problems({ refresh: { list_refresh_ms: 999 } }).some(
+      (p) => p.field === "ui.refresh.list_refresh_ms",
+    ),
   );
   assert.ok(
     problems({ refresh: { poll_backoff_base_ms: 5000, poll_backoff_max_ms: 1000 } }).some(
@@ -579,7 +615,10 @@ test("reload from disk confirms before discarding unsaved editor text", () => {
     section,
     /const onDirtyChange = useCallback\(\(id: string, unsaved: boolean\) => \{/,
   );
-  assert.match(section, /const unsavedCount = Object\.values\(unsavedSections\)\.filter\(Boolean\)\.length;/);
+  assert.match(
+    section,
+    /const unsavedCount = Object\.values\(unsavedSections\)\.filter\(Boolean\)\.length;/,
+  );
   // The header button only reloads directly when nothing would be lost.
   assert.match(section, /if \(unsavedCount > 0\) setConfirmReload\(true\);/);
   assert.match(section, /else void reloadFromDisk\(\);/);
@@ -591,7 +630,6 @@ test("reload from disk confirms before discarding unsaved editor text", () => {
   // Invalid JSON still counts as text a reload would discard.
   assert.match(
     section,
-    /const unsaved = entry\?\.hasValue === true && \(parsed\.ok \? !configValuesEqual\(parsed\.value, baseline\) : true\);/,
+    /const unsaved =\s*entry\?\.hasValue === true && \(parsed\.ok \? !configValuesEqual\(parsed\.value, baseline\) : true\);/,
   );
 });
-

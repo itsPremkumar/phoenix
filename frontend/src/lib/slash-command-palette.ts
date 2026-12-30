@@ -228,7 +228,7 @@ function getFamilyId(command: string): string {
 function isFamilyParent(command: string, allCommands: readonly PaletteCommand[]): boolean {
   const familyId = getFamilyId(command);
   return allCommands.some(
-    (cmd) => getFamilyId(cmd.command) === familyId && cmd.command !== command
+    (cmd) => getFamilyId(cmd.command) === familyId && cmd.command !== command,
   );
 }
 
@@ -246,7 +246,7 @@ export function buildCommandHierarchy(commands: readonly PaletteCommand[]): Fami
     const parentPath = getParentPath(cmd.command);
     const depth = parentPath ? parentPath.split(" ").length : 0;
     const isFamily = isFamilyParent(cmd.command, commands);
-    
+
     return {
       ...cmd,
       isFamily,
@@ -265,31 +265,27 @@ export function filterCommandsWithFamilies(
   allCommands: readonly FamilyCommand[],
   prefix: string,
   _expandedFamilies: Set<string>,
-  navigationPath: string[]
+  navigationPath: string[],
 ): FamilyCommand[] {
   if (!prefix.startsWith("/")) return [];
-  
+
   // If we're navigating within a family (e.g., "/goal "), show subcommands
   if (navigationPath.length > 0) {
     const currentFamily = navigationPath[navigationPath.length - 1];
-    const subcommands = allCommands.filter(
-      (cmd) => cmd.parentPath === currentFamily
-    );
-    const matched = subcommands.filter((cmd) => 
-      cmd.command.startsWith(`${prefix.slice(1)} `)
-    );
+    const subcommands = allCommands.filter((cmd) => cmd.parentPath === currentFamily);
+    const matched = subcommands.filter((cmd) => cmd.command.startsWith(`${prefix.slice(1)} `));
     return matched.sort((a, b) => a.command.localeCompare(b.command));
   }
-  
+
   // Top-level filtering: match against top-level commands only
   const topLevel = allCommands.filter((cmd) => cmd.depth === 0);
-  
+
   return topLevel
     .filter((cmd) => {
       if (prefix === "/") return true;
       const cmdTokens = cmd.command.slice(1).split(" ");
       const prefixTokens = prefix.slice(1).split(" ").filter(Boolean);
-      
+
       // Match against command tokens
       return cmdTokens.some((token, idx) => {
         const prefixToken = prefixTokens[idx];

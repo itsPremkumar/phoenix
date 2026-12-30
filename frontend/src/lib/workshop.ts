@@ -1,5 +1,5 @@
-import { get, send, asList, pick } from "./http";
 import { text } from "./api-envelope";
+import { asList, get, pick, send } from "./http";
 
 // Workshop client: preserved Gateway wire contract, served through the Phoenix relay.
 // Rust routes: crates/hosts/phoenix-api/src/routes/skills.rs and routes/parity/tail.rs (/api/skills/workshop).
@@ -53,12 +53,14 @@ export interface SkillEvolutionProposal {
 }
 
 function toProposal(raw: Record<string, unknown>): SkillEvolutionProposal {
-  const evaluation = raw["evaluation"] && typeof raw["evaluation"] === "object"
-    ? (raw["evaluation"] as WorkshopEvaluation)
-    : null;
-  const moderation = raw["moderation"] && typeof raw["moderation"] === "object"
-    ? (raw["moderation"] as WorkshopModeration)
-    : null;
+  const evaluation =
+    raw["evaluation"] && typeof raw["evaluation"] === "object"
+      ? (raw["evaluation"] as WorkshopEvaluation)
+      : null;
+  const moderation =
+    raw["moderation"] && typeof raw["moderation"] === "object"
+      ? (raw["moderation"] as WorkshopModeration)
+      : null;
   return {
     ...raw,
     id: String(pick(raw, ["id", "proposal_id"], "")),
@@ -87,7 +89,9 @@ export async function listWorkshopProposals(status?: string): Promise<SkillEvolu
 
 /** GET /api/skills/workshop/evolution/{proposal_id} — one proposal record. */
 export async function getWorkshopProposal(proposalId: string): Promise<SkillEvolutionProposal> {
-  const d = await get<Record<string, unknown>>(`/skills/workshop/evolution/${encodeURIComponent(proposalId)}`);
+  const d = await get<Record<string, unknown>>(
+    `/skills/workshop/evolution/${encodeURIComponent(proposalId)}`,
+  );
   return toProposal(d ?? {});
 }
 
@@ -151,7 +155,7 @@ export async function evaluateSkillEvolution(proposalId: string): Promise<SkillE
   const d = await send<Record<string, unknown>>(
     `/skills/workshop/evolution/${encodeURIComponent(proposalId)}/evaluate`,
     "POST",
-    {}
+    {},
   );
   return toProposal(d ?? {});
 }
@@ -159,23 +163,23 @@ export async function evaluateSkillEvolution(proposalId: string): Promise<SkillE
 /** POST /api/skills/workshop/evolution/{id}/promote — explicit approve required while auto_promote is off. */
 export async function promoteSkillEvolution(
   proposalId: string,
-  input: { approve?: boolean; reason?: string } = {}
+  input: { approve?: boolean; reason?: string } = {},
 ): Promise<Record<string, unknown>> {
   return send<Record<string, unknown>>(
     `/skills/workshop/evolution/${encodeURIComponent(proposalId)}/promote`,
     "POST",
-    { approve: input.approve ?? false, reason: input.reason ?? "" }
+    { approve: input.approve ?? false, reason: input.reason ?? "" },
   );
 }
 
 /** POST /api/skills/workshop/evolution/{id}/rollback — restore the retained pre-promotion body. */
 export async function rollbackSkillEvolution(
   proposalId: string,
-  reason = ""
+  reason = "",
 ): Promise<Record<string, unknown>> {
   return send<Record<string, unknown>>(
     `/skills/workshop/evolution/${encodeURIComponent(proposalId)}/rollback`,
     "POST",
-    { reason }
+    { reason },
   );
 }

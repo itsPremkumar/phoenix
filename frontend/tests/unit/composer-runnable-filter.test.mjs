@@ -12,7 +12,7 @@ import test from "node:test";
 
 const composer = readFileSync(
   new URL("../../src/components/Composer.tsx", import.meta.url),
-  "utf8"
+  "utf8",
 );
 
 test("the runnable-only filter can never hide its own undo", () => {
@@ -21,17 +21,17 @@ test("the runnable-only filter can never hide its own undo", () => {
   assert.match(
     composer,
     /\{runnableOnly && suggestions\.length > 0 && visibleSuggestions\.length === 0 && \(/,
-    "the notice renders exactly when the filter alone hides every match"
+    "the notice renders exactly when the filter alone hides every match",
   );
   assert.match(
     composer,
-    /hidden by “runnable only”/,
-    "the notice must say why nothing is listed"
+    /hidden\s+by\s+“runnable only”/,
+    "the notice must say why nothing is listed",
   );
   assert.match(
     composer,
     /onClick=\{\(\) => setRunnableOnly\(false\)\}/,
-    "and it must offer the undo itself, since the checkbox is gone"
+    "and it must offer the undo itself, since the checkbox is gone",
   );
   assert.match(composer, /Show them/, "the undo is a named control, not a hint");
 });

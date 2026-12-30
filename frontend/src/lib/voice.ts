@@ -1,9 +1,8 @@
 import { apiFetch } from "./api-client";
 import { text } from "./api-envelope";
-import { enqueueSpeech, isSpeechCancellation } from "./speech";
-import { synthesizeSpeech, MultimodalError } from "./multimodal";
 import type { CapabilitiesReport } from "./multimodal";
-
+import { MultimodalError, synthesizeSpeech } from "./multimodal";
+import { enqueueSpeech, isSpeechCancellation } from "./speech";
 
 /**
  * Pure parsing of GET /api/multimodal/capabilities → boolean flags.
@@ -51,7 +50,10 @@ export function writeAutoplayEnabled(enabled: boolean): Promise<boolean> {
   autoplayHydrated = true;
   return writeServerPreference(AUTOPLAY_PREF_NS, { enabled }, () => {
     cachedAutoplayEnabled = previous;
-  }).then(() => true, () => false);
+  }).then(
+    () => true,
+    () => false,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -78,11 +80,14 @@ let speakerContext: AudioContext | null = null;
 
 function speakerAccessError(detail?: unknown): Error {
   const suffix = detail instanceof Error && detail.message ? ` (${detail.message})` : "";
-  return new Error(`Speaker playback is blocked. Click the voice or speaker control once, then retry.${suffix}`);
+  return new Error(
+    `Speaker playback is blocked. Click the voice or speaker control once, then retry.${suffix}`,
+  );
 }
 
 function microphoneAccessMessage(error: unknown): string {
-  const name = typeof DOMException !== "undefined" && error instanceof DOMException ? error.name : "";
+  const name =
+    typeof DOMException !== "undefined" && error instanceof DOMException ? error.name : "";
   if (name === "NotAllowedError" || name === "SecurityError") {
     return "Microphone access is blocked. Allow microphone access for this site in your browser, then click the mic again.";
   }
@@ -160,7 +165,11 @@ export async function speak(text: string, options: SpeakOptions = {}): Promise<v
   try {
     audioBuffer = await playbackContext.decodeAudioData(await blob.arrayBuffer());
   } catch (error) {
-    throw new MultimodalError(503, "tts", `the browser could not decode local speech audio: ${error instanceof Error ? error.message : String(error)}`);
+    throw new MultimodalError(
+      503,
+      "tts",
+      `the browser could not decode local speech audio: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
   if (options.signal?.aborted) throw abortError();
 
@@ -217,7 +226,8 @@ export async function speak(text: string, options: SpeakOptions = {}): Promise<v
 }
 
 function abortError(): Error {
-  if (typeof DOMException !== "undefined") return new DOMException("Speech playback cancelled", "AbortError");
+  if (typeof DOMException !== "undefined")
+    return new DOMException("Speech playback cancelled", "AbortError");
   const error = new Error("Speech playback cancelled");
   error.name = "AbortError";
   return error;
@@ -240,7 +250,10 @@ export interface AutoplaySpeakHooks {
  * is always handed to `onFailure` for visible disclosure — never swallowed
  * silently. This function never rejects.
  */
-export async function autoplaySpeak(text: string, hooks: AutoplaySpeakHooks = {}): Promise<boolean> {
+export async function autoplaySpeak(
+  text: string,
+  hooks: AutoplaySpeakHooks = {},
+): Promise<boolean> {
   if (!readAutoplayEnabled()) return false;
   try {
     if (hooks.speak) await hooks.speak(text);
@@ -258,16 +271,35 @@ export interface VoiceTranscriptMeta {
 }
 
 /** Pure protocol classification shared by the session and offline tests. */
-function classifyVoiceTranscriptEvent(message: Record<string, unknown>): "partial" | "final" | null {
+function classifyVoiceTranscriptEvent(
+  message: Record<string, unknown>,
+): "partial" | "final" | null {
   const type = typeof message["type"] === "string" ? message["type"] : "";
-  if (["transcript_partial", "partial_transcript", "interim", "interim_transcript", "transcript_delta", "partial"].includes(type)) return "partial";
+  if (
+    [
+      "transcript_partial",
+      "partial_transcript",
+      "interim",
+      "interim_transcript",
+      "transcript_delta",
+      "partial",
+    ].includes(type)
+  )
+    return "partial";
   if (["transcript", "final_transcript", "transcript_final"].includes(type)) {
     const finalValue = message["final"];
     const isFinalValue = message["is_final"];
     const partialValue = message["partial"];
-    const explicitlyPartial = finalValue === false || finalValue === 0 || finalValue === "false"
-      || isFinalValue === false || isFinalValue === 0 || isFinalValue === "false"
-      || partialValue === true || partialValue === 1 || partialValue === "true";
+    const explicitlyPartial =
+      finalValue === false ||
+      finalValue === 0 ||
+      finalValue === "false" ||
+      isFinalValue === false ||
+      isFinalValue === 0 ||
+      isFinalValue === "false" ||
+      partialValue === true ||
+      partialValue === 1 ||
+      partialValue === "true";
     return explicitlyPartial ? "partial" : "final";
   }
   return null;
@@ -278,7 +310,15 @@ function classifyVoiceTranscriptEvent(message: Record<string, unknown>): "partia
 // honest terminal states. Pure & fully unit-tested (voice.test.mjs).
 // ---------------------------------------------------------------------------
 
-export type VoiceState = "idle" | "wake_armed" | "listening" | "processing" | "speaking" | "engine_missing" | "auth_failed" | "ws_closed";
+export type VoiceState =
+  | "idle"
+  | "wake_armed"
+  | "listening"
+  | "processing"
+  | "speaking"
+  | "engine_missing"
+  | "auth_failed"
+  | "ws_closed";
 
 /** User-facing phase. `thinking` covers STT/agent work while a hands-free turn is paused. */
 export type VoicePhase = "idle" | "waiting" | "listening" | "thinking" | "speaking";
@@ -313,7 +353,6 @@ const DEFAULT_VOICE_FRAME_MS = 20;
 
 const INITIAL_VOICE_STATE: VoiceState = "idle";
 
-
 export function isTerminalVoiceState(state: VoiceState): boolean {
   return state === "engine_missing" || state === "auth_failed" || state === "ws_closed";
 }
@@ -342,7 +381,13 @@ function voiceReducer(state: VoiceState, event: VoiceEvent): VoiceState {
     case "conversation_resume":
       return state === "processing" || state === "idle" ? "listening" : state;
     case "conversation_stop":
-      return state === "idle" || state === "wake_armed" || state === "listening" || state === "processing" || state === "speaking" ? "idle" : state;
+      return state === "idle" ||
+        state === "wake_armed" ||
+        state === "listening" ||
+        state === "processing" ||
+        state === "speaking"
+        ? "idle"
+        : state;
     case "conversation_transcript":
       return state === "listening" || state === "processing" ? "processing" : state;
     case "conversation_play":
@@ -388,7 +433,11 @@ function floatToPcm16(samples: Float32Array): Int16Array {
  * Box-filtered decimation to a requested mono rate (AudioContext rates are
  * typically 44.1/48 kHz). Identity at the target; refuses to silently upsample.
  */
-function downsampleToRate(samples: Float32Array, sourceRate: number, targetRate: number): Float32Array {
+function downsampleToRate(
+  samples: Float32Array,
+  sourceRate: number,
+  targetRate: number,
+): Float32Array {
   if (!Number.isFinite(sourceRate) || sourceRate <= 0) {
     throw new Error(`invalid source sample rate: ${sourceRate}`);
   }
@@ -431,7 +480,9 @@ function downsampleToRate(samples: Float32Array, sourceRate: number, targetRate:
 /** Backwards-compatible 16 kHz helper used by the legacy wake scorer. */
 function downsampleTo16k(samples: Float32Array, sourceRate: number): Float32Array {
   if (Number.isFinite(sourceRate) && sourceRate > 0 && sourceRate < TARGET_SAMPLE_RATE) {
-    throw new Error(`source sample rate ${sourceRate} < ${TARGET_SAMPLE_RATE}; upsampling is not supported`);
+    throw new Error(
+      `source sample rate ${sourceRate} < ${TARGET_SAMPLE_RATE}; upsampling is not supported`,
+    );
   }
   return downsampleToRate(samples, sourceRate, TARGET_SAMPLE_RATE);
 }
@@ -487,21 +538,33 @@ async function voiceWsUrl(signal: AbortSignal): Promise<string> {
   // The HTTP relay carries the operator credential; the browser receives only
   // a short-lived, one-use ticket and the selected runtime's real socket URL.
   const response = await apiFetch("/api/multimodal/voice/session", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ origin: window.location.origin }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
   });
   if (!response.ok) throw new Error(`Voice session authorization failed (HTTP ${response.status})`);
   const body = await response.json();
-  if (!body || typeof body.websocket_url !== "string") throw new Error("Voice session returned no WebSocket address");
+  if (!body || typeof body.websocket_url !== "string")
+    throw new Error("Voice session returned no WebSocket address");
   let url: URL;
-  try { url = new URL(body.websocket_url); } catch { throw new Error("Voice session returned an invalid WebSocket address"); }
+  try {
+    url = new URL(body.websocket_url);
+  } catch {
+    throw new Error("Voice session returned an invalid WebSocket address");
+  }
   const tickets = url.searchParams.getAll("ticket");
   const ticket = tickets[0] ?? "";
-  if (!["ws:", "wss:"].includes(url.protocol) || url.username || url.password || url.hash
-      || url.pathname !== "/api/multimodal/voice" || tickets.length !== 1
-      || !/^[a-f0-9]{64}$/.test(ticket)
-      || (window.location.protocol === "https:" && url.protocol !== "wss:")) {
+  if (
+    !["ws:", "wss:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    url.pathname !== "/api/multimodal/voice" ||
+    tickets.length !== 1 ||
+    !/^[a-f0-9]{64}$/.test(ticket) ||
+    (window.location.protocol === "https:" && url.protocol !== "wss:")
+  ) {
     throw new Error("Voice session returned an invalid WebSocket address");
   }
   return url.href;
@@ -514,7 +577,9 @@ async function voiceWsUrl(signal: AbortSignal): Promise<string> {
  */
 function capabilitiesReportFromFrame(message: Record<string, unknown>): CapabilitiesReport {
   const data = message["data"];
-  return (data && typeof data === "object" && !Array.isArray(data) ? data : message) as unknown as CapabilitiesReport;
+  return (data && typeof data === "object" && !Array.isArray(data)
+    ? data
+    : message) as unknown as CapabilitiesReport;
 }
 
 // ---------------------------------------------------------------------------
@@ -627,16 +692,22 @@ export class VoiceSession {
     const generation = ++this.connectGeneration;
     const request = new AbortController();
     this.connectRequest = request;
-    void voiceWsUrl(request.signal).then((url) => {
-      if (this.connectGeneration !== generation || request.signal.aborted) return;
-      this.openSocket(url);
-    }).catch((error) => {
-      if (this.connectGeneration === generation && !request.signal.aborted) {
-        this.dispatch({ type: "ws_closed", reason: error instanceof Error ? error.message : "Voice session failed" });
-      }
-    }).finally(() => {
-      if (this.connectRequest === request) this.connectRequest = null;
-    });
+    void voiceWsUrl(request.signal)
+      .then((url) => {
+        if (this.connectGeneration !== generation || request.signal.aborted) return;
+        this.openSocket(url);
+      })
+      .catch((error) => {
+        if (this.connectGeneration === generation && !request.signal.aborted) {
+          this.dispatch({
+            type: "ws_closed",
+            reason: error instanceof Error ? error.message : "Voice session failed",
+          });
+        }
+      })
+      .finally(() => {
+        if (this.connectRequest === request) this.connectRequest = null;
+      });
   }
 
   private openSocket(url: string): void {
@@ -788,11 +859,15 @@ export class VoiceSession {
 
   /** SPEAKING-state hooks for playback driven outside the session (autoplay `speak`). */
   playbackStarted(): void {
-    this.dispatch(this.modeValue === "conversation" ? { type: "conversation_play" } : { type: "play" });
+    this.dispatch(
+      this.modeValue === "conversation" ? { type: "conversation_play" } : { type: "play" },
+    );
   }
 
   playbackFinished(): void {
-    this.dispatch(this.modeValue === "conversation" ? { type: "conversation_play_end" } : { type: "play_end" });
+    this.dispatch(
+      this.modeValue === "conversation" ? { type: "conversation_play_end" } : { type: "play_end" },
+    );
   }
 
   // -- Wake word ------------------------------------------------------------
@@ -872,7 +947,9 @@ export class VoiceSession {
     } catch (err) {
       this.modeValue = "idle";
       const detail = err instanceof Error ? err.message : String(err);
-      this.handlers.onError?.(detail.startsWith("Speaker playback") ? detail : microphoneAccessMessage(err));
+      this.handlers.onError?.(
+        detail.startsWith("Speaker playback") ? detail : microphoneAccessMessage(err),
+      );
       return;
     }
     if (this.modeValue !== "ptt") {
@@ -913,7 +990,13 @@ export class VoiceSession {
    * and STT; this method only owns PCM capture and the WebSocket protocol.
    */
   async startConversation(): Promise<boolean> {
-    if (isTerminalVoiceState(this.stateValue) || this.modeValue !== "idle" || this.stateValue !== "idle" || this.armPhase !== "idle") return false;
+    if (
+      isTerminalVoiceState(this.stateValue) ||
+      this.modeValue !== "idle" ||
+      this.stateValue !== "idle" ||
+      this.armPhase !== "idle"
+    )
+      return false;
     this.modeValue = "conversation";
     this.conversationPaused = false;
     this.conversationTurnPending = false;
@@ -951,7 +1034,11 @@ export class VoiceSession {
       this.handlers.onError?.(microphoneAccessMessage(err));
       return false;
     }
-    if (this.modeValue !== "conversation" || this.conversationPaused || isTerminalVoiceState(this.stateValue)) {
+    if (
+      this.modeValue !== "conversation" ||
+      this.conversationPaused ||
+      isTerminalVoiceState(this.stateValue)
+    ) {
       this.teardownMic();
       if (isTerminalVoiceState(this.stateValue)) this.modeValue = "idle";
       return false;
@@ -984,7 +1071,12 @@ export class VoiceSession {
 
   /** Resume the same hands-free session after a response has been spoken. */
   async resumeConversation(): Promise<boolean> {
-    if (this.modeValue !== "conversation" || !this.conversationPaused || isTerminalVoiceState(this.stateValue)) return false;
+    if (
+      this.modeValue !== "conversation" ||
+      !this.conversationPaused ||
+      isTerminalVoiceState(this.stateValue)
+    )
+      return false;
     this.conversationPaused = false;
     this.conversationTurnPending = false;
     this.conversationUtteranceId = null;
@@ -1020,7 +1112,11 @@ export class VoiceSession {
 
   private async startMic(): Promise<void> {
     if (this.ctx) return;
-    if (typeof navigator === "undefined" || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
+    ) {
       throw new Error("getUserMedia is unavailable in this browser");
     }
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -1030,7 +1126,9 @@ export class VoiceSession {
     let node: AudioWorkletNode | null = null;
     try {
       ctx = new AudioContext();
-      const moduleUrl = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: "application/javascript" }));
+      const moduleUrl = URL.createObjectURL(
+        new Blob([WORKLET_SOURCE], { type: "application/javascript" }),
+      );
       try {
         await ctx.audioWorklet.addModule(moduleUrl);
       } finally {
@@ -1103,7 +1201,8 @@ export class VoiceSession {
         this.pttSamples -= removed?.length ?? 0;
         dropped = true;
       }
-      if (dropped) this.handlers.onError?.("push-to-talk audio exceeded 60 seconds; oldest audio was dropped");
+      if (dropped)
+        this.handlers.onError?.("push-to-talk audio exceeded 60 seconds; oldest audio was dropped");
       return;
     }
     if (this.modeValue === "wake") {
@@ -1127,8 +1226,14 @@ export class VoiceSession {
       this.conversationSamples += data.length;
       const rate = this.ctx ? this.ctx.sampleRate : TARGET_SAMPLE_RATE;
       const frameMs = Math.min(this.streamFrameMs, VOICE_AUDIO_BATCH_MS);
-      const byteLimitSamples = Math.max(1, Math.floor((this.streamMaxFrameBytes * rate) / (2 * this.streamSampleRate)));
-      const batchSamples = Math.max(1, Math.min(Math.floor((rate * frameMs) / 1000), byteLimitSamples));
+      const byteLimitSamples = Math.max(
+        1,
+        Math.floor((this.streamMaxFrameBytes * rate) / (2 * this.streamSampleRate)),
+      );
+      const batchSamples = Math.max(
+        1,
+        Math.min(Math.floor((rate * frameMs) / 1000), byteLimitSamples),
+      );
       // Keep only a short, bounded PCM batch. The server does endpointing;
       // the browser does not accumulate an entire utterance in memory.
       if (this.conversationSamples >= batchSamples || this.conversationSamples > rate * 2) {
@@ -1162,7 +1267,8 @@ export class VoiceSession {
   // -- Server events --------------------------------------------------------
 
   private socketBufferedAmount(): number {
-    const amount = this.ws && typeof this.ws.bufferedAmount === "number" ? this.ws.bufferedAmount : 0;
+    const amount =
+      this.ws && typeof this.ws.bufferedAmount === "number" ? this.ws.bufferedAmount : 0;
     return Number.isFinite(amount) && amount > 0 ? amount : 0;
   }
 
@@ -1191,7 +1297,9 @@ export class VoiceSession {
         this.outbox.shift();
         if (!this.outboxOverflowReported) {
           this.outboxOverflowReported = true;
-          this.handlers.onError?.("voice control mailbox is full; reconnecting with a fresh session");
+          this.handlers.onError?.(
+            "voice control mailbox is full; reconnecting with a fresh session",
+          );
         }
       }
     }
@@ -1256,7 +1364,11 @@ export class VoiceSession {
         failed.onmessage = null;
         failed.onerror = null;
         failed.onclose = null;
-        try { failed.close(); } catch { /* Already gone. */ }
+        try {
+          failed.close();
+        } catch {
+          /* Already gone. */
+        }
       }
       this.teardownMic();
       this.outbox = [];
@@ -1269,7 +1381,8 @@ export class VoiceSession {
     }
     if (next === previous && this.phase === previousPhase) return; // terminal states absorb; payloads never resurrect a state
     if (event.type === "ws_closed") this.reasonValue = event.reason ?? null;
-    else if (event.type === "engine_missing" || event.type === "auth_failed") this.reasonValue = event.detail ?? null;
+    else if (event.type === "engine_missing" || event.type === "auth_failed")
+      this.reasonValue = event.detail ?? null;
     this.stateValue = next;
     this.handlers.onState?.(next, previous);
     this.handlers.onPhase?.(this.phase, previousPhase);
@@ -1277,7 +1390,12 @@ export class VoiceSession {
 
   private utteranceId(message: Record<string, unknown>): number | null {
     const value = message["utterance_id"] ?? message["utteranceId"];
-    const parsed = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+    const parsed =
+      typeof value === "number"
+        ? value
+        : typeof value === "string" && /^\d+$/.test(value)
+          ? Number(value)
+          : NaN;
     return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
   }
 
@@ -1302,7 +1420,8 @@ export class VoiceSession {
     const frameMs = Number(values["frame_ms"]);
     if ([10, 20, 30].includes(frameMs)) this.streamFrameMs = frameMs;
     const maxFrameBytes = Number(values["max_frame_bytes"]);
-    if (Number.isSafeInteger(maxFrameBytes) && maxFrameBytes >= 64) this.streamMaxFrameBytes = maxFrameBytes;
+    if (Number.isSafeInteger(maxFrameBytes) && maxFrameBytes >= 64)
+      this.streamMaxFrameBytes = maxFrameBytes;
   }
 
   private emitFinalTranscript(text: string, meta: VoiceTranscriptMeta): void {
@@ -1312,17 +1431,25 @@ export class VoiceSession {
 
   /** The transcript text under any of the spellings the runtime has used. */
   private transcriptText(message: Record<string, unknown>): string {
-    return typeof message["text"] === "string" ? message["text"]
-      : typeof message["transcript"] === "string" ? message["transcript"]
-      : typeof message["delta"] === "string" ? message["delta"]
-      : typeof message["partial_text"] === "string" ? message["partial_text"]
-      : typeof message["partial"] === "string" ? message["partial"]
-      : "";
+    return typeof message["text"] === "string"
+      ? message["text"]
+      : typeof message["transcript"] === "string"
+        ? message["transcript"]
+        : typeof message["delta"] === "string"
+          ? message["delta"]
+          : typeof message["partial_text"] === "string"
+            ? message["partial_text"]
+            : typeof message["partial"] === "string"
+              ? message["partial"]
+              : "";
   }
 
   /** The engine/tier attribution, read from the flat or nested `source` block. */
   private transcriptMeta(message: Record<string, unknown>): VoiceTranscriptMeta {
-    const source = message["source"] && typeof message["source"] === "object" ? message["source"] as Record<string, unknown> : {};
+    const source =
+      message["source"] && typeof message["source"] === "object"
+        ? (message["source"] as Record<string, unknown>)
+        : {};
     const engineValue = message["engine"] ?? source["engine"] ?? source["stt_engine"] ?? null;
     const tierValue = message["tier"] ?? source["tier"] ?? source["stt_tier"] ?? null;
     return {
@@ -1335,7 +1462,8 @@ export class VoiceSession {
     let msg: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        throw new Error("not an object");
       msg = parsed as Record<string, unknown>;
     } catch {
       this.handlers.onError?.("server sent a malformed voice event");
@@ -1358,7 +1486,16 @@ export class VoiceSession {
           if ([8000, 16000, 32000, 48000].includes(sampleRate)) this.streamSampleRate = sampleRate;
           if ([10, 20, 30].includes(frameMs)) this.streamFrameMs = frameMs;
         }
-        if (this.modeValue === "conversation" && (event === "conversation_started" || event === "started" || event === "ready" || state === "speech_started" || state === "listening") && !this.conversationPaused && !this.conversationTurnPending) {
+        if (
+          this.modeValue === "conversation" &&
+          (event === "conversation_started" ||
+            event === "started" ||
+            event === "ready" ||
+            state === "speech_started" ||
+            state === "listening") &&
+          !this.conversationPaused &&
+          !this.conversationTurnPending
+        ) {
           // The acknowledgement is informational; capture is already local.
           // Dispatching here keeps the UI honest if a server reports readiness
           // after a reconnect without requiring a second mic permission prompt.
@@ -1381,18 +1518,24 @@ export class VoiceSession {
         return;
       }
       case "conversation_started": {
-        if (this.modeValue === "conversation" && !this.conversationPaused) this.dispatch({ type: "conversation_resume" });
+        if (this.modeValue === "conversation" && !this.conversationPaused)
+          this.dispatch({ type: "conversation_resume" });
         return;
       }
       case "conversation_stopped": {
-        if (this.modeValue === "conversation" && this.conversationPaused) this.dispatch({ type: "conversation_pause" });
+        if (this.modeValue === "conversation" && this.conversationPaused)
+          this.dispatch({ type: "conversation_pause" });
         return;
       }
       case "score":
         this.handlers.onScore?.(Number(msg["score"] || 0), Number(msg["threshold"] || 0));
         return;
       case "wake":
-        this.handlers.onWake?.(Number(msg["score"] || 0), Number(msg["threshold"] || 0), msg["engine"] == null ? null : text(msg["engine"]));
+        this.handlers.onWake?.(
+          Number(msg["score"] || 0),
+          Number(msg["threshold"] || 0),
+          msg["engine"] == null ? null : text(msg["engine"]),
+        );
         return;
       case "transcript_partial":
       case "partial_transcript":
@@ -1401,7 +1544,11 @@ export class VoiceSession {
       case "transcript_delta":
       case "partial": {
         if (this.suppressStaleConversationEvents && this.utteranceId(msg) !== null) return;
-        if (this.modeValue === "conversation" && (this.conversationPaused || this.conversationTurnPending)) return;
+        if (
+          this.modeValue === "conversation" &&
+          (this.conversationPaused || this.conversationTurnPending)
+        )
+          return;
         if (!this.acceptUtterance(msg)) return;
         this.handlers.onPartialTranscript?.(this.transcriptText(msg), this.transcriptMeta(msg));
         return;
@@ -1450,7 +1597,10 @@ export class VoiceSession {
       case "wake_error": {
         // The wake fired but transcription failed. Surface the server's own
         // detail and stay armed: the scorer is healthy, the STT tier is not.
-        const detail = typeof msg["detail"] === "string" && msg["detail"] ? msg["detail"] : "wake transcription failed";
+        const detail =
+          typeof msg["detail"] === "string" && msg["detail"]
+            ? msg["detail"]
+            : "wake transcription failed";
         this.handlers.onError?.(detail);
         this.dispatch({ type: "transcript_failed" });
         return;
@@ -1465,7 +1615,11 @@ export class VoiceSession {
           // start capture, not end the session. It is not an issue either:
           // `onEngine` drives the UI's error line, and a ready engine would
           // print its own detail as an error.
-          if (this.armPhase === "awaiting" && this.modeValue === "idle" && !isTerminalVoiceState(this.stateValue)) {
+          if (
+            this.armPhase === "awaiting" &&
+            this.modeValue === "idle" &&
+            !isTerminalVoiceState(this.stateValue)
+          ) {
             this.beginWakeCapture();
           }
           return;
@@ -1473,7 +1627,10 @@ export class VoiceSession {
         this.handlers.onEngine?.({ capability, status, detail });
         // No engine served the attempted capability (or wake is not
         // configured) - honest terminal state, never a fake armed state.
-        this.dispatch({ type: "engine_missing", detail: `${capability} ${status || "unavailable"}${detail ? ` — ${detail}` : ""}` });
+        this.dispatch({
+          type: "engine_missing",
+          detail: `${capability} ${status || "unavailable"}${detail ? ` — ${detail}` : ""}`,
+        });
         this.send({ type: "disarm" }); // drop any server-side session; its ack is absorbed
         if (this.modeValue === "conversation") this.send({ type: "conversation_stop" });
         this.armPhase = "idle";
@@ -1485,10 +1642,16 @@ export class VoiceSession {
         return;
       }
       case "error": {
-        const message = typeof msg["message"] === "string" ? msg["message"] : "unknown server error";
-        if (this.stateValue === "processing" && this.modeValue !== "conversation") this.dispatch({ type: "transcript_failed" });
+        const message =
+          typeof msg["message"] === "string" ? msg["message"] : "unknown server error";
+        if (this.stateValue === "processing" && this.modeValue !== "conversation")
+          this.dispatch({ type: "transcript_failed" });
         this.handlers.onError?.(message);
-        if (this.modeValue === "conversation" && this.conversationPaused && !this.conversationTurnPending) {
+        if (
+          this.modeValue === "conversation" &&
+          this.conversationPaused &&
+          !this.conversationTurnPending
+        ) {
           void this.resumeConversation();
         } else if (this.modeValue === "conversation" && !this.conversationPaused) {
           this.stopConversation();

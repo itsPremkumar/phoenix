@@ -1,5 +1,5 @@
 import Link from "@/components/Link";
-import { entityUrl, type EntityContext, type EntityRef } from "@/lib/entity-ref";
+import { type EntityContext, type EntityRef, entityUrl } from "@/lib/entity-ref";
 import { cn } from "@/lib/utils";
 
 export interface EntityChipProps {

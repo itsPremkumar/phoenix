@@ -16,8 +16,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 
-const toDataUrl = (source) =>
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
+const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const transpile = (source) =>
   ts.transpileModule(source, {
@@ -196,7 +195,11 @@ test("the record table has honest loading, empty and error states", () => {
   assert.match(src, /No usage records yet/);
   assert.match(src, /<ErrorBox/);
   assert.match(src, /setError\(errMsg\(e\)\)/);
-  assert.match(src, /setRows\(null\)/, "a failed read must clear the rows, not render them as empty");
+  assert.match(
+    src,
+    /setRows\(null\)/,
+    "a failed read must clear the rows, not render them as empty",
+  );
 });
 
 test("cost cells convert micros with the shared formatter and never fake a zero", () => {

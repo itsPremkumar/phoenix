@@ -16,7 +16,10 @@
 // The transport is stubbed; everything above it is the real code.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeRunInspectorComponentHarness, RUN_INSPECTOR_SUCCESS_BASE } from "./run-inspector-harness.mjs";
+import {
+  makeRunInspectorComponentHarness,
+  RUN_INSPECTOR_SUCCESS_BASE,
+} from "./run-inspector-harness.mjs";
 
 const {
   compile,

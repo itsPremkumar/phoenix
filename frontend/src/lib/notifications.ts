@@ -105,9 +105,7 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefer
   const rows = Array.isArray(d["data"]) ? (d["data"] as Array<Record<string, unknown>>) : [];
   // "all", "sound" and "types" are reserved rows, not notification kind rows.
   const kinds = rows.filter((r) => r["kind"] !== "all" && r["kind"] !== "sound");
-  const types = Object.fromEntries(
-    kinds.map((r) => [text(r["kind"]), r["enabled"] !== false]),
-  );
+  const types = Object.fromEntries(kinds.map((r) => [text(r["kind"]), r["enabled"] !== false]));
   const allRow = rows.find((r) => r["kind"] === "all");
   const soundRow = rows.find((r) => r["kind"] === "sound");
   return {

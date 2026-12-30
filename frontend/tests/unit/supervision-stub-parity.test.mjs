@@ -20,7 +20,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { SUPERVISION_STUB_NAMES, supervisionStubSource, supervisionStubUrl } from "../support/test-supervision-stub.mjs";
+import {
+  SUPERVISION_STUB_NAMES,
+  supervisionStubSource,
+  supervisionStubUrl,
+} from "../support/test-supervision-stub.mjs";
 
 /** Every `export function|const` name in the real module, in source order. */
 function realExportNames() {
@@ -29,7 +33,9 @@ function realExportNames() {
   // Only top-level declarations count. A nested `export` inside a block is not a
   // module export and would be a false positive, so anchor to line start with no
   // leading indentation.
-  for (const m of source.matchAll(/^export\s+(?:async\s+)?(?:function|const|class|let|var)\s+([A-Za-z0-9_$]+)/gm)) {
+  for (const m of source.matchAll(
+    /^export\s+(?:async\s+)?(?:function|const|class|let|var)\s+([A-Za-z0-9_$]+)/gm,
+  )) {
     names.push(m[1]);
   }
   return names;
@@ -64,7 +70,9 @@ test("the shared stub exports exactly the module's real export list", () => {
 
 test("the stub source really declares every name it claims", () => {
   const source = supervisionStubSource();
-  const declared = [...source.matchAll(/^export\s+(?:async\s+)?(?:function|const)\s+([A-Za-z0-9_$]+)/gm)].map((m) => m[1]);
+  const declared = [
+    ...source.matchAll(/^export\s+(?:async\s+)?(?:function|const)\s+([A-Za-z0-9_$]+)/gm),
+  ].map((m) => m[1]);
   assert.deepEqual(
     SUPERVISION_STUB_NAMES.filter((n) => !declared.includes(n)),
     [],

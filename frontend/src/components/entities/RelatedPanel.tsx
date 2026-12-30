@@ -1,5 +1,5 @@
-import { EntityChip } from "./EntityChip";
 import type { EntityContext, EntityKind, EntityRef } from "@/lib/entity-ref";
+import { EntityChip } from "./EntityChip";
 
 /** Fixed group order, so the same refs always render in the same order. */
 const GROUP_ORDER: readonly EntityKind[] = ["agent", "project", "company", "board", "room"];

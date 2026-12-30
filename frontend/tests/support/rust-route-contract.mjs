@@ -1,8 +1,8 @@
 // Test-only source pins. Registration/composition is not proof of live auth, storage, or E2E behavior.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { maskRust, rustFunctions } from "../../../scripts/inventory/surrealdb-audit.mjs";
 import { sourceDeclarations } from "../../../scripts/inventory/production-inventory.mjs";
+import { maskRust, rustFunctions } from "../../../scripts/inventory/surrealdb-audit.mjs";
 
 const HOSTS_SOURCE = new URL("../../../crates/hosts/", import.meta.url);
 const API_SOURCE = new URL("phoenix-api/src/", HOSTS_SOURCE);
@@ -47,7 +47,10 @@ function candidatePaths(file) {
 }
 
 function routerBody(file, operation, read, root = API_SOURCE) {
-  assert.ok(!file.startsWith("/") && !file.includes(".."), "source pin must stay inside its crate source");
+  assert.ok(
+    !file.startsWith("/") && !file.includes(".."),
+    "source pin must stay inside its crate source",
+  );
   const attempts = [];
   for (const candidateRoot of candidateRoots(file, root)) {
     for (const relative of candidatePaths(file)) {
@@ -96,16 +99,25 @@ function mountsFamily(body, family, contribution) {
   return false;
 }
 
-export function assertRustRoutes(required, { files, parityFiles, mounts, read = (file) => readFileSync(file, "utf8") }) {
-  assert.ok((files?.length ?? 0) + (parityFiles?.length ?? 0) > 0 && mounts.length > 0,
-    "route pins must check registration and composition");
+export function assertRustRoutes(
+  required,
+  { files, parityFiles, mounts, read = (file) => readFileSync(file, "utf8") },
+) {
+  assert.ok(
+    (files?.length ?? 0) + (parityFiles?.length ?? 0) > 0 && mounts.length > 0,
+    "route pins must check registration and composition",
+  );
   const declared = [
     ...(files ?? []).flatMap((file) => sourceDeclarations(routerBody(file, "router", read)).routes),
-    ...(parityFiles ?? []).flatMap((file) => sourceDeclarations(routerBody(file, "router", read, PARITY_SOURCE)).routes),
+    ...(parityFiles ?? []).flatMap(
+      (file) => sourceDeclarations(routerBody(file, "router", read, PARITY_SOURCE)).routes,
+    ),
   ];
   for (const [method, path] of required) {
-    assert.ok(declared.some((item) => item.path === path && item.methods.includes(method.toLowerCase())),
-      `Rust API is missing ${method.toUpperCase()} ${path}`);
+    assert.ok(
+      declared.some((item) => item.path === path && item.methods.includes(method.toLowerCase())),
+      `Rust API is missing ${method.toUpperCase()} ${path}`,
+    );
   }
   for (const mount of mounts) {
     const root = mount.root === "parity" ? PARITY_SOURCE : API_SOURCE;
@@ -115,22 +127,36 @@ export function assertRustRoutes(required, { files, parityFiles, mounts, read = 
     const familyMount = mount.family && mountsFamily(rawBody, mount.family, mount.contribution);
     const routeGroupMacroStart = body.indexOf("macro_rules!merge_route_group");
     const firstRouteGroupCall = body.indexOf("merge_route_group!(", routeGroupMacroStart);
-    const routeGroupMacro = routeGroupMacroStart >= 0 && firstRouteGroupCall >= 0
-      ? body.slice(routeGroupMacroStart, firstRouteGroupCall)
-      : "";
+    const routeGroupMacro =
+      routeGroupMacroStart >= 0 && firstRouteGroupCall >= 0
+        ? body.slice(routeGroupMacroStart, firstRouteGroupCall)
+        : "";
     const macroFeedsRouter = routeGroupMacro.includes("router=router.merge(routes);");
     const escapedContribution = mount.contribution.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const macroInvocation = new RegExp(`merge_route_group!\\([^,]*,${escapedContribution}\\);`).test(body);
-    assert.ok(directMerge || familyMount || (macroFeedsRouter && macroInvocation),
-      `${mount.file} does not compose ${mount.contribution}`);
+    const macroInvocation = new RegExp(
+      `merge_route_group!\\([^,]*,${escapedContribution}\\);`,
+    ).test(body);
+    assert.ok(
+      directMerge || familyMount || (macroFeedsRouter && macroInvocation),
+      `${mount.file} does not compose ${mount.contribution}`,
+    );
   }
 }
 
-export const coreMount = (contribution) => ({ file: "lib.rs", operation: "router_with_extras_and_frontend_dir", contribution, family: ({
-  "routes::core::router()": "core",
-  "routes::execution::router()": "execution",
-})[contribution] });
-export const parityMount = (contribution) => ({ file: "routes/mod.rs", root: "parity", contribution });
+export const coreMount = (contribution) => ({
+  file: "lib.rs",
+  operation: "router_with_extras_and_frontend_dir",
+  contribution,
+  family: {
+    "routes::core::router()": "core",
+    "routes::execution::router()": "execution",
+  }[contribution],
+});
+export const parityMount = (contribution) => ({
+  file: "routes/mod.rs",
+  root: "parity",
+  contribution,
+});
 
 /**
  * The parity surface composes INSIDE the layer stack, before the auth
@@ -149,7 +175,9 @@ export function assertParityWired(read = (file) => readFileSync(file, "utf8")) {
   const viaExtras = stripped.indexOf(".merge(extras.parity_routes.take()");
   // rustfmt writes this call across lines with a trailing comma; the comma is
   // formatting, not wiring, so it is tolerated rather than pinned.
-  const inCrateMatch = /\.mount_host_family\("parity",routes::parity::router\(\),?\)/.exec(stripped);
+  const inCrateMatch = /\.mount_host_family\("parity",routes::parity::router\(\),?\)/.exec(
+    stripped,
+  );
   const inCrate = inCrateMatch ? inCrateMatch.index : -1;
   const mergeAt = viaExtras !== -1 ? viaExtras : inCrate;
   const layerAt = stripped.indexOf(".layer(auth_middleware.clone())");
@@ -158,7 +186,10 @@ export function assertParityWired(read = (file) => readFileSync(file, "utf8")) {
   assert.ok(mergeAt < layerAt, "the parity router must compose BEFORE the auth middleware layer");
 }
 
-export function assertHostFamilyWired({ file = "lib.rs", operation = "router_with_extras_and_frontend_dir", family, contribution }, read = (path) => readFileSync(path, "utf8")) {
+export function assertHostFamilyWired(
+  { file = "lib.rs", operation = "router_with_extras_and_frontend_dir", family, contribution },
+  read = (path) => readFileSync(path, "utf8"),
+) {
   const raw = routerBody(file, operation, read);
   // The family name is a string literal, blanked by the mask, so the call is
   // located in the raw source and accepted only where the mask proves the same
@@ -168,8 +199,10 @@ export function assertHostFamilyWired({ file = "lib.rs", operation = "router_wit
   const mount = new RegExp(
     `\\.mount_host_family\\(\\s*"${escapeRegExp(family)}"\\s*,\\s*${escapeRegExp(contribution)}\\s*,?\\s*\\)`,
   ).exec(raw);
-  assert.ok(mount && masked.startsWith(".mount_host_family(", mount.index),
-    `${file} does not mount ${family} family router ${contribution}`);
+  assert.ok(
+    mount && masked.startsWith(".mount_host_family(", mount.index),
+    `${file} does not mount ${family} family router ${contribution}`,
+  );
   if (family === "evolution") {
     const authAt = masked.indexOf(".layer(auth_middleware.clone())", mount.index);
     assert.notEqual(authAt, -1, "evolution routes must be wrapped by auth middleware");

@@ -1,5 +1,5 @@
+import { optNum, optStr } from "./api-envelope";
 import { get, send } from "./http";
-import { optStr, optNum } from "./api-envelope";
 
 /**
  * APEX — the executive control plane, as the UI sees it.
@@ -31,9 +31,7 @@ function str(v: unknown): string {
 
 /** Render a measured count without turning a missing server field into zero. */
 export function formatMeasuredCount(value: number | null | undefined): string {
-  return value === null || value === undefined
-    ? "unreported"
-    : value.toLocaleString();
+  return value === null || value === undefined ? "unreported" : value.toLocaleString();
 }
 
 function bool(v: unknown): boolean {
@@ -50,12 +48,7 @@ export type ApexBlock<T> = ({ available: true } & T) | ApexUnavailable;
 
 export type ApexProfile = "off" | "assist" | "autonomous" | "apex_max";
 
-export const APEX_PROFILES: readonly ApexProfile[] = [
-  "off",
-  "assist",
-  "autonomous",
-  "apex_max",
-];
+export const APEX_PROFILES: readonly ApexProfile[] = ["off", "assist", "autonomous", "apex_max"];
 
 /**
  * The rungs APEX may be *enabled* at — what the enable picker offers.
@@ -65,11 +58,7 @@ export const APEX_PROFILES: readonly ApexProfile[] = [
  * This list is the single answer to "what may the operator turn it on to", so
  * the picker's options and the value the toggle adopts cannot disagree.
  */
-export const ENABLE_PROFILES: readonly ApexProfile[] = [
-  "assist",
-  "autonomous",
-  "apex_max",
-];
+export const ENABLE_PROFILES: readonly ApexProfile[] = ["assist", "autonomous", "apex_max"];
 
 /**
  * The profile the enable picker should adopt from a server mode read, or
@@ -390,12 +379,10 @@ function mapContract(v: unknown): ApexContract {
   const controls = rec(r["controls"]);
   const protectedActions = rec(r["protected_actions"]);
   const sites = rec(r["policy_sites"]);
-  const policySites: ApexPolicySite[] = Object.entries(sites).map(
-    ([name, dotted]) => ({
-      name,
-      module: str(dotted),
-    }),
-  );
+  const policySites: ApexPolicySite[] = Object.entries(sites).map(([name, dotted]) => ({
+    name,
+    module: str(dotted),
+  }));
   return {
     profile: (optStr(r["profile"]) ?? "off") as ApexProfile,
     enabled: bool(r["enabled"]),
@@ -405,10 +392,7 @@ function mapContract(v: unknown): ApexContract {
       max_parallel_tasks: budgetNum(budget, "max_parallel_tasks"),
       max_delegation_depth: budgetNum(budget, "max_delegation_depth"),
       max_replans: budgetNum(budget, "max_replans"),
-      max_retries_per_failure_class: budgetNum(
-        budget,
-        "max_retries_per_failure_class",
-      ),
+      max_retries_per_failure_class: budgetNum(budget, "max_retries_per_failure_class"),
       max_runtime_minutes: budgetNum(budget, "max_runtime_minutes"),
       max_tool_calls: budgetNum(budget, "max_tool_calls"),
       max_total_tokens: budgetNum(budget, "max_total_tokens"),
@@ -435,9 +419,7 @@ function budgetNum(source: Rec, key: string): number | null | undefined {
   if (!Object.hasOwn(source, key)) return undefined;
   const value = source[key];
   if (value === null) return null;
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 function mapFleet(v: unknown): ApexFleet {
@@ -457,14 +439,10 @@ function mapSessions(v: unknown): ApexSessions {
   const mapCounts = (value: unknown): Record<string, number | null> | null =>
     value === null || value === undefined
       ? null
-      : Object.fromEntries(
-          Object.entries(rec(value)).map(([key, count]) => [key, optNum(count)]),
-        );
+      : Object.fromEntries(Object.entries(rec(value)).map(([key, count]) => [key, optNum(count)]));
   return {
     total: optNum(r["total"]),
-    by_state: Object.fromEntries(
-      Object.entries(byState).map(([k, n]) => [k, optNum(n)]),
-    ),
+    by_state: Object.fromEntries(Object.entries(byState).map(([k, n]) => [k, optNum(n)])),
     by_dispatch_state: mapCounts(r["by_dispatch_state"]),
     by_run_status: mapCounts(r["by_run_status"]),
     needs_attention: optNum(r["needs_attention"]),
@@ -477,10 +455,7 @@ function mapSessions(v: unknown): ApexSessions {
  * Split an `ApexBlock`. A block the backend could not read becomes the
  * unavailable arm with its real reason — it never becomes a zeroed success.
  */
-function block<T>(
-  v: unknown,
-  map: (inner: Rec) => T,
-): ({ available: true } & T) | ApexUnavailable {
+function block<T>(v: unknown, map: (inner: Rec) => T): ({ available: true } & T) | ApexUnavailable {
   const r = rec(v);
   if (r["available"] !== true) {
     return {
@@ -507,23 +482,19 @@ export function mapStatus(v: unknown): ApexStatus {
       all_live: bool(inv["all_live"]),
       probe_scope: str(inv["probe_scope"]) || "module_symbol_presence",
       runtime_enforcement_verified: bool(inv["runtime_enforcement_verified"]),
-      invariants: (Array.isArray(inv["invariants"]) ? inv["invariants"] : []).map(
-        (row) => {
-          const item = rec(row);
-          return {
-            id: str(item["id"]),
-            statement: str(item["statement"]),
-            live: bool(item["live"]),
-            module: str(item["module"]),
-            symbol: str(item["symbol"]),
-            reason: str(item["reason"]),
-            probe_scope: str(item["probe_scope"]) || "module_symbol_presence",
-            runtime_enforcement_verified: bool(
-              item["runtime_enforcement_verified"],
-            ),
-          };
-        },
-      ),
+      invariants: (Array.isArray(inv["invariants"]) ? inv["invariants"] : []).map((row) => {
+        const item = rec(row);
+        return {
+          id: str(item["id"]),
+          statement: str(item["statement"]),
+          live: bool(item["live"]),
+          module: str(item["module"]),
+          symbol: str(item["symbol"]),
+          reason: str(item["reason"]),
+          probe_scope: str(item["probe_scope"]) || "module_symbol_presence",
+          runtime_enforcement_verified: bool(item["runtime_enforcement_verified"]),
+        };
+      }),
     };
   }
   if (r["session"] !== undefined && r["session"] !== null) {
@@ -579,19 +550,14 @@ export async function fetchApexStatus(opts?: {
 }): Promise<ApexStatus> {
   const params = new URLSearchParams();
   if (opts?.sessionId) params.set("session_id", opts.sessionId);
-  if (opts?.includeInvariants === false)
-    params.set("include_invariants", "false");
+  if (opts?.includeInvariants === false) params.set("include_invariants", "false");
   const query = params.toString();
   return mapStatus(await get<Rec>(`/apex/status${query ? `?${query}` : ""}`));
 }
 
 /** `GET /apex/policy`. The panel that explains what a profile actually grants. */
-export async function fetchApexPolicy(
-  profile: ApexProfile,
-): Promise<ApexContract> {
-  return mapContract(
-    await get<Rec>(`/apex/policy?profile=${encodeURIComponent(profile)}`),
-  );
+export async function fetchApexPolicy(profile: ApexProfile): Promise<ApexContract> {
+  return mapContract(await get<Rec>(`/apex/policy?profile=${encodeURIComponent(profile)}`));
 }
 
 /** `GET /apex/invariants`. Declared and live travel together, never collapsed. */
@@ -611,9 +577,7 @@ export interface CreateApexSession {
 }
 
 /** `POST /apex/sessions`. Admin-gated; a widening request answers 422 named. */
-export async function createApexSession(
-  input: CreateApexSession,
-): Promise<{ session_id: string }> {
+export async function createApexSession(input: CreateApexSession): Promise<{ session_id: string }> {
   const body = await send<Rec>("/apex/sessions", "POST", {
     profile: "autonomous",
     ...input,
@@ -632,20 +596,13 @@ export interface ApexDispatchResult {
 }
 
 /** `POST /apex/sessions/{id}/dispatch`. Starts or observes the idempotent run. */
-export async function dispatchApexSession(
-  sessionId: string,
-): Promise<ApexDispatchResult> {
+export async function dispatchApexSession(sessionId: string): Promise<ApexDispatchResult> {
   const raw = rec(
-    await send<Rec>(
-      `/apex/sessions/${encodeURIComponent(sessionId)}/dispatch`,
-      "POST",
-    ),
+    await send<Rec>(`/apex/sessions/${encodeURIComponent(sessionId)}/dispatch`, "POST"),
   );
   const errors = Array.isArray(raw["errors"])
     ? raw["errors"]
-        .filter((item): item is Rec =>
-          Boolean(item && typeof item === "object"),
-        )
+        .filter((item): item is Rec => Boolean(item && typeof item === "object"))
         .map((item) => ({
           session_id: str(item["session_id"]),
           error: str(item["error"]),
@@ -681,11 +638,9 @@ export async function submitApexAcceptance(
   results: ApexAcceptanceResultInput[],
 ): Promise<ApexAcceptanceSubmission> {
   const raw = rec(
-    await send<Rec>(
-      `/apex/sessions/${encodeURIComponent(sessionId)}/acceptance`,
-      "POST",
-      { results },
-    ),
+    await send<Rec>(`/apex/sessions/${encodeURIComponent(sessionId)}/acceptance`, "POST", {
+      results,
+    }),
   );
   const report = rec(raw["report"]);
   const session = rec(raw["session"]);
@@ -704,14 +659,10 @@ export async function requestApexReplan(
   acknowledgePossibleSideEffects: boolean,
 ): Promise<{ replanned: boolean; session: ApexSessionRecord; note: string }> {
   const raw = rec(
-    await send<Rec>(
-      `/apex/sessions/${encodeURIComponent(sessionId)}/replan`,
-      "POST",
-      {
-        reason,
-        acknowledge_possible_side_effects: acknowledgePossibleSideEffects,
-      },
-    ),
+    await send<Rec>(`/apex/sessions/${encodeURIComponent(sessionId)}/replan`, "POST", {
+      reason,
+      acknowledge_possible_side_effects: acknowledgePossibleSideEffects,
+    }),
   );
   return {
     replanned: raw["replanned"] === true,
@@ -729,15 +680,9 @@ export async function requestApexReplan(
  * before `run_cycle` was reached. `{}` is what the backend's own tests post; the
  * route reads only `all_sessions` from it.
  */
-export async function runApexCycle(
-  sessionId: string,
-): Promise<ApexCycleResult> {
+export async function runApexCycle(sessionId: string): Promise<ApexCycleResult> {
   return mapCycle(
-    await send<Rec>(
-      `/apex/sessions/${encodeURIComponent(sessionId)}/cycle`,
-      "POST",
-      {},
-    ),
+    await send<Rec>(`/apex/sessions/${encodeURIComponent(sessionId)}/cycle`, "POST", {}),
   );
 }
 
@@ -766,15 +711,8 @@ export async function sweepApexExecutive(): Promise<{
 }
 
 /** `POST /apex/sessions/{id}/steer`. A mission constraint, never a prompt rewrite. */
-export async function steerApexSession(
-  sessionId: string,
-  instruction: string,
-): Promise<void> {
-  await send<Rec>(
-    `/apex/sessions/${encodeURIComponent(sessionId)}/steer`,
-    "POST",
-    { instruction },
-  );
+export async function steerApexSession(sessionId: string, instruction: string): Promise<void> {
+  await send<Rec>(`/apex/sessions/${encodeURIComponent(sessionId)}/steer`, "POST", { instruction });
 }
 
 // --------------------------------------------------------------------------- //
@@ -882,8 +820,7 @@ export function apexExecutionSummary(
     case "running":
       return "Run in progress.";
     case "awaiting_verification":
-      return session.run_status === "success" ||
-        session.run_status === "completed"
+      return session.run_status === "success" || session.run_status === "completed"
         ? "Run finished successfully; acceptance evidence is still unverified."
         : `Run ended${session.run_status ? ` (${session.run_status})` : ""}; acceptance evidence is still unverified.`;
     case "completed":
@@ -915,9 +852,8 @@ function mapSessionRecord(v: unknown): ApexSessionRecord {
   const r = rec(v);
   const usage = rec(r["usage"]);
   const budget = rec(rec(r["contract_snapshot"])["budget"]);
-  const acceptance = r["acceptance"] && typeof r["acceptance"] === "object"
-    ? rec(r["acceptance"])
-    : null;
+  const acceptance =
+    r["acceptance"] && typeof r["acceptance"] === "object" ? rec(r["acceptance"]) : null;
   return {
     session_id: str(r["session_id"]),
     owner: str(r["owner"]),
@@ -925,8 +861,7 @@ function mapSessionRecord(v: unknown): ApexSessionRecord {
     state: str(r["state"]),
     profile: str(r["profile"]),
     contract_digest: str(r["contract_digest"]),
-    dispatch_state:
-      typeof r["dispatch_state"] === "string" ? r["dispatch_state"] : null,
+    dispatch_state: typeof r["dispatch_state"] === "string" ? r["dispatch_state"] : null,
     run_id: str(r["run_id"]),
     run_status: typeof r["run_status"] === "string" ? r["run_status"] : null,
     mission_id: str(r["mission_id"]),
@@ -952,7 +887,8 @@ function mapSessionRecord(v: unknown): ApexSessionRecord {
       ? {
           report_id: optStr(acceptance["report_id"]),
           passed: typeof acceptance["passed"] === "boolean" ? acceptance["passed"] : null,
-          all_evaluated: typeof acceptance["all_evaluated"] === "boolean" ? acceptance["all_evaluated"] : null,
+          all_evaluated:
+            typeof acceptance["all_evaluated"] === "boolean" ? acceptance["all_evaluated"] : null,
           all_hold: typeof acceptance["all_hold"] === "boolean" ? acceptance["all_hold"] : null,
           evaluator: optStr(acceptance["evaluator"]),
           generated_at: optNum(acceptance["generated_at"]),
@@ -963,7 +899,8 @@ function mapSessionRecord(v: unknown): ApexSessionRecord {
                   criterion: str(criterion["criterion"]),
                   verdict: str(criterion["verdict"]),
                   evidence: str(criterion["evidence"]),
-                  evaluated: typeof criterion["evaluated"] === "boolean" ? criterion["evaluated"] : null,
+                  evaluated:
+                    typeof criterion["evaluated"] === "boolean" ? criterion["evaluated"] : null,
                   holds: typeof criterion["holds"] === "boolean" ? criterion["holds"] : null,
                 };
               })
@@ -1066,9 +1003,10 @@ function mapApprovalRecord(v: unknown): ApexApprovalRecord {
     action:
       r["action"] && typeof r["action"] === "object" && !Array.isArray(r["action"])
         ? Object.fromEntries(
-            Object.entries(r["action"] as Record<string, unknown>).map(
-              ([key, value]) => [key, String(value)],
-            ),
+            Object.entries(r["action"] as Record<string, unknown>).map(([key, value]) => [
+              key,
+              String(value),
+            ]),
           )
         : null,
     requested_at: optNum(r["requested_at"]),
@@ -1117,9 +1055,7 @@ export async function fetchApexApprovals(): Promise<ApexApprovals> {
     // Derived as well as declared: a Gateway that bounds the list but omits
     // the flag would otherwise render a 200-row panel with no mention of the
     // 300 it hid. Absent bounds on both sides mean "not bounded" → false.
-    truncated:
-      r["truncated"] === true ||
-      (returned !== null && count !== null && returned < count),
+    truncated: r["truncated"] === true || (returned !== null && count !== null && returned < count),
     approvals: (Array.isArray(r["approvals"]) ? r["approvals"] : []).map((row) =>
       mapApprovalRecord(row),
     ),
@@ -1152,9 +1088,7 @@ export async function decideApexApproval(
     approval: mapApprovalRecord(r["approval"]),
     resumed: bool(r["resumed"]),
     session:
-      r["session"] === undefined || r["session"] === null
-        ? null
-        : mapSessionRecord(r["session"]),
+      r["session"] === undefined || r["session"] === null ? null : mapSessionRecord(r["session"]),
   };
 }
 
@@ -1195,9 +1129,7 @@ function mapGoalRecord(v: unknown): ApexGoalRecord {
     success_criteria: Array.isArray(r["success_criteria"])
       ? (r["success_criteria"] as unknown[]).map(String)
       : [],
-    constraints: Array.isArray(r["constraints"])
-      ? (r["constraints"] as unknown[]).map(String)
-      : [],
+    constraints: Array.isArray(r["constraints"]) ? (r["constraints"] as unknown[]).map(String) : [],
     session_id: str(r["session_id"]),
     mission_id: str(r["mission_id"]),
     current_strategy: str(r["current_strategy"]),
@@ -1222,9 +1154,7 @@ export async function fetchApexGoals(): Promise<ApexGoals> {
     available: bool(r["available"]),
     reason: optStr(r["reason"]) ?? "",
     count: optNum(r["count"]),
-    goals: (Array.isArray(r["goals"]) ? r["goals"] : []).map((row) =>
-      mapGoalRecord(row),
-    ),
+    goals: (Array.isArray(r["goals"]) ? r["goals"] : []).map((row) => mapGoalRecord(row)),
   };
 }
 
@@ -1242,9 +1172,7 @@ export interface CreateApexGoal {
 }
 
 /** `POST /apex/goals`. Authenticated, not admin: the owner is the caller. */
-export async function createApexGoal(
-  input: CreateApexGoal,
-): Promise<ApexGoalRecord> {
+export async function createApexGoal(input: CreateApexGoal): Promise<ApexGoalRecord> {
   const body = await send<Rec>("/apex/goals", "POST", input);
   return mapGoalRecord(rec(body["goal"]));
 }
@@ -1309,8 +1237,7 @@ function mapMode(v: unknown): ApexMode {
     scope_key: str(r["scope_key"]),
     changed: bool(r["changed"]),
     contract_digest: str(r["contract_digest"]),
-    durable:
-      r["durable"] === undefined || r["durable"] === null ? null : bool(r["durable"]),
+    durable: r["durable"] === undefined || r["durable"] === null ? null : bool(r["durable"]),
     reason: str(r["reason"]),
     enabled_at: optNum(r["enabled_at"]),
     updated_at: optNum(r["updated_at"]),
@@ -1356,10 +1283,7 @@ export interface ApexChipView {
  * than a green `ON`, because the green claim would be about a grant the server
  * says was not made.
  */
-export function apexChipView(
-  mode: ApexMode | null,
-  readError: string | null,
-): ApexChipView {
+export function apexChipView(mode: ApexMode | null, readError: string | null): ApexChipView {
   if (readError) {
     return {
       tone: "unknown",

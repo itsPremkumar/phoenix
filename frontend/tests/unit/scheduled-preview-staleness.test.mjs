@@ -13,13 +13,13 @@ const section = readFileSync(
 test("editing the cron expression clears the preview", () => {
   assert.match(
     section,
-    /onChange=\{\(e\) => \{ setDraft\(\{ \.\.\.draft, cron: e\.target\.value \}\); setPreview\(\[\]\); \}\}/,
+    /onChange=\{\(e\) => \{\s*setDraft\(\{ \.\.\.draft, cron: e\.target\.value \}\);\s*setPreview\(\[\]\);\s*\}\}/,
   );
 });
 
 test("editing the timezone clears the preview", () => {
   assert.match(
     section,
-    /onChange=\{\(e\) => \{ setDraft\(\{ \.\.\.draft, timezone: e\.target\.value \}\); setPreview\(\[\]\); \}\}/,
+    /onChange=\{\(e\) => \{\s*setDraft\(\{ \.\.\.draft, timezone: e\.target\.value \}\);\s*setPreview\(\[\]\);\s*\}\}/,
   );
 });

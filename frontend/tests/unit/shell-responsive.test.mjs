@@ -8,8 +8,8 @@
 // node --test tests/unit/shell-responsive.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertShellSourcePolicy } from "../support/source-policy.mjs";
 import { loadShellSourceFiles } from "../support/shell-test-support.mjs";
+import { assertShellSourcePolicy } from "../support/source-policy.mjs";
 
 const { files: FILES } = loadShellSourceFiles(import.meta.url, {
   "patterns/MasterDetail.tsx": "../../src/components/patterns/MasterDetail.tsx",

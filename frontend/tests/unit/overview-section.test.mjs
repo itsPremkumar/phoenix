@@ -79,7 +79,11 @@ test("every registered view is reachable from the derived cards exactly once", (
     view.VIEW_REGISTRY.map((entry) => entry.id).sort(),
     "the derived cards must cover the whole registry",
   );
-  assert.equal(new Set(cards.map((card) => card.view)).size, cards.length, "a view is listed twice");
+  assert.equal(
+    new Set(cards.map((card) => card.view)).size,
+    cards.length,
+    "a view is listed twice",
+  );
 });
 
 test("cards that measure a live domain map to it", () => {
@@ -120,7 +124,10 @@ test("a null domain count is 'not reported', never zero", () => {
   assert.match(overview.overviewCountBadge(null, null, false).text, /not reported/);
   assert.match(overview.overviewCountBadge(null, "gateway said no", false).text, /not reported/);
   assert.match(overview.overviewCountBadge(0, null, false).text, /0 live/);
-  assert.match(overview.overviewCountBadge(null, "agents api disabled", true).text, /off by config/);
+  assert.match(
+    overview.overviewCountBadge(null, "agents api disabled", true).text,
+    /off by config/,
+  );
 
   const body = stripComments(OVERVIEW_SRC);
   assert.doesNotMatch(body, /\?\?\s*0\b/, "no null-to-zero fallback");
@@ -136,9 +143,17 @@ test("the live read keeps its retaining lifecycle", () => {
 
 test("a failed subsystem is named and a failed read offers retry", () => {
   assert.match(OVERVIEW_SRC, /failedNames\.length/, "the notice counts the failed reads");
-  assert.match(OVERVIEW_SRC, /did not answer/, "the notice still says the subsystem did not answer");
+  assert.match(
+    OVERVIEW_SRC,
+    /did not answer/,
+    "the notice still says the subsystem did not answer",
+  );
   assert.match(OVERVIEW_SRC, /failedNames\.join/, "the notice names them");
-  assert.match(OVERVIEW_SRC, /<ErrorBox[\s\S]*?onRetry=\{reload\}/, "the error box keeps its retry");
+  assert.match(
+    OVERVIEW_SRC,
+    /<ErrorBox[\s\S]*?onRetry=\{reload\}/,
+    "the error box keeps its retry",
+  );
 });
 
 test("search filters by label, blurb and group and drops empty groups", () => {
@@ -156,7 +171,10 @@ test("search filters by label, blurb and group and drops empty groups", () => {
         `${card.view} matched "${needle}" but none of its label, blurb or group contains it`,
       );
     }
-    assert.ok(groups.every((group) => group.cards.length > 0), "a filtered group is never empty");
+    assert.ok(
+      groups.every((group) => group.cards.length > 0),
+      "a filtered group is never empty",
+    );
   }
   assert.deepEqual(overview.filterOverviewGroups(all, "zzz-no-match"), []);
   assert.match(OVERVIEW_SRC, /No view matches/, "the empty result is explicit");
@@ -164,7 +182,11 @@ test("search filters by label, blurb and group and drops empty groups", () => {
 
 test("each card is a keyboard-operable control with a visible focus ring and a group-qualified name", () => {
   const body = stripComments(OVERVIEW_SRC);
-  assert.match(body, /href=\{workspaceViewUrl\(card\.view\)\}/, "the card is a real link to its view");
+  assert.match(
+    body,
+    /href=\{workspaceViewUrl\(card\.view\)\}/,
+    "the card is a real link to its view",
+  );
   assert.match(body, /onKeyDown=/, "Space needs an explicit handler on a link");
   assert.match(body, /event\.key === " "/, "Space activates the card");
   assert.match(body, /focus-visible:ring-2/, "the focus ring is visible");
@@ -190,12 +212,20 @@ test("the body is grouped into labelled tab panels that stay mounted", () => {
   const panel = read("../../src/components/sections/SectionTabPanel.tsx");
   // The shared skeleton: the domain strip comes from PageTabs, and each
   // domain renders one panel named by the same label table as its tab.
-  assert.match(body, /<SectionPageTabs\b[\s\S]*?ariaLabel="Overview domains"/, "the domains use the shared section tab strip");
+  assert.match(
+    body,
+    /<SectionPageTabs\b[\s\S]*?ariaLabel="Overview domains"/,
+    "the domains use the shared section tab strip",
+  );
   assert.match(body, /<SectionTabPanel\b/);
   assert.match(tabs, /<PageTabs\b/);
   assert.match(tabs, /<SectionTabPanelById/);
   assert.match(panel, /role="tabpanel"/);
-  assert.match(panel, /aria-labelledby=\{props\.labelledBy\}/, "a panel is named by its controlling tab");
+  assert.match(
+    panel,
+    /aria-labelledby=\{props\.labelledBy\}/,
+    "a panel is named by its controlling tab",
+  );
   assert.match(panel, /hidden=\{!props\.active\}/, "inactive panels are hidden, not unmounted");
   assert.equal((body.match(/<SectionTabPanel\b/g) ?? []).length, 3, "three domains, three panels");
   for (const label of ["Atlas", "Snapshot", "Attention"]) {

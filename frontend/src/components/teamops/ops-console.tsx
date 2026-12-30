@@ -1,17 +1,41 @@
 "use client";
 
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import {
-  orgChart, fleetHealth, killSwitchState, setKillSwitch, pauseBot, resumeBot, handoffTask, matchBots, orgEvents,
-  type WorkerLiveness, type KillSwitchState,
-} from "@/lib/teamops";
-import { EmptyState, ErrorBox, Notice, Btn, Field, SkeletonList, inputCls } from "@/components/ui";
+  ArrowRightLeft,
+  History,
+  Network,
+  OctagonAlert,
+  Pause,
+  Play,
+  RefreshCw,
+  Search,
+} from "lucide-react";
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useState } from "react";
 import { StateBoundary } from "@/components/patterns";
 import { PendingActionDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { OpsCard, textOf, describeServerValue, type OpsConfirm, type ReadState } from "@/components/teamops/shared";
+import {
+  describeServerValue,
+  OpsCard,
+  type OpsConfirm,
+  type ReadState,
+  textOf,
+} from "@/components/teamops/shared";
+import { Btn, EmptyState, ErrorBox, Field, inputCls, Notice, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import {
+  fleetHealth,
+  handoffTask,
+  type KillSwitchState,
+  killSwitchState,
+  matchBots,
+  orgChart,
+  orgEvents,
+  pauseBot,
+  resumeBot,
+  setKillSwitch,
+  type WorkerLiveness,
+} from "@/lib/teamops";
 import { absoluteStamp, clockTime, type TimeInput } from "@/lib/time";
-import { Play, RefreshCw, OctagonAlert, Pause, ArrowRightLeft, Search, History, Network } from "lucide-react";
 
 /* ═══ Team Ops console ═════════════════════════════════════════════════════
  *
@@ -66,7 +90,9 @@ function BotSelector(props: {
     >
       <option value="">Pick a bot…</option>
       {props.bots.map((bot) => (
-        <option key={bot.id || bot.name} value={bot.name}>{bot.name}</option>
+        <option key={bot.id || bot.name} value={bot.name}>
+          {bot.name}
+        </option>
       ))}
     </select>
   );
@@ -83,8 +109,14 @@ function rowKey(row: Record<string, unknown>, index: number, prefix: string): st
 
 /** Two-letter monogram for a bot; the roster has no image URL to trust. */
 function botInitials(name: string): string {
-  const parts = name.trim().split(/[\s._-]+/).filter(Boolean);
-  const initials = parts.slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("");
+  const parts = name
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean);
+  const initials = parts
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join("");
   return initials || "?";
 }
 
@@ -149,18 +181,43 @@ export interface BotPauseView {
 /** The roster row's status words; the dot only repeats them. */
 function botPauseView(bot: WorkerLiveness): BotPauseView {
   if (bot.pausedReason) {
-    return { paused: true, label: "Paused", detail: bot.pausedReason, dot: "bg-agent-status-paused" };
+    return {
+      paused: true,
+      label: "Paused",
+      detail: bot.pausedReason,
+      dot: "bg-agent-status-paused",
+    };
   }
   if (!bot.dispatchable) {
-    return { paused: false, label: "Not dispatchable", detail: "The Gateway did not report a pause reason.", dot: "bg-agent-status-attention" };
+    return {
+      paused: false,
+      label: "Not dispatchable",
+      detail: "The Gateway did not report a pause reason.",
+      dot: "bg-agent-status-attention",
+    };
   }
   if (bot.liveness === "online") {
-    return { paused: false, label: "Online", detail: "Heartbeat is recent.", dot: "bg-agent-status-online" };
+    return {
+      paused: false,
+      label: "Online",
+      detail: "Heartbeat is recent.",
+      dot: "bg-agent-status-online",
+    };
   }
   if (bot.liveness === "stale") {
-    return { paused: false, label: "Stale heartbeat", detail: "The heartbeat is older than the stale threshold.", dot: "bg-agent-status-attention" };
+    return {
+      paused: false,
+      label: "Stale heartbeat",
+      detail: "The heartbeat is older than the stale threshold.",
+      dot: "bg-agent-status-attention",
+    };
   }
-  return { paused: false, label: "Liveness unknown", detail: "The Gateway did not report this bot's liveness.", dot: "bg-agent-status-offline" };
+  return {
+    paused: false,
+    label: "Liveness unknown",
+    detail: "The Gateway did not report this bot's liveness.",
+    dot: "bg-agent-status-offline",
+  };
 }
 
 type SummaryTone = "neutral" | "online" | "attention" | "error";
@@ -194,12 +251,16 @@ export interface TeamOpsSummaryInput {
  */
 export function teamOpsSummary(input: TeamOpsSummaryInput): SummaryTile[] {
   const healthSummary = input.health?.["summary"];
-  const healthRow = healthSummary && typeof healthSummary === "object" ? (healthSummary as Record<string, unknown>) : null;
+  const healthRow =
+    healthSummary && typeof healthSummary === "object"
+      ? (healthSummary as Record<string, unknown>)
+      : null;
   const total = numberField(healthRow, "total");
   const healthy = numberField(healthRow, "healthy");
 
   const pausedFromStop = input.kill?.paused_count ?? null;
-  const pausedFromRoster = input.bots === null ? null : input.bots.filter((bot) => botPauseView(bot).paused).length;
+  const pausedFromRoster =
+    input.bots === null ? null : input.bots.filter((bot) => botPauseView(bot).paused).length;
   const paused = pausedFromStop ?? pausedFromRoster;
 
   const stop = killSwitchView(input.killUnavailable ? null : input.kill);
@@ -208,12 +269,11 @@ export function teamOpsSummary(input: TeamOpsSummaryInput): SummaryTile[] {
     {
       id: "fleet",
       label: "Fleet health",
-      value:
-        input.healthReading
-          ? "reading…"
-          : healthy !== null && total !== null
-            ? `${healthy} of ${total} healthy`
-            : "not reported",
+      value: input.healthReading
+        ? "reading…"
+        : healthy !== null && total !== null
+          ? `${healthy} of ${total} healthy`
+          : "not reported",
       detail: input.healthReading
         ? "Waiting for the fleet health read."
         : input.healthUnavailable || input.health === null
@@ -245,7 +305,11 @@ export function teamOpsSummary(input: TeamOpsSummaryInput): SummaryTile[] {
     {
       id: "events",
       label: "Recent events",
-      value: input.eventsUnavailable ? "not reported" : input.events === null ? "reading…" : String(input.events.length),
+      value: input.eventsUnavailable
+        ? "not reported"
+        : input.events === null
+          ? "reading…"
+          : String(input.events.length),
       detail: input.eventsUnavailable
         ? "The audit trail could not be read."
         : input.events === null
@@ -270,8 +334,17 @@ export interface OrgChartGroup {
 }
 
 function orgChartRow(row: Record<string, unknown>, department: string, index: number): OrgChartRow {
-  const name = textOf(row["name"]) ?? textOf(row["label"]) ?? textOf(row["bot_name"]) ?? textOf(row["id"]) ?? `member ${index + 1}`;
-  const manager = textOf(row["reports_to"]) ?? textOf(row["manager"]) ?? textOf(row["parent"]) ?? textOf(row["lead"]);
+  const name =
+    textOf(row["name"]) ??
+    textOf(row["label"]) ??
+    textOf(row["bot_name"]) ??
+    textOf(row["id"]) ??
+    `member ${index + 1}`;
+  const manager =
+    textOf(row["reports_to"]) ??
+    textOf(row["manager"]) ??
+    textOf(row["parent"]) ??
+    textOf(row["lead"]);
   return {
     key: `${department}-${textOf(row["bot_id"]) ?? textOf(row["id"]) ?? name}-${index}`,
     name,
@@ -300,7 +373,11 @@ function orgChartGroups(chart: Record<string, unknown> | null): OrgChartGroup[] 
       groups.push({
         department,
         rows: members.map((member, index) =>
-          orgChartRow(member && typeof member === "object" ? (member as Record<string, unknown>) : {}, department, index),
+          orgChartRow(
+            member && typeof member === "object" ? (member as Record<string, unknown>) : {},
+            department,
+            index,
+          ),
         ),
       });
     });
@@ -308,7 +385,8 @@ function orgChartGroups(chart: Record<string, unknown> | null): OrgChartGroup[] 
   if (groups.length > 0) return groups;
 
   const graph = chart["graph"];
-  const nodes = graph && typeof graph === "object" ? (graph as Record<string, unknown>)["nodes"] : null;
+  const nodes =
+    graph && typeof graph === "object" ? (graph as Record<string, unknown>)["nodes"] : null;
   if (Array.isArray(nodes)) {
     const byDepartment = new Map<string, OrgChartRow[]>();
     nodes.forEach((node, index) => {
@@ -357,10 +435,12 @@ function orgEventRows(events: Array<Record<string, unknown>> | null): OrgEventRo
     const extra: Array<[string, string]> = [];
     const entityKind = textOf(event["entity_kind"]);
     const entityId = textOf(event["entity_id"]);
-    if (entityKind || entityId) extra.push(["entity", [entityKind, entityId].filter(Boolean).join(" · ")]);
+    if (entityKind || entityId)
+      extra.push(["entity", [entityKind, entityId].filter(Boolean).join(" · ")]);
     const sequence = event["sequence"] ?? event["seq"];
     if (typeof sequence === "number") extra.push(["sequence", String(sequence)]);
-    if (event["payload"] !== undefined && event["payload"] !== null) extra.push(["payload", describeServerValue(event["payload"])]);
+    if (event["payload"] !== undefined && event["payload"] !== null)
+      extra.push(["payload", describeServerValue(event["payload"])]);
     return {
       key: rowKey(event, index, "event"),
       time: timeOf(event["created_at"] ?? event["timestamp"]),
@@ -385,19 +465,31 @@ function matchBotsRows(matches: Array<Record<string, unknown>> | null): MatchBot
   if (!matches) return [];
   return matches.map((match, index) => {
     const reasons = Array.isArray(match["reasons"])
-      ? match["reasons"].filter((reason): reason is string => typeof reason === "string" && reason.trim() !== "")
+      ? match["reasons"].filter(
+          (reason): reason is string => typeof reason === "string" && reason.trim() !== "",
+        )
       : [];
     return {
       key: rowKey(match, index, "match"),
       rank: index + 1,
-      bot: textOf(match["bot_name"]) ?? textOf(match["name"]) ?? textOf(match["display_name"]) ?? "candidate",
+      bot:
+        textOf(match["bot_name"]) ??
+        textOf(match["name"]) ??
+        textOf(match["display_name"]) ??
+        "candidate",
       score: numberField(match, "match_score") ?? numberField(match, "score"),
-      reason: reasons.length > 0 ? reasons.join(" · ") : textOf(match["reason"]) ?? "No reason was reported.",
+      reason:
+        reasons.length > 0
+          ? reasons.join(" · ")
+          : (textOf(match["reason"]) ?? "No reason was reported."),
     };
   });
 }
 
-function unprojectedFields(source: Record<string, unknown>, projected: string[]): Record<string, unknown> {
+function unprojectedFields(
+  source: Record<string, unknown>,
+  projected: string[],
+): Record<string, unknown> {
   const rest: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(source)) {
     if (!projected.includes(key) && value !== undefined) rest[key] = value;
@@ -417,7 +509,9 @@ function DetailRows(props: { values: Record<string, unknown> }) {
   if (entries.length === 0) return null;
   return (
     <details className="mt-3 rounded-lg border border-agent-line-subtle bg-agent-surface-raised/40 px-3 py-2">
-      <summary className="cursor-pointer text-xs font-medium text-agent-ink-secondary">Server fields</summary>
+      <summary className="cursor-pointer text-xs font-medium text-agent-ink-secondary">
+        Server fields
+      </summary>
       <dl className="mt-2 space-y-1.5">
         {entries.map(([key, value]) => (
           <div key={key} className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)] gap-2 text-xs">
@@ -442,9 +536,14 @@ function SummaryStrip(props: { input: TeamOpsSummaryInput }) {
   return (
     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Team operations summary">
       {tiles.map((tile) => (
-        <div key={tile.id} className="rounded-xl border border-agent-line-subtle bg-agent-surface-card px-3 py-2.5">
+        <div
+          key={tile.id}
+          className="rounded-xl border border-agent-line-subtle bg-agent-surface-card px-3 py-2.5"
+        >
           <dt className="text-xs font-medium text-agent-ink-tertiary">{tile.label}</dt>
-          <dd className={`mt-1 text-base font-semibold tabular-nums ${SUMMARY_TONE[tile.tone]}`}>{tile.value}</dd>
+          <dd className={`mt-1 text-base font-semibold tabular-nums ${SUMMARY_TONE[tile.tone]}`}>
+            {tile.value}
+          </dd>
           <dd className="text-xs text-agent-ink-secondary">{tile.detail}</dd>
         </div>
       ))}
@@ -454,7 +553,9 @@ function SummaryStrip(props: { input: TeamOpsSummaryInput }) {
 
 function StateBadge(props: { label: string; className: string }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${props.className}`}>
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${props.className}`}
+    >
       {props.label}
     </span>
   );
@@ -476,16 +577,25 @@ export interface OpsConsoleProps {
  * (one worker read feeds both this console and the workbench).
  */
 export function OpsConsole(props: OpsConsoleProps) {
-  const [chartRead, setChartRead] = useState<ReadState<Record<string, unknown> | null>>({ status: "loading" });
-  const [healthRead, setHealthRead] = useState<ReadState<Record<string, unknown> | null>>({ status: "loading" });
+  const [chartRead, setChartRead] = useState<ReadState<Record<string, unknown> | null>>({
+    status: "loading",
+  });
+  const [healthRead, setHealthRead] = useState<ReadState<Record<string, unknown> | null>>({
+    status: "loading",
+  });
   const [killRead, setKillRead] = useState<ReadState<KillSwitchState>>({ status: "loading" });
-  const [eventsRead, setEventsRead] = useState<ReadState<Array<Record<string, unknown>>>>({ status: "loading" });
+  const [eventsRead, setEventsRead] = useState<ReadState<Array<Record<string, unknown>>>>({
+    status: "loading",
+  });
   const [matchRead, setMatchRead] = useState<OptionalReadState<MatchBotsRow[]>>({ status: "idle" });
   const [matchQuery, setMatchQuery] = useState("");
   const [lastMatchQuery, setLastMatchQuery] = useState("");
   const [handoff, setHandoff] = useState({ task_id: "", from_bot: "", to_bot: "", objective: "" });
   const [handoffBusy, setHandoffBusy] = useState(false);
-  const [handoffResult, setHandoffResult] = useState<{ tone: "success" | "error"; message: string } | null>(null);
+  const [handoffResult, setHandoffResult] = useState<{
+    tone: "success" | "error";
+    message: string;
+  } | null>(null);
   const [botBusy, setBotBusy] = useState<string | null>(null);
   const [botActionError, setBotActionError] = useState<string | null>(null);
   const [botNotice, setBotNotice] = useState<string | null>(null);
@@ -496,7 +606,10 @@ export function OpsConsole(props: OpsConsoleProps) {
   const loadChart = useCallback(() => loadReadState(orgChart, setChartRead), []);
   const loadHealth = useCallback(() => loadReadState(fleetHealth, setHealthRead), []);
   const loadKill = useCallback(() => loadReadState(killSwitchState, setKillRead), []);
-  const loadEvents = useCallback(() => loadReadState(() => orgEvents(EVENTS_WINDOW), setEventsRead), []);
+  const loadEvents = useCallback(
+    () => loadReadState(() => orgEvents(EVENTS_WINDOW), setEventsRead),
+    [],
+  );
 
   useEffect(() => {
     // External reads: the loaders update state only after the API answers.
@@ -521,7 +634,9 @@ export function OpsConsole(props: OpsConsoleProps) {
     handoff.task_id.trim() ? null : "a task id",
     handoff.from_bot ? null : "the bot handing work over",
     handoff.to_bot ? null : "the bot receiving it",
-    handoff.from_bot && handoff.to_bot && handoff.from_bot === handoff.to_bot ? "two different bots" : null,
+    handoff.from_bot && handoff.to_bot && handoff.from_bot === handoff.to_bot
+      ? "two different bots"
+      : null,
     handoff.objective.trim() ? null : "an objective",
   ].filter((item): item is string => item !== null);
   const handoffValid = handoffMissing.length === 0;
@@ -625,10 +740,13 @@ export function OpsConsole(props: OpsConsoleProps) {
   const events = eventsRead.status === "ready" ? eventsRead.value : null;
   const eventRows = orgEventRows(events);
   const health = healthRead.status === "ready" ? healthRead.value : null;
-  const pausedBots = props.bots === null ? null : props.bots.filter((bot) => botPauseView(bot).paused).length;
+  const pausedBots =
+    props.bots === null ? null : props.bots.filter((bot) => botPauseView(bot).paused).length;
   const rosterBadge =
     pausedBots === null || props.bots === null ? null : (
-      <span className="text-xs text-agent-ink-secondary">{pausedBots} paused of {props.bots.length}</span>
+      <span className="text-xs text-agent-ink-secondary">
+        {pausedBots} paused of {props.bots.length}
+      </span>
     );
   const engageDisabled = engageReason.trim() === "";
 
@@ -664,18 +782,26 @@ export function OpsConsole(props: OpsConsoleProps) {
                 <p className="text-xs text-agent-ink-secondary">
                   The stop state could not be read, so it is <strong>unknown</strong> - not off.
                 </p>
-                <ErrorBox message={`Emergency stop unavailable: ${killRead.reason}`} onRetry={() => void loadKill()} />
+                <ErrorBox
+                  message={`Emergency stop unavailable: ${killRead.reason}`}
+                  onRetry={() => void loadKill()}
+                />
               </div>
             ) : (
               <div className="space-y-3">
                 <div className={`rounded-lg border px-3 py-2.5 ${killView.card}`}>
                   <p className="flex items-center gap-2 text-sm font-semibold text-agent-ink-primary">
-                    <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${killView.dot}`} />
+                    <span
+                      aria-hidden="true"
+                      className={`size-2 shrink-0 rounded-full ${killView.dot}`}
+                    />
                     {killView.heading}
                   </p>
                   <p className="mt-1 text-xs text-agent-ink-secondary">{killView.note}</p>
                   {kill !== null && kill.paused_count !== null ? (
-                    <p className="mt-1 text-xs text-agent-ink-secondary">Paused bots reported by the stop: {kill.paused_count}</p>
+                    <p className="mt-1 text-xs text-agent-ink-secondary">
+                      Paused bots reported by the stop: {kill.paused_count}
+                    </p>
                   ) : null}
                 </div>
 
@@ -687,20 +813,35 @@ export function OpsConsole(props: OpsConsoleProps) {
                   <div className="space-y-2">
                     {kill === null || kill.active === null ? (
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="min-w-40 flex-1 text-xs text-agent-ink-secondary">Retry the read before treating the team as running.</p>
+                        <p className="min-w-40 flex-1 text-xs text-agent-ink-secondary">
+                          Retry the read before treating the team as running.
+                        </p>
                         <Btn variant="ghost" onClick={() => void loadKill()}>
                           <RefreshCw className="size-3.5" aria-hidden="true" /> Retry
                         </Btn>
                       </div>
                     ) : null}
-                    <Field label="Reason for the stop" hint="Recorded on the stop and in the audit trail.">
-                      <input value={engageReason} onChange={(event) => setEngageReason(event.target.value)} maxLength={500} className={inputCls} />
+                    <Field
+                      label="Reason for the stop"
+                      hint="Recorded on the stop and in the audit trail."
+                    >
+                      <input
+                        value={engageReason}
+                        onChange={(event) => setEngageReason(event.target.value)}
+                        maxLength={500}
+                        className={inputCls}
+                      />
                     </Field>
                     <div className="flex flex-wrap items-center gap-2">
                       <Btn variant="danger" onClick={askEngage} disabled={engageDisabled}>
-                        <OctagonAlert className="size-3.5" aria-hidden="true" /> Engage emergency stop
+                        <OctagonAlert className="size-3.5" aria-hidden="true" /> Engage emergency
+                        stop
                       </Btn>
-                      {engageDisabled ? <p className="text-xs text-agent-ink-secondary">Enter a reason to enable the stop.</p> : null}
+                      {engageDisabled ? (
+                        <p className="text-xs text-agent-ink-secondary">
+                          Enter a reason to enable the stop.
+                        </p>
+                      ) : null}
                     </div>
                   </div>
                 )}
@@ -717,43 +858,74 @@ export function OpsConsole(props: OpsConsoleProps) {
             badge={rosterBadge}
           >
             <div className="space-y-2">
-              {botActionError ? <ErrorBox message={botActionError} onRetry={props.onRetryBots} /> : null}
+              {botActionError ? (
+                <ErrorBox message={botActionError} onRetry={props.onRetryBots} />
+              ) : null}
               {botNotice ? <Notice message={botNotice} /> : null}
               {props.botsError ? (
-                <ErrorBox message={`The bot roster could not be read: ${props.botsError}`} onRetry={props.onRetryBots} />
+                <ErrorBox
+                  message={`The bot roster could not be read: ${props.botsError}`}
+                  onRetry={props.onRetryBots}
+                />
               ) : props.botsLoading ? (
                 <SkeletonList rows={3} />
               ) : props.bots === null ? (
                 <EmptyState
                   title="Bot roster not reported"
                   hint="Refresh to ask the Gateway for the worker roster."
-                  action={<Btn variant="ghost" onClick={props.onRetryBots}>Retry</Btn>}
+                  action={
+                    <Btn variant="ghost" onClick={props.onRetryBots}>
+                      Retry
+                    </Btn>
+                  }
                 />
               ) : props.bots.length === 0 ? (
-                <EmptyState title="No bots in the roster" hint="Pause and resume controls appear when the Gateway reports worker records." />
+                <EmptyState
+                  title="No bots in the roster"
+                  hint="Pause and resume controls appear when the Gateway reports worker records."
+                />
               ) : (
                 <ul className="space-y-2">
                   {props.bots.map((bot) => {
                     const view = botPauseView(bot);
                     const busy = botBusy === bot.name;
                     return (
-                      <li key={bot.id || bot.name} className="flex flex-wrap items-center gap-2.5 rounded-lg border border-agent-line-subtle px-2.5 py-2">
-                        <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-agent-surface-raised text-xs font-semibold text-agent-ink-secondary">
+                      <li
+                        key={bot.id || bot.name}
+                        className="flex flex-wrap items-center gap-2.5 rounded-lg border border-agent-line-subtle px-2.5 py-2"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="grid size-8 shrink-0 place-items-center rounded-full bg-agent-surface-raised text-xs font-semibold text-agent-ink-secondary"
+                        >
                           {botInitials(bot.name)}
                         </span>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-agent-ink-primary">{bot.name}</p>
+                          <p className="truncate text-sm font-medium text-agent-ink-primary">
+                            {bot.name}
+                          </p>
                           <p className="truncate text-xs text-agent-ink-secondary">{bot.role}</p>
                         </div>
                         <div className="min-w-0 text-right">
                           <p className="flex items-center justify-end gap-1.5 text-xs font-medium text-agent-ink-secondary">
-                            <span aria-hidden="true" className={`size-2 rounded-full ${view.dot}`} />
+                            <span
+                              aria-hidden="true"
+                              className={`size-2 rounded-full ${view.dot}`}
+                            />
                             {view.label}
                           </p>
-                          <p className="max-w-56 truncate text-xs text-agent-ink-tertiary">{view.detail}</p>
+                          <p className="max-w-56 truncate text-xs text-agent-ink-tertiary">
+                            {view.detail}
+                          </p>
                         </div>
                         {view.paused ? (
-                          <Btn variant="ghost" onClick={() => { void resume(bot); }} disabled={busy}>
+                          <Btn
+                            variant="ghost"
+                            onClick={() => {
+                              void resume(bot);
+                            }}
+                            disabled={busy}
+                          >
                             {busy ? "Resuming…" : "Resume"}
                           </Btn>
                         ) : (
@@ -777,7 +949,12 @@ export function OpsConsole(props: OpsConsoleProps) {
             icon={<ArrowRightLeft className="size-4" />}
           >
             <div className="space-y-2.5">
-              {props.botsError ? <ErrorBox message={`The bot roster could not be read: ${props.botsError}`} onRetry={props.onRetryBots} /> : null}
+              {props.botsError ? (
+                <ErrorBox
+                  message={`The bot roster could not be read: ${props.botsError}`}
+                  onRetry={props.onRetryBots}
+                />
+              ) : null}
               <Field label="Task">
                 <input
                   value={handoff.task_id}
@@ -811,11 +988,18 @@ export function OpsConsole(props: OpsConsoleProps) {
                 />
               </Field>
               <div className="flex flex-wrap items-center gap-2">
-                <Btn onClick={() => { void submitHandoff(); }} disabled={!handoffValid || handoffBusy}>
+                <Btn
+                  onClick={() => {
+                    void submitHandoff();
+                  }}
+                  disabled={!handoffValid || handoffBusy}
+                >
                   {handoffBusy ? "Handing over…" : "Hand over"}
                 </Btn>
                 {!handoffValid ? (
-                  <p className="text-xs text-agent-ink-secondary">Still needed: {handoffMissing.join(", ")}.</p>
+                  <p className="text-xs text-agent-ink-secondary">
+                    Still needed: {handoffMissing.join(", ")}.
+                  </p>
                 ) : null}
               </div>
               {handoffResult ? (
@@ -823,7 +1007,12 @@ export function OpsConsole(props: OpsConsoleProps) {
                   {handoffResult.tone === "success" ? (
                     <Notice message={handoffResult.message} />
                   ) : (
-                    <ErrorBox message={handoffResult.message} onRetry={() => { void submitHandoff(); }} />
+                    <ErrorBox
+                      message={handoffResult.message}
+                      onRetry={() => {
+                        void submitHandoff();
+                      }}
+                    />
                   )}
                 </div>
               ) : null}
@@ -853,28 +1042,47 @@ export function OpsConsole(props: OpsConsoleProps) {
                     className={inputCls}
                   />
                 </Field>
-                <Btn type="submit" disabled={!matchQuery.trim() || matchRead.status === "loading"}>Find</Btn>
+                <Btn type="submit" disabled={!matchQuery.trim() || matchRead.status === "loading"}>
+                  Find
+                </Btn>
               </form>
 
               {matchRead.status === "idle" ? (
-                <p className="text-xs text-agent-ink-secondary">Results are ranked by the server when you search.</p>
+                <p className="text-xs text-agent-ink-secondary">
+                  Results are ranked by the server when you search.
+                </p>
               ) : matchRead.status === "loading" ? (
                 <SkeletonList rows={2} />
               ) : matchRead.status === "error" ? (
-                <ErrorBox message={`Bot matching failed: ${matchRead.reason}`} onRetry={() => { void runMatch(lastMatchQuery); }} />
+                <ErrorBox
+                  message={`Bot matching failed: ${matchRead.reason}`}
+                  onRetry={() => {
+                    void runMatch(lastMatchQuery);
+                  }}
+                />
               ) : matchRead.value.length === 0 ? (
-                <EmptyState title="No matching bots" hint="The server ranked none for this description. Try a broader description." />
+                <EmptyState
+                  title="No matching bots"
+                  hint="The server ranked none for this description. Try a broader description."
+                />
               ) : (
                 <ol className="space-y-2">
                   {matchRead.value.map((match) => (
-                    <li key={match.key} className="rounded-lg border border-agent-line-subtle px-2.5 py-2">
+                    <li
+                      key={match.key}
+                      className="rounded-lg border border-agent-line-subtle px-2.5 py-2"
+                    >
                       <div className="flex items-center gap-2">
                         <span className="grid size-6 shrink-0 place-items-center rounded-full bg-agent-surface-raised text-xs font-semibold text-agent-ink-secondary">
                           {match.rank}
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-agent-ink-primary">{match.bot}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-agent-ink-primary">
+                          {match.bot}
+                        </span>
                         <span className="text-xs font-medium tabular-nums text-agent-ink-secondary">
-                          {match.score === null ? "score not reported" : `score ${match.score.toFixed(2)}`}
+                          {match.score === null
+                            ? "score not reported"
+                            : `score ${match.score.toFixed(2)}`}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-agent-ink-secondary">{match.reason}</p>
@@ -893,54 +1101,85 @@ export function OpsConsole(props: OpsConsoleProps) {
             title="Organization chart"
             description="Who is on the team, their role and department."
             icon={<Network className="size-4" />}
-            badge={orgTotal > 0 ? <span className="text-xs text-agent-ink-secondary">{orgTotal} bots</span> : null}
+            badge={
+              orgTotal > 0 ? (
+                <span className="text-xs text-agent-ink-secondary">{orgTotal} bots</span>
+              ) : null
+            }
           >
             <StateBoundary
               loading={chartRead.status === "loading"}
-              error={chartRead.status === "error" ? `Organization chart unavailable: ${chartRead.reason}` : null}
+              error={
+                chartRead.status === "error"
+                  ? `Organization chart unavailable: ${chartRead.reason}`
+                  : null
+              }
               empty={orgTotal === 0}
               emptyState={
                 <EmptyState
                   title="No organization chart reported"
                   hint="The Gateway returned no departments or bots for the chart."
-                  action={<Btn variant="ghost" onClick={() => void loadChart()}><RefreshCw className="size-3.5" aria-hidden="true" /> Retry</Btn>}
+                  action={
+                    <Btn variant="ghost" onClick={() => void loadChart()}>
+                      <RefreshCw className="size-3.5" aria-hidden="true" /> Retry
+                    </Btn>
+                  }
                 />
               }
               skeleton={<SkeletonList rows={3} />}
               onRetry={() => void loadChart()}
             >
-              
-                <div className="space-y-3">
-                  {orgVisible.map((group) => (
-                    <div key={group.department}>
-                      <h3 className="text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary">{group.department}</h3>
-                      <ul className="mt-1.5 space-y-1.5">
-                        {group.rows.map((row) => (
-                          <li key={row.key} className="rounded-lg border border-agent-line-subtle px-2.5 py-2">
-                            <div className="flex items-center gap-2">
-                              <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-agent-surface-raised text-xs font-semibold text-agent-ink-secondary">
-                                {botInitials(row.name)}
+              <div className="space-y-3">
+                {orgVisible.map((group) => (
+                  <div key={group.department}>
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary">
+                      {group.department}
+                    </h3>
+                    <ul className="mt-1.5 space-y-1.5">
+                      {group.rows.map((row) => (
+                        <li
+                          key={row.key}
+                          className="rounded-lg border border-agent-line-subtle px-2.5 py-2"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span
+                              aria-hidden="true"
+                              className="grid size-6 shrink-0 place-items-center rounded-full bg-agent-surface-raised text-xs font-semibold text-agent-ink-secondary"
+                            >
+                              {botInitials(row.name)}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-xs font-semibold text-agent-ink-primary">
+                              {row.name}
+                            </span>
+                            {row.state ? (
+                              <span className="rounded-full bg-agent-surface-raised px-2 py-0.5 text-xs text-agent-ink-secondary">
+                                {row.state}
                               </span>
-                              <span className="min-w-0 flex-1 truncate text-xs font-semibold text-agent-ink-primary">{row.name}</span>
-                              {row.state ? (
-                                <span className="rounded-full bg-agent-surface-raised px-2 py-0.5 text-xs text-agent-ink-secondary">{row.state}</span>
-                              ) : null}
-                            </div>
-                            <p className="mt-1 text-xs text-agent-ink-secondary">{row.role}</p>
-                            <p className="text-xs text-agent-ink-tertiary">Reports to: {row.reportsTo}</p>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-                {orgTotal > ORG_PREVIEW_ROWS ? (
-                  <Btn variant="ghost" className="mt-3" onClick={() => setShowAllOrg((shown) => !shown)} aria-expanded={showAllOrg}>
-                    {showAllOrg ? `Show first ${ORG_PREVIEW_ROWS}` : `Show all ${orgTotal}`}
-                  </Btn>
-                ) : null}
-                {chart !== null ? <DetailRows values={unprojectedFields(chart, ["data", "graph"])} /> : null}
-              
+                            ) : null}
+                          </div>
+                          <p className="mt-1 text-xs text-agent-ink-secondary">{row.role}</p>
+                          <p className="text-xs text-agent-ink-tertiary">
+                            Reports to: {row.reportsTo}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+              {orgTotal > ORG_PREVIEW_ROWS ? (
+                <Btn
+                  variant="ghost"
+                  className="mt-3"
+                  onClick={() => setShowAllOrg((shown) => !shown)}
+                  aria-expanded={showAllOrg}
+                >
+                  {showAllOrg ? `Show first ${ORG_PREVIEW_ROWS}` : `Show all ${orgTotal}`}
+                </Btn>
+              ) : null}
+              {chart !== null ? (
+                <DetailRows values={unprojectedFields(chart, ["data", "graph"])} />
+              ) : null}
             </StateBoundary>
           </OpsCard>
 
@@ -950,17 +1189,29 @@ export function OpsConsole(props: OpsConsoleProps) {
             title="Recent events"
             description="The team's audit trail, newest first."
             icon={<History className="size-4" />}
-            badge={events !== null ? <span className="text-xs text-agent-ink-secondary">{events.length} shown</span> : null}
+            badge={
+              events !== null ? (
+                <span className="text-xs text-agent-ink-secondary">{events.length} shown</span>
+              ) : null
+            }
           >
             <StateBoundary
               loading={eventsRead.status === "loading"}
-              error={eventsRead.status === "error" ? `Recent events unavailable: ${eventsRead.reason}` : null}
+              error={
+                eventsRead.status === "error"
+                  ? `Recent events unavailable: ${eventsRead.reason}`
+                  : null
+              }
               empty={eventRows.length === 0}
               emptyState={
                 <EmptyState
                   title="No events recorded"
                   hint="The Gateway returned an empty audit trail."
-                  action={<Btn variant="ghost" onClick={() => void loadEvents()}><RefreshCw className="size-3.5" aria-hidden="true" /> Retry</Btn>}
+                  action={
+                    <Btn variant="ghost" onClick={() => void loadEvents()}>
+                      <RefreshCw className="size-3.5" aria-hidden="true" /> Retry
+                    </Btn>
+                  }
                 />
               }
               skeleton={<SkeletonList rows={4} />}
@@ -968,17 +1219,30 @@ export function OpsConsole(props: OpsConsoleProps) {
             >
               <ol className="panel-scroll-contain max-h-96 space-y-3 overflow-y-auto pr-1">
                 {eventRows.map((event) => (
-                  <li key={event.key} className="cv-auto-row relative border-l border-agent-line-subtle pl-3">
-                    <span aria-hidden="true" className="absolute -left-1 top-1.5 size-2 rounded-full bg-agent-ink-tertiary" />
+                  <li
+                    key={event.key}
+                    className="cv-auto-row relative border-l border-agent-line-subtle pl-3"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="absolute -left-1 top-1.5 size-2 rounded-full bg-agent-ink-tertiary"
+                    />
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-full bg-agent-surface-raised px-2 py-0.5 text-xs font-medium text-agent-ink-secondary">{event.type}</span>
-                      <span className="text-xs text-agent-ink-tertiary" title={absoluteStamp(event.time) ?? undefined}>
+                      <span className="rounded-full bg-agent-surface-raised px-2 py-0.5 text-xs font-medium text-agent-ink-secondary">
+                        {event.type}
+                      </span>
+                      <span
+                        className="text-xs text-agent-ink-tertiary"
+                        title={absoluteStamp(event.time) ?? undefined}
+                      >
                         {clockTime(event.time) ?? "time not reported"}
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-agent-ink-primary">{event.summary}</p>
                     <p className="text-xs text-agent-ink-tertiary">Actor: {event.actor}</p>
-                    {event.extra.length > 0 ? <DetailRows values={Object.fromEntries(event.extra)} /> : null}
+                    {event.extra.length > 0 ? (
+                      <DetailRows values={Object.fromEntries(event.extra)} />
+                    ) : null}
                   </li>
                 ))}
               </ol>
@@ -987,11 +1251,7 @@ export function OpsConsole(props: OpsConsoleProps) {
         </div>
       </div>
 
-      <PendingActionDialog
-        pending={confirm}
-        onClose={() => setConfirm(null)}
-      />
+      <PendingActionDialog pending={confirm} onClose={() => setConfirm(null)} />
     </div>
   );
 }
-

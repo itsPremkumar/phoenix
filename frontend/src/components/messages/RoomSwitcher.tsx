@@ -8,22 +8,17 @@
 // the active option with `aria-activedescendant`: Arrow keys move, Enter opens,
 // Esc closes. Focus trapping and restore are the shared overlay hooks.
 
-import { useCallback, useId, useMemo } from "react";
-import type { KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
 import { Search } from "lucide-react";
-import {
-  flattenPalette,
-  paletteGroups,
-  stepPaletteIndex,
-  type PaletteEntry,
-} from "./palette";
-import { FOCUS_RING } from "./shared";
+import type { KeyboardEvent } from "react";
+import { useCallback, useId, useMemo } from "react";
+import { createPortal } from "react-dom";
 import {
   PaletteBackdrop,
   useActivePaletteOption,
   usePaletteShell,
 } from "@/components/shell/palette-shared";
+import { flattenPalette, type PaletteEntry, paletteGroups, stepPaletteIndex } from "./palette";
+import { FOCUS_RING } from "./shared";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 export function RoomSwitcher({ model }: { model: MessagesModel }) {
@@ -39,10 +34,7 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
     [baseId],
   );
 
-  const groups = useMemo(
-    () => paletteGroups(allConvs, query),
-    [allConvs, query],
-  );
+  const groups = useMemo(() => paletteGroups(allConvs, query), [allConvs, query]);
   const options = useMemo(() => flattenPalette(groups), [groups]);
   // Keep the active option in view: with more rooms than fit in the listbox,
   // ArrowDown must not move an invisible selection.
@@ -59,11 +51,7 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (
-      (event.metaKey || event.ctrlKey) &&
-      !event.altKey &&
-      event.key.toLowerCase() === "k"
-    ) {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
       event.preventDefault();
       setSwitcherOpen(false);
       return;
@@ -108,9 +96,7 @@ export function RoomSwitcher({ model }: { model: MessagesModel }) {
         }`}
       >
         <span className="min-w-0 flex-1 truncate">{entry.title}</span>
-        <span className="shrink-0 truncate text-xs text-muted-foreground">
-          {entry.subtitle}
-        </span>
+        <span className="shrink-0 truncate text-xs text-muted-foreground">{entry.subtitle}</span>
       </button>
     );
   };

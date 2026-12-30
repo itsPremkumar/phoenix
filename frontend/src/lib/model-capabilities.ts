@@ -97,7 +97,9 @@ export interface DiscoveredModel {
  * modality, and a parameter name nobody recognises is ignored rather than
  * guessed at.
  */
-const MODALITY_PARAMETERS: ReadonlyArray<readonly [RegExp, keyof Pick<ModelCapabilities, "imageGeneration" | "video" | "speech">]> = [
+const MODALITY_PARAMETERS: ReadonlyArray<
+  readonly [RegExp, keyof Pick<ModelCapabilities, "imageGeneration" | "video" | "speech">]
+> = [
   [/^(image|images|text.to.image|generate_image)$/i, "imageGeneration"],
   [/^(video|generate_video|text.to.video)$/i, "video"],
   [/^(audio|speech|tts|stt|transcribe|text.to.speech|input_audio)$/i, "speech"],
@@ -112,7 +114,9 @@ const MODALITY_PARAMETERS: ReadonlyArray<readonly [RegExp, keyof Pick<ModelCapab
  * nothing recognised the whole read is `null`, because "we do not know these
  * parameter names" is not the same claim as "this model cannot generate images".
  */
-function modalityFromParameters(parameters: string[] | null | undefined): Pick<ModelCapabilities, "imageGeneration" | "video" | "speech"> | null {
+function modalityFromParameters(
+  parameters: string[] | null | undefined,
+): Pick<ModelCapabilities, "imageGeneration" | "video" | "speech"> | null {
   if (!Array.isArray(parameters)) return null;
 
   const seen = new Set<"imageGeneration" | "video" | "speech">();
@@ -169,7 +173,9 @@ function toPositiveNumber(value: unknown): number | null {
  * The window to show. Prefers the endpoint's enforced limit, then the endpoint's
  * completion budget added to the published window, then the published window.
  */
-export function effectiveContextWindow(discovered: DiscoveredModel | null | undefined): number | null {
+export function effectiveContextWindow(
+  discovered: DiscoveredModel | null | undefined,
+): number | null {
   if (!discovered) return null;
   const endpoint = toPositiveNumber(discovered.endpoint_context_length);
   if (endpoint !== null) return endpoint;
@@ -186,11 +192,15 @@ export function effectiveContextWindow(discovered: DiscoveredModel | null | unde
  * belong to a keyless gateway that publishes no catalog. That must degrade the
  * detail, never the truth — a configured entry's own declared flags always win.
  */
-export function modelCapabilities(model: AIModel | null | undefined, discovered: DiscoveredModel | null | undefined): ModelCapabilities {
+export function modelCapabilities(
+  model: AIModel | null | undefined,
+  discovered: DiscoveredModel | null | undefined,
+): ModelCapabilities {
   const modalities = modalityFromParameters(discovered?.supported_parameters);
   // A recognised-modality list makes the absent modalities a real "no"; an
   // unrecognised or absent list leaves every one of them unknown.
-  const modality = (key: "imageGeneration" | "video" | "speech"): Capability => (modalities ? modalities[key] : null);
+  const modality = (key: "imageGeneration" | "video" | "speech"): Capability =>
+    modalities ? modalities[key] : null;
 
   // `supports_thinking` and a declared ladder are both authoritative: a ladder
   // implies the entry accepts an effort, which is exactly what
@@ -208,12 +218,21 @@ export function modelCapabilities(model: AIModel | null | undefined, discovered:
     // A model that reasons or declares a ladder can be assumed tool-capable:
     // an agent harness that cannot call tools cannot use a ladder at all. This
     // is an inference, so it is only applied where the server said something.
-    tools: typeof model?.supports_tools === "boolean" ? model.supports_tools : declaredEffort === true ? true : null,
+    tools:
+      typeof model?.supports_tools === "boolean"
+        ? model.supports_tools
+        : declaredEffort === true
+          ? true
+          : null,
     // `supports_reasoning` is the general flag, `supports_thinking` the
     // narrower one; either answering yes is enough. Reading `supports_thinking`
     // through the typed shape requires it to exist on `AIModel`, which the
     // server does not send — so it is read defensively.
-    thinking: toCapability(model?.supports_reasoning ?? readFlag(model, "supports_thinking") ?? discovered?.supports_thinking),
+    thinking: toCapability(
+      model?.supports_reasoning ??
+        readFlag(model, "supports_thinking") ??
+        discovered?.supports_thinking,
+    ),
     reasoningEffort: declaredEffort,
     imageGeneration: modality("imageGeneration"),
     video: modality("video"),
@@ -278,13 +297,69 @@ const CAPABILITY_PRESENTATION: ReadonlyArray<{
   onClass: string;
   offClass: string;
 }> = [
-  { key: "vision", label: "Image input", yes: "Accepts image input", no: "No image input", undeclared: "Image input not reported by the provider", onClass: "text-emerald-600", offClass: "text-muted-foreground/50 line-through" },
-  { key: "tools", label: "Tools", yes: "Can call tools", no: "Cannot call tools", undeclared: "Tool support not reported by the provider", onClass: "text-emerald-600", offClass: "text-muted-foreground/50 line-through" },
-  { key: "thinking", label: "Thinking", yes: "Has a thinking mode", no: "No thinking mode", undeclared: "Thinking support not reported by the provider", onClass: "text-amber-600", offClass: "text-muted-foreground/50 line-through" },
-  { key: "reasoningEffort", label: "Effort", yes: "Accepts a reasoning-effort level", no: "Effort is fixed by the provider", undeclared: "Effort support not reported by the provider", onClass: "text-amber-600", offClass: "text-muted-foreground/50 line-through" },
-  { key: "imageGeneration", label: "Image gen", yes: "Generates images", no: "Does not generate images", undeclared: "Image generation not reported by the provider", onClass: "text-sky-600", offClass: "text-muted-foreground/50 line-through" },
-  { key: "video", label: "Video", yes: "Generates video", no: "Does not generate video", undeclared: "Video generation not reported by the provider", onClass: "text-violet-600", offClass: "text-muted-foreground/50 line-through" },
-  { key: "speech", label: "Speech", yes: "Handles speech", no: "No speech support", undeclared: "Speech support not reported by the provider", onClass: "text-teal-600", offClass: "text-muted-foreground/50 line-through" },
+  {
+    key: "vision",
+    label: "Image input",
+    yes: "Accepts image input",
+    no: "No image input",
+    undeclared: "Image input not reported by the provider",
+    onClass: "text-emerald-600",
+    offClass: "text-muted-foreground/50 line-through",
+  },
+  {
+    key: "tools",
+    label: "Tools",
+    yes: "Can call tools",
+    no: "Cannot call tools",
+    undeclared: "Tool support not reported by the provider",
+    onClass: "text-emerald-600",
+    offClass: "text-muted-foreground/50 line-through",
+  },
+  {
+    key: "thinking",
+    label: "Thinking",
+    yes: "Has a thinking mode",
+    no: "No thinking mode",
+    undeclared: "Thinking support not reported by the provider",
+    onClass: "text-amber-600",
+    offClass: "text-muted-foreground/50 line-through",
+  },
+  {
+    key: "reasoningEffort",
+    label: "Effort",
+    yes: "Accepts a reasoning-effort level",
+    no: "Effort is fixed by the provider",
+    undeclared: "Effort support not reported by the provider",
+    onClass: "text-amber-600",
+    offClass: "text-muted-foreground/50 line-through",
+  },
+  {
+    key: "imageGeneration",
+    label: "Image gen",
+    yes: "Generates images",
+    no: "Does not generate images",
+    undeclared: "Image generation not reported by the provider",
+    onClass: "text-sky-600",
+    offClass: "text-muted-foreground/50 line-through",
+  },
+  {
+    key: "video",
+    label: "Video",
+    yes: "Generates video",
+    no: "Does not generate video",
+    undeclared: "Video generation not reported by the provider",
+    onClass: "text-violet-600",
+    offClass: "text-muted-foreground/50 line-through",
+  },
+  {
+    key: "speech",
+    label: "Speech",
+    yes: "Handles speech",
+    no: "No speech support",
+    undeclared: "Speech support not reported by the provider",
+    onClass: "text-teal-600",
+    offClass: "text-muted-foreground/50 line-through",
+  },
 ];
 
 const UNKNOWN_CLASS = "text-muted-foreground/50 border-dashed";
@@ -320,7 +395,9 @@ export function capabilityBadges(capabilities: ModelCapabilities): CapabilityBad
  * A duplicate id keeps the **first** entry, matching the server's own
  * first-wins merge rather than letting a later row overwrite richer data.
  */
-export function indexDiscoveredModels(discovered: readonly DiscoveredModel[] | null | undefined): Map<string, DiscoveredModel> {
+export function indexDiscoveredModels(
+  discovered: readonly DiscoveredModel[] | null | undefined,
+): Map<string, DiscoveredModel> {
   const index = new Map<string, DiscoveredModel>();
   if (!Array.isArray(discovered)) return index;
   for (const entry of discovered) {

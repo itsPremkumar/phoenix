@@ -15,11 +15,12 @@
 //   view     both callers render "—" with the reason instead of a number
 //
 // The negative control at the bottom pins the old count-or-zero projection.
+
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
-import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import ts from "@typescript/typescript6";
 
 const FRONTEND_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../src/..");
@@ -30,28 +31,24 @@ function loadWorkspace(source) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   const exports = {};
-  new Function("exports", "module", "require", js)(
-    exports,
-    { exports },
-    (spec) => {
-      if (spec === "./http" || spec === "@/lib/http") {
-        return {
-          // `workspace.ts` also imports `pick` from the same module, and
-          // `count()` is built on it — a stub without it throws before the
-          // mapping under test ever runs.
-          pick: (obj, keys, fallback) => {
-            if (!obj) return fallback;
-            for (const k of keys) {
-              if (Object.hasOwn(obj, k) && obj[k] !== undefined) return obj[k];
-            }
-            return fallback;
-          },
-          get: async (path) => globalThis.__statsHandler(path),
-        };
-      }
-      return {};
-    },
-  );
+  new Function("exports", "module", "require", js)(exports, { exports }, (spec) => {
+    if (spec === "./http" || spec === "@/lib/http") {
+      return {
+        // `workspace.ts` also imports `pick` from the same module, and
+        // `count()` is built on it — a stub without it throws before the
+        // mapping under test ever runs.
+        pick: (obj, keys, fallback) => {
+          if (!obj) return fallback;
+          for (const k of keys) {
+            if (Object.hasOwn(obj, k) && obj[k] !== undefined) return obj[k];
+          }
+          return fallback;
+        },
+        get: async (path) => globalThis.__statsHandler(path),
+      };
+    }
+    return {};
+  });
   return exports;
 }
 
@@ -66,7 +63,11 @@ const statsPayload = (extra = {}) => ({
 
 test("an unreadable agent count stays null — it is not a measured zero", async () => {
   const mod = loadWorkspace(read("src/lib/workspace.ts"));
-  globalThis.__statsHandler = () => statsPayload({ total_agents: null, total_agents_reason: "custom agent profiles could not be read: PermissionError" });
+  globalThis.__statsHandler = () =>
+    statsPayload({
+      total_agents: null,
+      total_agents_reason: "custom agent profiles could not be read: PermissionError",
+    });
   const stats = await mod.fetchConsoleStats();
   assert.equal(stats.agents, null, "a failed read must not become 0");
   assert.equal(stats.agentsReason, "custom agent profiles could not be read: PermissionError");
@@ -134,7 +135,8 @@ test("both call sites render the absence instead of a number", () => {
 // unavailable in shallow CI checkouts and is not needed to exercise the bug.
 // ---------------------------------------------------------------------------
 test("NEGATIVE CONTROL  the old count-or-zero projection turns an absent count into 0", () => {
-  const oldProjection = (value) => (value === null || !Number.isFinite(Number(value)) ? null : Number(value)) ?? 0;
+  const oldProjection = (value) =>
+    (value === null || !Number.isFinite(Number(value)) ? null : Number(value)) ?? 0;
   assert.equal(oldProjection(null), 0);
   assert.equal(oldProjection(0), 0);
   assert.match(

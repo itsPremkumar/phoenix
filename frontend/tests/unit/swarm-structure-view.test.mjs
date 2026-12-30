@@ -15,14 +15,25 @@
 //
 // Each test names the payload that would make a plausible wrong word appear.
 
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 // Wave 7.2: objectOr/measuredCount come from ./api-envelope (the real module,
 // supplied through the shared loader's stub slot).
-const { swarmTaskRows, swarmLeaderView, swarmTeamView, swarmEventRows, swarmStructureView, swarmTelemetryView, swarmModeBadge, measuredCount, isDisplayableSummary } =
-  await import(moduleUrl("swarm-structure-view", { stubs: { "./api-envelope": moduleUrl("api-envelope") } }));
+const {
+  swarmTaskRows,
+  swarmLeaderView,
+  swarmTeamView,
+  swarmEventRows,
+  swarmStructureView,
+  swarmTelemetryView,
+  swarmModeBadge,
+  measuredCount,
+  isDisplayableSummary,
+} = await import(
+  moduleUrl("swarm-structure-view", { stubs: { "./api-envelope": moduleUrl("api-envelope") } })
+);
 
 // ---------------------------------------------------------------------------
 // Fixtures shaped exactly like the live payload
@@ -157,7 +168,9 @@ test("a task carrying only `status` reports no state rather than borrowing it", 
 // ---------------------------------------------------------------------------
 
 test("an unassigned task says unassigned, never the leader's name", () => {
-  const rows = swarmTaskRows({ t: mapTask({ assigned_worker: null, worker_type: "permanent_bot" }) });
+  const rows = swarmTaskRows({
+    t: mapTask({ assigned_worker: null, worker_type: "permanent_bot" }),
+  });
   assert.equal(rows[0].worker, null);
   assert.match(rows[0].workerNote, /unassigned/);
   assert.doesNotMatch(rows[0].workerNote, /architect/);
@@ -381,7 +394,10 @@ test("events sort by sequence, oldest first", () => {
     { event_type: "SWARM_CREATED", sequence: 1 },
     { event_type: "TASK_DISPATCHED", sequence: 3 },
   ]);
-  assert.deepEqual(rows.map((r) => r.sequence), [1, 3, 7]);
+  assert.deepEqual(
+    rows.map((r) => r.sequence),
+    [1, 3, 7],
+  );
   assert.equal(rows[0].eventType, "SWARM_CREATED");
 });
 
@@ -424,8 +440,17 @@ test("the real payload renders three task rows with their real structure", () =>
 test("swarm telemetry displays measured overlap and completion with advisory risk", () => {
   const result = swarmTelemetryView({
     telemetry: {
-      parallelism_realised: { state: "parallel", max_concurrent_observed: 3, tasks_with_intervals: 4 },
-      subtask_completion_ratio: { state: "spurious", tasks_spawned: 5, tasks_with_results: 1, flagged: true },
+      parallelism_realised: {
+        state: "parallel",
+        max_concurrent_observed: 3,
+        tasks_with_intervals: 4,
+      },
+      subtask_completion_ratio: {
+        state: "spurious",
+        tasks_spawned: 5,
+        tasks_with_results: 1,
+        flagged: true,
+      },
       risk_signals: ["spurious_parallelism", "spurious_parallelism"],
     },
   });
@@ -453,7 +478,12 @@ test("unmeasured or missing swarm telemetry stays unknown rather than zero", () 
 
 test("task completion without acceptance criteria is explicitly not verification", () => {
   const [row] = swarmTaskRows({
-    done: mapTask({ state: "completed", acceptance_status: "not_required", acceptance_criteria: [], verification: {} }),
+    done: mapTask({
+      state: "completed",
+      acceptance_status: "not_required",
+      acceptance_criteria: [],
+      verification: {},
+    }),
   });
   assert.equal(row.acceptanceStatus, "not_required");
   assert.equal(row.acceptanceCriteriaCount, 0);
@@ -495,7 +525,12 @@ test("no citation audit and a vacuous pass render no citation note", () => {
   // A resolved verdict citing nothing audited nothing.
   const [vacuous] = swarmTaskRows({
     qa: mapTask({
-      citation_audit: { source: "receipt_citations", citation_resolved: true, no_citation_claims: false, cited: [] },
+      citation_audit: {
+        source: "receipt_citations",
+        citation_resolved: true,
+        no_citation_claims: false,
+        cited: [],
+      },
     }),
   });
   assert.equal(vacuous.citationNote, "");
@@ -503,7 +538,9 @@ test("no citation audit and a vacuous pass render no citation note", () => {
 
 test("a citation verdict without the receipt-citations contract is not rendered", () => {
   const [foreign] = swarmTaskRows({
-    qa: mapTask({ citation_audit: { source: "client_claimed_verification", citation_resolved: true } }),
+    qa: mapTask({
+      citation_audit: { source: "client_claimed_verification", citation_resolved: true },
+    }),
   });
   assert.equal(foreign.citationNote, "");
 });
@@ -511,7 +548,12 @@ test("a citation verdict without the receipt-citations contract is not rendered"
 test("unresolved receipt citations are named, not rounded into a clean result", () => {
   const [unresolved] = swarmTaskRows({
     qa: mapTask({
-      citation_audit: { source: "receipt_citations", citation_resolved: false, no_citation_claims: false, cited: ["r3"] },
+      citation_audit: {
+        source: "receipt_citations",
+        citation_resolved: false,
+        no_citation_claims: false,
+        cited: ["r3"],
+      },
     }),
   });
   assert.match(unresolved.citationNote, /did not resolve to a successful matching call/);
@@ -519,20 +561,32 @@ test("unresolved receipt citations are named, not rounded into a clean result", 
 
 test("task acceptance UI uses only the Gateway's typed verification verdict", () => {
   const [passed] = swarmTaskRows({
-    done: mapTask({ acceptance_status: "passed", acceptance_criteria: [{ kind: "exact_text" }], verification: { verified: true } }),
+    done: mapTask({
+      acceptance_status: "passed",
+      acceptance_criteria: [{ kind: "exact_text" }],
+      verification: { verified: true },
+    }),
   });
   assert.equal(passed.acceptanceCriteriaCount, 1);
   assert.equal(passed.acceptanceVerified, true);
   assert.equal(passed.acceptanceNote, "Gateway acceptance checks passed.");
 
   const [failed] = swarmTaskRows({
-    done: mapTask({ acceptance_status: "failed", acceptance_criteria: [{ kind: "artifact" }], verification: { verified: false } }),
+    done: mapTask({
+      acceptance_status: "failed",
+      acceptance_criteria: [{ kind: "artifact" }],
+      verification: { verified: false },
+    }),
   });
   assert.equal(failed.acceptanceVerified, false);
   assert.equal(failed.acceptanceNote, "Gateway acceptance checks failed.");
 
   const [unknown] = swarmTaskRows({
-    done: mapTask({ acceptance_status: "running", acceptance_criteria: [{ kind: "unsupported" }], verification: {} }),
+    done: mapTask({
+      acceptance_status: "running",
+      acceptance_criteria: [{ kind: "unsupported" }],
+      verification: {},
+    }),
   });
   assert.equal(unknown.acceptanceVerified, null);
   assert.match(unknown.acceptanceNote, /no verification verdict was reported/);
@@ -555,7 +609,10 @@ test("a detail payload that is not an object degrades instead of throwing", () =
 test("a tasks field sent as a list is read as tasks, not discarded", () => {
   const view = swarmStructureView({ tasks: [mapTask(), reduceTask()] }, []);
   assert.equal(view.tasks.length, 2);
-  assert.deepEqual(view.tasks.map((t) => t.taskId), ["task-map-1", "task-reduce"]);
+  assert.deepEqual(
+    view.tasks.map((t) => t.taskId),
+    ["task-map-1", "task-reduce"],
+  );
 });
 
 test("a task with no task_id falls back to its key, not 'undefined'", () => {
@@ -625,11 +682,20 @@ test("the leader route's answer is shown when the metrics block carries no elect
 
 test("a leader route that named no active member is distinguished from a failed read", () => {
   const empty = swarmStructureView({ tasks: {} }, [], { leader: null, error: null });
-  assert.match(empty.leader.note, /no leader election reported by the server; GET \/leader named no active member/);
-  const failed = swarmStructureView({ tasks: {} }, [], { leader: null, error: "gateway unavailable" });
+  assert.match(
+    empty.leader.note,
+    /no leader election reported by the server; GET \/leader named no active member/,
+  );
+  const failed = swarmStructureView({ tasks: {} }, [], {
+    leader: null,
+    error: "gateway unavailable",
+  });
   assert.match(failed.leader.note, /leader could not be read: gateway unavailable/);
   // Not read at all: the election view's own sentence, unchanged.
-  assert.match(swarmStructureView({ tasks: {} }, []).leader.note, /no leader election reported by the server$/);
+  assert.match(
+    swarmStructureView({ tasks: {} }, []).leader.note,
+    /no leader election reported by the server$/,
+  );
 });
 
 test("the election details win when the metrics block does report them", () => {

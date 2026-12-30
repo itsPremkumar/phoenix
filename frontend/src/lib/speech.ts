@@ -49,8 +49,11 @@ function looksLikeTable(line: string): boolean {
   // edges). A separator row is unambiguously noise; ordinary prose containing
   // a pipe is uncommon in a spoken answer, so treating multi-cell rows as
   // table content is the safer/less surprising default.
-  return cells.slice(1, -1).some((cell) => cell.trim().length > 0) &&
-    (cells.filter((cell) => /^:?-{3,}:?$/.test(cell.trim())).length >= 2 || trimmed.replace(/\|/g, "").trim().length > 0);
+  return (
+    cells.slice(1, -1).some((cell) => cell.trim().length > 0) &&
+    (cells.filter((cell) => /^:?-{3,}:?$/.test(cell.trim())).length >= 2 ||
+      trimmed.replace(/\|/g, "").trim().length > 0)
+  );
 }
 
 /** Remove presentation/markup noise while preserving natural link labels. */
@@ -121,9 +124,12 @@ export class SpeechSegmenter {
 
   constructor(options: SpeechSegmenterOptions = {}) {
     this.maxChars = boundedPositive(options.maxChars, MAX_SPEECH_SEGMENT_CHARS);
-    this.minClauseChars = typeof options.minClauseChars === "number" && Number.isFinite(options.minClauseChars) && options.minClauseChars > 0
-      ? Math.max(1, Math.floor(options.minClauseChars))
-      : DEFAULT_MIN_CLAUSE_CHARS;
+    this.minClauseChars =
+      typeof options.minClauseChars === "number" &&
+      Number.isFinite(options.minClauseChars) &&
+      options.minClauseChars > 0
+        ? Math.max(1, Math.floor(options.minClauseChars))
+        : DEFAULT_MIN_CLAUSE_CHARS;
   }
 
   /** Append streamed text and return segments that are safe to speak now. */
@@ -132,7 +138,11 @@ export class SpeechSegmenter {
     this.sourceSnapshot += delta;
     this.rawLine += delta;
     const released: string[] = [];
-    for (let newline = this.rawLine.indexOf("\n"); newline >= 0; newline = this.rawLine.indexOf("\n")) {
+    for (
+      let newline = this.rawLine.indexOf("\n");
+      newline >= 0;
+      newline = this.rawLine.indexOf("\n")
+    ) {
       const line = this.rawLine.slice(0, newline).replace(/\r$/, "");
       this.rawLine = this.rawLine.slice(newline + 1);
       this.consumeLine(line, released);
@@ -158,7 +168,12 @@ export class SpeechSegmenter {
   flush(): string[] {
     const released: string[] = [];
     if (this.rawLine) {
-      if (this.partialRawSeen && !this.inFence && !isFence(this.rawLine) && !looksLikeTable(this.rawLine)) {
+      if (
+        this.partialRawSeen &&
+        !this.inFence &&
+        !isFence(this.rawLine) &&
+        !looksLikeTable(this.rawLine)
+      ) {
         this.pending = normalizeText(`${this.pending} ${this.partialPending}`);
       } else {
         const line = this.rawLine;
@@ -232,12 +247,13 @@ export class SpeechSegmenter {
     const previous = this.partialRawSeen;
     const delta = previous && line.startsWith(previous) ? line.slice(previous.length) : line;
     this.partialRawSeen = line;
-    const joined = previous && line.startsWith(previous)
-      ? `${this.partialPending}${/^[\s\p{P}]/u.test(delta) || !this.partialPending ? "" : " "}${delta}`
-      : `${this.partialPending} ${delta}`;
-    const input = cleanSpeechMarkdown(this.pending
-      ? `${this.pending}${/^[\s\p{P}]/u.test(joined) ? "" : " "}${joined}`
-      : joined);
+    const joined =
+      previous && line.startsWith(previous)
+        ? `${this.partialPending}${/^[\s\p{P}]/u.test(delta) || !this.partialPending ? "" : " "}${delta}`
+        : `${this.partialPending} ${delta}`;
+    const input = cleanSpeechMarkdown(
+      this.pending ? `${this.pending}${/^[\s\p{P}]/u.test(joined) ? "" : " "}${joined}` : joined,
+    );
     if (!input) {
       this.pending = "";
       this.partialPending = "";
@@ -316,7 +332,16 @@ export class SpeechCancelledError extends Error {
 }
 
 export function isSpeechCancellation(error: unknown): boolean {
-  return error instanceof SpeechCancelledError || (typeof DOMException !== "undefined" && error instanceof DOMException && error.name === "AbortError") || (typeof error === "object" && error !== null && "name" in error && (error as { name?: unknown }).name === "AbortError");
+  return (
+    error instanceof SpeechCancelledError ||
+    (typeof DOMException !== "undefined" &&
+      error instanceof DOMException &&
+      error.name === "AbortError") ||
+    (typeof error === "object" &&
+      error !== null &&
+      "name" in error &&
+      (error as { name?: unknown }).name === "AbortError")
+  );
 }
 
 interface SpeechQueueOptions {
@@ -385,7 +410,12 @@ export class SpeechQueue {
     }
     if (this.queue.length >= MAX_SPEECH_QUEUE_TASKS) {
       const stale = this.queue.shift();
-      if (stale) this.settle(stale, "reject", new SpeechCancelledError("Speech queue overflow; stale segment dropped"));
+      if (stale)
+        this.settle(
+          stale,
+          "reject",
+          new SpeechCancelledError("Speech queue overflow; stale segment dropped"),
+        );
     }
     this.queue.push(task);
     void this.drain();
@@ -419,7 +449,8 @@ export class SpeechQueue {
   private settle(task: SpeechTask, kind: "resolve" | "reject", error?: unknown): void {
     if (task.settled) return;
     task.settled = true;
-    if (task.externalSignal && task.externalAbort) task.externalSignal.removeEventListener("abort", task.externalAbort);
+    if (task.externalSignal && task.externalAbort)
+      task.externalSignal.removeEventListener("abort", task.externalAbort);
     if (kind === "resolve") task.resolve();
     else task.reject(error);
   }
@@ -460,7 +491,6 @@ export class SpeechQueue {
 
 // One queue per page/module. Callers still inject the actual local player.
 const speechQueue = new SpeechQueue();
-
 
 export function enqueueSpeech(text: string, options: SpeechEnqueueOptions): Promise<void> {
   return speechQueue.enqueue(text, options);

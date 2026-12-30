@@ -1,19 +1,19 @@
 // Typed client for the local-first Alpha peer network.
 // The UI never invents peer state: every list, status, and delivery receipt is
 // read from the Gateway, and failed requests reject with its detail.
-import { get, send, asList, pick } from "./http";
+
 // Local `record()` semantics were "a nested object, or {}" — the canonical
 // `objectOr`. (api-envelope's own `record` returns null instead; not this.)
 import { objectOr as record, text } from "./api-envelope";
-import { fieldStr as str, fieldNullableStr as nullableStr, fieldNumOrNull as numOrNull } from "./coerce";
+import {
+  fieldNullableStr as nullableStr,
+  fieldNumOrNull as numOrNull,
+  fieldStr as str,
+} from "./coerce";
+import { asList, get, pick, send } from "./http";
 
 export type PeerConversationMode =
-  | "direct"
-  | "one_to_many"
-  | "many_to_one"
-  | "many_to_many"
-  | "broadcast"
-  | "inbox";
+  "direct" | "one_to_many" | "many_to_one" | "many_to_many" | "broadcast" | "inbox";
 
 export interface PeerNetworkStatus {
   enabled: boolean;
@@ -42,7 +42,6 @@ export interface Peer {
   paired_at: string | null;
   card: Record<string, unknown>;
 }
-
 
 /** The pairing row embedded in a peer detail (`phoenix_peer_pairing`). */
 interface PeerPairing {
@@ -159,8 +158,6 @@ export interface PeerMessage {
   deliveries: PeerDelivery[];
 }
 
-
-
 function nullableRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -243,8 +240,6 @@ function toConversation(raw: Record<string, unknown>): PeerConversation {
   };
 }
 
-
-
 function toDelivery(raw: Record<string, unknown>): PeerDelivery {
   return {
     recipient_id: str(raw, "recipient_id"),
@@ -274,7 +269,9 @@ function toMessage(raw: Record<string, unknown>): PeerMessage {
     delivered_at: nullableStr(raw, "delivered_at"),
     read_at: nullableStr(raw, "read_at"),
     delivery_error: nullableStr(raw, "delivery_error"),
-    deliveries: asList(raw["deliveries"], ["deliveries"]).map((item) => toDelivery(item as Record<string, unknown>)),
+    deliveries: asList(raw["deliveries"], ["deliveries"]).map((item) =>
+      toDelivery(item as Record<string, unknown>),
+    ),
   };
 }
 
@@ -288,7 +285,9 @@ function statusFrom(raw: Record<string, unknown>): PeerNetworkStatus {
     pairing_code: nullableStr(raw, "pairing_code"),
     limits: Object.fromEntries(
       Object.entries(record(raw["limits"])).flatMap(([key, value]) =>
-        typeof value === "number" && Number.isFinite(value) ? [[key, value] as [string, number]] : [],
+        typeof value === "number" && Number.isFinite(value)
+          ? [[key, value] as [string, number]]
+          : [],
       ),
     ),
   };
@@ -316,7 +315,11 @@ export async function publishPeerCardToGitHub(): Promise<void> {
   await send<Record<string, unknown>>("/peer-network/github/publish", "POST", {});
 }
 
-export async function pairPeer(body: { endpoint: string; pairing_code: string; expected_agent_id?: string | null }): Promise<Peer> {
+export async function pairPeer(body: {
+  endpoint: string;
+  pairing_code: string;
+  expected_agent_id?: string | null;
+}): Promise<Peer> {
   const response = await send<Record<string, unknown>>("/peer-network/pair", "POST", {
     endpoint: body.endpoint,
     pairing_code: body.pairing_code,
@@ -333,7 +336,9 @@ export async function rotatePairingCode(): Promise<string> {
 }
 
 export async function fetchPeer(agentId: string): Promise<PeerDetail> {
-  const response = await get<Record<string, unknown>>(`/peer-network/peers/${encodeURIComponent(agentId)}`);
+  const response = await get<Record<string, unknown>>(
+    `/peer-network/peers/${encodeURIComponent(agentId)}`,
+  );
   return {
     peer_id: str(response, "peer_id"),
     pairing: toPairing(nullableRecord(response["pairing"])),
@@ -342,8 +347,15 @@ export async function fetchPeer(agentId: string): Promise<PeerDetail> {
   };
 }
 
-export async function setPeerAutoReply(agentId: string, enabled: boolean): Promise<PeerAutoReplyState> {
-  const response = await send<Record<string, unknown>>(`/peer-network/peers/${encodeURIComponent(agentId)}/auto-reply`, "PATCH", { enabled });
+export async function setPeerAutoReply(
+  agentId: string,
+  enabled: boolean,
+): Promise<PeerAutoReplyState> {
+  const response = await send<Record<string, unknown>>(
+    `/peer-network/peers/${encodeURIComponent(agentId)}/auto-reply`,
+    "PATCH",
+    { enabled },
+  );
   // The route answers a ledger record `{id, collection, state, version, body, ...}`:
   // the policy lives in `body`, and there is no peer wrapper to read.
   const state = toAutoReplyState(nullableRecord(response["body"]));
@@ -358,7 +370,9 @@ export async function setPeerAutoReply(agentId: string, enabled: boolean): Promi
  * code and is safe to post anywhere — the UI offers both and labels which one
  * was copied rather than leaving the operator to guess from the string.
  */
-export async function buildInvite(options: { includeSecret?: boolean; ttlSeconds?: number } = {}): Promise<PeerInvite> {
+export async function buildInvite(
+  options: { includeSecret?: boolean; ttlSeconds?: number } = {},
+): Promise<PeerInvite> {
   const query = new URLSearchParams();
   query.set("include_secret", String(options.includeSecret ?? true));
   if (options.ttlSeconds !== undefined) query.set("ttl_seconds", String(options.ttlSeconds));
@@ -368,22 +382,35 @@ export async function buildInvite(options: { includeSecret?: boolean; ttlSeconds
     invite: str(body, "invite"),
     includes_pairing_code: body["includes_pairing_code"] === true,
     single_use: body["single_use"] === true,
-    epoch: typeof body["epoch"] === "number" && Number.isFinite(body["epoch"]) ? body["epoch"] : null,
-    expires_at: typeof body["expires_at"] === "number" && Number.isFinite(body["expires_at"]) ? body["expires_at"] : null,
+    epoch:
+      typeof body["epoch"] === "number" && Number.isFinite(body["epoch"]) ? body["epoch"] : null,
+    expires_at:
+      typeof body["expires_at"] === "number" && Number.isFinite(body["expires_at"])
+        ? body["expires_at"]
+        : null,
     summary: {
       agent_id: str(summary, "agent_id"),
       name: nullableStr(summary, "name"),
       url: str(summary, "url"),
       websocket_url: nullableStr(summary, "websocket_url"),
-      expires_at: typeof summary["expires_at"] === "number" && Number.isFinite(summary["expires_at"]) ? summary["expires_at"] : null,
-      epoch: typeof summary["epoch"] === "number" && Number.isFinite(summary["epoch"]) ? summary["epoch"] : null,
+      expires_at:
+        typeof summary["expires_at"] === "number" && Number.isFinite(summary["expires_at"])
+          ? summary["expires_at"]
+          : null,
+      epoch:
+        typeof summary["epoch"] === "number" && Number.isFinite(summary["epoch"])
+          ? summary["epoch"]
+          : null,
       has_pairing_code: summary["has_pairing_code"] === true,
     },
     note: str(body, "note"),
   };
 }
 
-export async function redeemInvite(invite: string, expectedAgentId?: string | null): Promise<RedeemInviteResult> {
+export async function redeemInvite(
+  invite: string,
+  expectedAgentId?: string | null,
+): Promise<RedeemInviteResult> {
   const body = await send<Record<string, unknown>>("/peer-network/invite/redeem", "POST", {
     invite,
     expected_agent_id: expectedAgentId ?? null,
@@ -393,14 +420,22 @@ export async function redeemInvite(invite: string, expectedAgentId?: string | nu
     agent_id: str(body, "agent_id"),
     name: nullableStr(body, "name"),
     url: str(body, "url"),
-    epoch: typeof body["epoch"] === "number" && Number.isFinite(body["epoch"]) ? body["epoch"] : null,
+    epoch:
+      typeof body["epoch"] === "number" && Number.isFinite(body["epoch"]) ? body["epoch"] : null,
     note: str(body, "note"),
     peer: Object.keys(peer).length > 0 ? toPeer(peer) : null,
   };
 }
 
-export async function setPeerTrust(agentId: string, trust: "discovered" | "blocked"): Promise<PeerTrustState> {
-  const response = await send<Record<string, unknown>>(`/peer-network/peers/${encodeURIComponent(agentId)}/trust`, "PATCH", { trust });
+export async function setPeerTrust(
+  agentId: string,
+  trust: "discovered" | "blocked",
+): Promise<PeerTrustState> {
+  const response = await send<Record<string, unknown>>(
+    `/peer-network/peers/${encodeURIComponent(agentId)}/trust`,
+    "PATCH",
+    { trust },
+  );
   // Same ledger-record envelope as auto-reply: the trust body is under `body`.
   const state = toTrustState(nullableRecord(response["body"]));
   if (!state) throw new Error("Gateway did not return the trust record for this peer");
@@ -409,7 +444,9 @@ export async function setPeerTrust(agentId: string, trust: "discovered" | "block
 
 export async function listPeerConversations(): Promise<PeerConversation[]> {
   const body = await get<Record<string, unknown>>("/peer-network/conversations");
-  return asList(body, ["conversations"]).map((raw) => toConversation(raw as Record<string, unknown>));
+  return asList(body, ["conversations"]).map((raw) =>
+    toConversation(raw as Record<string, unknown>),
+  );
 }
 
 export async function createPeerConversation(body: {
@@ -427,9 +464,14 @@ export async function createPeerConversation(body: {
   return toConversation(response);
 }
 
-export async function listPeerMessages(conversationId: string, limit = 200): Promise<PeerMessage[]> {
+export async function listPeerMessages(
+  conversationId: string,
+  limit = 200,
+): Promise<PeerMessage[]> {
   const bounded = Math.max(1, Math.min(limit, 1000));
-  const body = await get<Record<string, unknown>>(`/peer-network/conversations/${encodeURIComponent(conversationId)}/messages?limit=${bounded}`);
+  const body = await get<Record<string, unknown>>(
+    `/peer-network/conversations/${encodeURIComponent(conversationId)}/messages?limit=${bounded}`,
+  );
   return asList(body, ["messages"]).map((raw) => toMessage(raw as Record<string, unknown>));
 }
 
@@ -459,6 +501,10 @@ export async function sendPeerMessage(body: {
 }
 
 export async function markPeerMessageRead(messageId: string): Promise<PeerMessage> {
-  const response = await send<Record<string, unknown>>(`/peer-network/messages/${encodeURIComponent(messageId)}/read`, "POST", {});
+  const response = await send<Record<string, unknown>>(
+    `/peer-network/messages/${encodeURIComponent(messageId)}/read`,
+    "POST",
+    {},
+  );
   return toMessage(record(response["message"]));
 }

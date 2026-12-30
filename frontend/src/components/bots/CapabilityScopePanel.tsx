@@ -1,15 +1,15 @@
 "use client";
 
-import { useState } from "react";
 import { AlertTriangle, Loader2, Save } from "lucide-react";
+import { useState } from "react";
 
 import { Btn, inputCls } from "@/components/ui";
 import {
   CapabilityRefusalError,
+  type CapabilityScope,
   capabilityChangeLine,
   capabilityStanding,
   rescopeBotCapabilities,
-  type CapabilityScope,
 } from "@/lib/bot-capabilities";
 import type { DetailState } from "@/lib/bot-detail";
 import { errMsg } from "@/lib/http";
@@ -47,7 +47,13 @@ export function readSaveAnswer(answer: CapabilityScope, requested: string[]): Sa
  * grant the route echoed back. An accepted-but-unconfirmed answer says so
  * instead, and a stored grant that differs from the request is a warning.
  */
-export function SaveAnswerNotice({ answer, requested }: { answer: CapabilityScope; requested: string[] }) {
+export function SaveAnswerNotice({
+  answer,
+  requested,
+}: {
+  answer: CapabilityScope;
+  requested: string[];
+}) {
   const reading = readSaveAnswer(answer, requested);
   if (reading.kind === "changed") {
     return (
@@ -61,23 +67,26 @@ export function SaveAnswerNotice({ answer, requested }: { answer: CapabilityScop
     return (
       <Notice tone="good">
         <span className="font-medium">Saved.</span> The Gateway stored:{" "}
-        <span className="font-mono">{reading.grant.length ? reading.grant.join(", ") : "none"}</span>.
+        <span className="font-mono">
+          {reading.grant.length ? reading.grant.join(", ") : "none"}
+        </span>
+        .
       </Notice>
     );
   }
   if (reading.kind === "mismatch") {
     return (
       <Notice tone="warn">
-        <span className="font-medium">The Gateway stored a different grant than requested.</span> Requested:{" "}
-        <span className="font-mono">{reading.requested.join(", ") || "none"}</span>; stored:{" "}
-        <span className="font-mono">{reading.stored.join(", ") || "none"}</span>.
+        <span className="font-medium">The Gateway stored a different grant than requested.</span>{" "}
+        Requested: <span className="font-mono">{reading.requested.join(", ") || "none"}</span>;
+        stored: <span className="font-mono">{reading.stored.join(", ") || "none"}</span>.
       </Notice>
     );
   }
   return (
     <Notice tone="warn">
-      <span className="font-medium">The save answer did not report the stored grant.</span> Re-read this section to
-      confirm what the Gateway kept.
+      <span className="font-medium">The save answer did not report the stored grant.</span> Re-read
+      this section to confirm what the Gateway kept.
     </Notice>
   );
 }
@@ -140,11 +149,7 @@ export function CapabilityScopePanel({
     );
   }
   if (state.state !== "ok") {
-    return (
-      <output className="block text-sm text-muted-foreground">
-        Loading…
-      </output>
-    );
+    return <output className="block text-sm text-muted-foreground">Loading…</output>;
   }
 
   const scope = state.value;
@@ -161,7 +166,11 @@ export function CapabilityScopePanel({
     setLastRequest(null);
     setFailure(null);
     setReloadError(null);
-    setDraft(selected.includes(capability) ? selected.filter((c) => c !== capability) : [...selected, capability]);
+    setDraft(
+      selected.includes(capability)
+        ? selected.filter((c) => c !== capability)
+        : [...selected, capability],
+    );
   };
 
   const save = async () => {
@@ -201,25 +210,31 @@ export function CapabilityScopePanel({
       <div>
         <p className="mb-1.5 text-xs text-muted-foreground">Effective grant</p>
         {scope.effective === null ? (
-          <p className="text-sm text-muted-foreground italic">The Gateway sent no grant — which is not an empty one.</p>
+          <p className="text-sm text-muted-foreground italic">
+            The Gateway sent no grant — which is not an empty one.
+          </p>
         ) : (
-          <TagList items={scope.effective} empty="No capabilities admitted — no capability-gated work can be assigned." />
+          <TagList
+            items={scope.effective}
+            empty="No capabilities admitted — no capability-gated work can be assigned."
+          />
         )}
       </div>
 
       {(scope.denied?.length ?? 0) > 0 && (
         <Notice tone="warn">
           <span className="font-medium">Denied by the live ceiling:</span>{" "}
-          <span className="font-mono">{scope.denied?.join(", ")}</span>. They stay on the profile as requested — a
-          raised ceiling admits them again, and dispatch already refuses work that needs them.
+          <span className="font-mono">{scope.denied?.join(", ")}</span>. They stay on the profile as
+          requested — a raised ceiling admits them again, and dispatch already refuses work that
+          needs them.
         </Notice>
       )}
 
       {(scope.demoted?.length ?? 0) > 0 && (
         <Notice tone="warn">
           <span className="font-medium">Demoted when the ceiling tightened:</span>{" "}
-          <span className="font-mono">{scope.demoted?.join(", ")}</span>. The demotion is recorded on the profile, not
-          silently dropped.
+          <span className="font-mono">{scope.demoted?.join(", ")}</span>. The demotion is recorded
+          on the profile, not silently dropped.
         </Notice>
       )}
 
@@ -228,7 +243,11 @@ export function CapabilityScopePanel({
           {scope.ceiling && (
             <Row
               label="Ceiling"
-              value={scope.ceiling.max_capability_rank != null ? `rank ≤ ${scope.ceiling.max_capability_rank}` : null}
+              value={
+                scope.ceiling.max_capability_rank != null
+                  ? `rank ≤ ${scope.ceiling.max_capability_rank}`
+                  : null
+              }
             />
           )}
           {scope.ceiling?.source && <Row label="Ceiling source" value={scope.ceiling.source} />}
@@ -237,8 +256,8 @@ export function CapabilityScopePanel({
         </div>
       ) : (
         <p className="text-xs italic text-muted-foreground">
-          This Gateway reported no ceiling, epoch or version for the grant, so none is shown here. The save below is
-          a plain bot-profile patch.
+          This Gateway reported no ceiling, epoch or version for the grant, so none is shown here.
+          The save below is a plain bot-profile patch.
         </p>
       )}
 
@@ -261,7 +280,9 @@ export function CapabilityScopePanel({
         </p>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {scope.known.length === 0 && (
-            <p className="text-xs italic text-muted-foreground">The Gateway sent no capability catalog.</p>
+            <p className="text-xs italic text-muted-foreground">
+              The Gateway sent no capability catalog.
+            </p>
           )}
           {scope.known.map((entry) => {
             const standing = capabilityStanding(entry, scope.ceiling);
@@ -312,7 +333,8 @@ export function CapabilityScopePanel({
           </Btn>
           {dirty && !saving && (
             <span className="text-xs text-muted-foreground">
-              {selected.length} pick{selected.length === 1 ? "" : "s"} will replace the stored grant.
+              {selected.length} pick{selected.length === 1 ? "" : "s"} will replace the stored
+              grant.
             </span>
           )}
         </div>
@@ -326,7 +348,9 @@ export function CapabilityScopePanel({
               ? "The grant was refused. Nothing was written."
               : "The save did not complete cleanly. The write may or may not have been applied."}
           </p>
-          {failure.message && <p className="mt-1 text-xs text-muted-foreground">{failure.message}</p>}
+          {failure.message && (
+            <p className="mt-1 text-xs text-muted-foreground">{failure.message}</p>
+          )}
           {failure.violations.length > 0 ? (
             <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
               {failure.violations.map((violation) => (
@@ -340,7 +364,9 @@ export function CapabilityScopePanel({
               The Gateway returned no violation list; its message above is the whole answer.
             </p>
           ) : (
-            <p className="mt-1 text-xs text-muted-foreground">Re-read this section before retrying.</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Re-read this section before retrying.
+            </p>
           )}
         </div>
       )}
@@ -349,20 +375,26 @@ export function CapabilityScopePanel({
 
       {reloadError && (
         <Notice tone="warn">
-          <span className="font-medium">The page could not be re-read after the save.</span> {reloadError}
+          <span className="font-medium">The page could not be re-read after the save.</span>{" "}
+          {reloadError}
         </Notice>
       )}
 
       <div>
         <p className="mb-1 text-xs text-muted-foreground">
-          Declared surface <span className="opacity-70">(read-only here — each line says where it bites)</span>
+          Declared surface{" "}
+          <span className="opacity-70">(read-only here — each line says where it bites)</span>
         </p>
         <DeclaredLine
           label="Toolsets"
           value={declaredList(scope.declared?.toolsets)}
           enforcement={scope.enforcement["toolsets"]}
         />
-        <DeclaredLine label="Skills" value={declaredList(scope.declared?.skills)} enforcement={scope.enforcement["skills"]} />
+        <DeclaredLine
+          label="Skills"
+          value={declaredList(scope.declared?.skills)}
+          enforcement={scope.enforcement["skills"]}
+        />
         <DeclaredLine
           label="MCP servers"
           value={declaredList(scope.declared?.mcp_servers)}
@@ -373,7 +405,11 @@ export function CapabilityScopePanel({
           value={scope.declared?.memory_scope ?? null}
           enforcement={scope.enforcement["memory_scope"]}
         />
-        <DeclaredLine label="Model" value={scope.declared?.model ?? null} enforcement={scope.enforcement["model"]} />
+        <DeclaredLine
+          label="Model"
+          value={scope.declared?.model ?? null}
+          enforcement={scope.enforcement["model"]}
+        />
       </div>
     </div>
   );
@@ -385,12 +421,22 @@ function declaredList(items: string[] | null | undefined): string | null {
   return items.length ? items.join(", ") : "None declared.";
 }
 
-function DeclaredLine({ label, value, enforcement }: { label: string; value: string | null; enforcement?: string | undefined }) {
+function DeclaredLine({
+  label,
+  value,
+  enforcement,
+}: {
+  label: string;
+  value: string | null;
+  enforcement?: string | undefined;
+}) {
   return (
     <div className="border-b border-border/40 py-1.5 last:border-0">
       <div className="flex items-start justify-between gap-4">
         <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
-        <span className={`text-right text-xs break-words font-mono ${value ? "text-foreground" : "text-muted-foreground italic"}`}>
+        <span
+          className={`text-right text-xs break-words font-mono ${value ? "text-foreground" : "text-muted-foreground italic"}`}
+        >
           {value || "not reported"}
         </span>
       </div>

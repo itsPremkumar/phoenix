@@ -1,27 +1,40 @@
 "use client";
 
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { Network, Play, Send } from "lucide-react";
 import { useCallback, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { StateBoundary } from "@/components/patterns";
+import { OpsCard, type ReadErrorMap, rowStamp, swarmActions } from "@/components/teamops/shared";
+import { Badge, Btn, EmptyState, ErrorBox, Field, inputCls, SkeletonList } from "@/components/ui";
+import { errMsg } from "@/lib/http";
 import {
-  createSwarm, swarmAction, swarmMessages, publishSwarmMessage, SWARM_MESSAGE_WINDOW,
-  swarmProgress, swarmProgressLabel, isRestartRecoverable,
-  swarmDetails, swarmEvents, swarmMetrics, swarmLeader,
-  type Swarm, type SwarmAction, type SwarmMessage, type SwarmCostProjection, type WorkerFleet,
-} from "@/lib/teamops";
-import {
+  type SwarmStructureView,
+  swarmModeBadge,
   swarmStructureView,
   swarmTelemetryView,
-  swarmModeBadge,
-  type SwarmStructureView,
 } from "@/lib/swarm-structure-view";
-import { swarmProgressView } from "@/lib/teamops-progress";
 import { fetchRunTasks, type RunTasksProjection } from "@/lib/tasks";
-import { Badge, Btn, EmptyState, ErrorBox, Field, SkeletonList, inputCls } from "@/components/ui";
-import { StateBoundary } from "@/components/patterns";
-import { OpsCard, rowStamp, swarmActions, type ReadErrorMap } from "@/components/teamops/shared";
-import { errMsg } from "@/lib/http";
+import {
+  createSwarm,
+  isRestartRecoverable,
+  publishSwarmMessage,
+  SWARM_MESSAGE_WINDOW,
+  type Swarm,
+  type SwarmAction,
+  type SwarmCostProjection,
+  type SwarmMessage,
+  swarmAction,
+  swarmDetails,
+  swarmEvents,
+  swarmLeader,
+  swarmMessages,
+  swarmMetrics,
+  swarmProgress,
+  swarmProgressLabel,
+  type WorkerFleet,
+} from "@/lib/teamops";
+import { swarmProgressView } from "@/lib/teamops-progress";
 import { absoluteStamp } from "@/lib/time";
-import { Play, Network, Send } from "lucide-react";
 
 /** The Swarms subtab: plan creation, the swarm list, and each swarm's
  * structure panel and blackboard. */
@@ -39,7 +52,10 @@ export function SwarmsPanel(props: {
   const [swarmItemsInput, setSwarmItemsInput] = useState("");
   const [swarmMode, setSwarmMode] = useState("auto");
   const [swarmConcurrency, setSwarmConcurrency] = useState(4);
-  const [lastSwarmProjection, setLastSwarmProjection] = useState<{ goal: string; projection: SwarmCostProjection | null } | null>(null);
+  const [lastSwarmProjection, setLastSwarmProjection] = useState<{
+    goal: string;
+    projection: SwarmCostProjection | null;
+  } | null>(null);
   const [openSwarmBoard, setOpenSwarmBoard] = useState<string | null>(null);
   /**
    * Which swarm's structure panel is open.
@@ -68,7 +84,10 @@ export function SwarmsPanel(props: {
   const submitSwarmPlan = () => {
     const goal = swarmObjective.trim();
     if (!goal) return;
-    const items = swarmItemsInput.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+    const items = swarmItemsInput
+      .split(/\r?\n/)
+      .map((item) => item.trim())
+      .filter(Boolean);
     if (items.length > 1000) {
       setError("A swarm can contain at most 1,000 work items.");
       return;
@@ -94,7 +113,11 @@ export function SwarmsPanel(props: {
    * its real state and the control usable again — the busy flag is a UI lock,
    * not a claim that anything succeeded.
    */
-  const runSwarmAction = async (id: string, action: SwarmAction, body: Record<string, unknown> = {}) => {
+  const runSwarmAction = async (
+    id: string,
+    action: SwarmAction,
+    body: Record<string, unknown> = {},
+  ) => {
     if (busySwarm) return;
     setBusySwarm(id);
     setError(null);
@@ -109,87 +132,176 @@ export function SwarmsPanel(props: {
   };
 
   return (
-        <div role="tabpanel" aria-label="Swarms" className="space-y-3 focus-visible:outline-none">
-          <div className="rounded-2xl border border-border/60 bg-card p-4">
-            <Field label="Create a swarm plan" hint="Create a bounded DAG, then run it explicitly when you are ready.">
-              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
-                <input value={swarmObjective} onChange={(e) => setSwarmObjective(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void submitSwarmPlan(); }} placeholder="Objective…" className={inputCls} aria-label="Swarm objective" />
-                <label className="sr-only" htmlFor="swarm-mode">Swarm coordination mode</label>
-                <select id="swarm-mode" aria-label="Swarm coordination mode" title="Choose the swarm topology; Auto routes from the goal and task graph" value={swarmMode} onChange={(event) => setSwarmMode(event.target.value)} className={inputCls}>
-                  {SWARM_MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-                <label className="sr-only" htmlFor="swarm-concurrency">Maximum concurrent swarm tasks</label>
-                <input id="swarm-concurrency" type="number" min={1} max={16} value={swarmConcurrency} aria-label="Maximum concurrent swarm tasks; current server ceiling is 16" title="Requested active task ceiling. The current Phoenix storage contract caps each swarm at 16 concurrent tasks; graph width, provider capacity and budget may lower actual parallelism." onChange={(event) => { const value = Number(event.target.value); if (Number.isInteger(value) && value >= 1 && value <= 16) setSwarmConcurrency(value); }} className={inputCls} />
-                <Btn onClick={() => void submitSwarmPlan()} disabled={!swarmObjective.trim()}>
-                  <Play className="size-3.5" /> Create plan
-                </Btn>
-              </div>
-              <details className="mt-2 text-xs text-muted-foreground">
-                <summary className="cursor-pointer">Optional fan-out work items</summary>
-                <label className="mt-2 block" htmlFor="swarm-items">Add one independent work item per line (up to 1,000). Map–Reduce creates a gather task after the workers.</label>
-                <textarea id="swarm-items" value={swarmItemsInput} onChange={(event) => setSwarmItemsInput(event.target.value)} rows={4} maxLength={1_000_000} placeholder="Item 1\nItem 2\nItem 3" className={`${inputCls} mt-1 w-full font-mono`} />
-                <p>{swarmItemsInput.split(/\r?\n/).map((item) => item.trim()).filter(Boolean).length} / 1,000 work items · Requested concurrency is a ceiling; task graph width, runtime/provider limits and budget determine actual parallelism.</p>
-              </details>
-              {lastSwarmProjection && (
-                <div className="mt-3 rounded-lg border border-border/60 bg-muted/30 p-3 text-xs" aria-live="polite">
-                  <p className="font-semibold">Pre-run estimate · {lastSwarmProjection.goal}</p>
-                  {lastSwarmProjection.projection ? (
-                    <>
-                      <p className="mt-1 text-muted-foreground">
-                        Predicted critical path {lastSwarmProjection.projection.projected_wall_seconds.toFixed(1)}s
-                        {lastSwarmProjection.projection.wall_budget_seconds === null
-                          ? " · no wall-clock ceiling was set"
-                          : ` · ${lastSwarmProjection.projection.wall_budget_seconds.toFixed(1)}s wall-clock ceiling`}
-                        {lastSwarmProjection.projection.estimated_speedup === null
-                          ? " · speedup not reported"
-                          : ` · estimated speedup ${lastSwarmProjection.projection.estimated_speedup.toFixed(2)}×`}
-                      </p>
-                      <p className="mt-1 text-muted-foreground">
-                        Tokens {lastSwarmProjection.projection.projected_tokens ?? "not estimated"}
-                        {" · "}
-                        Tool calls {lastSwarmProjection.projection.projected_tool_calls ?? "not estimated"}
-                        {" · "}
-                        {lastSwarmProjection.projection.estimate_method}
-                      </p>
-                    </>
-                  ) : (
-                    <p className="mt-1 text-agent-status-attention">The Gateway did not return a pre-run cost projection.</p>
-                  )}
-                </div>
-              )}
-            </Field>
+    <div role="tabpanel" aria-label="Swarms" className="space-y-3 focus-visible:outline-none">
+      <div className="rounded-2xl border border-border/60 bg-card p-4">
+        <Field
+          label="Create a swarm plan"
+          hint="Create a bounded DAG, then run it explicitly when you are ready."
+        >
+          <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
+            <input
+              value={swarmObjective}
+              onChange={(e) => setSwarmObjective(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void submitSwarmPlan();
+              }}
+              placeholder="Objective…"
+              className={inputCls}
+              aria-label="Swarm objective"
+            />
+            <label className="sr-only" htmlFor="swarm-mode">
+              Swarm coordination mode
+            </label>
+            <select
+              id="swarm-mode"
+              aria-label="Swarm coordination mode"
+              title="Choose the swarm topology; Auto routes from the goal and task graph"
+              value={swarmMode}
+              onChange={(event) => setSwarmMode(event.target.value)}
+              className={inputCls}
+            >
+              {SWARM_MODES.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <label className="sr-only" htmlFor="swarm-concurrency">
+              Maximum concurrent swarm tasks
+            </label>
+            <input
+              id="swarm-concurrency"
+              type="number"
+              min={1}
+              max={16}
+              value={swarmConcurrency}
+              aria-label="Maximum concurrent swarm tasks; current server ceiling is 16"
+              title="Requested active task ceiling. The current Phoenix storage contract caps each swarm at 16 concurrent tasks; graph width, provider capacity and budget may lower actual parallelism."
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                if (Number.isInteger(value) && value >= 1 && value <= 16)
+                  setSwarmConcurrency(value);
+              }}
+              className={inputCls}
+            />
+            <Btn onClick={() => void submitSwarmPlan()} disabled={!swarmObjective.trim()}>
+              <Play className="size-3.5" /> Create plan
+            </Btn>
           </div>
-          <OpsCard id="teamops-swarm-list" title="Swarm plans" description="Each plan keeps its own lifecycle, structure panel and blackboard." icon={<Network className="size-4" />}>
-          {loading ? (
-            <SkeletonList rows={3} />
-          ) : readErrors.swarms ? (
-            <ErrorBox message={`Swarms could not be read — this is a fetch failure, not an empty swarm list. (${readErrors.swarms})`} onRetry={() => void load()} />
-          ) : swarms.length === 0 ? (
-            <EmptyState title="No swarms" hint="Create a bounded plan above, then run it when ready." />
-          ) : (
-            swarms.map((s) => {
-              const p = swarmProgress(s.progress);
-              const progress = swarmProgressView(s.progress);
-              // "several agents working at the same time" is the whole point of
-              // this surface, so a lifecycle press is disabled for the round
-              // trip. `run-async` and `step` are the two that are not
-              // idempotent: a second press inside the request window starts a
-              // second background runner / advances the DAG a second tick.
-              // The guard allows one request at a time, so every swarm's verbs
-              // are locked while one is in flight; only the acting one says so.
-              const busy = busySwarm === s.id;
-              const locked = busySwarm !== null;
-              return (
+          <details className="mt-2 text-xs text-muted-foreground">
+            <summary className="cursor-pointer">Optional fan-out work items</summary>
+            <label className="mt-2 block" htmlFor="swarm-items">
+              Add one independent work item per line (up to 1,000). Map–Reduce creates a gather task
+              after the workers.
+            </label>
+            <textarea
+              id="swarm-items"
+              value={swarmItemsInput}
+              onChange={(event) => setSwarmItemsInput(event.target.value)}
+              rows={4}
+              maxLength={1_000_000}
+              placeholder="Item 1\nItem 2\nItem 3"
+              className={`${inputCls} mt-1 w-full font-mono`}
+            />
+            <p>
+              {
+                swarmItemsInput
+                  .split(/\r?\n/)
+                  .map((item) => item.trim())
+                  .filter(Boolean).length
+              }{" "}
+              / 1,000 work items · Requested concurrency is a ceiling; task graph width,
+              runtime/provider limits and budget determine actual parallelism.
+            </p>
+          </details>
+          {lastSwarmProjection && (
+            <div
+              className="mt-3 rounded-lg border border-border/60 bg-muted/30 p-3 text-xs"
+              aria-live="polite"
+            >
+              <p className="font-semibold">Pre-run estimate · {lastSwarmProjection.goal}</p>
+              {lastSwarmProjection.projection ? (
+                <>
+                  <p className="mt-1 text-muted-foreground">
+                    Predicted critical path{" "}
+                    {lastSwarmProjection.projection.projected_wall_seconds.toFixed(1)}s
+                    {lastSwarmProjection.projection.wall_budget_seconds === null
+                      ? " · no wall-clock ceiling was set"
+                      : ` · ${lastSwarmProjection.projection.wall_budget_seconds.toFixed(1)}s wall-clock ceiling`}
+                    {lastSwarmProjection.projection.estimated_speedup === null
+                      ? " · speedup not reported"
+                      : ` · estimated speedup ${lastSwarmProjection.projection.estimated_speedup.toFixed(2)}×`}
+                  </p>
+                  <p className="mt-1 text-muted-foreground">
+                    Tokens {lastSwarmProjection.projection.projected_tokens ?? "not estimated"}
+                    {" · "}
+                    Tool calls{" "}
+                    {lastSwarmProjection.projection.projected_tool_calls ?? "not estimated"}
+                    {" · "}
+                    {lastSwarmProjection.projection.estimate_method}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-1 text-agent-status-attention">
+                  The Gateway did not return a pre-run cost projection.
+                </p>
+              )}
+            </div>
+          )}
+        </Field>
+      </div>
+      <OpsCard
+        id="teamops-swarm-list"
+        title="Swarm plans"
+        description="Each plan keeps its own lifecycle, structure panel and blackboard."
+        icon={<Network className="size-4" />}
+      >
+        {loading ? (
+          <SkeletonList rows={3} />
+        ) : readErrors.swarms ? (
+          <ErrorBox
+            message={`Swarms could not be read — this is a fetch failure, not an empty swarm list. (${readErrors.swarms})`}
+            onRetry={() => void load()}
+          />
+        ) : swarms.length === 0 ? (
+          <EmptyState
+            title="No swarms"
+            hint="Create a bounded plan above, then run it when ready."
+          />
+        ) : (
+          swarms.map((s) => {
+            const p = swarmProgress(s.progress);
+            const progress = swarmProgressView(s.progress);
+            // "several agents working at the same time" is the whole point of
+            // this surface, so a lifecycle press is disabled for the round
+            // trip. `run-async` and `step` are the two that are not
+            // idempotent: a second press inside the request window starts a
+            // second background runner / advances the DAG a second tick.
+            // The guard allows one request at a time, so every swarm's verbs
+            // are locked while one is in flight; only the acting one says so.
+            const busy = busySwarm === s.id;
+            const locked = busySwarm !== null;
+            return (
               <div key={s.id} className="rounded-xl border border-border/60 bg-card px-4 py-2.5">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-xs font-mono flex-1 min-w-32 break-all" title={s.id || undefined}>
+                  <p
+                    className="text-xs font-mono flex-1 min-w-32 break-all"
+                    title={s.id || undefined}
+                  >
                     {s.id ? s.id : "id not reported by the server"}
                   </p>
-                  <Badge tone={s.status === "running" ? "blue" : "gray"}>{s.status || "status not reported"}</Badge>{s.mode && <Badge tone="gray">{s.mode}</Badge>}
+                  <Badge tone={s.status === "running" ? "blue" : "gray"}>
+                    {s.status || "status not reported"}
+                  </Badge>
+                  {s.mode && <Badge tone="gray">{s.mode}</Badge>}
                 </div>
-                {s.objective
-                  ? <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{s.objective}</p>
-                  : <p className="text-xs text-muted-foreground mt-1">Objective not reported by the server.</p>}
+                {s.objective ? (
+                  <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{s.objective}</p>
+                ) : (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Objective not reported by the server.
+                  </p>
+                )}
                 <p className="mt-1 text-xs text-muted-foreground">
                   Configured task concurrency ceiling: {s.maxConcurrency ?? "not reported"}
                   {" · "}Roster limit: {s.memberLimit ?? "not reported"} member profiles
@@ -205,7 +317,10 @@ export function SwarmsPanel(props: {
                     data-swarm-progress={progress.fraction === null ? "not-reported" : "measured"}
                   >
                     {progress.fraction !== null && (
-                      <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress.fraction}%` }} />
+                      <div
+                        className="h-full rounded-full bg-primary transition-all"
+                        style={{ width: `${progress.fraction}%` }}
+                      />
                     )}
                   </div>
                   <progress
@@ -221,17 +336,27 @@ export function SwarmsPanel(props: {
                       : "Task progress not reported by the server."}
                     {" · "}running {p.running.note}
                     {" · "}pending {p.pending.note}
-                    {p.failed.count !== null && p.failed.count > 0 && <>{" · "}failed {p.failed.note}</>}
-                    {p.cancelled.count !== null && p.cancelled.count > 0 && <>{" · "}cancelled {p.cancelled.note}</>}
+                    {p.failed.count !== null && p.failed.count > 0 && (
+                      <>
+                        {" · "}failed {p.failed.note}
+                      </>
+                    )}
+                    {p.cancelled.count !== null && p.cancelled.count > 0 && (
+                      <>
+                        {" · "}cancelled {p.cancelled.note}
+                      </>
+                    )}
                   </p>
                 </div>
                 {s.terminalReason && (
-                  <p className="text-xs text-muted-foreground mt-1">Stopped because: {s.terminalReason}</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Stopped because: {s.terminalReason}
+                  </p>
                 )}
                 {isRestartRecoverable(s) && (
                   <p className="text-xs text-agent-status-attention mt-1" data-swarm-recovered-row>
-                    Recovered after a process restart — work was requeued with fresh leases; Resume continues it,
-                    Abandon cancels it with that reason recorded.
+                    Recovered after a process restart — work was requeued with fresh leases; Resume
+                    continues it, Abandon cancels it with that reason recorded.
                   </p>
                 )}
                 <div className="flex gap-2 mt-2 flex-wrap">
@@ -253,8 +378,14 @@ export function SwarmsPanel(props: {
                     <Btn
                       variant="ghost"
                       disabled={locked}
-                      title={locked ? "A swarm request is still in flight" : "Cancel this recovered swarm; the reason is recorded on the plan"}
-                      onClick={() => void runSwarmAction(s.id, "cancel", { reason: "abandoned_after_restart" })}
+                      title={
+                        locked
+                          ? "A swarm request is still in flight"
+                          : "Cancel this recovered swarm; the reason is recorded on the plan"
+                      }
+                      onClick={() =>
+                        void runSwarmAction(s.id, "cancel", { reason: "abandoned_after_restart" })
+                      }
                     >
                       Abandon
                     </Btn>
@@ -280,16 +411,19 @@ export function SwarmsPanel(props: {
                 {openSwarmBoard === s.id && (
                   <SwarmMessagesPanel
                     swarmId={s.id}
-                    bots={(workerFleet?.workers ?? []).map((worker) => ({ id: worker.id, name: worker.name }))}
+                    bots={(workerFleet?.workers ?? []).map((worker) => ({
+                      id: worker.id,
+                      name: worker.name,
+                    }))}
                   />
                 )}
                 {openSwarmStructure === s.id && <SwarmStructurePanel swarmId={s.id} />}
               </div>
-              );
-            })
-          )}
-          </OpsCard>
-        </div>
+            );
+          })
+        )}
+      </OpsCard>
+    </div>
   );
 }
 
@@ -378,7 +512,8 @@ function SwarmStructurePanel(props: { swarmId: string }) {
       // task projection — the one read the graph plane and Team Ops share.
       // It is a separate request settling on its own: a swarm whose run
       // projection fails still has a DAG worth showing.
-      const correlated = typeof root["run_id"] === "string" && root["run_id"] ? root["run_id"] : null;
+      const correlated =
+        typeof root["run_id"] === "string" && root["run_id"] ? root["run_id"] : null;
       setRunId(correlated);
       if (correlated) {
         const forRun = correlated;
@@ -454,9 +589,12 @@ function SwarmStructurePanel(props: { swarmId: string }) {
         <div className="rounded-lg border border-border/50 px-2.5 py-2 space-y-1">
           <p className="text-xs font-semibold">Measured execution signals</p>
           <p className="text-xs text-muted-foreground">Parallelism: {telemetry.parallelism}</p>
-          <p className="text-xs text-muted-foreground">Meaningful completion: {telemetry.completion}</p>
           <p className="text-xs text-muted-foreground">
-            Advisory risks: {telemetry.riskSignals.length > 0 ? telemetry.riskSignals.join(", ") : "none reported"}
+            Meaningful completion: {telemetry.completion}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Advisory risks:{" "}
+            {telemetry.riskSignals.length > 0 ? telemetry.riskSignals.join(", ") : "none reported"}
           </p>
           <p className="text-xs text-muted-foreground">{telemetry.note}</p>
         </div>
@@ -466,7 +604,9 @@ function SwarmStructurePanel(props: { swarmId: string }) {
         <p className="text-xs text-muted-foreground" data-panel="run-tasks">
           <span className="font-medium text-foreground">Run tasks ({runId}): </span>
           {runTasksError ? (
-            <span className="text-destructive">could not be read ({runTasksError}); this is not a zero-task answer.</span>
+            <span className="text-destructive">
+              could not be read ({runTasksError}); this is not a zero-task answer.
+            </span>
           ) : runTasks ? (
             <>
               {runTasks.count === 0
@@ -523,7 +663,10 @@ function SwarmStructurePanel(props: { swarmId: string }) {
               <p className="text-xs text-muted-foreground">{view.taskReadNote}</p>
             )}
             {view.tasks.map((t) => (
-              <div key={t.taskId} className="rounded-lg border border-border/50 px-2.5 py-2 space-y-1">
+              <div
+                key={t.taskId}
+                className="rounded-lg border border-border/50 px-2.5 py-2 space-y-1"
+              >
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-mono">{t.taskId}</span>
                   <Badge tone={t.stateTone}>{t.state ?? "state not reported"}</Badge>
@@ -532,15 +675,11 @@ function SwarmStructurePanel(props: { swarmId: string }) {
                     {t.worker ? `worker ${t.worker}` : t.workerNote}
                   </span>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {t.objective ?? t.objectiveNote}
-                </p>
+                <p className="text-xs text-muted-foreground">{t.objective ?? t.objectiveNote}</p>
                 <p className="text-xs text-muted-foreground">
                   {t.dependencyNote}
                   {" · "}
-                  {t.durationSeconds === null
-                    ? t.durationNote
-                    : `${t.durationSeconds.toFixed(2)}s`}
+                  {t.durationSeconds === null ? t.durationNote : `${t.durationSeconds.toFixed(2)}s`}
                   {" · "}
                   {t.totalTokens === null ? t.tokenNote : `${t.totalTokens} tokens`}
                   {" · "}
@@ -549,10 +688,13 @@ function SwarmStructurePanel(props: { swarmId: string }) {
                 <p className="text-xs text-muted-foreground">
                   requested model {t.requestedModel ?? t.requestedModelNote}
                   {" · "}
-                  model evidenced {t.usedModels.length > 0 ? t.usedModels.join(", ") : t.usedModelNote}
+                  model evidenced{" "}
+                  {t.usedModels.length > 0 ? t.usedModels.join(", ") : t.usedModelNote}
                 </p>
                 {t.error && <p className="text-xs text-destructive">failed: {t.error}</p>}
-                <p className={`text-xs ${t.acceptanceVerified === true ? "text-agent-status-online" : t.acceptanceVerified === false ? "text-destructive" : "text-agent-status-attention"}`}>
+                <p
+                  className={`text-xs ${t.acceptanceVerified === true ? "text-agent-status-online" : t.acceptanceVerified === false ? "text-destructive" : "text-agent-status-attention"}`}
+                >
                   {t.acceptanceNote}
                 </p>
                 {t.citationNote && (
@@ -564,9 +706,11 @@ function SwarmStructurePanel(props: { swarmId: string }) {
                 {/* Not a summary: the server wrote raw model channel output here.
                     Saying so is the point — quoting it as the worker's answer
                     would present noise as a finding. */}
-                {!t.summary && t.summaryNote === "the server stored raw model output here, not a summary written for display" && (
-                  <p className="text-xs text-agent-status-attention">{t.summaryNote}</p>
-                )}
+                {!t.summary &&
+                  t.summaryNote ===
+                    "the server stored raw model output here, not a summary written for display" && (
+                    <p className="text-xs text-agent-status-attention">{t.summaryNote}</p>
+                  )}
               </div>
             ))}
           </div>
@@ -576,7 +720,10 @@ function SwarmStructurePanel(props: { swarmId: string }) {
               <p className="text-xs font-semibold">Events ({view.events.length})</p>
               <div className="space-y-0.5">
                 {view.events.map((e) => (
-                  <p key={`${e.sequence ?? "noseq"}-${e.eventType}-${e.at ?? ""}-${e.taskId ?? ""}`} className="text-xs text-muted-foreground font-mono">
+                  <p
+                    key={`${e.sequence ?? "noseq"}-${e.eventType}-${e.at ?? ""}-${e.taskId ?? ""}`}
+                    className="text-xs text-muted-foreground font-mono"
+                  >
                     {e.sequence === null ? "—" : e.sequence}{" "}
                     <span className="text-foreground">{e.eventType}</span>
                     {e.taskId ? ` · ${e.taskId}` : ""}
@@ -642,35 +789,47 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
         loading={loading}
         error={loadError ? `Blackboard unavailable: ${loadError}` : null}
         empty={messages.length === 0}
-        emptyState={<p className="text-xs text-muted-foreground">No messages on this swarm blackboard yet.</p>}
+        emptyState={
+          <p className="text-xs text-muted-foreground">No messages on this swarm blackboard yet.</p>
+        }
         skeleton={<SkeletonList rows={2} />}
         onRetry={() => void load()}
       >
-        
-          <div className="space-y-1.5 max-h-56 overflow-y-auto">
-            {messages.map((m, index) => (
-              <div key={m.id || `${index}-${m.createdAt ?? ""}`} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
-                <p className="font-semibold">
-                  {m.fromBot ?? "sender not reported"}
-                  {m.toBot ? <span className="font-normal text-muted-foreground"> → {m.toBot}</span> : null}
-                  {m.topic ? <span className="font-normal text-muted-foreground"> · {m.topic}</span> : null}
-                  {m.kind ? <span className="font-normal text-muted-foreground"> · {m.kind}</span> : null}
-                  {rowStamp(m.createdAt)}
-                </p>
-                <p className="whitespace-pre-wrap break-words">{m.content}</p>
-              </div>
-            ))}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            The gateway serves the newest {SWARM_MESSAGE_WINDOW} messages; older entries are not shown.
-          </p>
-        
+        <div className="space-y-1.5 max-h-56 overflow-y-auto">
+          {messages.map((m, index) => (
+            <div
+              key={m.id || `${index}-${m.createdAt ?? ""}`}
+              className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5"
+            >
+              <p className="font-semibold">
+                {m.fromBot ?? "sender not reported"}
+                {m.toBot ? (
+                  <span className="font-normal text-muted-foreground"> → {m.toBot}</span>
+                ) : null}
+                {m.topic ? (
+                  <span className="font-normal text-muted-foreground"> · {m.topic}</span>
+                ) : null}
+                {m.kind ? (
+                  <span className="font-normal text-muted-foreground"> · {m.kind}</span>
+                ) : null}
+                {rowStamp(m.createdAt)}
+              </p>
+              <p className="whitespace-pre-wrap break-words">{m.content}</p>
+            </div>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          The gateway serves the newest {SWARM_MESSAGE_WINDOW} messages; older entries are not
+          shown.
+        </p>
       </StateBoundary>
-      {postError && <ErrorBox message={`Could not post: ${postError}`} onRetry={() => void post()} />}
+      {postError && (
+        <ErrorBox message={`Could not post: ${postError}`} onRetry={() => void post()} />
+      )}
       {props.bots.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No bot identity is available to post as: the route attributes every message to an existing bot
-          (<span className="font-mono">from</span>), and no bots were read.
+          No bot identity is available to post as: the route attributes every message to an existing
+          bot (<span className="font-mono">from</span>), and no bots were read.
         </p>
       ) : (
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -694,7 +853,9 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
         <input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") void post(); }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void post();
+          }}
           placeholder="Post to the blackboard…"
           className={inputCls}
           aria-label={`Post to the blackboard of swarm ${props.swarmId}`}
@@ -706,5 +867,3 @@ function SwarmMessagesPanel(props: { swarmId: string; bots: Array<{ id: string; 
     </div>
   );
 }
-
-

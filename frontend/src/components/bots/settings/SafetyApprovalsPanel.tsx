@@ -24,20 +24,24 @@ import { Plus, ShieldCheck, Trash2 } from "lucide-react";
 
 import { Btn, inputCls } from "@/components/ui";
 import {
-  APPROVAL_MODES,
   APPROVAL_MODE_EXPLANATIONS,
+  APPROVAL_MODES,
   approvalModeLabel,
   fetchBotSafetySettings,
+  type GuardrailEntry,
   isApprovalMode,
   newGuardrailRowId,
   safetyPayload,
   safetySettingsDraft,
   safetySettingsEqual,
   saveBotSafetySettings,
-  type GuardrailEntry,
 } from "@/lib/bot-access-settings";
 
-import { renderSettingsLoadState, SettingsActionFooter, useBotSettingsDraft } from "./settings-panel-shared";
+import {
+  renderSettingsLoadState,
+  SettingsActionFooter,
+  useBotSettingsDraft,
+} from "./settings-panel-shared";
 
 function duplicateKeys(entries: readonly GuardrailEntry[]): string[] {
   const seen = new Set<string>();
@@ -52,26 +56,16 @@ function duplicateKeys(entries: readonly GuardrailEntry[]): string[] {
 }
 
 export function SafetyApprovalsPanel({ name }: { name: string }) {
-  const {
-    phase,
-    settings,
-    draft,
-    saving,
-    actionError,
-    notice,
-    dirty,
-    update,
-    reload,
-    commit,
-  } = useBotSettingsDraft({
-    name,
-    load: fetchBotSafetySettings,
-    toDraft: safetySettingsDraft,
-    equal: safetySettingsEqual,
-    buildPayload: safetyPayload,
-    save: saveBotSafetySettings,
-    isUnconfirmed: (next) => next.approval_mode === null && next.guardrails === null,
-  });
+  const { phase, settings, draft, saving, actionError, notice, dirty, update, reload, commit } =
+    useBotSettingsDraft({
+      name,
+      load: fetchBotSafetySettings,
+      toDraft: safetySettingsDraft,
+      equal: safetySettingsEqual,
+      buildPayload: safetyPayload,
+      save: saveBotSafetySettings,
+      isUnconfirmed: (next) => next.approval_mode === null && next.guardrails === null,
+    });
 
   const loadState = renderSettingsLoadState(
     phase,
@@ -92,7 +86,8 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
           <ShieldCheck className="size-3.5" /> Approval mode
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
-          Gateway reports: <span className="font-mono">{approvalModeLabel(settings.approval_mode)}</span>
+          Gateway reports:{" "}
+          <span className="font-mono">{approvalModeLabel(settings.approval_mode)}</span>
         </p>
         {draft.approval_mode === null ? (
           <p className="mt-1 text-xs italic text-muted-foreground">
@@ -101,8 +96,8 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
         ) : null}
         {draft.approval_mode !== null && !isApprovalMode(draft.approval_mode) ? (
           <p className="mt-1 rounded-md border border-agent-status-attention/40 bg-agent-status-attention/5 px-2 py-1.5 text-xs text-agent-status-attention">
-            The Gateway reported <span className="font-mono">{draft.approval_mode}</span>, a mode this build does not
-            recognise. It is preserved verbatim unless you pick one below.
+            The Gateway reported <span className="font-mono">{draft.approval_mode}</span>, a mode
+            this build does not recognise. It is preserved verbatim unless you pick one below.
           </p>
         ) : null}
         <div role="radiogroup" aria-label="Approval mode" className="mt-2 space-y-1.5">
@@ -147,8 +142,8 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
       <div className="rounded-lg border border-border/60 p-3">
         <p className="text-xs font-medium">Guardrails</p>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          Key/value pairs enforced by the Gateway. A value is sent as JSON when it parses as JSON, otherwise as the
-          literal text.
+          Key/value pairs enforced by the Gateway. A value is sent as JSON when it parses as JSON,
+          otherwise as the literal text.
         </p>
         {guardrails === null ? (
           <p className="mt-2 text-xs italic text-muted-foreground">
@@ -156,7 +151,9 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
           </p>
         ) : null}
         {guardrails !== null && guardrails.length === 0 ? (
-          <p className="mt-2 text-xs italic text-muted-foreground">The Gateway reported no guardrails.</p>
+          <p className="mt-2 text-xs italic text-muted-foreground">
+            The Gateway reported no guardrails.
+          </p>
         ) : null}
         {duplicates.length > 0 ? (
           <p className="mt-2 rounded-md border border-agent-status-attention/40 bg-agent-status-attention/5 px-2 py-1.5 text-xs text-agent-status-attention">
@@ -173,7 +170,9 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
                 onChange={(event) => {
                   if (guardrails === null) return;
                   update({
-                    guardrails: guardrails.map((row, i) => (i === index ? { ...row, key: event.target.value } : row)),
+                    guardrails: guardrails.map((row, i) =>
+                      i === index ? { ...row, key: event.target.value } : row,
+                    ),
                   });
                 }}
                 placeholder="guardrail key"
@@ -186,7 +185,9 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
                 onChange={(event) => {
                   if (guardrails === null) return;
                   update({
-                    guardrails: guardrails.map((row, i) => (i === index ? { ...row, text: event.target.value } : row)),
+                    guardrails: guardrails.map((row, i) =>
+                      i === index ? { ...row, text: event.target.value } : row,
+                    ),
                   });
                 }}
                 placeholder="value"
@@ -215,7 +216,10 @@ export function SafetyApprovalsPanel({ name }: { name: string }) {
           disabled={saving}
           onClick={() =>
             update({
-              guardrails: [...(guardrails ?? []), { id: newGuardrailRowId(), key: "", original: undefined, text: "" }],
+              guardrails: [
+                ...(guardrails ?? []),
+                { id: newGuardrailRowId(), key: "", original: undefined, text: "" },
+              ],
             })
           }
         >

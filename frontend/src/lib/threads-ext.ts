@@ -1,5 +1,5 @@
-import { get, send, asList, pick } from "./http";
 import { asRecord } from "./api-envelope";
+import { asList, get, pick, send } from "./http";
 
 export interface ThreadGoal {
   goal: string | null;
@@ -44,7 +44,10 @@ export function threadTitle(thread: unknown): string {
   return typeof title === "string" && title ? title : "Untitled";
 }
 
-export async function searchThreads(query: string, limit = 20): Promise<Array<Record<string, unknown>>> {
+export async function searchThreads(
+  query: string,
+  limit = 20,
+): Promise<Array<Record<string, unknown>>> {
   // The API pages owner-scoped rows in the active database (SurrealDB in the
   // local alpha setup). Walk every bounded page before applying the UI query.
   const pageSize = 200;
@@ -56,9 +59,13 @@ export async function searchThreads(query: string, limit = 20): Promise<Array<Re
     const page = asList(data, ["threads", "results", "data"]);
     // A server that ignores `offset` would return the same page forever.
     const boundary =
-      page.length > 0 ? `${String(pick(page[0], ["thread_id", "id"], ""))}:${String(pick(page[page.length - 1], ["thread_id", "id"], ""))}` : "";
+      page.length > 0
+        ? `${String(pick(page[0], ["thread_id", "id"], ""))}:${String(pick(page[page.length - 1], ["thread_id", "id"], ""))}`
+        : "";
     if (page.length === pageSize && boundary && boundary === previousBoundary) {
-      throw new Error("Conversation search pagination did not advance; stopped to avoid an endless loop.");
+      throw new Error(
+        "Conversation search pagination did not advance; stopped to avoid an endless loop.",
+      );
     }
     previousBoundary = boundary;
     all.push(...page);
@@ -67,8 +74,14 @@ export async function searchThreads(query: string, limit = 20): Promise<Array<Re
   }
   const q = query.trim().toLowerCase();
   return all
-    .map((thread) => ({ thread_id: String(pick(thread, ["thread_id", "id"], "")), title: threadTitle(thread) }))
-    .filter((thread) => !q || thread.thread_id.toLowerCase().includes(q) || thread.title.toLowerCase().includes(q))
+    .map((thread) => ({
+      thread_id: String(pick(thread, ["thread_id", "id"], "")),
+      title: threadTitle(thread),
+    }))
+    .filter(
+      (thread) =>
+        !q || thread.thread_id.toLowerCase().includes(q) || thread.title.toLowerCase().includes(q),
+    )
     .slice(0, limit);
 }
 
@@ -84,7 +97,7 @@ export async function deleteThread(threadId: string): Promise<void> {
 
 export async function branchThread(
   threadId: string,
-  opts?: { messageId?: string; title?: string }
+  opts?: { messageId?: string; title?: string },
 ): Promise<{ thread_id: string }> {
   // The copy route is POST /threads/{id}/fork (threads.rs `fork_thread`), whose
   // body is {name?, at_message_id?}. POST /branches creates a named branch row,
@@ -95,7 +108,7 @@ export async function branchThread(
     {
       ...(opts?.title ? { name: opts.title } : {}),
       ...(opts?.messageId ? { at_message_id: opts.messageId } : {}),
-    }
+    },
   );
   return { thread_id: String(pick(d, ["thread_id", "new_thread_id", "id"], "")) };
 }
@@ -142,12 +155,13 @@ function threadGoalFromResponse(value: unknown): ThreadGoal {
   const record = raw as Record<string, unknown>;
   const objective = record["objective"] ?? record["text"] ?? record["goal"];
   const evaluation = record["last_evaluation"];
-  const lastEvaluation = evaluation && typeof evaluation === "object" && !Array.isArray(evaluation)
-    ? evaluation as Record<string, unknown>
-    : null;
+  const lastEvaluation =
+    evaluation && typeof evaluation === "object" && !Array.isArray(evaluation)
+      ? (evaluation as Record<string, unknown>)
+      : null;
   const finiteNumber = (field: unknown): number | null =>
     typeof field === "number" && Number.isFinite(field) ? field : null;
-  const text = (field: unknown): string | null => typeof field === "string" ? field : null;
+  const text = (field: unknown): string | null => (typeof field === "string" ? field : null);
   return {
     goal: typeof objective === "string" && objective ? objective : null,
     status: text(record["status"]),
@@ -157,15 +171,18 @@ function threadGoalFromResponse(value: unknown): ThreadGoal {
     max_continuations: finiteNumber(record["max_continuations"]),
     no_progress_count: finiteNumber(record["no_progress_count"]),
     max_no_progress_continuations: finiteNumber(record["max_no_progress_continuations"]),
-    last_evaluation: lastEvaluation ? {
-      satisfied: typeof lastEvaluation["satisfied"] === "boolean" ? lastEvaluation["satisfied"] : null,
-      blocker: text(lastEvaluation["blocker"]),
-      reason: text(lastEvaluation["reason"]),
-      evidence_summary: text(lastEvaluation["evidence_summary"]),
-      run_id: text(lastEvaluation["run_id"]),
-      evaluated_at: text(lastEvaluation["evaluated_at"]),
-      stand_down_reason: text(lastEvaluation["stand_down_reason"]),
-    } : null,
+    last_evaluation: lastEvaluation
+      ? {
+          satisfied:
+            typeof lastEvaluation["satisfied"] === "boolean" ? lastEvaluation["satisfied"] : null,
+          blocker: text(lastEvaluation["blocker"]),
+          reason: text(lastEvaluation["reason"]),
+          evidence_summary: text(lastEvaluation["evidence_summary"]),
+          run_id: text(lastEvaluation["run_id"]),
+          evaluated_at: text(lastEvaluation["evaluated_at"]),
+          stand_down_reason: text(lastEvaluation["stand_down_reason"]),
+        }
+      : null,
   };
 }
 
@@ -178,7 +195,9 @@ export async function fetchGoal(threadId: string): Promise<ThreadGoal> {
 
 export async function setGoal(threadId: string, goal: string): Promise<ThreadGoal> {
   // PUT /goal requires {objective} — {goal} is rejected with 422.
-  const response = await send<unknown>(`/threads/${encodeURIComponent(threadId)}/goal`, "PUT", { objective: goal });
+  const response = await send<unknown>(`/threads/${encodeURIComponent(threadId)}/goal`, "PUT", {
+    objective: goal,
+  });
   return threadGoalFromResponse(response);
 }
 
@@ -194,22 +213,27 @@ export async function compactThread(threadId: string): Promise<string> {
   const d = await send<Record<string, unknown>>(
     `/threads/${encodeURIComponent(threadId)}/compact`,
     "POST",
-    {}
+    {},
   );
   const compacted =
     typeof d["compacted"] === "number" && Number.isFinite(d["compacted"])
       ? d["compacted"]
-      : d["compacted"] === true ? 1 : null;
+      : d["compacted"] === true
+        ? 1
+        : null;
   if (compacted !== null && compacted > 0) {
     const removed = compacted;
     const kept =
-      typeof d["preserved_message_count"] === "number" && Number.isFinite(d["preserved_message_count"])
+      typeof d["preserved_message_count"] === "number" &&
+      Number.isFinite(d["preserved_message_count"])
         ? d["preserved_message_count"]
         : null;
     return `Context compacted: summarized ${removed} older message${removed === 1 ? "" : "s"}${kept === null ? "" : `, kept ${kept} recent`}.`;
   }
   if (compacted === 0) return "Nothing to compact — this conversation has no messages yet.";
-  return String(pick(d, ["reason", "message", "summary"], "Nothing to compact — context is already fresh."));
+  return String(
+    pick(d, ["reason", "message", "summary"], "Nothing to compact — context is already fresh."),
+  );
 }
 
 export interface TokenUsage {
@@ -225,24 +249,41 @@ export async function fetchTokenUsage(threadId: string): Promise<TokenUsage | nu
     // (threads.rs `token_usage`) — there are no input_tokens/prompt_tokens keys
     // and no context measurement. The older record names are still accepted.
     const d = await get<Record<string, unknown>>(
-      `/threads/${encodeURIComponent(threadId)}/token-usage`
+      `/threads/${encodeURIComponent(threadId)}/token-usage`,
     );
-    const input = pick(d, ["total_input_tokens", "tokens_in", "input_tokens", "prompt_tokens"], undefined);
-    const output = pick(d, ["total_output_tokens", "tokens_out", "output_tokens", "completion_tokens"], undefined);
-    if (typeof input !== "number" || typeof output !== "number" || !Number.isSafeInteger(input)
-        || !Number.isSafeInteger(output) || input < 0 || output < 0) return null;
+    const input = pick(
+      d,
+      ["total_input_tokens", "tokens_in", "input_tokens", "prompt_tokens"],
+      undefined,
+    );
+    const output = pick(
+      d,
+      ["total_output_tokens", "tokens_out", "output_tokens", "completion_tokens"],
+      undefined,
+    );
+    if (
+      typeof input !== "number" ||
+      typeof output !== "number" ||
+      !Number.isSafeInteger(input) ||
+      !Number.isSafeInteger(output) ||
+      input < 0 ||
+      output < 0
+    )
+      return null;
     const total = pick(d, ["total_tokens"], input + output);
     if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) return null;
     const ctx = d["context_usage"];
     const pct =
       ctx && typeof ctx === "object"
-        ? (ctx as Record<string, unknown>)["percent"] ?? (ctx as Record<string, unknown>)["percentage"]
+        ? ((ctx as Record<string, unknown>)["percent"] ??
+          (ctx as Record<string, unknown>)["percentage"])
         : d["context_percent"];
     return {
       inputTokens: input,
       outputTokens: output,
       totalTokens: total,
-      contextPercent: typeof pct === "number" && Number.isFinite(pct) && pct >= 0 ? Math.round(pct) : null,
+      contextPercent:
+        typeof pct === "number" && Number.isFinite(pct) && pct >= 0 ? Math.round(pct) : null,
     };
   } catch {
     return null;

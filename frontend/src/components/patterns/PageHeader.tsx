@@ -48,7 +48,10 @@ export function PageHeader({
               </p>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">
-              <h1 data-slot="page-header-title" className="text-xl font-semibold text-agent-ink-primary">
+              <h1
+                data-slot="page-header-title"
+                className="text-xl font-semibold text-agent-ink-primary"
+              >
                 {title}
               </h1>
               {badge ? (
@@ -68,16 +71,15 @@ export function PageHeader({
           </div>
         </div>
         {actions ? (
-          <div data-slot="page-header-actions" className="flex shrink-0 flex-wrap items-center gap-2">
+          <div
+            data-slot="page-header-actions"
+            className="flex shrink-0 flex-wrap items-center gap-2"
+          >
             {actions}
           </div>
         ) : null}
       </div>
-      {tabs ? (
-        <div data-slot="page-header-tabs">
-          {tabs}
-        </div>
-      ) : null}
+      {tabs ? <div data-slot="page-header-tabs">{tabs}</div> : null}
     </div>
   );
 }

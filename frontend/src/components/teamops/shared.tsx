@@ -2,8 +2,8 @@
 
 import type React from "react";
 import { scalarValueText } from "@/lib/scalar-value";
-import { absoluteStamp, clockTime, type TimeInput } from "@/lib/time";
 import type { SwarmAction } from "@/lib/teamops";
+import { absoluteStamp, clockTime, type TimeInput } from "@/lib/time";
 
 /**
  * Compact clock stamp for a message row.
@@ -16,7 +16,10 @@ export function rowStamp(value: TimeInput) {
   const stamp = clockTime(value);
   if (!stamp) return null;
   return (
-    <span className="ml-1.5 text-xs font-normal text-muted-foreground tabular-nums" title={absoluteStamp(value) ?? undefined}>
+    <span
+      className="ml-1.5 text-xs font-normal text-muted-foreground tabular-nums"
+      title={absoluteStamp(value) ?? undefined}
+    >
       {stamp}
     </span>
   );
@@ -37,16 +40,26 @@ export function OpsCard(props: {
   children: React.ReactNode;
 }) {
   return (
-    <section aria-labelledby={props.id} className="rounded-xl border border-agent-line-subtle bg-agent-surface-card p-4">
+    <section
+      aria-labelledby={props.id}
+      className="rounded-xl border border-agent-line-subtle bg-agent-surface-card p-4"
+    >
       <div className="flex items-start gap-2.5">
-        <span aria-hidden="true" className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-agent-surface-raised text-agent-ink-secondary">
+        <span
+          aria-hidden="true"
+          className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-agent-surface-raised text-agent-ink-secondary"
+        >
           {props.icon}
         </span>
         <div className="min-w-0 flex-1">
-          <h2 id={props.id} className="text-sm font-semibold text-agent-ink-primary">{props.title}</h2>
+          <h2 id={props.id} className="text-sm font-semibold text-agent-ink-primary">
+            {props.title}
+          </h2>
           <p className="mt-0.5 text-xs text-agent-ink-secondary">{props.description}</p>
         </div>
-        {props.badge !== undefined && props.badge !== null ? <div className="shrink-0">{props.badge}</div> : null}
+        {props.badge !== undefined && props.badge !== null ? (
+          <div className="shrink-0">{props.badge}</div>
+        ) : null}
       </div>
       <div className="mt-3">{props.children}</div>
     </section>
@@ -71,9 +84,7 @@ export interface ReadErrorMap {
 }
 
 export type ReadState<T> =
-  | { status: "loading" }
-  | { status: "ready"; value: T }
-  | { status: "error"; reason: string };
+  { status: "loading" } | { status: "ready"; value: T } | { status: "error"; reason: string };
 
 export function textOf(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
@@ -84,12 +95,20 @@ export function describeServerValue(value: unknown): string {
   const scalarText = scalarValueText(value);
   if (scalarText !== null) return scalarText;
   if (Array.isArray(value)) {
-    return value.length === 0 ? "none" : value.map((item) => describeServerValue(item)).join(", ").slice(0, 240);
+    return value.length === 0
+      ? "none"
+      : value
+          .map((item) => describeServerValue(item))
+          .join(", ")
+          .slice(0, 240);
   }
   if (typeof value === "object") {
     const entries = Object.entries(value as Record<string, unknown>);
     if (entries.length === 0) return "none";
-    return entries.map(([key, item]) => `${key}: ${describeServerValue(item)}`).join(" · ").slice(0, 240);
+    return entries
+      .map(([key, item]) => `${key}: ${describeServerValue(item)}`)
+      .join(" · ")
+      .slice(0, 240);
   }
   return typeof value === "bigint" ? value.toString() : "not reported";
 }
@@ -126,8 +145,16 @@ export interface WorkbenchConfirm {
  */
 const SWARM_TERMINAL = ["completed", "failed", "cancelled", "budget_exhausted", "stalled"];
 const SWARM_KNOWN = [
-  "planning", "running", "paused", "aggregating", "verifying",
-  "completed", "failed", "cancelled", "budget_exhausted", "stalled",
+  "planning",
+  "running",
+  "paused",
+  "aggregating",
+  "verifying",
+  "completed",
+  "failed",
+  "cancelled",
+  "budget_exhausted",
+  "stalled",
 ];
 
 export function swarmActions(status: string): SwarmAction[] {

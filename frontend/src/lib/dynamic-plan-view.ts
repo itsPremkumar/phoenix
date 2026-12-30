@@ -162,7 +162,8 @@ export function planProvisioning(resources: unknown): PlanProvisioning {
   } else {
     // The default on this Gateway. It is a real limitation and it is stated as
     // one: `provisioned: false` means the named bots are a plan, not a roster.
-    sentence = "not provisioned — the named specialists are a plan on this Gateway, not a live roster";
+    sentence =
+      "not provisioned — the named specialists are a plan on this Gateway, not a live roster";
   }
 
   // `total_skills: 0` is a fact about what this plan REQUESTED. The server's own

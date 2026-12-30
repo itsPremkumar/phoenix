@@ -26,8 +26,7 @@ const SECTIONS = [
   "ForgeSection",
 ];
 
-const sectionSource = (name) =>
-  read(`../../src/components/sections/${name}.tsx`);
+const sectionSource = (name) => read(`../../src/components/sections/${name}.tsx`);
 
 /**
  * Every `<Tag ...>` in `source`, with nested `{...}` expressions and string
@@ -79,11 +78,7 @@ test("no <Btn> call site passes the dropped aria-label spelling", () => {
     const offenders = jsxTags(sectionSource(name), "Btn").filter((tag) =>
       /\baria-label=/.test(tag),
     );
-    assert.deepEqual(
-      offenders,
-      [],
-      `${name} must pass ariaLabel to <Btn>, not aria-label`,
-    );
+    assert.deepEqual(offenders, [], `${name} must pass ariaLabel to <Btn>, not aria-label`);
   }
 });
 
@@ -136,6 +131,12 @@ test("the workshop rollback confirm is destructive, the promote confirm is not",
 
   // One dialog serves both actions, so the flag has to come from the action.
   assert.match(source, /<PendingActionDialog/);
-  const dialog = readFileSync(new URL("../../src/components/primitives/overlays/ConfirmDialog.tsx", import.meta.url), "utf8");
-  assert.match(dialog, /destructive=\{props\.forceDestructive === true \|\| pending\?\.destructive === true\}/);
+  const dialog = readFileSync(
+    new URL("../../src/components/primitives/overlays/ConfirmDialog.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    dialog,
+    /destructive=\{props\.forceDestructive === true \|\| pending\?\.destructive === true\}/,
+  );
 });

@@ -16,9 +16,9 @@
  */
 
 import { get, send } from "@/lib/http";
-import type { TreeNode } from "./groups-tree";
 import type { ActivityState, RoomCoordination, WorkClaim } from "./group-coordination-model";
 import { claimsBySubject } from "./group-coordination-model";
+import type { TreeNode } from "./groups-tree";
 
 export * from "./group-coordination-model";
 
@@ -79,10 +79,14 @@ export async function releaseClaim(
   claimId: string,
   opts: { holder?: string; force?: boolean } = {},
 ): Promise<{ released: boolean; by: string; owner_was: string }> {
-  return send(`/api/groups/${encodeURIComponent(room)}/coordination/claims/${encodeURIComponent(claimId)}/release`, "POST", {
-    holder: opts.holder ?? "supervisor",
-    force: opts.force ?? false,
-  });
+  return send(
+    `/api/groups/${encodeURIComponent(room)}/coordination/claims/${encodeURIComponent(claimId)}/release`,
+    "POST",
+    {
+      holder: opts.holder ?? "supervisor",
+      force: opts.force ?? false,
+    },
+  );
 }
 
 /**
@@ -127,7 +131,9 @@ export async function reconcileRoom(
  * with no matching claim row" is a state the board must handle explicitly,
  * and that check is much easier to write against a flat map.
  */
-export function conflictIndex(snapshot: RoomCoordination): Map<string, RoomCoordination["conflicts"][number]> {
+export function conflictIndex(
+  snapshot: RoomCoordination,
+): Map<string, RoomCoordination["conflicts"][number]> {
   const index = new Map<string, RoomCoordination["conflicts"][number]>();
   for (const group of claimsBySubject(snapshot.claims)) {
     for (const claim of group.claims) {

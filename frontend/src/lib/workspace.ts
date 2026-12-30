@@ -1,4 +1,4 @@
-import { get, asList, pick } from "./http";
+import { asList, get, pick } from "./http";
 
 /**
  * A capability the Gateway reported as enabled, disabled, or did not report.
@@ -152,7 +152,10 @@ export interface UsageBreakdown {
  * and "No per-model data yet." with no error anywhere: the one surface whose
  * whole job is reporting measurement claimed there was none.
  */
-export async function fetchConsoleUsage(): Promise<{ series: UsagePoint[]; byModel: UsageBreakdown[] }> {
+export async function fetchConsoleUsage(): Promise<{
+  series: UsagePoint[];
+  byModel: UsageBreakdown[];
+}> {
   // `/console/usage` returns only totals; the chart data lives in
   // `/usage/dashboard` (daily[] + models[]). Ask for the endpoint that
   // actually carries the series instead of rendering "No daily data yet."
@@ -180,7 +183,9 @@ export async function fetchConsoleUsage(): Promise<{ series: UsagePoint[]; byMod
     tokens:
       Number(pick(m, ["tokens", "total_tokens"], 0)) ||
       Number(m["input_tokens"] ?? 0) + Number(m["output_tokens"] ?? 0),
-    cost: (m["cost"] as number | null) ?? (m["cost_micros"] != null ? Number(m["cost_micros"]) / 1_000_000 : null),
+    cost:
+      (m["cost"] as number | null) ??
+      (m["cost_micros"] != null ? Number(m["cost_micros"]) / 1_000_000 : null),
   }));
   return { series, byModel };
 }

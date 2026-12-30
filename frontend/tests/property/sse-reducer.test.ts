@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   createSseState,
   reduceSse,
-  streamMessages,
   type SseFrame,
   type SseState,
+  streamMessages,
 } from "@/lib/sse-reducer";
 
 const EVENT_NAMES = [

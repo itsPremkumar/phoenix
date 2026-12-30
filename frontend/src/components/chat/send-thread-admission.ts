@@ -8,16 +8,12 @@
  * Everything it mutates is owned by the shell and passed in.
  */
 import type { Dispatch, SetStateAction } from "react";
-import type { DraftProjectScope, PersistLocalHistory } from "./send-message-types";
+import { createThread } from "@/lib/api";
+import { remapThreadId, type ThreadMeta, upsertLocalThread } from "@/lib/history-store";
+import { errMsg } from "@/lib/http";
 import type { BotProfile } from "@/types/bots";
 import type { Thread } from "@/types/chat";
-import { createThread } from "@/lib/api";
-import {
-  remapThreadId,
-  upsertLocalThread,
-  type ThreadMeta,
-} from "@/lib/history-store";
-import { errMsg } from "@/lib/http";
+import type { DraftProjectScope, PersistLocalHistory } from "./send-message-types";
 
 export interface ThreadAdmissionInput {
   activeThreadId: string | null;
@@ -118,9 +114,7 @@ export async function admitDraftThread({
         }
       }
       setThreads((previous) =>
-        previous.map((thread) =>
-          thread.thread_id === localId ? serverThread : thread,
-        ),
+        previous.map((thread) => (thread.thread_id === localId ? serverThread : thread)),
       );
       setActiveThreadId(serverId);
       setPendingProjectId(null);

@@ -59,9 +59,12 @@ export function useLionPetActivity({ isLoading, hasApproval }: UseLionPetActivit
     resetTimerRef.current = null;
   }, [waitingNow]);
 
-  useEffect(() => () => {
-    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+    },
+    [],
+  );
 
   return { state, message, update };
 }

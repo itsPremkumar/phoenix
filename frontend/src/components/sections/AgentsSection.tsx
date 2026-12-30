@@ -1,16 +1,29 @@
 "use client";
-import { useNoticeTimer } from "@/lib/use-notice";
-import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
-
+import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
-import { listAgents, createAgent, updateAgent, deleteAgent, fetchUserProfile, saveUserProfile, type CustomAgent } from "@/lib/agents";
-import { EmptyState, ErrorBox, Notice, Btn, Field, SkeletonList, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, StateBoundary, pageTabIds } from "@/components/patterns";
-import { SectionTabPanel } from "./section-tabs";
-import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
+import {
+  PageHeader,
+  PageTabs,
+  pageTabIds,
+  SettingsCard,
+  StateBoundary,
+} from "@/components/patterns";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { isAgentsApiDisabled, serverReason, AGENTS_API_DISABLED_VIEW } from "@/lib/server-reasons";
-import { Plus, Trash2, RefreshCw } from "lucide-react";
+import { Btn, EmptyState, ErrorBox, Field, inputCls, Notice, SkeletonList } from "@/components/ui";
+import {
+  type CustomAgent,
+  createAgent,
+  deleteAgent,
+  fetchUserProfile,
+  listAgents,
+  saveUserProfile,
+  updateAgent,
+} from "@/lib/agents";
+import { AGENTS_API_DISABLED_VIEW, isAgentsApiDisabled, serverReason } from "@/lib/server-reasons";
+import { useNoticeTimer } from "@/lib/use-notice";
+import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
+import { SectionTabPanel } from "./section-tabs";
 
 /**
  * The page's two real domains: the custom agents themselves, and the one
@@ -22,7 +35,6 @@ const AGENTS_TABS: ReadonlyArray<{ id: AgentsTab; label: string }> = [
   { id: "agents", label: "Agents" },
   { id: "about", label: "About you" },
 ];
-
 
 export function AgentsSection(props: { enabled: boolean | null }) {
   const [agents, setAgents] = useState<CustomAgent[]>([]);
@@ -121,10 +133,17 @@ export function AgentsSection(props: { enabled: boolean | null }) {
             title="Agents"
             description="Your own persistent personas — each with its own description, model and personality notes (soul). Chat with them by name."
           />
-          <SettingsCard title="Custom agents" description="Build your own persistent personas with their own instructions.">
+          <SettingsCard
+            title="Custom agents"
+            description="Build your own persistent personas with their own instructions."
+          >
             <div className="py-3">
               <EmptyState
-                title={notReported ? "Agent management status was not reported" : AGENTS_API_DISABLED_VIEW.title}
+                title={
+                  notReported
+                    ? "Agent management status was not reported"
+                    : AGENTS_API_DISABLED_VIEW.title
+                }
                 hint={
                   notReported
                     ? "The Gateway did not answer which capabilities are enabled, so Phoenix cannot tell whether this is on or off. Check the Gateway connection, then reload."
@@ -190,24 +209,50 @@ export function AgentsSection(props: { enabled: boolean | null }) {
               footer={
                 <div className="flex gap-2">
                   <Btn onClick={() => void onCreate()}>Create agent</Btn>
-                  <Btn variant="ghost" onClick={() => setShowForm(false)}>Cancel</Btn>
+                  <Btn variant="ghost" onClick={() => setShowForm(false)}>
+                    Cancel
+                  </Btn>
                 </div>
               }
             >
               <div className="space-y-3 py-3">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <Field label="Name" hint="Lowercase, hyphens ok.">
-                    <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="my-assistant" className={`${inputCls} font-mono`} />
+                    <input
+                      value={form.name}
+                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      placeholder="my-assistant"
+                      className={`${inputCls} font-mono`}
+                    />
                   </Field>
                   <Field label="Description">
-                    <input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="What is it for?" className={inputCls} />
+                    <input
+                      value={form.description}
+                      onChange={(e) => setForm({ ...form, description: e.target.value })}
+                      placeholder="What is it for?"
+                      className={inputCls}
+                    />
                   </Field>
                   <Field label="Model (optional)" hint="Leave blank for default.">
-                    <input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="default" className={`${inputCls} font-mono`} />
+                    <input
+                      value={form.model}
+                      onChange={(e) => setForm({ ...form, model: e.target.value })}
+                      placeholder="default"
+                      className={`${inputCls} font-mono`}
+                    />
                   </Field>
                 </div>
-                <Field label="Personality notes (soul)" hint="How should it behave? Tone, rules, style.">
-                  <textarea value={form.soul} onChange={(e) => setForm({ ...form, soul: e.target.value })} rows={3} className={inputCls} placeholder="You are concise, friendly…" />
+                <Field
+                  label="Personality notes (soul)"
+                  hint="How should it behave? Tone, rules, style."
+                >
+                  <textarea
+                    value={form.soul}
+                    onChange={(e) => setForm({ ...form, soul: e.target.value })}
+                    rows={3}
+                    className={inputCls}
+                    placeholder="You are concise, friendly…"
+                  />
                 </Field>
               </div>
             </SettingsCard>
@@ -218,12 +263,19 @@ export function AgentsSection(props: { enabled: boolean | null }) {
               <StateBoundary
                 loading={loading}
                 empty={!loading && error === null && agents.length === 0}
-                emptyState={<EmptyState title="No custom agents" hint="Create your first one above." />}
+                emptyState={
+                  <EmptyState title="No custom agents" hint="Create your first one above." />
+                }
                 skeleton={<SkeletonList rows={3} />}
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {agents.map((a) => (
-                    <AgentCard key={a.name} agent={a} onChanged={() => void load()} onError={setError} />
+                    <AgentCard
+                      key={a.name}
+                      agent={a}
+                      onChanged={() => void load()}
+                      onError={setError}
+                    />
                   ))}
                 </div>
               </StateBoundary>
@@ -240,10 +292,30 @@ export function AgentsSection(props: { enabled: boolean | null }) {
               {/* The profile read shares `load` with the agent list, so its
                   skeleton waits on the same `loading` — but only until the
                   first answer, so a refresh never unmounts an edited draft. */}
-              <StateBoundary loading={loading && !profileLoaded} skeleton={<SkeletonList rows={2} />}>
+              <StateBoundary
+                loading={loading && !profileLoaded}
+                skeleton={<SkeletonList rows={2} />}
+              >
                 <div className="space-y-3">
-                  <textarea aria-label="About you (USER.md)" value={profile} onChange={(e) => { setProfile(e.target.value); setProfileLoaded(true); }} rows={4} placeholder="I am… I prefer…" className={inputCls} />
-                  <Btn onClick={() => { void saveUserProfile(profile).then(() => flash("Profile saved.")).catch((e) => setError(serverReason(e))); }} disabled={!profileLoaded && !profile}>
+                  <textarea
+                    aria-label="About you (USER.md)"
+                    value={profile}
+                    onChange={(e) => {
+                      setProfile(e.target.value);
+                      setProfileLoaded(true);
+                    }}
+                    rows={4}
+                    placeholder="I am… I prefer…"
+                    className={inputCls}
+                  />
+                  <Btn
+                    onClick={() => {
+                      void saveUserProfile(profile)
+                        .then(() => flash("Profile saved."))
+                        .catch((e) => setError(serverReason(e)));
+                    }}
+                    disabled={!profileLoaded && !profile}
+                  >
                     Save profile
                   </Btn>
                 </div>
@@ -256,7 +328,11 @@ export function AgentsSection(props: { enabled: boolean | null }) {
   );
 }
 
-function AgentCard(props: { agent: CustomAgent; onChanged: () => void; onError: (m: string) => void }) {
+function AgentCard(props: {
+  agent: CustomAgent;
+  onChanged: () => void;
+  onError: (m: string) => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [desc, setDesc] = useState(props.agent.description);
   const [soul, setSoul] = useState(props.agent.soul);
@@ -274,14 +350,35 @@ function AgentCard(props: { agent: CustomAgent; onChanged: () => void; onError: 
 
   return (
     <div className="rounded-xl border border-border/60 bg-card p-3.5">
-      <p className="text-sm font-semibold font-mono">{props.agent.display_name || props.agent.name}</p>
+      <p className="text-sm font-semibold font-mono">
+        {props.agent.display_name || props.agent.name}
+      </p>
       {!editing ? (
         <>
-          <p className="text-xs text-muted-foreground mt-1">{props.agent.description || "No description."}</p>
-          {props.agent.model && <p className="text-xs font-mono text-muted-foreground mt-1">model: {props.agent.model}</p>}
-          {props.agent.soul && <p className="text-xs text-muted-foreground mt-1.5 line-clamp-3 whitespace-pre-wrap">{props.agent.soul}</p>}
+          <p className="text-xs text-muted-foreground mt-1">
+            {props.agent.description || "No description."}
+          </p>
+          {props.agent.model && (
+            <p className="text-xs font-mono text-muted-foreground mt-1">
+              model: {props.agent.model}
+            </p>
+          )}
+          {props.agent.soul && (
+            <p className="text-xs text-muted-foreground mt-1.5 line-clamp-3 whitespace-pre-wrap">
+              {props.agent.soul}
+            </p>
+          )}
           <div className="flex gap-2 mt-2.5">
-            <Btn variant="ghost" onClick={() => { setDesc(props.agent.description); setSoul(props.agent.soul); setEditing(true); }}>Edit</Btn>
+            <Btn
+              variant="ghost"
+              onClick={() => {
+                setDesc(props.agent.description);
+                setSoul(props.agent.soul);
+                setEditing(true);
+              }}
+            >
+              Edit
+            </Btn>
             <Btn variant="danger" onClick={() => setConfirmingDelete(true)}>
               <Trash2 className="size-3.5" /> Delete
             </Btn>
@@ -293,11 +390,18 @@ function AgentCard(props: { agent: CustomAgent; onChanged: () => void; onError: 
             <input value={desc} onChange={(e) => setDesc(e.target.value)} className={inputCls} />
           </Field>
           <Field label="Personality notes (soul)">
-            <textarea value={soul} onChange={(e) => setSoul(e.target.value)} rows={3} className={inputCls} />
+            <textarea
+              value={soul}
+              onChange={(e) => setSoul(e.target.value)}
+              rows={3}
+              className={inputCls}
+            />
           </Field>
           <div className="flex gap-2">
             <Btn onClick={() => void save()}>Save</Btn>
-            <Btn variant="ghost" onClick={() => setEditing(false)}>Cancel</Btn>
+            <Btn variant="ghost" onClick={() => setEditing(false)}>
+              Cancel
+            </Btn>
           </div>
         </div>
       )}

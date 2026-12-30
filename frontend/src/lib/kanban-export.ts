@@ -24,8 +24,17 @@ function csvField(value: unknown): string {
 /** Export the board's time/mapping data as CSV (no server dependency). */
 export function kanbanCardsToCsv(cards: readonly KanbanCsvRow[]): string {
   const header = [
-    "id", "title", "status", "priority", "assignee", "company_id", "project_id",
-    "project_name", "estimate_hours", "time_spent_minutes", "dependencies",
+    "id",
+    "title",
+    "status",
+    "priority",
+    "assignee",
+    "company_id",
+    "project_id",
+    "project_name",
+    "estimate_hours",
+    "time_spent_minutes",
+    "dependencies",
   ];
   const rows = cards.map((card) =>
     [

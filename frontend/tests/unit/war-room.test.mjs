@@ -9,9 +9,9 @@
  * backend/tests/test_war_rooms_api.py.
  */
 
-import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { test } from "node:test";
 
 import {
   agreeingMembers,
@@ -19,19 +19,16 @@ import {
   formatDuration,
   statusTone,
   summariseRun,
+  TAINT_BADGE,
   taintedReceipts,
   unmetStages,
-  TAINT_BADGE,
   VERIFICATION_BADGE,
 } from "../../src/lib/war-room-model.ts";
 
 // The client contract lives in a separate file (it imports @/lib/http, which
 // plain Node cannot resolve), so its routes and verbs are pinned by reading the
 // source. This is the same technique branding.test.mjs uses.
-const clientSource = readFileSync(
-  new URL("../../src/lib/war-room.ts", import.meta.url),
-  "utf8",
-);
+const clientSource = readFileSync(new URL("../../src/lib/war-room.ts", import.meta.url), "utf8");
 
 test("the client calls only real war-room routes", () => {
   for (const path of [
@@ -49,18 +46,18 @@ test("the client calls only real war-room routes", () => {
 test("every war-room write is a POST through send, and the UI still never calls /open", () => {
   assert.match(
     clientSource,
-    /send<\{ ok: boolean; decision: TriggerDecision \}>\("\/api\/war-rooms\/evaluate", "POST"/,
+    /send<\{\s*ok: boolean; decision: TriggerDecision\s*\}>\(\s*"\/api\/war-rooms\/evaluate",\s*"POST"/,
   );
   // The lifecycle writes a person performs deliberately: open, contribute, close.
-  assert.match(clientSource, /send<\{ data\?: BackendWarRoomRecord \}>\("\/api\/war-rooms", "POST"/);
+  assert.match(
+    clientSource,
+    /send<\{\s*data\?: BackendWarRoomRecord\s*\}>\(\s*"\/api\/war-rooms",\s*"POST"/,
+  );
   assert.match(clientSource, /\/contributions`,\s*"POST"/);
   assert.match(clientSource, /\/close`,\s*"POST"/);
   // The model-facing open path is still not a UI route, even though the UI can
   // now create a room explicitly through the plain collection route.
-  assert.doesNotMatch(
-    clientSource,
-    /method:\s*"POST"[\s\S]{0,80}war-rooms\/open/,
-  );
+  assert.doesNotMatch(clientSource, /method:\s*"POST"[\s\S]{0,80}war-rooms\/open/);
   assert.ok(
     !clientSource.includes("/api/war-rooms/open"),
     "the UI must not call the model-facing /open route",
@@ -88,18 +85,16 @@ test("a contribution is never dressed as a measured receipt", () => {
 
 test("an unscreened taint is a distinct word from clean, with its own badge", () => {
   assert.ok(TAINT_BADGE.unscreened, "unscreened needs a badge class");
-  assert.notEqual(TAINT_BADGE.unscreened, TAINT_BADGE.clean, "unscreened must not borrow clean's colour");
+  assert.notEqual(
+    TAINT_BADGE.unscreened,
+    TAINT_BADGE.clean,
+    "unscreened must not borrow clean's colour",
+  );
 });
 
 test("the view id is registered in all three required places", () => {
-  const views = readFileSync(
-    new URL("../../src/lib/workspace-view.ts", import.meta.url),
-    "utf8",
-  );
-  const nav = readFileSync(
-    new URL("../../src/components/NavTabs.tsx", import.meta.url),
-    "utf8",
-  );
+  const views = readFileSync(new URL("../../src/lib/workspace-view.ts", import.meta.url), "utf8");
+  const nav = readFileSync(new URL("../../src/components/NavTabs.tsx", import.meta.url), "utf8");
   const chat = readFileSync(
     new URL("../../src/components/chat/WorkspaceSections.tsx", import.meta.url),
     "utf8",
@@ -124,7 +119,7 @@ test("the view id is registered in all three required places", () => {
   // itself lives in the section registry now.
   assert.match(
     loaders,
-    /import\("@\/components\/sections\/WarRoomRunsSection"\)\.then\(\(m\) => \(\{ default: m\.WarRoomRunsSection \}\)\)/,
+    /import\("@\/components\/sections\/WarRoomRunsSection"\)\.then\(\(m\) => \(\{\s*default: m\.WarRoomRunsSection,?\s*\}\)\)/,
   );
   assert.match(chat, /SECTION_LOADERS\[entry\.id\]/);
   assert.match(chat, /dynamic\(load/);
@@ -149,10 +144,7 @@ test("the view id is registered in all three required places", () => {
 });
 
 test("the enterprise war room tab is not hijacked", () => {
-  const views = readFileSync(
-    new URL("../../src/lib/workspace-view.ts", import.meta.url),
-    "utf8",
-  );
+  const views = readFileSync(new URL("../../src/lib/workspace-view.ts", import.meta.url), "utf8");
   // The pre-existing `warroom` view belongs to the enterprise platform; the
   // deliberation surface gets its own id rather than overwriting it. Both
   // labels are registry entries now (NavTabs derives its tabs from them).
@@ -480,12 +472,7 @@ test("formatDuration handles sub-second, second, minute and nonsense input", () 
 });
 
 test("every verification label has a badge colour", () => {
-  for (const key of [
-    "consensus_supported",
-    "consensus_degraded",
-    "tainted",
-    "unverified",
-  ]) {
+  for (const key of ["consensus_supported", "consensus_degraded", "tainted", "unverified"]) {
     assert.ok(VERIFICATION_BADGE[key], `missing badge colour for ${key}`);
   }
 });

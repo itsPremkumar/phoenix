@@ -87,7 +87,9 @@ export function profileCompletion(profile: GroupProfile | null | undefined): Pro
   for (const field of PROFILE_FIELDS) {
     const value = profile ? (profile as Record<string, unknown>)[field] : undefined;
     const empty =
-      value === undefined || value === null || (typeof value === "string" && value.trim() === "") ||
+      value === undefined ||
+      value === null ||
+      (typeof value === "string" && value.trim() === "") ||
       (Array.isArray(value) && value.length === 0);
     if (empty) missing.push(field);
   }
@@ -137,7 +139,10 @@ export function safeHref(url: string | null | undefined): string | null {
  * Group links by declared type, preserving the type declaration order so the
  * rendered grouping is stable across reads.
  */
-export function linksByType(links: GroupLink[] | null | undefined, types: string[]): Record<string, GroupLink[]> {
+export function linksByType(
+  links: GroupLink[] | null | undefined,
+  types: string[],
+): Record<string, GroupLink[]> {
   const grouped: Record<string, GroupLink[]> = {};
   for (const type of types) grouped[type] = [];
   for (const link of links ?? []) {
@@ -145,7 +150,8 @@ export function linksByType(links: GroupLink[] | null | undefined, types: string
     if (!grouped[type]) grouped[type] = [];
     grouped[type].push(link);
   }
-  for (const group of Object.values(grouped)) group.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  for (const group of Object.values(grouped))
+    group.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   return grouped;
 }
 
@@ -173,7 +179,8 @@ export function goalSummary(goals: GroupGoal[] | null | undefined): GoalSummary 
   let sum = 0;
   let next: string | null = null;
   for (const goal of list) {
-    const progress = typeof goal.progress === "number" ? Math.max(0, Math.min(100, goal.progress)) : 0;
+    const progress =
+      typeof goal.progress === "number" ? Math.max(0, Math.min(100, goal.progress)) : 0;
     sum += progress;
     if (goal.status === "completed" || progress >= 100) completed += 1;
     else if (next === null) next = goal.title;
@@ -187,7 +194,10 @@ export function goalSummary(goals: GroupGoal[] | null | undefined): GoalSummary 
  * The two numbers travel together on purpose: a bar that shows 4/6 read next
  * to a list of six rows is checkable, while a percentage alone is not.
  */
-export function readersSummary(readers: string[] | null | undefined, members: string[] | null | undefined): {
+export function readersSummary(
+  readers: string[] | null | undefined,
+  members: string[] | null | undefined,
+): {
   read: number;
   total: number;
   unread: string[];

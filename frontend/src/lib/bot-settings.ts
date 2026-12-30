@@ -24,8 +24,8 @@
  *    this client does not pretend to know their field schema.
  */
 
-import { get, send } from "./http";
 import { objectOr, optBool, optNum, optStr } from "./api-envelope";
+import { get, send } from "./http";
 
 /** Every section the Gateway contract names, in contract order. */
 export const BOT_SETTING_SECTIONS = [
@@ -230,7 +230,10 @@ const SECTION_PARSERS: { [S in BotSettingSection]: (value: unknown) => SectionVa
 };
 
 /** Parse one section's value with the parser that owns it (exported for tests). */
-function parseSectionValue<S extends BotSettingSection>(section: S, value: unknown): SectionValueMap[S] {
+function parseSectionValue<S extends BotSettingSection>(
+  section: S,
+  value: unknown,
+): SectionValueMap[S] {
   return SECTION_PARSERS[section](value);
 }
 
@@ -245,13 +248,19 @@ export function parseBotSettings(body: unknown): BotSettings {
   for (const section of BOT_SETTING_SECTIONS) {
     if (!(section in raw)) continue;
     reportedSections.push(section);
-    (sections as Record<BotSettingSection, unknown>)[section] = parseSectionValue(section, raw[section]);
+    (sections as Record<BotSettingSection, unknown>)[section] = parseSectionValue(
+      section,
+      raw[section],
+    );
   }
   return { sections, reportedSections };
 }
 
 /** Parse the single-section envelope, using the requested section as the parser. */
-function parseBotSetting<S extends BotSettingSection>(body: unknown, section: S): BotSettingEntry<S> {
+function parseBotSetting<S extends BotSettingSection>(
+  body: unknown,
+  section: S,
+): BotSettingEntry<S> {
   const raw = objectOr(body);
   const reported = optStr(raw["section"]);
   return {

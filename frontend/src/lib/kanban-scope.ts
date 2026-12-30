@@ -36,9 +36,6 @@ export function projectsForCompany(
  * different company — or any project at all when the company is cleared —
  * must be dropped from the card.
  */
-export function projectFitsCompany(
-  projectCompany: string | null,
-  company: string | null,
-): boolean {
+export function projectFitsCompany(projectCompany: string | null, company: string | null): boolean {
   return company === null ? projectCompany === null : projectCompany === company;
 }

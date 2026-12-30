@@ -138,20 +138,8 @@ const COMPUTER_NAMES = [
 ];
 const MEDIA_NAMES = ["view_image", "screenshot", "image"];
 const WEB_NAMES = ["fetch", "web_fetch", "http_get", "url", "browse", "scrape"];
-const AGENT_NAMES = [
-  "message_agent",
-  "task",
-  "delegate",
-  "subagent",
-  "agent",
-  "spawn_agent",
-];
-const APPROVAL_NAMES = [
-  "request_approval",
-  "approval",
-  "human_approval",
-  "confirm",
-];
+const AGENT_NAMES = ["message_agent", "task", "delegate", "subagent", "agent", "spawn_agent"];
+const APPROVAL_NAMES = ["request_approval", "approval", "human_approval", "confirm"];
 
 /**
  * Classify a tool by its own name. Precedence is deliberate and
@@ -169,9 +157,7 @@ export function classifyTool(name: string | undefined | null): ToolKind {
   // of the `sh` in `hashline`. Longer needles stay substrings.
   const has = (...needles: string[]) =>
     needles.some((n) =>
-      n.length > 3
-        ? raw.includes(n)
-        : new RegExp(`(^|[^a-z0-9])${n}([^a-z0-9]|$)`).test(raw),
+      n.length > 3 ? raw.includes(n) : new RegExp(`(^|[^a-z0-9])${n}([^a-z0-9]|$)`).test(raw),
     );
 
   if (has(...APPROVAL_NAMES)) return "approval";
@@ -266,26 +252,15 @@ function firstStringArg(
  * args carry no command-like field. Reads the common field names the
  * built-ins use; never fabricates a command.
  */
-export function extractCommand(
-  args: Record<string, unknown> | undefined | null,
-): string {
-  return firstStringArg(args, [
-    "command",
-    "cmd",
-    "shell",
-    "script",
-    "input",
-    "command_line",
-  ]);
+export function extractCommand(args: Record<string, unknown> | undefined | null): string {
+  return firstStringArg(args, ["command", "cmd", "shell", "script", "input", "command_line"]);
 }
 
 /**
  * The file path a write/edit tool touched, or `""` when the args carry
  * no path-like field.
  */
-export function extractFilePath(
-  args: Record<string, unknown> | undefined | null,
-): string {
+export function extractFilePath(args: Record<string, unknown> | undefined | null): string {
   return firstStringArg(args, [
     "file_path",
     "path",
@@ -303,12 +278,9 @@ export function extractFilePath(
  * card and the run inspector never disagree about what "the exit code"
  * is. `null` when the output carries no marker.
  */
-const EXIT_MARKER =
-  /(?:^|\n)Exit Code: (-?\d+)\s*$|^Command exited with code (-?\d+)\s*$/;
+const EXIT_MARKER = /(?:^|\n)Exit Code: (-?\d+)\s*$|^Command exited with code (-?\d+)\s*$/;
 
-export function parseExitCode(
-  output: string | undefined | null,
-): number | null {
+export function parseExitCode(output: string | undefined | null): number | null {
   if (typeof output !== "string" || !output) return null;
   const match = EXIT_MARKER.exec(output.trim());
   if (!match) return null;
@@ -395,9 +367,7 @@ export function parseDiff(output: string | undefined | null): ParsedDiff {
       if (newNo !== null) newNo += 1;
     }
   }
-  return sawDiffLine
-    ? { added, removed, lines }
-    : { added: 0, removed: 0, lines: [] };
+  return sawDiffLine ? { added, removed, lines } : { added: 0, removed: 0, lines: [] };
 }
 
 /**
@@ -407,11 +377,7 @@ export function parseDiff(output: string | undefined | null): ParsedDiff {
  * string/number/boolean scalars are shown — nested objects and arrays
  * are summarized by their type, never dumped.
  */
-export function summarizeArgs(
-  toolCall: ToolCall,
-  maxValues = 3,
-  maxValueChars = 48,
-): string {
+export function summarizeArgs(toolCall: ToolCall, maxValues = 3, maxValueChars = 48): string {
   const args = toolCall.args;
   if (!args || typeof args !== "object") return "";
   const entries = Object.entries(args);
@@ -422,18 +388,14 @@ export function summarizeArgs(
     if (parts.length >= maxValues) break;
     let text: string;
     if (typeof value === "string") text = value;
-    else if (typeof value === "number" || typeof value === "boolean")
-      text = String(value);
-    else if (Array.isArray(value))
-      text = `${value.length} item${value.length === 1 ? "" : "s"}`;
+    else if (typeof value === "number" || typeof value === "boolean") text = String(value);
+    else if (Array.isArray(value)) text = `${value.length} item${value.length === 1 ? "" : "s"}`;
     else if (value && typeof value === "object") text = "{…}";
     else continue; // null / undefined / function — nothing honest to say
     const trimmed = text.trim();
     if (!trimmed) continue;
     const clipped =
-      trimmed.length > maxValueChars
-        ? `${trimmed.slice(0, maxValueChars)}…`
-        : trimmed;
+      trimmed.length > maxValueChars ? `${trimmed.slice(0, maxValueChars)}…` : trimmed;
     parts.push(`${key}: ${clipped}`);
   }
   return parts.join(" · ");
@@ -456,9 +418,7 @@ export function estimateTokens(text: string | undefined | null): number | null {
  * names the real tools use — `query` on the search tools,
  * `topic` on `deep_research`, `pattern` on the code searchers.
  */
-export function extractQuery(
-  args: Record<string, unknown> | undefined | null,
-): string {
+export function extractQuery(args: Record<string, unknown> | undefined | null): string {
   return firstStringArg(args, ["query", "q", "topic", "pattern", "question", "prompt"]);
 }
 
@@ -467,9 +427,7 @@ export function extractQuery(
  * (`deep_research`'s 1–5 scale), or `null` when the args
  * carry none. Returned verbatim — never clamped, never defaulted.
  */
-export function extractDepth(
-  args: Record<string, unknown> | undefined | null,
-): number | null {
+export function extractDepth(args: Record<string, unknown> | undefined | null): number | null {
   const value = args?.["depth"];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
@@ -478,9 +436,7 @@ export function extractDepth(
  * The URL a browser/web tool was pointed at, or `""` when the
  * args carry none.
  */
-export function extractUrl(
-  args: Record<string, unknown> | undefined | null,
-): string {
+export function extractUrl(args: Record<string, unknown> | undefined | null): string {
   return firstStringArg(args, ["url", "href", "link", "uri"]);
 }
 
@@ -488,9 +444,7 @@ export function extractUrl(
  * The browser action verb (`navigate`, `click`, …), or `""`
  * when the args carry none.
  */
-export function extractBrowserAction(
-  args: Record<string, unknown> | undefined | null,
-): string {
+export function extractBrowserAction(args: Record<string, unknown> | undefined | null): string {
   return firstStringArg(args, ["action"]);
 }
 
@@ -505,8 +459,7 @@ export function splitMcpName(name: string | undefined | null): {
   tool: string;
 } {
   const raw = name || "";
-  const match =
-    /^mcp__([^_]+)__(.+)$/.exec(raw) ?? /^mcp:([^:]+):(.+)$/.exec(raw);
+  const match = /^mcp__([^_]+)__(.+)$/.exec(raw) ?? /^mcp:([^:]+):(.+)$/.exec(raw);
   if (!match) return { server: null, tool: raw };
   const [, server, tool] = match;
   if (server === undefined || tool === undefined) return { server: null, tool: raw };
@@ -544,9 +497,7 @@ export function domainOf(url: string): string {
  * Anything else yields `[]`, and the caller renders the raw
  * output instead of an empty result list.
  */
-export function parseSearchResults(
-  output: string | undefined | null,
-): SearchResult[] {
+export function parseSearchResults(output: string | undefined | null): SearchResult[] {
   if (typeof output !== "string" || !output.trim()) return [];
   const fromObjects = (list: unknown[]): SearchResult[] => {
     const results: SearchResult[] = [];
@@ -571,8 +522,7 @@ export function parseSearchResults(
           : typeof row["snippet"] === "string"
             ? row["snippet"]
             : "";
-      const source =
-        typeof row["source"] === "string" ? row["source"] : domainOf(url);
+      const source = typeof row["source"] === "string" ? row["source"] : domainOf(url);
       if (!title && !url) continue;
       results.push({ title: title || url, url, snippet, source });
     }
@@ -612,10 +562,7 @@ export function parseSearchResults(
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
-  if (
-    lines.length > 0 &&
-    lines.every((line) => /^https?:\/\/\S+$/.test(line))
-  ) {
+  if (lines.length > 0 && lines.every((line) => /^https?:\/\/\S+$/.test(line))) {
     return lines.map((url) => ({
       title: url,
       url,

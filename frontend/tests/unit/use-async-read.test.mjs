@@ -58,12 +58,16 @@ const httpStub = stubUrl(`
 export function errMsg(err) { return err instanceof Error ? err.message : "Something went wrong."; }
 `);
 
-const hook = await import(moduleUrl("use-async-read", {
-  stubs: { react: reactStub, "./http": httpStub },
-}));
-const independentRead = await import(moduleUrl("independent-read", {
-  stubs: { "./http": httpStub },
-}));
+const hook = await import(
+  moduleUrl("use-async-read", {
+    stubs: { react: reactStub, "./http": httpStub },
+  })
+);
+const independentRead = await import(
+  moduleUrl("independent-read", {
+    stubs: { "./http": httpStub },
+  })
+);
 
 const read = (rel) => readFileSync(new URL(`../../src/${rel}`, import.meta.url), "utf8");
 const hookSource = read("lib/use-async-read.ts");
@@ -77,6 +81,24 @@ function deferred() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+async function settleCancelledRead(settle, previousRead) {
+  const gate = deferred();
+  let cancelled = false;
+  const applied = [];
+  const options = previousRead === undefined ? undefined : { previousRead };
+  const running = hook.settleRead(
+    () => gate.promise,
+    () => cancelled,
+    (value) => applied.push(value),
+    undefined,
+    options,
+  );
+  cancelled = true;
+  settle(gate);
+  await running;
+  return applied;
 }
 
 // ---------------------------------------------------------------------------
@@ -141,7 +163,7 @@ test("an independent read shares loading/error transitions and keeps previous da
     (value) => values.push(value),
     (loading) => loadings.push(loading),
     (reason) => errors.push(reason),
-    (error) => error instanceof Error ? `read failed: ${error.message}` : "read failed",
+    (error) => (error instanceof Error ? `read failed: ${error.message}` : "read failed"),
   );
   assert.deepEqual(values, []);
   assert.deepEqual(loadings, [true, false]);
@@ -178,32 +200,12 @@ test("a load that throws synchronously lands as an error read, not a throw", asy
 // ---------------------------------------------------------------------------
 
 test("a fulfilment that lands after cancellation is never applied", async () => {
-  const gate = deferred();
-  let cancelled = false;
-  const applied = [];
-  const running = hook.settleRead(
-    () => gate.promise,
-    () => cancelled,
-    (value) => applied.push(value),
-  );
-  cancelled = true; // the effect cleanup, while the read is in flight
-  gate.resolve("too late");
-  await running;
+  const applied = await settleCancelledRead((gate) => gate.resolve("too late"));
   assert.deepEqual(applied, [], "the superseded read must not overwrite the current one");
 });
 
 test("a rejection that lands after cancellation is swallowed, not applied", async () => {
-  const gate = deferred();
-  let cancelled = false;
-  const applied = [];
-  const running = hook.settleRead(
-    () => gate.promise,
-    () => cancelled,
-    (value) => applied.push(value),
-  );
-  cancelled = true;
-  gate.reject(new Error("too late"));
-  await running;
+  const applied = await settleCancelledRead((gate) => gate.reject(new Error("too late")));
   assert.deepEqual(applied, [], "a superseded failure must not surface either");
 });
 
@@ -237,36 +239,42 @@ test("cancellation is consulted at settle time, not captured up front", async ()
 
 test("beginRead without keepPrevious drops the value to plain loading, as slice 1 did", () => {
   assert.deepEqual(hook.beginRead({ state: "ok", value: 42 }, false), { state: "loading" });
-  assert.deepEqual(hook.beginRead({ state: "error", reason: "x", previous: 42 }, false), { state: "loading" });
+  assert.deepEqual(hook.beginRead({ state: "error", reason: "x", previous: 42 }, false), {
+    state: "loading",
+  });
   assert.deepEqual(hook.beginRead({ state: "loading" }, false), { state: "loading" });
 });
 
 test("beginRead with keepPrevious retains the last ok value as stale-ok", () => {
-  assert.deepEqual(
-    hook.beginRead({ state: "ok", value: 42 }, true),
-    { state: "ok", value: 42, stale: true },
-  );
+  assert.deepEqual(hook.beginRead({ state: "ok", value: 42 }, true), {
+    state: "ok",
+    value: 42,
+    stale: true,
+  });
 });
 
 test("beginRead with keepPrevious keeps an already-stale read stale-ok with the same value", () => {
-  assert.deepEqual(
-    hook.beginRead({ state: "ok", value: 42, stale: true }, true),
-    { state: "ok", value: 42, stale: true },
-  );
+  assert.deepEqual(hook.beginRead({ state: "ok", value: 42, stale: true }, true), {
+    state: "ok",
+    value: 42,
+    stale: true,
+  });
 });
 
 test("beginRead with keepPrevious begins from an error's carried previous value", () => {
-  assert.deepEqual(
-    hook.beginRead({ state: "error", reason: "boom", previous: 42 }, true),
-    { state: "ok", value: 42, stale: true },
-  );
+  assert.deepEqual(hook.beginRead({ state: "error", reason: "boom", previous: 42 }, true), {
+    state: "ok",
+    value: 42,
+    stale: true,
+  });
 });
 
 test("beginRead with keepPrevious retains a carried null value, not just truthy ones", () => {
-  assert.deepEqual(
-    hook.beginRead({ state: "ok", value: null }, true),
-    { state: "ok", value: null, stale: true },
-  );
+  assert.deepEqual(hook.beginRead({ state: "ok", value: null }, true), {
+    state: "ok",
+    value: null,
+    stale: true,
+  });
 });
 
 test("beginRead with keepPrevious and nothing carried yet is plain loading (first load)", () => {
@@ -319,7 +327,11 @@ test("a rejected load whose previous read carries nothing lands a plain error wi
     { previousRead: { state: "loading" } },
   );
   assert.deepEqual(applied, [{ state: "error", reason: "first load failed" }]);
-  assert.equal("previous" in applied[0], false, "no carried value, no previous key — the plain slice-1 error shape");
+  assert.equal(
+    "previous" in applied[0],
+    false,
+    "no carried value, no previous key — the plain slice-1 error shape",
+  );
 });
 
 test("a fulfilled retaining load lands fresh: no stale marker, no previous key", async () => {
@@ -336,19 +348,10 @@ test("a fulfilled retaining load lands fresh: no stale marker, no previous key",
 });
 
 test("a retaining rejection that lands after cancellation is still swallowed", async () => {
-  const gate = deferred();
-  let cancelled = false;
-  const applied = [];
-  const running = hook.settleRead(
-    () => gate.promise,
-    () => cancelled,
-    (value) => applied.push(value),
-    undefined,
-    { previousRead: { state: "ok", value: 42 } },
-  );
-  cancelled = true;
-  gate.reject(new Error("too late"));
-  await running;
+  const applied = await settleCancelledRead((gate) => gate.reject(new Error("too late")), {
+    state: "ok",
+    value: 42,
+  });
   assert.deepEqual(applied, [], "retain does not resurrect a superseded run's failure either");
 });
 
@@ -369,7 +372,11 @@ test("the retaining lifecycle: reload keeps the value stale, failure keeps it as
   assert.deepEqual(read, { state: "error", reason: "reload failed", previous: "old" });
 
   read = hook.beginRead(read, true);
-  assert.deepEqual(read, { state: "ok", value: "old", stale: true }, "a reload after the failed reload shows the same retained value");
+  assert.deepEqual(
+    read,
+    { state: "ok", value: "old", stale: true },
+    "a reload after the failed reload shows the same retained value",
+  );
 
   const landed = [];
   await hook.settleRead(
@@ -389,10 +396,26 @@ test("the retaining lifecycle: reload keeps the value stale, failure keeps it as
 // ---------------------------------------------------------------------------
 
 test("the hook owns the cancelled-flag cleanup and the loading reset", () => {
-  assert.match(hookSource, /const runGeneration = \+\+generation\.current;/, "each run owns its generation, as the inline copies owned their ignored flag");
-  assert.match(hookSource, /const cancelled = \(\) => generation\.current !== runGeneration;/, "a run is ignored once a newer one supersedes it");
-  assert.match(hookSource, /generation\.current \+= 1;/, "the cleanup advances the generation — superseded runs can no longer apply");
-  assert.match(hookSource, /settleRead\(load, cancelled, setRead/, "settlements land only through the guarded runner");
+  assert.match(
+    hookSource,
+    /const runGeneration = \+\+generation\.current;/,
+    "each run owns its generation, as the inline copies owned their ignored flag",
+  );
+  assert.match(
+    hookSource,
+    /const cancelled = \(\) => generation\.current !== runGeneration;/,
+    "a run is ignored once a newer one supersedes it",
+  );
+  assert.match(
+    hookSource,
+    /generation\.current \+= 1;/,
+    "the cleanup advances the generation — superseded runs can no longer apply",
+  );
+  assert.match(
+    hookSource,
+    /settleRead\(\s*load,\s*cancelled,\s*setRead/,
+    "settlements land only through the guarded runner",
+  );
   assert.match(
     hookSource,
     /prev\.state === "loading" \? prev : \{ state: "loading" \}/,
@@ -406,9 +429,21 @@ test("the hook owns the cancelled-flag cleanup and the loading reset", () => {
 });
 
 test("the hook offers keepPrevious as an opt-in and threads the begun-from read into settleRead", () => {
-  assert.match(hookSource, /keepPrevious\?: boolean;/, "retain is an option on the existing hook, not a sibling hook");
-  assert.match(hookSource, /\{ state: "ok"; value: T; stale\?: true \}/, "a stale ok is distinguishable from a fresh one");
-  assert.match(hookSource, /\{ state: "error"; reason: string; previous\?: T \}/, "an error can carry the retained value");
+  assert.match(
+    hookSource,
+    /keepPrevious\?: boolean;/,
+    "retain is an option on the existing hook, not a sibling hook",
+  );
+  assert.match(
+    hookSource,
+    /\{ state: "ok"; value: T; stale\?: true \}/,
+    "a stale ok is distinguishable from a fresh one",
+  );
+  assert.match(
+    hookSource,
+    /\{ state: "error"; reason: string; previous\?: T \}/,
+    "an error can carry the retained value",
+  );
   assert.match(
     hookSource,
     /keepPrevious \? \{ previousRead: read \} : undefined/,
@@ -417,14 +452,26 @@ test("the hook offers keepPrevious as an opt-in and threads the begun-from read 
 });
 
 test("the hook honours `enabled` as a gate that never calls the loader", () => {
-  assert.match(hookSource, /if \(!enabled\) return;/, "disabled reads (guarded effects) must not fire their load");
+  assert.match(
+    hookSource,
+    /if \(!enabled\) return;/,
+    "disabled reads (guarded effects) must not fire their load",
+  );
 });
 
 test("polling stays out of this slice: no interval, no pollMs option", () => {
   // See the header: the sampled pollers disagree (visibility, quiet flags,
   // data-gating, backoff). Adding `pollMs` here would pick one silently.
-  assert.doesNotMatch(hookSource, /setInterval/, "the hook must not own a polling interval in this slice");
-  assert.doesNotMatch(hookSource, /pollMs/, "pollMs is not an option until the poll semantics are unified");
+  assert.doesNotMatch(
+    hookSource,
+    /setInterval/,
+    "the hook must not own a polling interval in this slice",
+  );
+  assert.doesNotMatch(
+    hookSource,
+    /pollMs/,
+    "pollMs is not an option until the poll semantics are unified",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -439,10 +486,26 @@ test("polling stays out of this slice: no interval, no pollMs option", () => {
 
 test("BotCreateDialog delegates its template read and keeps no cancelled flag", () => {
   const source = read("components/bots/BotCreateDialog.tsx");
-  assert.match(source, /from "@\/lib\/use-async-read"/, "BotCreateDialog must import the shared hook");
-  assert.match(source, /useAsyncRead<BotTemplate\[\]>\(\{\s*load: fetchBotTemplates/, "the template catalog read goes through the hook");
-  assert.doesNotMatch(source, /let cancelled/, "the hand-rolled cancellation boilerplate is deleted");
-  assert.doesNotMatch(source, /type TemplateRead/, "the per-panel copy of the read type is deleted");
+  assert.match(
+    source,
+    /from "@\/lib\/use-async-read"/,
+    "BotCreateDialog must import the shared hook",
+  );
+  assert.match(
+    source,
+    /useAsyncRead<BotTemplate\[\]>\(\{\s*load: fetchBotTemplates/,
+    "the template catalog read goes through the hook",
+  );
+  assert.doesNotMatch(
+    source,
+    /let cancelled/,
+    "the hand-rolled cancellation boilerplate is deleted",
+  );
+  assert.doesNotMatch(
+    source,
+    /type TemplateRead/,
+    "the per-panel copy of the read type is deleted",
+  );
   // The render and picker keep reading the same fields off the same name:
   assert.match(source, /templates\.state === "error"/);
   assert.match(source, /templates\.reason/);
@@ -458,12 +521,24 @@ test("ProjectRoomsPanel delegates its per-project read and keeps its legacy name
     source.indexOf("function CompanyPanel"),
   );
   assert.ok(panel.length > 0, "the panel slice must be found");
-  assert.match(source, /from "@\/lib\/use-async-read"/, "ProjectInspectorSection must import the shared hook");
+  assert.match(
+    source,
+    /from "@\/lib\/use-async-read"/,
+    "ProjectInspectorSection must import the shared hook",
+  );
   assert.match(panel, /useAsyncRead<ProjectRoomsView>/, "the rooms read goes through the hook");
-  assert.match(panel, /deps: \[props\.projectId\]/, "a project change re-reads, as the [props.projectId] effect did");
+  assert.match(
+    panel,
+    /deps: \[props\.projectId\]/,
+    "a project change re-reads, as the [props.projectId] effect did",
+  );
   assert.doesNotMatch(panel, /let alive/, "the hand-rolled alive flag is deleted");
   // Legacy names preserved as derivations, so render code below is untouched:
-  assert.match(panel, /read\.state === "error" \? "failed" : read\.state/, "the panel's 'failed' state name is derived, not renamed");
+  assert.match(
+    panel,
+    /read\.state === "error" \? "failed" : read\.state/,
+    "the panel's 'failed' state name is derived, not renamed",
+  );
   assert.match(panel, /const view = read\.state === "ok" \? read\.value : null;/);
   assert.match(panel, /const error = read\.state === "error" \? read\.reason : null;/);
 });
@@ -475,8 +550,16 @@ test("SettingsSection delegates its voice report read, preserving the inline-ter
     source.indexOf("// System & connectivity state"),
   );
   assert.ok(slice.length > 0, "the voice slice must be found");
-  assert.match(source, /from "@\/lib\/use-async-read"/, "SettingsSection must import the shared hook");
-  assert.match(slice, /useAsyncRead<CapabilitiesReport>\(\{/, "the capabilities read goes through the hook");
+  assert.match(
+    source,
+    /from "@\/lib\/use-async-read"/,
+    "SettingsSection must import the shared hook",
+  );
+  assert.match(
+    slice,
+    /useAsyncRead<CapabilitiesReport>\(\{/,
+    "the capabilities read goes through the hook",
+  );
   assert.match(slice, /load: getCapabilities,/);
   // The site converted errors with `instanceof Error ? message : String(err)`,
   // not `errMsg` — that exact wording is preserved via `toReason`.
@@ -488,10 +571,24 @@ test("SettingsSection delegates its voice report read, preserving the inline-ter
   assert.doesNotMatch(slice, /let alive/, "the hand-rolled alive flag is deleted");
   assert.doesNotMatch(slice, /setVoiceReport/, "the separate data/error states are deleted");
   // Legacy names preserved as derivations, so the render below is untouched:
-  assert.match(slice, /const voiceReport = voiceReportRead\.state === "ok" \? voiceReportRead\.value : null;/);
-  assert.match(slice, /const voiceReportError = voiceReportRead\.state === "error" \? voiceReportRead\.reason : null;/);
-  assert.match(source, /voiceReportError \? \(/, "the error branch still renders off the derived name");
-  assert.match(source, /!voiceReport \? \(/, "the loading skeleton still keys off the derived name");
+  assert.match(
+    slice,
+    /const voiceReport = voiceReportRead\.state === "ok" \? voiceReportRead\.value : null;/,
+  );
+  assert.match(
+    slice,
+    /const voiceReportError = voiceReportRead\.state === "error" \? voiceReportRead\.reason : null;/,
+  );
+  assert.match(
+    source,
+    /voiceReportError \? \(/,
+    "the error branch still renders off the derived name",
+  );
+  assert.match(
+    source,
+    /!voiceReport \? \(/,
+    "the loading skeleton still keys off the derived name",
+  );
 });
 
 test("MessagesSection delegates its bot avatar read, keeping the transform and the {} fallback inside the load", () => {
@@ -501,19 +598,42 @@ test("MessagesSection delegates its bot avatar read, keeping the transform and t
     source.indexOf("const avatarByName"),
   );
   assert.ok(slice.length > 0, "the avatar slice must be found");
-  assert.match(source, /from "@\/lib\/use-async-read"/, "MessagesSection must import the shared hook");
-  assert.match(slice, /useAsyncRead<Record<string, string>>\(\{/, "the avatar read goes through the hook");
+  assert.match(
+    source,
+    /from "@\/lib\/use-async-read"/,
+    "MessagesSection must import the shared hook",
+  );
+  assert.match(
+    slice,
+    /useAsyncRead<Record<string, string>>\(\{/,
+    "the avatar read goes through the hook",
+  );
   // Transform-in-load, as the hand-rolled effect had it:
   assert.match(slice, /const bots = await fetchBots\(\);/);
   assert.match(slice, /if \(a\) map\[b\.name\] = a;/);
   // The failure fallback stays inside the load (a fresh `{}` once per settle,
   // the same identity the old `setBotAvatars({})` minted) — NOT derived at
   // render, where a fresh object per render would bust `avatarByName`'s memo.
-  assert.match(slice, /return \{\};/, "a failed read still resolves to the empty map inside the load");
-  assert.doesNotMatch(slice, /let cancelled/, "the hand-rolled cancellation boilerplate is deleted");
-  assert.doesNotMatch(slice, /\[botAvatars, setBotAvatars\] = useState/, "the separate avatar state is deleted");
+  assert.match(
+    slice,
+    /return \{\};/,
+    "a failed read still resolves to the empty map inside the load",
+  );
+  assert.doesNotMatch(
+    slice,
+    /let cancelled/,
+    "the hand-rolled cancellation boilerplate is deleted",
+  );
+  assert.doesNotMatch(
+    slice,
+    /\[botAvatars, setBotAvatars\] = useState/,
+    "the separate avatar state is deleted",
+  );
   // Legacy name preserved as a derivation, so the memo below is untouched:
-  assert.match(slice, /const botAvatars = botAvatarsRead\.state === "ok" \? botAvatarsRead\.value : null;/);
+  assert.match(
+    slice,
+    /const botAvatars = botAvatarsRead\.state === "ok" \? botAvatarsRead\.value : null;/,
+  );
 });
 
 test("MessagesSection delegates its room mention preview, preserving the clear-first semantics by derivation", () => {
@@ -523,12 +643,36 @@ test("MessagesSection delegates its room mention preview, preserving the clear-f
     source.indexOf("const authoritativeStatus"),
   );
   assert.ok(slice.length > 0, "the preview slice must be found");
-  assert.match(slice, /useAsyncRead<MentionPreviewResponse>/, "the preview read goes through the hook");
-  assert.match(slice, /previewMentions\(previewRoomName \?\? "", draft, OPERATOR\)/, "the room preview still calls the same server route copy");
-  assert.match(slice, /deps: \[sel, draft\]/, "a selection or draft change re-reads (and resets), as the [sel, draft] effect did");
-  assert.match(slice, /enabled: previewEnabled/, "the group/tokens guard is the hook's enabled gate");
-  assert.doesNotMatch(slice, /let cancelled/, "the hand-rolled cancellation boilerplate is deleted");
-  assert.doesNotMatch(slice, /setServerTagStatus|setServerPreviewError/, "the separate status/error states are deleted");
+  assert.match(
+    slice,
+    /useAsyncRead<MentionPreviewResponse>/,
+    "the preview read goes through the hook",
+  );
+  assert.match(
+    slice,
+    /previewMentions\(previewRoomName \?\? "", draft, OPERATOR\)/,
+    "the room preview still calls the same server route copy",
+  );
+  assert.match(
+    slice,
+    /deps: \[sel, draft\]/,
+    "a selection or draft change re-reads (and resets), as the [sel, draft] effect did",
+  );
+  assert.match(
+    slice,
+    /enabled: previewEnabled/,
+    "the group/tokens guard is the hook's enabled gate",
+  );
+  assert.doesNotMatch(
+    slice,
+    /let cancelled/,
+    "the hand-rolled cancellation boilerplate is deleted",
+  );
+  assert.doesNotMatch(
+    slice,
+    /setServerTagStatus|setServerPreviewError/,
+    "the separate status/error states are deleted",
+  );
   // Clear-first by derivation: while disabled the hook retains its last
   // settled read, so both legacy names gate on `previewEnabled` — the old
   // tokenless clear — and from the hook's loading reset they read null/null
@@ -560,17 +704,29 @@ test("WorkforceSection's local useAsync is now a keepPrevious derivation shim ov
     source.indexOf("function InboxTab"),
   );
   assert.ok(shim.length > 0, "the useAsync shim slice must be found");
-  assert.match(source, /from "@\/lib\/use-async-read"/, "WorkforceSection must import the shared hook");
-  assert.match(shim, /useAsyncRead<T>\(\{ load: fn, deps, keepPrevious: true \}\)/, "every Workforce read retains its previous value");
+  assert.match(
+    source,
+    /from "@\/lib\/use-async-read"/,
+    "WorkforceSection must import the shared hook",
+  );
+  assert.match(
+    shim,
+    /useAsyncRead<T>\(\{ load: fn, deps, keepPrevious: true \}\)/,
+    "every Workforce read retains its previous value",
+  );
   // The hand-rolled triple (three useStates, the `live` flag, the nonce
   // effect) is deleted; only derivations remain, each matching the old
   // field's lifecycle: data survives reload AND error, loading is true
   // while a stale value is shown, error is the settled failure only.
   assert.doesNotMatch(shim, /let live/, "the hand-rolled live flag is deleted");
-  assert.doesNotMatch(shim, /setData|setLoading|setError/, "the separate data/loading/error states are deleted");
+  assert.doesNotMatch(
+    shim,
+    /setData|setLoading|setError/,
+    "the separate data/loading/error states are deleted",
+  );
   assert.match(
     shim,
-    /data: read\.state === "ok" \? read\.value : read\.state === "error" \? read\.previous \?\? null : null,/,
+    /data:\s*read\.state === "ok"\s*\?\s*read\.value\s*:\s*read\.state === "error"\s*\?\s*\(?\s*read\.previous\s*\?\?\s*null\s*\)?\s*:\s*null,/,
     "data is the fresh/stale value, and the error's carried previous value after a failed reload",
   );
   assert.match(
@@ -586,7 +742,10 @@ test("WorkforceSection's local useAsync is now a keepPrevious derivation shim ov
   assert.match(source, /inbox\.loading \?/);
   assert.match(source, /inbox\.reload/);
   assert.match(source, /warRoom\.reload\(\)/);
-  assert.match(source, /const baseline = metaLineage\.data\?\.active_scorecard\?\.composite_score;/);
+  assert.match(
+    source,
+    /const baseline = metaLineage\.data\?\.active_scorecard\?\.composite_score;/,
+  );
   assert.match(source, /selfConfig\.data\?\./);
 });
 
@@ -594,11 +753,19 @@ test("OverviewSection delegates its snapshot read with keepPrevious, preserving 
   const source = read("components/sections/OverviewSection.tsx");
   const slice = source.slice(source.indexOf("export function OverviewSection"));
   assert.ok(slice.length > 0, "the OverviewSection slice must be found");
-  assert.match(source, /from "@\/lib\/use-async-read"/, "OverviewSection must import the shared hook");
+  assert.match(
+    source,
+    /from "@\/lib\/use-async-read"/,
+    "OverviewSection must import the shared hook",
+  );
   assert.match(slice, /useAsyncRead<OverviewSnapshot>/, "the snapshot read goes through the hook");
   assert.match(slice, /load: fetchOverview,/);
   assert.match(slice, /keepPrevious: true,/);
-  assert.doesNotMatch(slice, /setSnapshot|setLoadError|setLoading/, "the separate snapshot/loading/error states are deleted");
+  assert.doesNotMatch(
+    slice,
+    /setSnapshot|setLoadError|setLoading/,
+    "the separate snapshot/loading/error states are deleted",
+  );
   assert.doesNotMatch(source, /errMsg/, "the read's reason conversion is the hook's default now");
   // Legacy names preserved as derivations, so the render below is
   // untouched: the snapshot survives a reload and a failed reload (the
@@ -607,9 +774,20 @@ test("OverviewSection delegates its snapshot read with keepPrevious, preserving 
   assert.match(slice, /snapshotRead\.state === "ok"/);
   assert.match(slice, /snapshotRead\.state === "error"/);
   assert.match(slice, /snapshotRead\.previous \?\? null/);
-  assert.match(slice, /const loadError = snapshotRead\.state === "error" \? snapshotRead\.reason : null;/);
+  assert.match(
+    slice,
+    /const loadError = snapshotRead\.state === "error" \? snapshotRead\.reason : null;/,
+  );
   assert.match(slice, /snapshotRead\.state === "loading" \|\|/);
   assert.match(slice, /onClick=\{reload\}/, "Refresh re-runs through the hook's reload");
-  assert.match(slice, /onRetry=\{reload\}/, "the error banner's retry re-runs through the hook's reload");
-  assert.match(slice, /loading \? "reading live state…"/, "the reading text still keys off the derived loading");
+  assert.match(
+    slice,
+    /onRetry=\{reload\}/,
+    "the error banner's retry re-runs through the hook's reload",
+  );
+  assert.match(
+    slice,
+    /loading\s*\?\s*"reading live state…"/,
+    "the reading text still keys off the derived loading",
+  );
 });

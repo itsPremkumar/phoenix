@@ -12,8 +12,8 @@
  * generation, then effort), not by the order capabilities happen to be declared.
  */
 
-import { Brain, Eye, Image, Mic, Sparkles, Video, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { Brain, Eye, Image, Mic, Sparkles, Video, Wrench } from "lucide-react";
 
 import {
   capabilityBadges,
@@ -49,7 +49,10 @@ interface ResolvedChip {
   title: string;
 }
 
-export function ModelCapabilityBadges({ capabilities, compact = false }: ModelCapabilityBadgesProps) {
+export function ModelCapabilityBadges({
+  capabilities,
+  compact = false,
+}: ModelCapabilityBadgesProps) {
   const chips: ResolvedChip[] = capabilityBadges(capabilities).map((badge) => ({
     key: badge.key,
     label: badge.label,
@@ -94,7 +97,11 @@ export function ModelCapabilityBadges({ capabilities, compact = false }: ModelCa
         </span>
       )}
       {price !== null && (
-        <span className="text-[11px] text-muted-foreground" title="Price per 1M tokens (USD)" data-testid="capability-price">
+        <span
+          className="text-[11px] text-muted-foreground"
+          title="Price per 1M tokens (USD)"
+          data-testid="capability-price"
+        >
           • {price}
         </span>
       )}

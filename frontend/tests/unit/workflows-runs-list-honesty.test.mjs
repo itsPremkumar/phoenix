@@ -36,7 +36,11 @@ test("the runs panel reads the persisted run list instead of denying it exists",
 });
 
 test("a failed run-list read is recorded, not swallowed as optional hydration", () => {
-  assert.match(section, /const \[runsListError, setRunsListError\]/, "the failure has its own state");
+  assert.match(
+    section,
+    /const \[runsListError, setRunsListError\]/,
+    "the failure has its own state",
+  );
   assert.match(section, /setRunsListError\(errMsg\(e\)\)/, "the catch records the server's reason");
   assert.doesNotMatch(section, /Optional run list hydration/, "the old swallow comment is gone");
   // A later successful read clears it.

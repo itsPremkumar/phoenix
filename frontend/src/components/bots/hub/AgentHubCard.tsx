@@ -34,7 +34,9 @@ export function AgentHubCard({
       )}
     >
       <div className="mb-3 flex items-start justify-between gap-3">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {title}
+        </h2>
         {action}
       </div>
       {children}

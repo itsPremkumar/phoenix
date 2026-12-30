@@ -76,7 +76,8 @@ export function toolStatus(status: unknown, failed: boolean): string {
   const name = typeof status === "string" ? status.trim().toLowerCase() : "";
   if (name === "completed" || name === "success" || name === "ok") return "success";
   if (name === "failed" || name === "error") return "error";
-  if (name === "declined" || name === "denied" || name === "aborted" || name === "cancelled") return "error";
+  if (name === "declined" || name === "denied" || name === "aborted" || name === "cancelled")
+    return "error";
   if (name === "partial" || name === "partial_success") return "partial_success";
   return "unknown";
 }
@@ -127,9 +128,7 @@ export function translateRunStream(
       controller.enqueue(encoder.encode(encodeFrame(frame, state.nextEventId)));
     }
   };
-  const terminateForOversizedFrame = (
-    controller: TransformStreamDefaultController<Uint8Array>,
-  ) => {
+  const terminateForOversizedFrame = (controller: TransformStreamDefaultController<Uint8Array>) => {
     emitFrames(
       translateOne(
         {
@@ -186,7 +185,9 @@ export function translateRunStream(
         if (state.started && !state.ended) {
           state.ended = true;
           state.nextEventId += 1;
-          controller.enqueue(encoder.encode(encodeFrame({ event: "end", data: {} }, state.nextEventId)));
+          controller.enqueue(
+            encoder.encode(encodeFrame({ event: "end", data: {} }, state.nextEventId)),
+          );
         }
       },
     }),
@@ -232,7 +233,7 @@ function translateOne(frame: UpstreamFrame, state: StreamState, threadId: string
   if (state.ended) return [];
   const payload = frame.data;
   const unreadable = frame.malformed
-    ? frame.reason ?? "Malformed runtime frame."
+    ? (frame.reason ?? "Malformed runtime frame.")
     : payload === null || typeof payload !== "object" || Array.isArray(payload)
       ? "Runtime frame was not a JSON object."
       : null;
@@ -242,14 +243,16 @@ function translateOne(frame: UpstreamFrame, state: StreamState, threadId: string
     // the run was in flight.
     if (state.gapEmitted) return [];
     state.gapEmitted = true;
-    return [{
-      event: "gap",
-      data: {
-        ...(state.runId ? { run_id: state.runId } : {}),
-        reason: unreadable,
-        thread_id: threadId,
+    return [
+      {
+        event: "gap",
+        data: {
+          ...(state.runId ? { run_id: state.runId } : {}),
+          reason: unreadable,
+          thread_id: threadId,
+        },
       },
-    }];
+    ];
   }
   const event = payload as Record<string, unknown>;
   const type = typeof event["type"] === "string" ? event["type"] : "";
@@ -292,14 +295,19 @@ function translateOne(frame: UpstreamFrame, state: StreamState, threadId: string
   if (type === "tool_call_completed") {
     const callId = typeof event["call_id"] === "string" ? event["call_id"] : "";
     if (!callId) return [];
-    const output = typeof event["output"] === "string" ? event["output"] : JSON.stringify(event["structured"] ?? "");
+    const output =
+      typeof event["output"] === "string"
+        ? event["output"]
+        : JSON.stringify(event["structured"] ?? "");
     const status = toolStatus(event["status"], event["is_error"] === true);
     return [toolResultFrame(callId, output, status)];
   }
 
   if (type === "completed") {
     state.ended = true;
-    return [{ event: "end", data: { run_id: state.runId, message_id: event["message_id"] ?? null } }];
+    return [
+      { event: "end", data: { run_id: state.runId, message_id: event["message_id"] ?? null } },
+    ];
   }
 
   if (type === "error") {

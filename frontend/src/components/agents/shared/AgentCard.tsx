@@ -1,14 +1,10 @@
-import type { JSX, ReactNode } from "react";
 import { MoreHorizontal, Pin } from "lucide-react";
+import type { JSX, ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { AgentAvatar } from "./AgentAvatar";
-import {
-  ATTENTION_KIND_LABELS,
-  AttentionBadge,
-  formatAttentionCount,
-} from "./AttentionBadge";
-import { STATUS_LABELS, StatusDot } from "./StatusDot";
 import type { AgentRosterItem } from "@/types/agents";
+import { AgentAvatar } from "./AgentAvatar";
+import { ATTENTION_KIND_LABELS, AttentionBadge, formatAttentionCount } from "./AttentionBadge";
+import { STATUS_LABELS, StatusDot } from "./StatusDot";
 
 /**
  * A roster row for one agent.
@@ -34,9 +30,10 @@ export function AgentCard(props: {
   const attentionKind = agent.attentionKind ?? "unread";
   // The visible badge is outside the button-role body, so its meaning is folded
   // into the accessible name to keep the two from disagreeing.
-  const unreadLabel = unread === null
-    ? ""
-    : `, ${formatAttentionCount(unread)} ${ATTENTION_KIND_LABELS[attentionKind]}`;
+  const unreadLabel =
+    unread === null
+      ? ""
+      : `, ${formatAttentionCount(unread)} ${ATTENTION_KIND_LABELS[attentionKind]}`;
   const pinnedLabel = agent.pinned ? ", pinned" : "";
   const accessibleName = `Open ${agent.displayName}, ${statusLabel}${unreadLabel}${pinnedLabel}`;
 
@@ -66,7 +63,9 @@ export function AgentCard(props: {
 
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-medium text-agent-ink-primary">{agent.displayName}</span>
+            <span className="truncate text-sm font-medium text-agent-ink-primary">
+              {agent.displayName}
+            </span>
             {agent.isDefault ? (
               <span className="rounded border border-agent-line-subtle px-1 text-xs text-agent-ink-tertiary">
                 Default
@@ -81,7 +80,9 @@ export function AgentCard(props: {
             <span className="truncate text-xs text-agent-ink-secondary">{agent.title}</span>
           ) : null}
           {agent.description ? (
-            <span className="line-clamp-2 text-xs text-agent-ink-tertiary">{agent.description}</span>
+            <span className="line-clamp-2 text-xs text-agent-ink-tertiary">
+              {agent.description}
+            </span>
           ) : null}
           {agent.machine ? (
             <span className="truncate text-xs text-agent-ink-tertiary">{agent.machine}</span>

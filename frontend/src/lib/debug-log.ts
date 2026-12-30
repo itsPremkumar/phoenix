@@ -64,9 +64,7 @@ function safeUrlText(raw: string): string {
     // Origin excludes userinfo; pathname excludes query and fragment.
     return `${url.origin}${url.pathname}`;
   } catch {
-    return raw
-      .replace(/^(https?:\/\/)[^@\s/]*@/, "$1")
-      .split(/[?#]/)[0] ?? raw;
+    return raw.replace(/^(https?:\/\/)[^@\s/]*@/, "$1").split(/[?#]/)[0] ?? raw;
   }
 }
 
@@ -116,12 +114,17 @@ function sanitiseValue(value: unknown, depth: number, seen: WeakSet<object>): un
   if (depth > MAX_DEPTH) return "[truncated]";
   if (value === null || value === undefined) return value;
   if (typeof value === "string") return sanitiseString(value);
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return value;
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint")
+    return value;
   if (typeof value === "symbol") return value.toString();
-  if (typeof value === "function") return `[Function ${(value as { name?: string }).name || "anonymous"}]`;
+  if (typeof value === "function")
+    return `[Function ${(value as { name?: string }).name || "anonymous"}]`;
   if (value instanceof Error) {
     // Name + message only: stacks and causes can carry arbitrary content.
-    return truncate(redactText(`${value.name || "Error"}: ${value.message}`), MAX_STRING_LEAF_LENGTH);
+    return truncate(
+      redactText(`${value.name || "Error"}: ${value.message}`),
+      MAX_STRING_LEAF_LENGTH,
+    );
   }
   if (value instanceof Date) return value.toISOString();
   if (typeof URL !== "undefined" && value instanceof URL) return safeUrlText(value.href);
@@ -159,9 +162,11 @@ function stringifyForDebug(value: unknown): string {
       return String(value);
     }
     if (typeof value === "symbol") return value.toString();
-    if (typeof value === "function") return `[Function ${(value as { name?: string }).name || "anonymous"}]`;
+    if (typeof value === "function")
+      return `[Function ${(value as { name?: string }).name || "anonymous"}]`;
     if (value instanceof Date) return value.toISOString();
-    if (typeof URL !== "undefined" && value instanceof URL) return truncate(safeUrlText(value.href), MAX_MESSAGE_LENGTH);
+    if (typeof URL !== "undefined" && value instanceof URL)
+      return truncate(safeUrlText(value.href), MAX_MESSAGE_LENGTH);
     const json = JSON.stringify(sanitiseValue(value, 0, new WeakSet<object>()));
     return truncate(redactText(json ?? "[unserializable]"), MAX_MESSAGE_LENGTH);
   } catch {
@@ -293,7 +298,6 @@ export function installGlobalErrorCapture(
   installedByHost.set(host, dispose);
   return dispose;
 }
-
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   installGlobalErrorCapture(window);

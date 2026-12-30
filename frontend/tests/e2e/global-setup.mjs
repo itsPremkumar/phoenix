@@ -6,5 +6,7 @@ export default async function globalSetup() {
   // The controller refuses ordinary .next artifacts and creates fresh data/ports.
   const fixture = await startIsolatedRuntime();
   process.env.PHOENIX_E2E_FIXTURE_PATH = join(fixture.receipt.directory, "fixture.json");
-  return async () => { await fixture.close(); };
+  return async () => {
+    await fixture.close();
+  };
 }

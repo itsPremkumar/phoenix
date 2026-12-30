@@ -36,24 +36,28 @@ function fixture(responses) {
 }
 
 test("preset catalog reads complete server contributions", async () => {
-  const { calls, client } = fixture([{
-    data: [
-      {
-        id: "deep-research",
-        name: "Deep research",
-        description: "A research specialist",
-        role: "researcher",
-        max_steps: 150,
-      },
-    ],
-  }]);
-  assert.deepEqual(await client.fetchSubagentPresets(), [{
-    id: "deep-research",
-    name: "Deep research",
-    description: "A research specialist",
-    role: "researcher",
-    max_steps: 150,
-  }]);
+  const { calls, client } = fixture([
+    {
+      data: [
+        {
+          id: "deep-research",
+          name: "Deep research",
+          description: "A research specialist",
+          role: "researcher",
+          max_steps: 150,
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(await client.fetchSubagentPresets(), [
+    {
+      id: "deep-research",
+      name: "Deep research",
+      description: "A research specialist",
+      role: "researcher",
+      max_steps: 150,
+    },
+  ]);
   assert.equal(calls[0].path, "/presets");
 });
 
@@ -83,10 +87,7 @@ test("preset writes carry the selected ID and return the server's persisted sele
 
 test("preset writes refuse a response for another bot", async () => {
   const { client } = fixture([{ bot_id: "other", preset_id: "deep-research" }]);
-  await assert.rejects(
-    client.saveBotSubagentPreset("quill", "deep-research"),
-    /different bot/,
-  );
+  await assert.rejects(client.saveBotSubagentPreset("quill", "deep-research"), /different bot/);
 });
 
 test("preset reads keep backend failures visible to the caller", async () => {

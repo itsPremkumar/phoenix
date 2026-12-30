@@ -1,20 +1,39 @@
 "use client";
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useNoticeTimer } from "@/lib/use-notice";
-import { useReadMutationFeedback } from "@/components/hooks/use-read-mutation-feedback";
-
+import { History, Pause, Play, Plus, RefreshCw, Trash2, Zap } from "lucide-react";
 import { useCallback, useId, useState } from "react";
-import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
-import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, triggerTask, deleteTask, taskRuns, previewCron, describeSchedule, type ScheduledTask } from "@/lib/scheduled";
-import { browserTimezone } from "@/lib/time";
-import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { useReadMutationFeedback } from "@/components/hooks/use-read-mutation-feedback";
 import { PageHeader, SettingsCard, StateBoundary } from "@/components/patterns";
-import { SectionPageTabs, SectionTabPanel } from "./section-tabs";
-import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
-import { errMsg } from "@/lib/http";
-import { optStr } from "@/lib/api-envelope";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { Plus, Pause, Play, Zap, Trash2, RefreshCw, History } from "lucide-react";
+import {
+  Badge,
+  Btn,
+  EmptyState,
+  ErrorBox,
+  Field,
+  inputCls,
+  Notice,
+  SkeletonList,
+} from "@/components/ui";
+import { optStr } from "@/lib/api-envelope";
+import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+import { errMsg } from "@/lib/http";
+import {
+  createScheduledTask,
+  deleteTask,
+  describeSchedule,
+  listScheduledTasks,
+  pauseTask,
+  previewCron,
+  resumeTask,
+  type ScheduledTask,
+  taskRuns,
+  triggerTask,
+} from "@/lib/scheduled";
+import { browserTimezone } from "@/lib/time";
+import { useNoticeTimer } from "@/lib/use-notice";
+import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
+import { SectionPageTabs, SectionTabPanel } from "./section-tabs";
 
 interface Draft {
   title: string;
@@ -26,7 +45,15 @@ interface Draft {
   assistant_id: string;
 }
 
-const EMPTY_DRAFT: Draft = { title: "", prompt: "", schedule_type: "cron", cron: "0 9 * * *", interval_seconds: 3600, timezone: "UTC", assistant_id: "" };
+const EMPTY_DRAFT: Draft = {
+  title: "",
+  prompt: "",
+  schedule_type: "cron",
+  cron: "0 9 * * *",
+  interval_seconds: 3600,
+  timezone: "UTC",
+  assistant_id: "",
+};
 
 /** The page's real domains: what is scheduled, making a new one, and what ran. */
 type ScheduledTab = "schedules" | "new" | "history";
@@ -36,7 +63,6 @@ const SCHEDULED_TABS: ReadonlyArray<{ id: ScheduledTab; label: string }> = [
   { id: "new", label: "New schedule" },
   { id: "history", label: "Run history" },
 ];
-
 
 /**
  * The schedule line's next-run words.
@@ -63,7 +89,16 @@ export function nextRunLabel(
 
 export function ScheduledSection(props: { bots: Array<{ name: string; display_name: string }> }) {
   const [tasks, setTasks] = useState<ScheduledTask[]>([]);
-  const [loading, setLoading, listError, setListError, actionError, setActionError, notice, setNotice] = useReadMutationFeedback(true);
+  const [
+    loading,
+    setLoading,
+    listError,
+    setListError,
+    actionError,
+    setActionError,
+    notice,
+    setNotice,
+  ] = useReadMutationFeedback(true);
   const [tab, setTab] = useState<ScheduledTab>("schedules");
   // One id base for the strip and its panels, so every tab controls the panel
   // it really renders and every panel is named by its tab.
@@ -191,13 +226,16 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
   /** Narrow a PageTabs selection back to the section's own tab union. */
   const selectTab = (id: string) => selectSectionTab(SCHEDULED_TABS, id, setTab);
 
-  const runs = runsFor === null ? null : runsByTask[runsFor] ?? null;
-  const selectedTask = runsFor === null ? null : tasks.find((t) => t.id === runsFor) ?? null;
+  const runs = runsFor === null ? null : (runsByTask[runsFor] ?? null);
+  const selectedTask = runsFor === null ? null : (tasks.find((t) => t.id === runsFor) ?? null);
   /* A count appears only when its read actually answered: an absent list is not
      a count of zero, and a stale count beside a failed read is not one either. */
   const schedulesCount = !loading && listError === null ? tasks.length : null;
   const loadedRuns = runsFor === null ? undefined : runsByTask[runsFor];
-  const runsCount = loadedRuns !== undefined && loadingRunsFor === null && runsError === null ? loadedRuns.length : null;
+  const runsCount =
+    loadedRuns !== undefined && loadingRunsFor === null && runsError === null
+      ? loadedRuns.length
+      : null;
   const tabItems = buildSectionTabItems(SCHEDULED_TABS, {
     schedules: schedulesCount,
     new: null,
@@ -215,7 +253,12 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
               <Btn variant="ghost" onClick={() => void load()}>
                 <RefreshCw className="size-3.5" /> Refresh
               </Btn>
-              <Btn onClick={() => { setTab("new"); setDraft((d) => ({ ...d, timezone: d.timezone || browserTimezone() })); }}>
+              <Btn
+                onClick={() => {
+                  setTab("new");
+                  setDraft((d) => ({ ...d, timezone: d.timezone || browserTimezone() }));
+                }}
+              >
                 <Plus className="size-3.5" /> New schedule
               </Btn>
             </>
@@ -236,7 +279,10 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
 
         {/* ── Schedules ─────────────────────────────────────────────────── */}
         <SectionTabPanel id="schedules" active={tab === "schedules"} baseId={tabsBaseId}>
-          <SettingsCard title="Schedules" description="Each run happens on its own — trigger one manually any time.">
+          <SettingsCard
+            title="Schedules"
+            description="Each run happens on its own — trigger one manually any time."
+          >
             <div className="py-3">
               <StateBoundary
                 loading={loading}
@@ -247,33 +293,70 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                   <EmptyState
                     title="Nothing scheduled"
                     hint="Create your first schedule in the New schedule tab — e.g. a daily 9:00 briefing."
-                    action={<Btn onClick={() => setTab("new")}><Plus className="size-3.5" /> New schedule</Btn>}
+                    action={
+                      <Btn onClick={() => setTab("new")}>
+                        <Plus className="size-3.5" /> New schedule
+                      </Btn>
+                    }
                   />
                 }
                 skeleton={<SkeletonList rows={4} />}
               >
                 <div className="space-y-3">
                   {tasks.map((t) => (
-                    <section key={t.id} className="rounded-xl border border-agent-line-subtle bg-agent-surface-card p-4">
+                    <section
+                      key={t.id}
+                      className="rounded-xl border border-agent-line-subtle bg-agent-surface-card p-4"
+                    >
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="flex-1 min-w-40 text-sm font-semibold text-agent-ink-primary">{t.title}</h3>
-                        <Badge tone={t.status === "active" || t.status === "running" ? "green" : t.status === "paused" ? "amber" : "gray"}>{t.status}</Badge>
+                        <h3 className="flex-1 min-w-40 text-sm font-semibold text-agent-ink-primary">
+                          {t.title}
+                        </h3>
+                        <Badge
+                          tone={
+                            t.status === "active" || t.status === "running"
+                              ? "green"
+                              : t.status === "paused"
+                                ? "amber"
+                                : "gray"
+                          }
+                        >
+                          {t.status}
+                        </Badge>
                       </div>
-                      <p className="mt-1 text-xs text-agent-ink-secondary line-clamp-2">{t.prompt}</p>
-                      <p className="mt-1 text-xs font-mono text-agent-ink-tertiary">
-                        {describeSchedule(t)}{t.timezone ? ` • ${t.timezone}` : ""}{nextRunLabel(t)}
+                      <p className="mt-1 text-xs text-agent-ink-secondary line-clamp-2">
+                        {t.prompt}
                       </p>
-                      {t.last_status && <p className="mt-1 text-xs text-agent-ink-tertiary">Last run: <span className="font-medium text-agent-ink-primary">{t.last_status}</span></p>}
+                      <p className="mt-1 text-xs font-mono text-agent-ink-tertiary">
+                        {describeSchedule(t)}
+                        {t.timezone ? ` • ${t.timezone}` : ""}
+                        {nextRunLabel(t)}
+                      </p>
+                      {t.last_status && (
+                        <p className="mt-1 text-xs text-agent-ink-tertiary">
+                          Last run:{" "}
+                          <span className="font-medium text-agent-ink-primary">
+                            {t.last_status}
+                          </span>
+                        </p>
+                      )}
                       <div className="mt-2.5 flex flex-wrap gap-2">
                         <Btn
                           variant="ghost"
                           disabled={actingOn === t.id}
-                          onClick={() => void act(t.id, () => triggerTask(t.id), "Queued — the agent will run shortly.")}
+                          onClick={() =>
+                            void act(
+                              t.id,
+                              () => triggerTask(t.id),
+                              "Queued — the agent will run shortly.",
+                            )
+                          }
                         >
                           <Zap className="size-3.5" /> {actingOn === t.id ? "Working…" : "Run now"}
                         </Btn>
                         <Btn variant="ghost" onClick={() => onRuns(t.id)}>
-                          <History className="size-3.5" /> {runsFor === t.id && tab === "history" ? "Hide runs" : "Run history"}
+                          <History className="size-3.5" />{" "}
+                          {runsFor === t.id && tab === "history" ? "Hide runs" : "Run history"}
                         </Btn>
                         {(() => {
                           const paused = t.status === "paused";
@@ -283,7 +366,13 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                             <Btn
                               variant="ghost"
                               disabled={actingOn === t.id}
-                              onClick={() => void act(t.id, () => (paused ? resumeTask(t.id) : pauseTask(t.id)), paused ? "Resumed." : "Paused.")}
+                              onClick={() =>
+                                void act(
+                                  t.id,
+                                  () => (paused ? resumeTask(t.id) : pauseTask(t.id)),
+                                  paused ? "Resumed." : "Paused.",
+                                )
+                              }
                             >
                               <Icon className="size-3.5" /> {label}
                             </Btn>
@@ -307,53 +396,116 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
 
         {/* ── New schedule ──────────────────────────────────────────────── */}
         <SectionTabPanel id="new" active={tab === "new"} baseId={tabsBaseId}>
-          <SettingsCard title="New schedule" description="Title it, say who should do it and what to do, then choose when it repeats.">
+          <SettingsCard
+            title="New schedule"
+            description="Title it, say who should do it and what to do, then choose when it repeats."
+          >
             <div className="space-y-3 py-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Field label="Title" hint="Shown in the list, e.g. Morning briefing.">
-                  <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder="Morning briefing" className={inputCls} />
+                  <input
+                    value={draft.title}
+                    onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                    placeholder="Morning briefing"
+                    className={inputCls}
+                  />
                 </Field>
-                <Field label="Who should do it" hint={`Leave as ${DEFAULT_AGENT_NAME} to auto-route.`}>
-                  <select value={draft.assistant_id} onChange={(e) => setDraft({ ...draft, assistant_id: e.target.value })} className={inputCls}>
+                <Field
+                  label="Who should do it"
+                  hint={`Leave as ${DEFAULT_AGENT_NAME} to auto-route.`}
+                >
+                  <select
+                    value={draft.assistant_id}
+                    onChange={(e) => setDraft({ ...draft, assistant_id: e.target.value })}
+                    className={inputCls}
+                  >
                     <option value="">{DEFAULT_AGENT_NAME} (auto-route)</option>
                     {props.bots.map((b) => (
-                      <option key={b.name} value={b.name}>{b.display_name}</option>
+                      <option key={b.name} value={b.name}>
+                        {b.display_name}
+                      </option>
                     ))}
                   </select>
                 </Field>
               </div>
-              <Field label="What should the agent do?" hint="Write the instruction exactly as if you were asking in chat.">
-                <textarea value={draft.prompt} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} rows={3} placeholder="Summarize yesterday's progress and list today's priorities…" className={inputCls} />
+              <Field
+                label="What should the agent do?"
+                hint="Write the instruction exactly as if you were asking in chat."
+              >
+                <textarea
+                  value={draft.prompt}
+                  onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
+                  rows={3}
+                  placeholder="Summarize yesterday's progress and list today's priorities…"
+                  className={inputCls}
+                />
               </Field>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <Field label="Repeat">
-                  <select value={draft.schedule_type} onChange={(e) => setDraft({ ...draft, schedule_type: e.target.value as "cron" | "interval" })} className={inputCls}>
+                  <select
+                    value={draft.schedule_type}
+                    onChange={(e) =>
+                      setDraft({ ...draft, schedule_type: e.target.value as "cron" | "interval" })
+                    }
+                    className={inputCls}
+                  >
                     <option value="cron">On a schedule (cron)</option>
                     <option value="interval">Every X seconds</option>
                   </select>
                 </Field>
                 {draft.schedule_type === "cron" ? (
                   <Field label="Schedule" hint='Cron format. "0 9 * * *" = 9:00 daily.'>
-                    <input value={draft.cron} onChange={(e) => { setDraft({ ...draft, cron: e.target.value }); setPreview([]); }} placeholder="0 9 * * *" className={`${inputCls} font-mono`} />
+                    <input
+                      value={draft.cron}
+                      onChange={(e) => {
+                        setDraft({ ...draft, cron: e.target.value });
+                        setPreview([]);
+                      }}
+                      placeholder="0 9 * * *"
+                      className={`${inputCls} font-mono`}
+                    />
                   </Field>
                 ) : (
                   <Field label="Every (seconds)" hint="3600 = hourly.">
-                    <input type="number" min={60} value={draft.interval_seconds} onChange={(e) => setDraft({ ...draft, interval_seconds: Number(e.target.value) })} className={inputCls} />
+                    <input
+                      type="number"
+                      min={60}
+                      value={draft.interval_seconds}
+                      onChange={(e) =>
+                        setDraft({ ...draft, interval_seconds: Number(e.target.value) })
+                      }
+                      className={inputCls}
+                    />
                   </Field>
                 )}
                 <Field label="Timezone">
-                  <input value={draft.timezone} onChange={(e) => { setDraft({ ...draft, timezone: e.target.value }); setPreview([]); }} className={`${inputCls} font-mono`} />
+                  <input
+                    value={draft.timezone}
+                    onChange={(e) => {
+                      setDraft({ ...draft, timezone: e.target.value });
+                      setPreview([]);
+                    }}
+                    className={`${inputCls} font-mono`}
+                  />
                 </Field>
               </div>
               {draft.schedule_type === "cron" && (
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Btn variant="ghost" onClick={() => void onPreview()}>Preview next runs</Btn>
-                  {preview.length > 0 && <span className="text-xs text-agent-ink-tertiary">{preview.join("  •  ")}</span>}
+                  <Btn variant="ghost" onClick={() => void onPreview()}>
+                    Preview next runs
+                  </Btn>
+                  {preview.length > 0 && (
+                    <span className="text-xs text-agent-ink-tertiary">{preview.join("  •  ")}</span>
+                  )}
                 </div>
               )}
               <div className="flex gap-2">
-                <Btn onClick={() => void onCreate()} disabled={saving}>{saving ? "Saving…" : "Save schedule"}</Btn>
-                <Btn variant="ghost" onClick={() => setTab("schedules")} disabled={saving}>Cancel</Btn>
+                <Btn onClick={() => void onCreate()} disabled={saving}>
+                  {saving ? "Saving…" : "Save schedule"}
+                </Btn>
+                <Btn variant="ghost" onClick={() => setTab("schedules")} disabled={saving}>
+                  Cancel
+                </Btn>
               </div>
             </div>
           </SettingsCard>
@@ -361,15 +513,25 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
 
         {/* ── Run history ───────────────────────────────────────────────── */}
         <SectionTabPanel id="history" active={tab === "history"} baseId={tabsBaseId}>
-          <SettingsCard title="Run history" description="Every recorded run for the selected schedule, exactly as the Gateway returned it.">
+          <SettingsCard
+            title="Run history"
+            description="Every recorded run for the selected schedule, exactly as the Gateway returned it."
+          >
             <div className="space-y-3 py-3">
               {runsFor === null ? (
-                <EmptyState title="No schedule selected" hint="Open Run history from a schedule's row to read its runs here." />
+                <EmptyState
+                  title="No schedule selected"
+                  hint="Open Run history from a schedule's row to read its runs here."
+                />
               ) : (
                 <>
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <p className="text-sm font-semibold text-agent-ink-primary">{selectedTask?.title ?? runsFor}</p>
-                    <Btn variant="ghost" onClick={() => setTab("schedules")}>Back to schedules</Btn>
+                    <p className="text-sm font-semibold text-agent-ink-primary">
+                      {selectedTask?.title ?? runsFor}
+                    </p>
+                    <Btn variant="ghost" onClick={() => setTab("schedules")}>
+                      Back to schedules
+                    </Btn>
                   </div>
                   <div className="space-y-2">
                     <StateBoundary
@@ -379,19 +541,43 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                         if (runsFor !== null) void loadRuns(runsFor);
                       }}
                       empty={loadingRunsFor !== runsFor && runs !== null && runs.length === 0}
-                      emptyState={<p className="text-xs text-agent-ink-tertiary">No runs recorded yet.</p>}
-                      skeleton={<div className="space-y-2"><p className="text-xs text-agent-ink-tertiary">Loading run history…</p><SkeletonList rows={2} /></div>}
+                      emptyState={
+                        <p className="text-xs text-agent-ink-tertiary">No runs recorded yet.</p>
+                      }
+                      skeleton={
+                        <div className="space-y-2">
+                          <p className="text-xs text-agent-ink-tertiary">Loading run history…</p>
+                          <SkeletonList rows={2} />
+                        </div>
+                      }
                     >
                       {runs !== null && runs.length > 0 && (
                         <div className="space-y-2">
                           {runs.map((run) => (
-                            <div key={String(run["id"])} className="rounded-lg bg-agent-surface-raised p-3">
+                            <div
+                              key={String(run["id"])}
+                              className="rounded-lg bg-agent-surface-raised p-3"
+                            >
                               <div className="flex items-center justify-between gap-2 text-xs">
-                                <span className="font-semibold">{optStr(run["status"]) ?? "unknown"}</span>
-                                <time className="text-agent-ink-tertiary">{typeof run["started_at"] === "string" ? new Date(run["started_at"]).toLocaleString() : ""}</time>
+                                <span className="font-semibold">
+                                  {optStr(run["status"]) ?? "unknown"}
+                                </span>
+                                <time className="text-agent-ink-tertiary">
+                                  {typeof run["started_at"] === "string"
+                                    ? new Date(run["started_at"]).toLocaleString()
+                                    : ""}
+                                </time>
                               </div>
-                              {typeof run["detail"] === "string" && <p className="mt-1 text-xs whitespace-pre-wrap break-words">{run["detail"]}</p>}
-                              {typeof run["run_id"] === "string" && <p className="mt-1 text-xs font-mono text-agent-ink-tertiary">Agent run: {run["run_id"]}</p>}
+                              {typeof run["detail"] === "string" && (
+                                <p className="mt-1 text-xs whitespace-pre-wrap break-words">
+                                  {run["detail"]}
+                                </p>
+                              )}
+                              {typeof run["run_id"] === "string" && (
+                                <p className="mt-1 text-xs font-mono text-agent-ink-tertiary">
+                                  Agent run: {run["run_id"]}
+                                </p>
+                              )}
                             </div>
                           ))}
                         </div>

@@ -13,10 +13,9 @@
  * never re-derives it.
  */
 
-import { useState } from "react";
 import {
-  Bot,
   BookOpen,
+  Bot,
   ChevronDown,
   CircleDashed,
   CircleSlash,
@@ -25,24 +24,25 @@ import {
   HelpCircle,
   Image as ImageIcon,
   ListChecks,
+  type LucideIcon,
   Monitor,
   OctagonAlert,
+  Plug,
   Search,
   ShieldAlert,
-  Plug,
   Wrench,
   XCircle,
-  type LucideIcon,
 } from "lucide-react";
-import type { ToolCall } from "@/types/chat";
+import { useState } from "react";
+import { type ToolStatusState, toolStatusView } from "@/components/ToolPill";
 import {
   classifyTool,
   splitMcpName,
   summarizeArgs,
-  toolKindMeta,
   type ToolKind,
+  toolKindMeta,
 } from "@/lib/agent-ui";
-import { toolStatusView, type ToolStatusState } from "@/components/ToolPill";
+import type { ToolCall } from "@/types/chat";
 import { CopyButton, KIND_BG, KIND_BORDER, KIND_TEXT } from "./shared";
 
 interface ToolCallCardProps {
@@ -80,11 +80,7 @@ const STATUS_ICONS: Record<ToolStatusState, LucideIcon> = {
   "not-reported": CircleSlash,
 };
 
-export function ToolCallCard({
-  toolCall,
-  inFlight = false,
-  duration,
-}: ToolCallCardProps) {
+export function ToolCallCard({ toolCall, inFlight = false, duration }: ToolCallCardProps) {
   const [open, setOpen] = useState(false);
   const kind = classifyTool(toolCall.name);
   const meta = toolKindMeta(kind);
@@ -117,15 +113,9 @@ export function ToolCallCard({
         <span
           className={`flex size-5 shrink-0 items-center justify-center rounded-md ${KIND_BG[meta.tone]}`}
         >
-          <KindIcon
-            className={`size-3 ${KIND_TEXT[meta.tone]}`}
-            aria-hidden="true"
-          />
+          <KindIcon className={`size-3 ${KIND_TEXT[meta.tone]}`} aria-hidden="true" />
         </span>
-        <span
-          className="shrink-0 font-mono font-semibold text-foreground/90"
-          title={toolCall.name}
-        >
+        <span className="shrink-0 font-mono font-semibold text-foreground/90" title={toolCall.name}>
           {mcp?.server ? mcp.tool : toolCall.name}
         </span>
         {mcp?.server && (
@@ -193,9 +183,7 @@ export function ToolCallCard({
             </div>
           )}
           {!output && status.state === "not-reported" && (
-            <div className="text-[11px] text-muted-foreground">
-              No result reported yet
-            </div>
+            <div className="text-[11px] text-muted-foreground">No result reported yet</div>
           )}
         </div>
       )}

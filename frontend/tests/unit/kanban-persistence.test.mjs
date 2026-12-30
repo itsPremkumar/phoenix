@@ -49,7 +49,11 @@ test("a failed hydrate reports the failure and keeps the board it had", async ()
   const cards = await board.hydrateKanbanCards((reason) => reasons.push(reason));
 
   assert.deepEqual(reasons, ["the store is down"], "the failure is reported, not hidden");
-  assert.deepEqual(cards.map((card) => card.id), ["a"], "a failed read is not an empty board");
+  assert.deepEqual(
+    cards.map((card) => card.id),
+    ["a"],
+    "a failed read is not an empty board",
+  );
 });
 
 test("a failed hydrate does not look like an empty board on first load either", async () => {

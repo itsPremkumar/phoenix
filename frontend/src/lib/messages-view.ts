@@ -67,10 +67,7 @@ export interface DirectedMessage {
  * cannot be claimed as addressed to anyone — hence the `me` guard, so an empty
  * operator name can never equal an empty recipient.
  */
-export function isInboundToUser(
-  messages: readonly DirectedMessage[],
-  me: string,
-): boolean {
+export function isInboundToUser(messages: readonly DirectedMessage[], me: string): boolean {
   if (!me) return false;
   return messages.some((m) => m.sender !== me && m.to === me);
 }
@@ -99,10 +96,8 @@ export function sectionConversations(
   const groups = rows.filter((r) => r.kind === "group");
   const direct = rows.filter((r) => r.kind === "dm");
   const out: ConversationSection[] = [];
-  if (groups.length > 0)
-    out.push({ key: "groups", label: "Groups", rows: groups });
-  if (direct.length > 0)
-    out.push({ key: "direct", label: directLabel, rows: direct });
+  if (groups.length > 0) out.push({ key: "groups", label: "Groups", rows: groups });
+  if (direct.length > 0) out.push({ key: "direct", label: directLabel, rows: direct });
   return out;
 }
 
@@ -144,10 +139,7 @@ export interface RoomReadState {
  * the loading state honestly. Returning `prev` unchanged also lets the caller's
  * `setState` bail out of a needless render.
  */
-export function reReadRoomState(
-  prev: RoomReadState | null,
-  name: string,
-): RoomReadState {
+export function reReadRoomState(prev: RoomReadState | null, name: string): RoomReadState {
   if (prev && prev.name === name && prev.state === "ok") return prev;
   return { name, state: "loading" };
 }
@@ -187,9 +179,10 @@ export interface MessageRun<T> {
  * yields `""` from that helper and therefore groups with other unstamped rows —
  * grouping by a day nobody measured would be inventing one.
  */
-export function groupMessageRuns<
-  T extends { sender: string; deleted?: boolean },
->(messages: readonly T[], dayOf: (message: T) => string): MessageRun<T>[] {
+export function groupMessageRuns<T extends { sender: string; deleted?: boolean }>(
+  messages: readonly T[],
+  dayOf: (message: T) => string,
+): MessageRun<T>[] {
   const runs: MessageRun<T>[] = [];
   for (const message of messages) {
     const day = dayOf(message);
@@ -198,8 +191,7 @@ export function groupMessageRuns<
       previous !== null &&
       previous.sender === message.sender &&
       previous.day === day &&
-      Boolean(previous.items.at(-1)?.deleted) ===
-        Boolean(message.deleted);
+      Boolean(previous.items.at(-1)?.deleted) === Boolean(message.deleted);
     if (continues && previous) {
       previous.items.push(message);
     } else {

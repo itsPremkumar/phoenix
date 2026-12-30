@@ -13,7 +13,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const read = (file) => readFileSync(new URL(`../../src/components/sections/${file}`, import.meta.url), "utf8");
+const read = (file) =>
+  readFileSync(new URL(`../../src/components/sections/${file}`, import.meta.url), "utf8");
 const lib = (file) => readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8");
 
 const section = read("PeerNetworkSection.tsx");
@@ -24,8 +25,15 @@ const connect = read("PeerConnectPanel.tsx");
 // ---------------------------------------------------------------------------
 
 test("no peer-plane surface renders remote text as raw HTML", () => {
-  for (const [name, source] of [["PeerNetworkSection", section], ["PeerConnectPanel", connect]]) {
-    assert.doesNotMatch(source, /dangerouslySetInnerHTML/, `${name} must not inject remote text as HTML`);
+  for (const [name, source] of [
+    ["PeerNetworkSection", section],
+    ["PeerConnectPanel", connect],
+  ]) {
+    assert.doesNotMatch(
+      source,
+      /dangerouslySetInnerHTML/,
+      `${name} must not inject remote text as HTML`,
+    );
     assert.doesNotMatch(source, /<iframe/, `${name} must not embed peer content`);
   }
 });
@@ -86,7 +94,11 @@ test("Copy address only writes an address-only string to the clipboard", () => {
   // ... with a string the Gateway built without the pairing code ...
   assert.match(handler, /buildInvite\(\{ includeSecret: false \}\)/);
   // ... and it must never replace the full invite that is on screen.
-  assert.doesNotMatch(connect, /load\(false\)/, "no caller may swap the display for an address-only mint");
+  assert.doesNotMatch(
+    connect,
+    /load\(false\)/,
+    "no caller may swap the display for an address-only mint",
+  );
   assert.doesNotMatch(handler, /setInvite\(/, "the shown invite is not consumed by a copy");
   // A blocked clipboard still offers the address by hand.
   assert.match(connect, /addressCopy\.failed && addressInvite/);
@@ -155,11 +167,17 @@ test("the thread renders one badge per recipient receipt", () => {
 test("the peers view is registered once in each of the three required places", () => {
   const nav = readFileSync(new URL("../../src/components/NavTabs.tsx", import.meta.url), "utf8");
   const view = lib("workspace-view.ts");
-  const chat = readFileSync(new URL("../../src/components/chat/WorkspaceSections.tsx", import.meta.url), "utf8");
+  const chat = readFileSync(
+    new URL("../../src/components/chat/WorkspaceSections.tsx", import.meta.url),
+    "utf8",
+  );
   // Wave 7.1: one registry entry in lib/workspace-view.ts is the union
   // member, the tab row NavTabs derives, and the routable id; ChatView
   // renders it through the generic registry branch.
-  const registryBlock = view.slice(view.indexOf("export const VIEW_REGISTRY"), view.indexOf("] as const"));
+  const registryBlock = view.slice(
+    view.indexOf("export const VIEW_REGISTRY"),
+    view.indexOf("] as const"),
+  );
   assert.equal((registryBlock.match(/\bid: "peers",/g) ?? []).length, 1, "one registry entry");
   assert.match(nav, /VIEW_REGISTRY/, "NavTabs derives its tabs from the registry");
   assert.match(view, /"peers"/);
@@ -186,11 +204,17 @@ test("clipboard and mark-read failures do not land in the page error", () => {
   // The page error box retries the whole network read, which is not the
   // action that failed.
   assert.match(section, /const \[actionError, setActionError\] = useState</);
-  const readFn = section.slice(section.indexOf("const runRead = async"), section.indexOf("const copyPairingCode"));
+  const readFn = section.slice(
+    section.indexOf("const runRead = async"),
+    section.indexOf("const copyPairingCode"),
+  );
   assert.ok(readFn.length > 0, "the mark-read handler is present");
   assert.match(readFn, /setActionError\(\{/);
   assert.doesNotMatch(readFn, /setError\(/);
-  const copyFn = section.slice(section.indexOf("const copyPairingCode"), section.indexOf("A count appears"));
+  const copyFn = section.slice(
+    section.indexOf("const copyPairingCode"),
+    section.indexOf("A count appears"),
+  );
   assert.ok(copyFn.length > 0, "the clipboard handler is present");
   assert.match(copyFn, /setActionError\(\{/);
   assert.doesNotMatch(copyFn, /setError\(/);

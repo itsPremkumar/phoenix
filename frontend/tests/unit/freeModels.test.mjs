@@ -25,7 +25,9 @@ export async function apiFetch() {
 `;
 const apiClientStubUrl = stubUrl(apiClientStub);
 
-const { fetchFreeCatalog } = await import(moduleUrl("freeModels", { stubs: { "./api-client": apiClientStubUrl } }));
+const { fetchFreeCatalog } = await import(
+  moduleUrl("freeModels", { stubs: { "./api-client": apiClientStubUrl } })
+);
 const { setCatalog } = await import(apiClientStubUrl);
 
 test("absent eligible is never inferred from health — unknown providers are not eligible", async () => {
@@ -38,7 +40,11 @@ test("absent eligible is never inferred from health — unknown providers are no
   });
   const { providers } = await fetchFreeCatalog();
   assert.deepEqual(
-    providers.map((p) => ({ name: p.name, eligible: p.eligible, eligibilityKnown: p.eligibilityKnown })),
+    providers.map((p) => ({
+      name: p.name,
+      eligible: p.eligible,
+      eligibilityKnown: p.eligibilityKnown,
+    })),
     [
       { name: "healthy-unknown", eligible: false, eligibilityKnown: false },
       { name: "proven-healthy", eligible: false, eligibilityKnown: false },
@@ -59,7 +65,11 @@ test("derives eligibility from the catalog's eligible_candidates (server disclos
   });
   const { providers } = await fetchFreeCatalog();
   assert.deepEqual(
-    providers.map((p) => ({ name: p.name, eligible: p.eligible, eligibilityKnown: p.eligibilityKnown })),
+    providers.map((p) => ({
+      name: p.name,
+      eligible: p.eligible,
+      eligibilityKnown: p.eligibilityKnown,
+    })),
     [
       { name: "a", eligible: true, eligibilityKnown: true },
       { name: "b", eligible: false, eligibilityKnown: true },
@@ -80,7 +90,11 @@ test("an explicit per-provider eligible flag is respected over candidates", asyn
   });
   const { providers } = await fetchFreeCatalog();
   assert.deepEqual(
-    providers.map((p) => ({ name: p.name, eligible: p.eligible, eligibilityKnown: p.eligibilityKnown })),
+    providers.map((p) => ({
+      name: p.name,
+      eligible: p.eligible,
+      eligibilityKnown: p.eligibilityKnown,
+    })),
     [
       { name: "a", eligible: false, eligibilityKnown: true },
       { name: "b", eligible: true, eligibilityKnown: true },
@@ -189,9 +203,7 @@ test("an epoch cooldown_until is disclosed as an ISO instant, absent stays null"
 
 test("a malformed models entry is skipped, never rendered as [object Object]", async () => {
   setCatalog({
-    providers: [
-      { name: "a", healthy: null, models: [{ id: "good" }, null, 42, {}, { id: "" }] },
-    ],
+    providers: [{ name: "a", healthy: null, models: [{ id: "good" }, null, 42, {}, { id: "" }] }],
   });
   const { providers } = await fetchFreeCatalog();
   assert.deepEqual(providers[0].modelIds, ["good"]);

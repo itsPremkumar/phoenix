@@ -43,7 +43,11 @@ export const SEED_PROJECT_TEMPLATES: [SeedProjectTemplate, ...SeedProjectTemplat
     instructions:
       "Plan the change before writing code. Keep the scope to what was asked, and state any assumption you had to make.",
     roles: ["architect", "coder", "reviewer"],
-    collaboration: { orchestration_mode: "moderated", require_evidence: true, mention_policy: "strict" },
+    collaboration: {
+      orchestration_mode: "moderated",
+      require_evidence: true,
+      mention_policy: "strict",
+    },
   },
   {
     id: "bug-hunt",
@@ -52,7 +56,11 @@ export const SEED_PROJECT_TEMPLATES: [SeedProjectTemplate, ...SeedProjectTemplat
     instructions:
       "Reproduce the failure before theorising about it. Report the exact command or input that triggers it, and confirm the fix with evidence rather than assertion.",
     roles: ["reproducer", "diagnostician", "fixer"],
-    collaboration: { orchestration_mode: "moderated", lock_policy: "strict", require_evidence: true },
+    collaboration: {
+      orchestration_mode: "moderated",
+      lock_policy: "strict",
+      require_evidence: true,
+    },
   },
   {
     id: "research",
@@ -61,7 +69,11 @@ export const SEED_PROJECT_TEMPLATES: [SeedProjectTemplate, ...SeedProjectTemplat
     instructions:
       "Cite a source for every factual claim. Where sources disagree, say so rather than picking one silently.",
     roles: ["researcher", "fact-checker", "synthesizer"],
-    collaboration: { orchestration_mode: "quorum", conflict_policy: "vote", require_evidence: true },
+    collaboration: {
+      orchestration_mode: "quorum",
+      conflict_policy: "vote",
+      require_evidence: true,
+    },
   },
   {
     id: "launch",
@@ -70,7 +82,11 @@ export const SEED_PROJECT_TEMPLATES: [SeedProjectTemplate, ...SeedProjectTemplat
     instructions:
       "Say plainly what is ready and what is not. A launch note that overstates readiness is worse than one that lists the gaps.",
     roles: ["writer", "editor", "release-manager"],
-    collaboration: { orchestration_mode: "parallel", conflict_policy: "moderator", standup_interval_turns: 5 },
+    collaboration: {
+      orchestration_mode: "parallel",
+      conflict_policy: "moderator",
+      standup_interval_turns: 5,
+    },
   },
 ];
 

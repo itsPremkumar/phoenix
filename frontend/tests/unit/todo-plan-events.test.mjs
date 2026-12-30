@@ -53,7 +53,11 @@ test("a run that never published a plan reports none at all", () => {
 });
 
 test("the first plan is adopted verbatim", () => {
-  const plan = streamTodos(fold([todoFrame([item("Read the config", "completed"), item("Write the patch", "in_progress")])]));
+  const plan = streamTodos(
+    fold([
+      todoFrame([item("Read the config", "completed"), item("Write the patch", "in_progress")]),
+    ]),
+  );
   assert.equal(plan.reportedAtAll, true);
   assert.equal(plan.items.length, 2);
   assert.equal(plan.items[0].status, "completed");
@@ -67,10 +71,12 @@ test("the first plan is adopted verbatim", () => {
 test("the newest report replaces the plan rather than merging into it", () => {
   // The model dropped "Read the config" from the plan. Merging would leave it
   // on screen as still pending, which is the abandoned-work lie this avoids.
-  const plan = streamTodos(fold([
-    todoFrame([item("Read the config", "pending"), item("Write the patch", "pending")]),
-    todoFrame([item("Write the patch", "in_progress")]),
-  ]));
+  const plan = streamTodos(
+    fold([
+      todoFrame([item("Read the config", "pending"), item("Write the patch", "pending")]),
+      todoFrame([item("Write the patch", "in_progress")]),
+    ]),
+  );
   assert.equal(plan.items.length, 1);
   assert.equal(plan.items[0].content, "Write the patch");
   assert.equal(plan.progress.pending, 0);
@@ -79,11 +85,19 @@ test("the newest report replaces the plan rather than merging into it", () => {
 test("counters never move backwards", () => {
   // A replayed earlier frame arrives after the later one. Honouring it would
   // un-finish a run that already reported the work complete.
-  const plan = streamTodos(fold([
-    todoFrame([item("a", "pending"), item("b", "pending")], { progress: { total: 2, completed: 0, settled: 0 } }),
-    todoFrame([item("a", "completed"), item("b", "completed")], { progress: { total: 2, completed: 2, settled: 2 } }),
-    todoFrame([item("a", "pending"), item("b", "pending")], { progress: { total: 2, completed: 0, settled: 0 } }),
-  ]));
+  const plan = streamTodos(
+    fold([
+      todoFrame([item("a", "pending"), item("b", "pending")], {
+        progress: { total: 2, completed: 0, settled: 0 },
+      }),
+      todoFrame([item("a", "completed"), item("b", "completed")], {
+        progress: { total: 2, completed: 2, settled: 2 },
+      }),
+      todoFrame([item("a", "pending"), item("b", "pending")], {
+        progress: { total: 2, completed: 0, settled: 0 },
+      }),
+    ]),
+  );
   assert.equal(plan.progress.settled, 2, "a stale frame must not un-complete finished work");
 });
 
@@ -104,7 +118,9 @@ test("there is no failed status to render", () => {
 });
 
 test("cancelled work counts as settled, not as outstanding", () => {
-  const plan = streamTodos(fold([todoFrame([item("kept", "completed"), item("dropped", "cancelled")])]));
+  const plan = streamTodos(
+    fold([todoFrame([item("kept", "completed"), item("dropped", "cancelled")])]),
+  );
   assert.equal(plan.progress.settled, 2);
   assert.equal(plan.progress.pending, 0);
   assert.equal(plan.progress.cancelled, 1);
@@ -113,9 +129,13 @@ test("cancelled work counts as settled, not as outstanding", () => {
 test("server counters are trusted over locally counted ones", () => {
   // The server knows about items it clipped away; counting only what arrived
   // would understate the work and overstate the completion.
-  const plan = streamTodos(fold([
-    todoFrame([item("a", "completed")], { progress: { total: 4, completed: 1, in_progress: 1, pending: 2, cancelled: 0, settled: 1 } }),
-  ]));
+  const plan = streamTodos(
+    fold([
+      todoFrame([item("a", "completed")], {
+        progress: { total: 4, completed: 1, in_progress: 1, pending: 2, cancelled: 0, settled: 1 },
+      }),
+    ]),
+  );
   assert.equal(plan.progress.total, 4);
   assert.equal(plan.progress.pending, 2);
 });
@@ -128,7 +148,9 @@ test("counters fall back to counting the held items when none were sent", () => 
 });
 
 test("an item with no usable text is skipped, not rendered as an empty row", () => {
-  const plan = streamTodos(fold([todoFrame([item("   ", "pending"), { status: "pending" }, item("real", "pending")])]));
+  const plan = streamTodos(
+    fold([todoFrame([item("   ", "pending"), { status: "pending" }, item("real", "pending")])]),
+  );
   assert.equal(plan.items.length, 1);
   assert.equal(plan.items[0].content, "real");
 });
@@ -157,7 +179,12 @@ test("a frame that changes nothing returns the same reference", () => {
   // no-op frame would re-render the whole plan on every text delta.
   const state = fold([todoFrame([item("a", "completed"), item("b", "in_progress")])]);
   const before = streamTodos(state);
-  const after = streamTodos(reduceSse(state, { ...todoFrame([item("a", "completed"), item("b", "in_progress")]), id: "e-dup" }));
+  const after = streamTodos(
+    reduceSse(state, {
+      ...todoFrame([item("a", "completed"), item("b", "in_progress")]),
+      id: "e-dup",
+    }),
+  );
   assert.equal(after, before, "an identical plan must keep its reference");
 });
 

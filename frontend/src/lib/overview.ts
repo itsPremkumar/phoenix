@@ -1,4 +1,4 @@
-import { get, asList } from "./http";
+import { asList, get } from "./http";
 import { isAgentsApiDisabled, isNoCompanyConfigured, serverReason } from "./server-reasons";
 
 /**
@@ -60,7 +60,8 @@ function countOf(body: unknown, keys: string[]): number | null {
     if (keys.includes("channels") && rec["channels"] && typeof rec["channels"] === "object") {
       return Object.keys(rec["channels"] as Record<string, unknown>).length;
     }
-    if (keys.includes("facts") && Array.isArray(rec["facts"])) return (rec["facts"] as unknown[]).length;
+    if (keys.includes("facts") && Array.isArray(rec["facts"]))
+      return (rec["facts"] as unknown[]).length;
     return null;
   }
   return null;
@@ -173,6 +174,9 @@ export async function fetchOverview(): Promise<OverviewSnapshot> {
 }
 
 /** Look up one domain from a snapshot (null when absent, never fabricated). */
-export function domainOf(snapshot: OverviewSnapshot | null, id: OverviewDomainId): OverviewDomain | null {
+export function domainOf(
+  snapshot: OverviewSnapshot | null,
+  id: OverviewDomainId,
+): OverviewDomain | null {
   return snapshot?.domains.find((d) => d.id === id) ?? null;
 }

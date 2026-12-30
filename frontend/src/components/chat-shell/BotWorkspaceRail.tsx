@@ -1,18 +1,10 @@
 "use client";
 
-import React, {
-  useCallback,
-  useContext,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
 import {
-  ChevronRight,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Code2,
   Folder,
   FolderOpen,
   MessageSquare,
@@ -20,40 +12,40 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Trash2,
-  Star,
-  Code2,
-  Users,
   Sparkles,
+  Star,
+  Trash2,
+  Users,
 } from "lucide-react";
-import { type BotProfile, botDisplayName} from "@/types/bots";
+import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "@/components/Link";
-import type { InspectorTab } from "@/lib/project-hub";
-import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
-import { type Project, listBotProjects, scopeProjectsToBot } from "@/lib/projects";
+import { groupThreadsByAge, nextGrowCount } from "@/lib/chat-experience";
 import {
   botPresence,
   countLoadedProjectConversations,
   dedupeBots,
   groupConversations,
+  type ProjectRailRow,
   pluralCount,
   presenceLabel,
   railRowFor,
   readProjectRailRows,
-  type ProjectRailRow,
 } from "@/lib/chat-shell";
-import { groupThreadsByAge, nextGrowCount } from "@/lib/chat-experience";
-import { errMsg } from "@/lib/http";
-import { removeLocalThread, upsertLocalThread } from "@/lib/history-store";
-import { useFloatingMenu } from "@/lib/use-floating-menu";
-import { settleRead, type AsyncRead } from "@/lib/use-async-read";
-import { PresenceDot } from "./Honest";
-import { BotDropdownMenu } from "./BotDropdownMenu";
-import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
+import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import dynamic from "@/lib/dynamic";
+import { removeLocalThread, upsertLocalThread } from "@/lib/history-store";
+import { errMsg } from "@/lib/http";
+import type { InspectorTab } from "@/lib/project-hub";
+import { listBotProjects, type Project, scopeProjectsToBot } from "@/lib/projects";
 import { deleteThread, renameThread, threadTitle } from "@/lib/threads-ext";
-import type { Thread } from "@/types/chat";
+import { type AsyncRead, settleRead } from "@/lib/use-async-read";
+import { useFloatingMenu } from "@/lib/use-floating-menu";
 import type { WorkspaceView } from "@/lib/workspace-view";
+import { type BotProfile, botDisplayName } from "@/types/bots";
+import type { Thread } from "@/types/chat";
+import { BotDropdownMenu } from "./BotDropdownMenu";
+import { PresenceDot } from "./Honest";
+import { ProjectDropdownMenu } from "./ProjectDropdownMenu";
 
 // The create-project dialog stays closed until the operator asks for it; its
 // form (and the folder picker behind it) must not ride in the entry graph.
@@ -148,8 +140,7 @@ export interface ThreadRowActionsContextValue {
   onRetryThreads?: (() => void) | undefined;
 }
 
-export const ThreadRowActionsContext =
-  React.createContext<ThreadRowActionsContextValue>({});
+export const ThreadRowActionsContext = React.createContext<ThreadRowActionsContextValue>({});
 
 export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   const {
@@ -177,9 +168,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   // The list's failure state comes from the owner (`ThreadSidebar`): this rail
   // renders conversations it was handed and cannot tell a failed read from a
   // genuinely empty one by itself.
-  const { threadsError, threadsLoading, onRetryThreads } = useContext(
-    ThreadRowActionsContext,
-  );
+  const { threadsError, threadsLoading, onRetryThreads } = useContext(ThreadRowActionsContext);
   /**
    * The selected bot's project memberships, from ONE aggregated read.
    *
@@ -216,9 +205,9 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
    */
   const [standaloneGrowth, setStandaloneGrowth] = useState(0);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
-  const [expandedProjects, setExpandedProjects] = useState<
-    Record<string, boolean>
-  >(() => (activeProjectId ? { [activeProjectId]: true } : {}));
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>(() =>
+    activeProjectId ? { [activeProjectId]: true } : {},
+  );
   const generationRef = useRef(0);
 
   const botName = activeBot ? activeBot.name : null;
@@ -277,13 +266,9 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   }, [membershipRequest]);
 
   const membershipForBot =
-    botName && membership && membership.bot === botName
-      ? membership.projectIds
-      : null;
+    botName && membership && membership.bot === botName ? membership.projectIds : null;
   const membershipMessage =
-    botName && membershipError && membershipError.bot === botName
-      ? membershipError.message
-      : null;
+    botName && membershipError && membershipError.bot === botName ? membershipError.message : null;
   const membershipPending =
     Boolean(botName) && membershipForBot === null && membershipMessage === null;
 
@@ -294,7 +279,9 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
   // aggregated `/bots/{name}/projects` read above answers it in one request.
   const projectsToRead = useMemo(() => {
     const visible = showAllProjects ? projects : projects.slice(0, SIDEBAR_ROW_LIMIT);
-    return visible.filter((project) => project.id === activeProjectId || expandedProjects[project.id]);
+    return visible.filter(
+      (project) => project.id === activeProjectId || expandedProjects[project.id],
+    );
   }, [activeProjectId, expandedProjects, projects, showAllProjects]);
 
   const landRows = useCallback((read: AsyncRead<ProjectRailRow[]>) => {
@@ -392,12 +379,9 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
    */
   const botProjects = scopeProjectsToBot(projects, botName, membershipForBot);
   const botProjectIds = new Set(botProjects.map((project) => project.id));
-  const botProjectRows = projectRows.filter((row) =>
-    botProjectIds.has(row.projectId),
-  );
+  const botProjectRows = projectRows.filter((row) => botProjectIds.has(row.projectId));
 
-  const displayedProjectRows =
-    projectScope === "bot" ? botProjectRows : projectRows;
+  const displayedProjectRows = projectScope === "bot" ? botProjectRows : projectRows;
 
   // A fixed number of rows, then a manual `Show more` / `Show fewer`.
   // The cap used to be the *only* defence against an unscrollable sidebar —
@@ -450,8 +434,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
         if (!entries.some((entry) => entry.isIntersecting)) return;
         setStandaloneGrowth(
           (current) =>
-            nextGrowCount(SIDEBAR_ROW_LIMIT + current, standalone.length) -
-            SIDEBAR_ROW_LIMIT,
+            nextGrowCount(SIDEBAR_ROW_LIMIT + current, standalone.length) - SIDEBAR_ROW_LIMIT,
         );
       },
       { rootMargin: "120px" },
@@ -465,15 +448,10 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
     setExpandedProjects((prev) => (prev[id] ? {} : { [id]: true }));
   };
 
-  const currentBotDisplayName = activeBot
-    ? botDisplayName(activeBot)
-    : DEFAULT_AGENT_NAME;
+  const currentBotDisplayName = activeBot ? botDisplayName(activeBot) : DEFAULT_AGENT_NAME;
 
   return (
-    <div
-      className="flex flex-col select-none divide-y divide-border/40"
-      data-shell="bot-workspace"
-    >
+    <div className="flex flex-col select-none divide-y divide-border/40" data-shell="bot-workspace">
       {/* ── 1. Roster summary ───────────────────────────────────────────
           The scrolling "AI Agents (N)" profile list was removed here. It
           duplicated the agent selector that already exists directly below
@@ -504,9 +482,7 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                 : "No agents reported"}
             </span>
           </span>
-          <span className="shrink-0 text-[11px] font-medium">
-            All profiles →
-          </span>
+          <span className="shrink-0 text-[11px] font-medium">All profiles →</span>
         </button>
       </section>
 
@@ -534,7 +510,11 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                 </div>
               ) : (
                 <div className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0 border border-primary/20">
-                  <img src={DEFAULT_AGENT_AVATAR} alt="" className="size-8 rounded-md object-cover" />
+                  <img
+                    src={DEFAULT_AGENT_AVATAR}
+                    alt=""
+                    className="size-8 rounded-md object-cover"
+                  />
                 </div>
               )}
               <div className="min-w-0">
@@ -610,96 +590,87 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
           </button>
         </div>
 
-        {!standaloneCollapsed && (
-          standalone.length === 0 ? (
-              threadsError ? (
-                <ThreadListFailure
-                  message={threadsError}
-                  onRetry={onRetryThreads}
-                />
-              ) : threadsLoading ? (
-                <output className="block px-2 py-2 text-[11px] text-muted-foreground italic">
-                  Reading conversations…
-                </output>
-              ) : (
-                <p className="px-2 py-2 text-[11px] text-muted-foreground italic">
-                  No standalone chats with {currentBotDisplayName} yet. Use the
-                  + above or New Conversation to start one.
-                </p>
-              )
+        {!standaloneCollapsed &&
+          (standalone.length === 0 ? (
+            threadsError ? (
+              <ThreadListFailure message={threadsError} onRetry={onRetryThreads} />
+            ) : threadsLoading ? (
+              <output className="block px-2 py-2 text-[11px] text-muted-foreground italic">
+                Reading conversations…
+              </output>
             ) : (
-              <div className="space-y-0.5 mt-1">
-                {visibleStandalone.map((thread) => {
-                  const isActive = thread.thread_id === activeThreadId;
-                  const title = threadTitle({ ...thread });
-                  const heading = ageHeadingByThread.get(thread.thread_id);
-                  const isPinned = pinnedThreadIds.includes(thread.thread_id);
+              <p className="px-2 py-2 text-[11px] text-muted-foreground italic">
+                No standalone chats with {currentBotDisplayName} yet. Use the + above or New
+                Conversation to start one.
+              </p>
+            )
+          ) : (
+            <div className="space-y-0.5 mt-1">
+              {visibleStandalone.map((thread) => {
+                const isActive = thread.thread_id === activeThreadId;
+                const title = threadTitle({ ...thread });
+                const heading = ageHeadingByThread.get(thread.thread_id);
+                const isPinned = pinnedThreadIds.includes(thread.thread_id);
 
-                  return (
-                    <React.Fragment key={thread.thread_id}>
-                      {/* Sticky age heading: the list is grouped by when the
+                return (
+                  <React.Fragment key={thread.thread_id}>
+                    {/* Sticky age heading: the list is grouped by when the
                           conversation last moved, and the heading stays at the
                           top of the roster scroller while its group is read. */}
-                      {heading && (
-                        <div
-                          data-age-heading={heading}
-                          className="sticky top-0 z-[1] -mx-3 mb-0.5 bg-card px-5 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
-                        >
-                          {heading}
-                        </div>
-                      )}
-                      <ThreadRow
-                        thread={thread}
-                        title={title}
-                        active={isActive}
-                        pinned={isPinned}
-                        onSelectThread={onSelectThread}
-                        onTogglePin={onTogglePin}
-                      />
-                    </React.Fragment>
-                  );
-                })}
+                    {heading && (
+                      <div
+                        data-age-heading={heading}
+                        className="sticky top-0 z-[1] -mx-3 mb-0.5 bg-card px-5 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+                      >
+                        {heading}
+                      </div>
+                    )}
+                    <ThreadRow
+                      thread={thread}
+                      title={title}
+                      active={isActive}
+                      pinned={isPinned}
+                      onSelectThread={onSelectThread}
+                      onTogglePin={onTogglePin}
+                    />
+                  </React.Fragment>
+                );
+              })}
 
-                {/* Grow-on-scroll sentinel: when the end of the list enters the
+              {/* Grow-on-scroll sentinel: when the end of the list enters the
                     viewport, the next page is revealed. The manual Show more
                     control below stays as the complete fallback (and the only
                     one where IntersectionObserver is unavailable). */}
-                {hiddenStandalone > 0 && !showAllStandalone && (
-                  <div ref={loadMoreRef} aria-hidden="true" className="h-px" />
-                )}
+              {hiddenStandalone > 0 && !showAllStandalone && (
+                <div ref={loadMoreRef} aria-hidden="true" className="h-px" />
+              )}
 
-                {hiddenStandalone > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllStandalone(true)}
-                    className="w-full text-left min-h-6 text-[11px] text-primary hover:underline px-2 py-0.5 font-medium cursor-pointer"
-                  >
-                    Show {pluralCount(hiddenStandalone, "more chat")}...
-                  </button>
-                ) : showAllStandalone &&
-                  standalone.length > SIDEBAR_ROW_LIMIT ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowAllStandalone(false);
-                      setStandaloneGrowth(0);
-                    }}
-                    className="w-full text-left min-h-6 text-[11px] text-muted-foreground hover:text-foreground px-2 py-0.5 cursor-pointer"
-                  >
-                    Show fewer
-                  </button>
-                ) : null}
-              </div>
-            )
-        )}
+              {hiddenStandalone > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllStandalone(true)}
+                  className="w-full text-left min-h-6 text-[11px] text-primary hover:underline px-2 py-0.5 font-medium cursor-pointer"
+                >
+                  Show {pluralCount(hiddenStandalone, "more chat")}...
+                </button>
+              ) : showAllStandalone && standalone.length > SIDEBAR_ROW_LIMIT ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAllStandalone(false);
+                    setStandaloneGrowth(0);
+                  }}
+                  className="w-full text-left min-h-6 text-[11px] text-muted-foreground hover:text-foreground px-2 py-0.5 cursor-pointer"
+                >
+                  Show fewer
+                </button>
+              ) : null}
+            </div>
+          ))}
       </section>
 
       {/* ── 4. Projects & Nested Project Conversations ───────────────── */}
-      <section
-        data-lion-pet-keepout=""
-        className="p-3 space-y-1.5"
-        aria-label="Projects"
-      >
+      <section data-lion-pet-keepout="" className="p-3 space-y-1.5" aria-label="Projects">
         <div className="flex items-center justify-between pb-0.5 px-0.5">
           {/* `min-h-6` below: measured 81x16. */}
           <button
@@ -801,125 +772,114 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
           </p>
         )}
 
-        {!projectsCollapsed && (
-          displayedProjectRows.length === 0 ? (
-              botName && projectScope === "bot" && membershipMessage ? (
-                <div
-                  className="px-2 py-3 rounded-xl border border-dashed border-destructive/40 text-center space-y-1.5"
-                  role="alert"
+        {!projectsCollapsed &&
+          (displayedProjectRows.length === 0 ? (
+            botName && projectScope === "bot" && membershipMessage ? (
+              <div
+                className="px-2 py-3 rounded-xl border border-dashed border-destructive/40 text-center space-y-1.5"
+                role="alert"
+              >
+                <p className="text-[11px] text-destructive">
+                  Could not read {currentBotDisplayName}&apos;s projects. {membershipMessage}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setMembershipRefresh((count) => count + 1)}
+                  className="min-h-6 inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-medium cursor-pointer"
                 >
-                  <p className="text-[11px] text-destructive">
-                    Could not read {currentBotDisplayName}&apos;s projects.{" "}
-                    {membershipMessage}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setMembershipRefresh((count) => count + 1)}
-                    className="min-h-6 inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-medium cursor-pointer"
-                  >
-                    Retry
-                  </button>
-                </div>
-              ) : botName && projectScope === "bot" && membershipPending ? (
-                <output className="block px-2 py-2 text-[11px] text-muted-foreground italic">
-                  Reading {currentBotDisplayName}&apos;s projects…
-                </output>
-              ) : (
-                <div className="px-2 py-3 rounded-xl border border-dashed border-border/70 text-center space-y-1.5">
-                  <p className="text-[11px] text-muted-foreground italic">
-                    {botName
-                      ? `No projects for ${currentBotDisplayName} yet`
-                      : "No projects yet"}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setCreating(true)}
-                    className="min-h-6 inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-medium cursor-pointer"
-                  >
-                    <Plus className="size-3" /> Create a project
-                  </button>
-                </div>
-              )
+                  Retry
+                </button>
+              </div>
+            ) : botName && projectScope === "bot" && membershipPending ? (
+              <output className="block px-2 py-2 text-[11px] text-muted-foreground italic">
+                Reading {currentBotDisplayName}&apos;s projects…
+              </output>
             ) : (
-              <div className="space-y-1 mt-1">
-                {visibleProjects.map((row) => {
-                  const project =
-                    projects.find((p) => p.id === row.projectId) ?? null;
-                  const isSelected = row.projectId === activeProjectId;
-                  const isExpanded = Boolean(expandedProjects[row.projectId]);
-                  const count = row.conversationCount;
-                  const projGroup = groups.projects.find(
-                    (g) => g.projectId === row.projectId,
-                  );
-                  const projThreads = projGroup ? projGroup.items : [];
+              <div className="px-2 py-3 rounded-xl border border-dashed border-border/70 text-center space-y-1.5">
+                <p className="text-[11px] text-muted-foreground italic">
+                  {botName ? `No projects for ${currentBotDisplayName} yet` : "No projects yet"}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCreating(true)}
+                  className="min-h-6 inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-medium cursor-pointer"
+                >
+                  <Plus className="size-3" /> Create a project
+                </button>
+              </div>
+            )
+          ) : (
+            <div className="space-y-1 mt-1">
+              {visibleProjects.map((row) => {
+                const project = projects.find((p) => p.id === row.projectId) ?? null;
+                const isSelected = row.projectId === activeProjectId;
+                const isExpanded = Boolean(expandedProjects[row.projectId]);
+                const count = row.conversationCount;
+                const projGroup = groups.projects.find((g) => g.projectId === row.projectId);
+                const projThreads = projGroup ? projGroup.items : [];
 
-                  return (
+                return (
+                  <div key={row.projectId} className="rounded-xl transition-colors">
+                    {/* Project Row Header */}
                     <div
-                      key={row.projectId}
-                      className="rounded-xl transition-colors"
+                      className={`group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg text-xs transition-colors ${
+                        isSelected
+                          ? "bg-primary/10 border border-primary/30 text-primary font-semibold"
+                          : "hover:bg-muted/60 text-muted-foreground hover:text-foreground"
+                      }`}
                     >
-                      {/* Project Row Header */}
-                      <div
-                        className={`group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg text-xs transition-colors ${
-                          isSelected
-                            ? "bg-primary/10 border border-primary/30 text-primary font-semibold"
-                            : "hover:bg-muted/60 text-muted-foreground hover:text-foreground"
-                        }`}
+                      <button
+                        type="button"
+                        onClick={(e) => toggleProjectExpand(row.projectId, e)}
+                        className="inline-flex size-6 -m-2 items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors shrink-0 cursor-pointer"
+                        title={
+                          isExpanded
+                            ? "Collapse project conversations"
+                            : "Expand project conversations"
+                        }
                       >
-                        <button
-                          type="button"
-                          onClick={(e) => toggleProjectExpand(row.projectId, e)}
-                          className="inline-flex size-6 -m-2 items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors shrink-0 cursor-pointer"
-                          title={
-                            isExpanded
-                              ? "Collapse project conversations"
-                              : "Expand project conversations"
-                          }
-                        >
-                          {isExpanded ? (
-                            <ChevronDown className="size-3 text-primary" />
-                          ) : (
-                            <ChevronRight className="size-3" />
-                          )}
-                        </button>
+                        {isExpanded ? (
+                          <ChevronDown className="size-3 text-primary" />
+                        ) : (
+                          <ChevronRight className="size-3" />
+                        )}
+                      </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            toggleProjectExpand(row.projectId);
-                          }}
-                          className="flex items-center gap-1.5 min-w-0 flex-1 min-h-6 text-left cursor-pointer"
-                          title={`Project: ${project?.name || row.projectId}`}
-                        >
-                          {isExpanded ? (
-                            <FolderOpen
-                              className={`size-3.5 shrink-0 ${isSelected ? "text-primary" : "text-muted-foreground"}`}
-                            />
-                          ) : (
-                            <Folder
-                              className={`size-3.5 shrink-0 ${isSelected ? "text-primary" : "text-muted-foreground"}`}
-                            />
-                          )}
-                          <span className="truncate">
-                            {project?.name || row.projectId}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          toggleProjectExpand(row.projectId);
+                        }}
+                        className="flex items-center gap-1.5 min-w-0 flex-1 min-h-6 text-left cursor-pointer"
+                        title={`Project: ${project?.name || row.projectId}`}
+                      >
+                        {isExpanded ? (
+                          <FolderOpen
+                            className={`size-3.5 shrink-0 ${isSelected ? "text-primary" : "text-muted-foreground"}`}
+                          />
+                        ) : (
+                          <Folder
+                            className={`size-3.5 shrink-0 ${isSelected ? "text-primary" : "text-muted-foreground"}`}
+                          />
+                        )}
+                        <span className="truncate">{project?.name || row.projectId}</span>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {count !== null && (
+                          <span
+                            className={`whitespace-nowrap rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+                              isSelected
+                                ? "bg-primary/15 font-semibold text-primary"
+                                : "bg-muted text-muted-foreground"
+                            }`}
+                            title={`${pluralCount(count, "conversation")} loaded with ${currentBotDisplayName}`}
+                          >
+                            {pluralCount(count, "chat")}
                           </span>
-                        </button>
+                        )}
 
-                        <div className="flex items-center gap-1 shrink-0">
-                          {count !== null && (
-                            <span
-                              className={`whitespace-nowrap rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
-                                isSelected
-                                  ? "bg-primary/15 font-semibold text-primary"
-                                  : "bg-muted text-muted-foreground"
-                              }`}
-                              title={`${pluralCount(count, "conversation")} loaded with ${currentBotDisplayName}`}
-                            >
-                              {pluralCount(count, "chat")}
-                            </span>
-                          )}
-
-                          {/* Start a conversation in THIS project, without first
+                        {/* Start a conversation in THIS project, without first
                               expanding the row. The expanded panel already
                               offered "New in Project", but reaching it meant two
                               clicks on a collapsed row, while the Standalone
@@ -927,18 +887,18 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                               along - so the same action cost different numbers
                               of clicks depending on where the conversation
                               belonged. This is that control, for parity. */}
-                          <button
-                            type="button"
-                            onClick={() => onNewConversation(row.projectId)}
-                            className="p-1.5 rounded text-muted-foreground hover:text-primary transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 [@media(pointer:fine)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                            title={`Start a new conversation in ${project?.name || row.projectId}`}
-                            aria-label={`New conversation in ${project?.name || row.projectId}`}
-                          >
-                            <Plus className="size-3" />
-                          </button>
+                        <button
+                          type="button"
+                          onClick={() => onNewConversation(row.projectId)}
+                          className="p-1.5 rounded text-muted-foreground hover:text-primary transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 [@media(pointer:fine)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                          title={`Start a new conversation in ${project?.name || row.projectId}`}
+                          aria-label={`New conversation in ${project?.name || row.projectId}`}
+                        >
+                          <Plus className="size-3" />
+                        </button>
 
-                          {/* Project Options Menu using ProjectDropdownMenu */}
-                          {/*
+                        {/* Project Options Menu using ProjectDropdownMenu */}
+                        {/*
                             Navigation only. Every handler below used to call
                             `onPickProject` first, which is `moveThread` on the
                             active conversation: opening a project's tasks
@@ -947,30 +907,28 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                             now goes to a real project-scoped destination
                             instead.
                           */}
-                          <ProjectDropdownMenu
-                            project={project}
-                            projects={projects}
-                            projectThreads={projThreads}
-                            activeThreadId={activeThreadId}
-                            onSwitchProject={onPickProject}
-                            onNewConversation={(id) => onNewConversation(id)}
-                            hideProjectSwitch
-                            onSelectThread={onSelectThread}
-                            {...(onOpenProjectDetails ? { onOpenDetails: onOpenProjectDetails } : {})}
-                            onOpenOverview={() => onOpenProjectDetails?.(row.projectId)}
-                            onOpenFiles={undefined}
-                            onOpenTasks={
-                              onOpenProjectBoard
-                                ? () => onOpenProjectBoard(row.projectId)
-                                : undefined
-                            }
-                            onOpenKnowledge={() => onOpenProjectDetails?.(row.projectId, "memory")}
-                            onOpenSettings={() => onOpenProjectDetails?.(row.projectId)}
-                            hideFiles
-                            onOpenView={onOpenView}
-                            triggerClassName="p-1.5 rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 opacity-60 group-hover:opacity-100 transition-opacity"
-                          >
-                            {/* The trigger is an icon, not text, so the
+                        <ProjectDropdownMenu
+                          project={project}
+                          projects={projects}
+                          projectThreads={projThreads}
+                          activeThreadId={activeThreadId}
+                          onSwitchProject={onPickProject}
+                          onNewConversation={(id) => onNewConversation(id)}
+                          hideProjectSwitch
+                          onSelectThread={onSelectThread}
+                          {...(onOpenProjectDetails ? { onOpenDetails: onOpenProjectDetails } : {})}
+                          onOpenOverview={() => onOpenProjectDetails?.(row.projectId)}
+                          onOpenFiles={undefined}
+                          onOpenTasks={
+                            onOpenProjectBoard ? () => onOpenProjectBoard(row.projectId) : undefined
+                          }
+                          onOpenKnowledge={() => onOpenProjectDetails?.(row.projectId, "memory")}
+                          onOpenSettings={() => onOpenProjectDetails?.(row.projectId)}
+                          hideFiles
+                          onOpenView={onOpenView}
+                          triggerClassName="p-1.5 rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 opacity-60 group-hover:opacity-100 transition-opacity"
+                        >
+                          {/* The trigger is an icon, not text, so the
                                 accessible name has to be supplied here. The
                                 wrapper is a `role="button"` element, so this
                                 must NOT be a real button: nesting one inside
@@ -982,28 +940,25 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                                 carries the name. Styling moved up to
                                 `triggerClassName`, since the element that used
                                 to own it is gone. */}
-                            <MoreHorizontal
-                              className="size-3"
-                              aria-hidden="true"
-                            />
-                          </ProjectDropdownMenu>
-                        </div>
+                          <MoreHorizontal className="size-3" aria-hidden="true" />
+                        </ProjectDropdownMenu>
                       </div>
+                    </div>
 
-                      {/* ── Hierarchical Nested Project Conversations ───────── */}
-                      {isExpanded && (
-                        <div className="ml-4 pl-2 border-l-2 border-primary/20 space-y-0.5 my-1 pt-0.5">
-                          {/* New inside project button & quick links */}
-                          <div className="flex items-center justify-between gap-1 pr-1">
-                            <button
-                              type="button"
-                              onClick={() => onNewConversation(row.projectId)}
-                              className="flex items-center gap-1.5 px-2 py-1 rounded-md text-left text-[11px] text-primary hover:bg-primary/10 transition-colors font-medium cursor-pointer"
-                              title="Start new conversation in this project"
-                            >
-                              <Plus className="size-3 shrink-0" />
-                              <span>New in Project</span>
-                            </button>
+                    {/* ── Hierarchical Nested Project Conversations ───────── */}
+                    {isExpanded && (
+                      <div className="ml-4 pl-2 border-l-2 border-primary/20 space-y-0.5 my-1 pt-0.5">
+                        {/* New inside project button & quick links */}
+                        <div className="flex items-center justify-between gap-1 pr-1">
+                          <button
+                            type="button"
+                            onClick={() => onNewConversation(row.projectId)}
+                            className="flex items-center gap-1.5 px-2 py-1 rounded-md text-left text-[11px] text-primary hover:bg-primary/10 transition-colors font-medium cursor-pointer"
+                            title="Start new conversation in this project"
+                          >
+                            <Plus className="size-3 shrink-0" />
+                            <span>New in Project</span>
+                          </button>
                           {/*
                             Quick links for the expanded row. This is navigation:
                             it may not touch the active conversation, which the
@@ -1028,9 +983,9 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                               </button>
                             )}
                           </div>
-                          </div>
+                        </div>
 
-                          {/* Who is on this project.
+                        {/* Who is on this project.
                               Presence is read when this row is expanded (or
                               when bot scope needs every project's membership),
                               so this renders a fact already fetched for the
@@ -1041,124 +996,119 @@ export function BotWorkspaceRail(props: BotWorkspaceRailProps) {
                               which is NOT the same as nobody being attached -
                               rendering that as an empty crew would claim the
                               server measured zero. `[]` is a real zero. */}
-                          <div className="px-2 py-1">
-                            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                              <Users className="size-2.5 shrink-0 opacity-70" />
-                              <span className="font-medium">Agents</span>
-                            </div>
-                            {row.members === null ? (
-                              <span
-                                className="block mt-0.5 text-[11px] italic text-muted-foreground/80"
-                                title={row.crewError ?? undefined}
-                              >
-                                {row.crewError
-                                  ? "Agent list unavailable."
-                                  : "Agent assignments not reported."}
-                              </span>
-                            ) : row.members.length === 0 ? (
-                              <span className="block mt-0.5 text-[11px] italic text-muted-foreground/80">
-                                No agents assigned.
-                              </span>
-                            ) : (
-                              <ul className="mt-0.5 space-y-0.5">
-                                {row.members.map((member) => (
-                                  /*
+                        <div className="px-2 py-1">
+                          <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                            <Users className="size-2.5 shrink-0 opacity-70" />
+                            <span className="font-medium">Agents</span>
+                          </div>
+                          {row.members === null ? (
+                            <span
+                              className="block mt-0.5 text-[11px] italic text-muted-foreground/80"
+                              title={row.crewError ?? undefined}
+                            >
+                              {row.crewError
+                                ? "Agent list unavailable."
+                                : "Agent assignments not reported."}
+                            </span>
+                          ) : row.members.length === 0 ? (
+                            <span className="block mt-0.5 text-[11px] italic text-muted-foreground/80">
+                              No agents assigned.
+                            </span>
+                          ) : (
+                            <ul className="mt-0.5 space-y-0.5">
+                              {row.members.map((member) => (
+                                /*
                                     The rail's Agents list is a project UI, so a
                                     name here reaches that agent's own page
                                     rather than sitting as text beside a project
                                     that already links to it.
                                   */
-                                  <li key={member} className="text-[11px] text-muted-foreground">
-                                    <Link
-                                      href={`/bots/${encodeURIComponent(member)}`}
-                                      className="flex items-center gap-1.5 hover:text-primary transition-colors truncate"
-                                      title={`Open ${member}'s full profile: soul, capabilities, skills, model and performance`}
-                                    >
-                                      <span className="size-1.5 rounded-full bg-muted-foreground/40 shrink-0" />
-                                      <span className="truncate">{member}</span>
-                                    </Link>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </div>
-
-                          {projThreads.length === 0 ? (
-                            threadsError ? (
-                              <ThreadListFailure
-                                message={threadsError}
-                                onRetry={onRetryThreads}
-                              />
-                            ) : threadsLoading ? (
-                              <output className="block px-2 py-1 text-[11px] text-muted-foreground italic">
-                                Reading conversations…
-                              </output>
-                            ) : (
-                              <span className="block px-2 py-1 text-[11px] text-muted-foreground italic">
-                                {row.conversationCount === null ? (
-                                  // No count was loaded, so nothing is known about
-                                  // this project's conversations - not even zero.
-                                  "Conversation count unavailable."
-                                ) : row.conversationCount > 0 ? (
-                                  // The count is the bot-scoped loaded set, never
-                                  // the project's total: name the bot it counts.
-                                  <>{pluralCount(row.conversationCount, "conversation")} loaded with {currentBotDisplayName}.</>
-                                ) : (
-                                  `No conversations loaded with ${currentBotDisplayName} for this project.`
-                                )}
-                              </span>
-                            )
-                          ) : (
-                            projThreads.map((thread) => {
-                              const isCurrent =
-                                thread.thread_id === activeThreadId;
-                              const title = threadTitle({ ...thread });
-
-                              return (
-                                <ThreadRow
-                                  key={thread.thread_id}
-                                  thread={thread}
-                                  title={title}
-                                  active={isCurrent}
-                                  pinned={pinnedThreadIds.includes(
-                                    thread.thread_id,
-                                  )}
-                                  dense
-                                  onSelectThread={onSelectThread}
-                                  onTogglePin={onTogglePin}
-                                />
-                              );
-                            })
+                                <li key={member} className="text-[11px] text-muted-foreground">
+                                  <Link
+                                    href={`/bots/${encodeURIComponent(member)}`}
+                                    className="flex items-center gap-1.5 hover:text-primary transition-colors truncate"
+                                    title={`Open ${member}'s full profile: soul, capabilities, skills, model and performance`}
+                                  >
+                                    <span className="size-1.5 rounded-full bg-muted-foreground/40 shrink-0" />
+                                    <span className="truncate">{member}</span>
+                                  </Link>
+                                </li>
+                              ))}
+                            </ul>
                           )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
 
-                {/* Manual list maintenance: a fixed number of rows shown,
+                        {projThreads.length === 0 ? (
+                          threadsError ? (
+                            <ThreadListFailure message={threadsError} onRetry={onRetryThreads} />
+                          ) : threadsLoading ? (
+                            <output className="block px-2 py-1 text-[11px] text-muted-foreground italic">
+                              Reading conversations…
+                            </output>
+                          ) : (
+                            <span className="block px-2 py-1 text-[11px] text-muted-foreground italic">
+                              {row.conversationCount === null ? (
+                                // No count was loaded, so nothing is known about
+                                // this project's conversations - not even zero.
+                                "Conversation count unavailable."
+                              ) : row.conversationCount > 0 ? (
+                                // The count is the bot-scoped loaded set, never
+                                // the project's total: name the bot it counts.
+                                <>
+                                  {pluralCount(row.conversationCount, "conversation")} loaded with{" "}
+                                  {currentBotDisplayName}.
+                                </>
+                              ) : (
+                                `No conversations loaded with ${currentBotDisplayName} for this project.`
+                              )}
+                            </span>
+                          )
+                        ) : (
+                          projThreads.map((thread) => {
+                            const isCurrent = thread.thread_id === activeThreadId;
+                            const title = threadTitle({ ...thread });
+
+                            return (
+                              <ThreadRow
+                                key={thread.thread_id}
+                                thread={thread}
+                                title={title}
+                                active={isCurrent}
+                                pinned={pinnedThreadIds.includes(thread.thread_id)}
+                                dense
+                                onSelectThread={onSelectThread}
+                                onTogglePin={onTogglePin}
+                              />
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Manual list maintenance: a fixed number of rows shown,
                     then the operator's own decision about the rest. */}
-                {hiddenProjects > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllProjects(true)}
-                    className="w-full text-left min-h-6 text-[11px] text-primary hover:underline px-2 py-0.5 font-medium cursor-pointer"
-                  >
-                    Show {pluralCount(hiddenProjects, "more project")}...
-                  </button>
-                ) : showAllProjects &&
-                  displayedProjectRows.length > SIDEBAR_ROW_LIMIT ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllProjects(false)}
-                    className="w-full text-left min-h-6 text-[11px] text-muted-foreground hover:text-foreground px-2 py-0.5 cursor-pointer"
-                  >
-                    Show fewer
-                  </button>
-                ) : null}
-              </div>
-            )
-        )}
+              {hiddenProjects > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllProjects(true)}
+                  className="w-full text-left min-h-6 text-[11px] text-primary hover:underline px-2 py-0.5 font-medium cursor-pointer"
+                >
+                  Show {pluralCount(hiddenProjects, "more project")}...
+                </button>
+              ) : showAllProjects && displayedProjectRows.length > SIDEBAR_ROW_LIMIT ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllProjects(false)}
+                  className="w-full text-left min-h-6 text-[11px] text-muted-foreground hover:text-foreground px-2 py-0.5 cursor-pointer"
+                >
+                  Show fewer
+                </button>
+              ) : null}
+            </div>
+          ))}
       </section>
 
       {creating && (
@@ -1205,15 +1155,7 @@ function ThreadRow(props: {
   onSelectThread: (threadId: string) => void;
   onTogglePin?: ((threadId: string) => void) | undefined;
 }) {
-  const {
-    thread,
-    title,
-    active,
-    pinned,
-    dense = false,
-    onSelectThread,
-    onTogglePin,
-  } = props;
+  const { thread, title, active, pinned, dense = false, onSelectThread, onTogglePin } = props;
   const { onThreadsChanged } = useContext(ThreadRowActionsContext);
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -1279,9 +1221,7 @@ function ThreadRow(props: {
     }
     setSaving(false);
     if (localError) {
-      setActionError(
-        `Renamed on the server, but the local copy was not updated. ${localError}`,
-      );
+      setActionError(`Renamed on the server, but the local copy was not updated. ${localError}`);
     } else {
       setRenaming(false);
     }
@@ -1323,15 +1263,11 @@ function ThreadRow(props: {
                 }`
           }
         >
-          <div
-            className={`flex items-center min-w-0 ${dense ? "gap-1.5 flex-1" : "gap-2"}`}
-          >
+          <div className={`flex items-center min-w-0 ${dense ? "gap-1.5 flex-1" : "gap-2"}`}>
             <MessageSquare
               aria-hidden="true"
               className={`shrink-0 ${dense ? "size-2.5 opacity-70" : "size-3"} ${
-                active
-                  ? "text-primary-foreground"
-                  : "text-muted-foreground"
+                active ? "text-primary-foreground" : "text-muted-foreground"
               }`}
             />
             <span className="truncate">{displayTitle}</span>
@@ -1345,9 +1281,7 @@ function ThreadRow(props: {
             aria-pressed={pinned}
             aria-label={`${pinned ? "Unpin" : "Pin"} ${displayTitle}`}
             title={
-              pinned
-                ? "Unpin this conversation"
-                : "Pin this conversation to the top of the roster"
+              pinned ? "Unpin this conversation" : "Pin this conversation to the top of the roster"
             }
             className={`p-1 min-h-6 min-w-6 inline-flex items-center justify-center rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 ${
               pinned
@@ -1355,10 +1289,7 @@ function ThreadRow(props: {
                 : "text-muted-foreground opacity-60 group-hover/thread:opacity-100 focus-visible:opacity-100 hover:text-foreground hover:bg-muted/60"
             }`}
           >
-            <Star
-              className={`size-3 ${pinned ? "fill-current" : ""}`}
-              aria-hidden="true"
-            />
+            <Star className={`size-3 ${pinned ? "fill-current" : ""}`} aria-hidden="true" />
           </button>
         )}
 
@@ -1448,10 +1379,7 @@ function ThreadRow(props: {
             }}
             className="w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] text-foreground/85 hover:bg-muted"
           >
-            <Pencil
-              className="size-3.5 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
+            <Pencil className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             Rename conversation
           </button>
           <button
@@ -1491,10 +1419,7 @@ function ThreadRow(props: {
  * different and false claim. This keeps the server's reason and offers the
  * owner's retry instead.
  */
-function ThreadListFailure(props: {
-  message: string;
-  onRetry?: (() => void) | undefined;
-}) {
+function ThreadListFailure(props: { message: string; onRetry?: (() => void) | undefined }) {
   return (
     <div
       role="alert"

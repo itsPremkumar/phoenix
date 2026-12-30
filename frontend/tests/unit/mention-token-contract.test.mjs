@@ -110,10 +110,7 @@ test("the group composer inserts the same bare handle", () => {
     new URL("../../src/components/groups/MentionComposer.tsx", import.meta.url),
     "utf8",
   );
-  assert.ok(
-    composer.includes("token: `@${handle}`"),
-    "the group composer writes the bare handle",
-  );
+  assert.ok(composer.includes("token: `@${handle}`"), "the group composer writes the bare handle");
   assert.equal(
     composer.includes("@bot:"),
     false,

@@ -8,12 +8,6 @@ const chatView = readFileSync(
 );
 
 test("new conversations start with bounded subagent fan-out", () => {
-  assert.match(
-    chatView,
-    /const \[subagentConcurrency, setSubagentConcurrency\] = useState\(1\);/,
-  );
-  assert.match(
-    chatView,
-    /const \[subagentTotal, setSubagentTotal\] = useState\(3\);/,
-  );
+  assert.match(chatView, /const \[subagentConcurrency, setSubagentConcurrency\] = useState\(1\);/);
+  assert.match(chatView, /const \[subagentTotal, setSubagentTotal\] = useState\(3\);/);
 });

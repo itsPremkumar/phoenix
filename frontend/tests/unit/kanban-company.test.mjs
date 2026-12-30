@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { readFileSync } from "node:fs";
 
 function moduleUrl(source) {
   return `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
@@ -57,14 +57,25 @@ const http = await import(httpUrl);
 const boardSource = readFileSync(new URL("../../src/lib/kanban-board.ts", import.meta.url), "utf8")
   .replaceAll('from "./kanban"', `from "${moduleUrl(js)}"`)
   .replaceAll('import("./company")', `import("${companyUrl}")`);
-const board = await import(moduleUrl(ts.transpileModule(boardSource, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-}).outputText));
+const board = await import(
+  moduleUrl(
+    ts.transpileModule(boardSource, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+    }).outputText,
+  )
+);
 
 const item = (task_id, over = {}) => ({
-  task_id, board_id: "board", title: task_id, assignee_agent_handle: "coder",
-  column: "todo", priority: "high", definition_of_done: ["evidence required"],
-  cost_usd: null, cost_basis: "unmeasured", ...over,
+  task_id,
+  board_id: "board",
+  title: task_id,
+  assignee_agent_handle: "coder",
+  column: "todo",
+  priority: "high",
+  definition_of_done: ["evidence required"],
+  cost_usd: null,
+  cost_basis: "unmeasured",
+  ...over,
 });
 
 test("the Board reads every active Company OS board and namespaces task IDs", async () => {
@@ -83,9 +94,18 @@ test("the Board reads every active Company OS board and namespaces task IDs", as
   http.seedLegacy([{ id: "legacy-1", title: "legacy task", status: "todo" }]);
   const tasks = await kanban.listKanbanTasks();
 
-  assert.deepEqual(tasks.map((task) => task.id), ["co-a::TASK-1", "co-b::TASK-2", "legacy-1"]);
-  assert.deepEqual(tasks.slice(0, 2).map((task) => task.companyId), ["co-a", "co-b"]);
-  assert.deepEqual(tasks.slice(0, 2).map((task) => task.status), ["review", "blocked"]);
+  assert.deepEqual(
+    tasks.map((task) => task.id),
+    ["co-a::TASK-1", "co-b::TASK-2", "legacy-1"],
+  );
+  assert.deepEqual(
+    tasks.slice(0, 2).map((task) => task.companyId),
+    ["co-a", "co-b"],
+  );
+  assert.deepEqual(
+    tasks.slice(0, 2).map((task) => task.status),
+    ["review", "blocked"],
+  );
   assert.equal(tasks[0].description, "evidence required");
 });
 
@@ -119,7 +139,10 @@ test("an active Company OS board read failure propagates instead of falling back
 test("the documented legacy no-organization 404 does not hide Company OS cards", async () => {
   company.seed([{ company_id: "co-a", state: "active" }], { "co-a": [item("TASK-1")] });
   http.seedLegacy([], Object.assign(new Error("No active organizations found."), { status: 404 }));
-  assert.deepEqual((await kanban.listKanbanTasks()).map((task) => task.id), ["co-a::TASK-1"]);
+  assert.deepEqual(
+    (await kanban.listKanbanTasks()).map((task) => task.id),
+    ["co-a::TASK-1"],
+  );
 });
 
 test("unexpected legacy transport failures remain visible when Company OS is active", async () => {
@@ -140,5 +163,8 @@ test("the legacy board remains supported when the owner has no active Company OS
   company.seed([{ company_id: "co-archived", state: "archived" }], {});
   http.seedLegacy([{ id: "legacy-task", title: "legacy", status: "todo" }]);
   const tasks = await kanban.listKanbanTasks();
-  assert.deepEqual(tasks.map((task) => task.id), ["legacy-task"]);
+  assert.deepEqual(
+    tasks.map((task) => task.id),
+    ["legacy-task"],
+  );
 });

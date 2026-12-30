@@ -23,16 +23,11 @@ export function SectionBlock(props: {
     >
       <header className="flex flex-wrap items-start justify-between gap-2 border-b border-agent-line-subtle px-4 py-3">
         <div className="min-w-0">
-          <h2
-            id={titleId}
-            className="text-sm font-semibold text-agent-ink-primary"
-          >
+          <h2 id={titleId} className="text-sm font-semibold text-agent-ink-primary">
             {props.title}
           </h2>
           {props.description ? (
-            <p className="mt-1 text-xs text-agent-ink-secondary">
-              {props.description}
-            </p>
+            <p className="mt-1 text-xs text-agent-ink-secondary">{props.description}</p>
           ) : null}
         </div>
         {props.aside ? (

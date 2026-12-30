@@ -9,10 +9,7 @@
 import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui";
-import {
-  companyStatusTone,
-  type CompanyDirectoryEntry,
-} from "@/lib/company-directory";
+import { type CompanyDirectoryEntry, companyStatusTone } from "@/lib/company-directory";
 
 export function CompanyDirectoryCard({
   entry,
@@ -53,9 +50,7 @@ export function CompanyDirectoryCard({
       <span className="flex items-center gap-1.5 font-semibold">
         {icon}
         <span className="min-w-0 truncate">{entry.name || entry.id || "Unnamed company"}</span>
-        <Badge tone={companyStatusTone(entry.status)}>
-          {entry.status || "unknown"}
-        </Badge>
+        <Badge tone={companyStatusTone(entry.status)}>{entry.status || "unknown"}</Badge>
       </span>
       <span className="text-xs text-muted-foreground">
         {entry.archetype ? entry.archetype.replaceAll("_", " ") : "unknown archetype"}

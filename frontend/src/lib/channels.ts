@@ -1,4 +1,4 @@
-import { get, send, asList, pick } from "./http";
+import { asList, get, pick, send } from "./http";
 
 export interface ChannelState {
   name: string;
@@ -39,7 +39,8 @@ export async function channelStatus(): Promise<ChannelState[]> {
     // wins; otherwise the adapter counts as running when its config is enabled
     // and its health is not `unavailable`.
     const explicitRunning = pick<boolean | undefined>(c, ["connected", "running"], undefined);
-    const connected = typeof explicitRunning === "boolean" ? explicitRunning : enabled && state !== "unavailable";
+    const connected =
+      typeof explicitRunning === "boolean" ? explicitRunning : enabled && state !== "unavailable";
     return {
       // `id` is the row's only identifier; it is also what /channels/{id}/restart addresses.
       name: String(pick(c, ["id", "name", "channel"], "")),
@@ -51,7 +52,11 @@ export async function channelStatus(): Promise<ChannelState[]> {
 }
 
 export async function restartChannel(name: string): Promise<string> {
-  const d = await send<Record<string, unknown>>(`/channels/${encodeURIComponent(name)}/restart`, "POST", {});
+  const d = await send<Record<string, unknown>>(
+    `/channels/${encodeURIComponent(name)}/restart`,
+    "POST",
+    {},
+  );
   return String(pick(d, ["message", "status"], "Restart requested."));
 }
 
@@ -172,8 +177,15 @@ export interface ChannelRuntimeConfigResult {
  * stored value (backend `_required_runtime_values`), so "leave it as shown,
  * change one field" works.
  */
-export async function saveChannelRuntimeConfig(provider: string, values: Record<string, string>): Promise<ChannelRuntimeConfigResult> {
-  const d = await send<Record<string, unknown>>(`/channels/${encodeURIComponent(provider)}/runtime-config`, "POST", { values });
+export async function saveChannelRuntimeConfig(
+  provider: string,
+  values: Record<string, string>,
+): Promise<ChannelRuntimeConfigResult> {
+  const d = await send<Record<string, unknown>>(
+    `/channels/${encodeURIComponent(provider)}/runtime-config`,
+    "POST",
+    { values },
+  );
   return {
     provider: String(pick(d, ["provider"], provider)),
     configured: Boolean(pick(d, ["configured"], false)),
@@ -202,12 +214,20 @@ export async function listConnections(): Promise<ChannelConnection[]> {
 
 export async function connectProvider(provider: string): Promise<Record<string, unknown>> {
   // Backend: POST /api/channels/{provider}/connect -> {mode, url?, code, instruction, ...}
-  return send<Record<string, unknown>>(`/channels/${encodeURIComponent(provider)}/connect`, "POST", {});
+  return send<Record<string, unknown>>(
+    `/channels/${encodeURIComponent(provider)}/connect`,
+    "POST",
+    {},
+  );
 }
 
 /** Build and register the live adapter from the stored credentials, no restart. */
 export async function activateChannel(provider: string): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/channels/${encodeURIComponent(provider)}/activate`, "POST", {});
+  return send<Record<string, unknown>>(
+    `/channels/${encodeURIComponent(provider)}/activate`,
+    "POST",
+    {},
+  );
 }
 
 /** Redeem a binding code into a durable channel connection (the adapter-side seam). */

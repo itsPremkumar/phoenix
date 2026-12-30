@@ -11,13 +11,13 @@
 // node --test tests/unit/messages-modules.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
+import { assertForbiddenScanDetectsAll } from "./forbidden-constructs.mjs";
 import {
+  assertNoForbiddenConstructs,
   MESSAGES_MODULES,
   MESSAGES_SECTION,
-  assertNoForbiddenConstructs,
   moduleSource,
 } from "./messages-test-helpers.mjs";
-import { assertForbiddenScanDetectsAll } from "./forbidden-constructs.mjs";
 
 const SECTION = MESSAGES_SECTION;
 const MODULES = MESSAGES_MODULES;

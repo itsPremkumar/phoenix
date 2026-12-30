@@ -9,16 +9,12 @@
  * already moved on from.
  */
 import type { Dispatch, SetStateAction } from "react";
-import type { ChatMessage, Thread } from "@/types/chat";
-import type { ThreadGoal, TokenUsage } from "@/lib/threads-ext";
-import {
-  ensureProjectFolder,
-  projectWorkspaceFolder,
-  type Project,
-} from "@/lib/projects";
-import { moveThread } from "@/lib/threads-ext";
 import { errMsg } from "@/lib/http";
+import { ensureProjectFolder, type Project, projectWorkspaceFolder } from "@/lib/projects";
+import type { ThreadGoal, TokenUsage } from "@/lib/threads-ext";
+import { moveThread } from "@/lib/threads-ext";
 import type { WorkspaceView } from "@/lib/workspace-view";
+import type { ChatMessage, Thread } from "@/types/chat";
 
 /** State setters shared by draft reset / new-chat flows. */
 export interface DraftResetControls {
@@ -115,7 +111,9 @@ export function useDraftScope({
       setProjects((previous) => previous.map((row) => (row.id === updated.id ? updated : row)));
       const folder = projectWorkspaceFolder(updated);
       if (!folder) throw new Error("The server answered without a project folder.");
-      flash(`“${updated.name}” had no project folder, so its default workspace was set to ${folder}.`);
+      flash(
+        `“${updated.name}” had no project folder, so its default workspace was set to ${folder}.`,
+      );
       return folder;
     } catch (error) {
       flash(
@@ -156,14 +154,10 @@ export function useDraftScope({
       setPendingProjectId(null);
       setThreads((previous) =>
         previous.map((thread) =>
-          thread.thread_id === activeThreadId
-            ? { ...thread, projectId }
-            : thread,
+          thread.thread_id === activeThreadId ? { ...thread, projectId } : thread,
         ),
       );
-      flash(
-        projectId ? "Chat moved into project." : "Chat removed from project.",
-      );
+      flash(projectId ? "Chat moved into project." : "Chat removed from project.");
     } catch (error) {
       flash(`Couldn't move this chat. ${errMsg(error)}`);
     }
@@ -206,10 +200,13 @@ export function useDraftScope({
     void ensureProjectFolder(projectId)
       .then((updated) => {
         setProjects((previous) => previous.map((row) => (row.id === updated.id ? updated : row)));
-        if (draftScopeGenerationRef.current !== generation || activeThreadIdRef.current !== null) return;
+        if (draftScopeGenerationRef.current !== generation || activeThreadIdRef.current !== null)
+          return;
         if (!projectWorkspaceFolder(updated)) return;
         setPendingProjectId(updated.id);
-        flash(`“${updated.name}” got its default project folder, so this conversation is scoped to it.`);
+        flash(
+          `“${updated.name}” got its default project folder, so this conversation is scoped to it.`,
+        );
       })
       .catch((error) => {
         flash(

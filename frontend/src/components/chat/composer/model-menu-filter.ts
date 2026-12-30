@@ -12,9 +12,9 @@
  * the per-provider chip remains the only health claim the menu shows.
  */
 
-import type { AIModel } from "@/types/chat";
 import type { FreeProviderHealth } from "@/lib/freeModels";
 import { groupModels } from "@/lib/model-menu";
+import type { AIModel } from "@/types/chat";
 
 /**
  * Whether a model belongs in the free/keyless view.
@@ -24,10 +24,7 @@ import { groupModels } from "@/lib/model-menu";
  * the model id. A provider's `modelIds` is a bounded prefix, so absence from it
  * proves nothing; the free flags are checked first for exactly that reason.
  */
-export function isFreeModel(
-  m: AIModel,
-  providers: readonly FreeProviderHealth[],
-): boolean {
+export function isFreeModel(m: AIModel, providers: readonly FreeProviderHealth[]): boolean {
   const groups = groupModels([m]);
   if (groups.keyless.length > 0 || groups.quota.length > 0) return true;
   const id = m.id.toLowerCase();

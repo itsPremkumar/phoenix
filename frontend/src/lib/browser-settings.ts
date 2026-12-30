@@ -36,14 +36,19 @@ export interface BrowserOptions {
 }
 
 /** Stable order of the three backends, as the report and the UI list them. */
-export const BROWSER_BACKENDS: readonly BrowserBackend[] = ["agent_browser", "obscura", "chrome_cdp"];
+export const BROWSER_BACKENDS: readonly BrowserBackend[] = [
+  "agent_browser",
+  "obscura",
+  "chrome_cdp",
+];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function statusOf(value: unknown): BrowserBackendStatus {
-  if (value === "available" || value === "not_installed" || value === "not_configured") return value;
+  if (value === "available" || value === "not_installed" || value === "not_configured")
+    return value;
   return "not_configured";
 }
 

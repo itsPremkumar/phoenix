@@ -42,7 +42,11 @@ function loadInspector(handler) {
     // `./api-envelope` is the pure canonical record reader, supplied as the real module.
     if (dependency === "./api-envelope") return stubModuleExports(dependency);
     if (dependency === "./project-thread-pagination") return stubModuleExports(dependency);
-    assert.equal(dependency, "./http", "the inspector must reach the network only through lib/http");
+    assert.equal(
+      dependency,
+      "./http",
+      "the inspector must reach the network only through lib/http",
+    );
     return http;
   });
   return { inspector: exports, calls };
@@ -51,25 +55,193 @@ function loadInspector(handler) {
 /** A complete, well-formed payload for every route the inspector reads. */
 function payloads(overrides = {}) {
   const base = {
-    "/projects/p1": { id: "p1", name: "Launch", instructions: "ship it", presentation: { theme: "dark" }, status: "active", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-02-01T00:00:00Z" },
+    "/projects/p1": {
+      id: "p1",
+      name: "Launch",
+      instructions: "ship it",
+      presentation: { theme: "dark" },
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-02-01T00:00:00Z",
+    },
     // The fields the Rust /state route actually sends.
-    "/projects/p1/state": { id: "p1", phase: "build", state: "active", goals: 3, open_conflicts: 0, pending_approvals: 1 },
-    "/projects/p1/crew": { project_id: "p1", phase: "build", members: [{ bot_name: "alice", agent: "alice", role_in_project: "lead", role: "lead", status: "active", state: "active", current_task_id: null, blocked_reason: null, last_activity: "2026-02-01T00:00:00Z", joined_at: "2026-02-01T00:00:00Z" }], room: null, collaboration: { orchestration_mode: "moderated", moderator: "alice", max_concurrent_speakers: 3, mention_policy: "strict", auto_handoff: true, conflict_policy: "moderator", lock_policy: "advisory", require_evidence: true, memory_budget_chars: 6000, transcript_digest_n: 40, standup_interval_turns: 10 }, shared_memory: {}, state: { phase: "build", state: "active" }, active_locks: ["src/a.rs (by alice)"], recent_events: [], updated_at: "2026-02-01T00:00:00Z", data: [] },
-    "/projects/p1/threads?limit=500&offset=0": [{ thread_id: "t1", display_name: "Kickoff", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-02T00:00:00Z", metadata: {} }],
-    "/projects/p1/memory": { project_id: "p1", goal: "ship", phase: "build", recent_decisions: [], active_locks: [], constitution_hash: "none", transcript_digest: null, open_questions: [], member_briefs: { alice: "shipping" }, pending_mentions: {}, updated_at: "2026-02-01T00:00:00Z" },
+    "/projects/p1/state": {
+      id: "p1",
+      phase: "build",
+      state: "active",
+      goals: 3,
+      open_conflicts: 0,
+      pending_approvals: 1,
+    },
+    "/projects/p1/crew": {
+      project_id: "p1",
+      phase: "build",
+      members: [
+        {
+          bot_name: "alice",
+          agent: "alice",
+          role_in_project: "lead",
+          role: "lead",
+          status: "active",
+          state: "active",
+          current_task_id: null,
+          blocked_reason: null,
+          last_activity: "2026-02-01T00:00:00Z",
+          joined_at: "2026-02-01T00:00:00Z",
+        },
+      ],
+      room: null,
+      collaboration: {
+        orchestration_mode: "moderated",
+        moderator: "alice",
+        max_concurrent_speakers: 3,
+        mention_policy: "strict",
+        auto_handoff: true,
+        conflict_policy: "moderator",
+        lock_policy: "advisory",
+        require_evidence: true,
+        memory_budget_chars: 6000,
+        transcript_digest_n: 40,
+        standup_interval_turns: 10,
+      },
+      shared_memory: {},
+      state: { phase: "build", state: "active" },
+      active_locks: ["src/a.rs (by alice)"],
+      recent_events: [],
+      updated_at: "2026-02-01T00:00:00Z",
+      data: [],
+    },
+    "/projects/p1/threads?limit=500&offset=0": [
+      {
+        thread_id: "t1",
+        display_name: "Kickoff",
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-02T00:00:00Z",
+        metadata: {},
+      },
+    ],
+    "/projects/p1/memory": {
+      project_id: "p1",
+      goal: "ship",
+      phase: "build",
+      recent_decisions: [],
+      active_locks: [],
+      constitution_hash: "none",
+      transcript_digest: null,
+      open_questions: [],
+      member_briefs: { alice: "shipping" },
+      pending_mentions: {},
+      updated_at: "2026-02-01T00:00:00Z",
+    },
     "/projects/p1/constitution": { project_id: "p1", constitution: { markdown: "# Constitution" } },
-    "/projects/p1/context?bot_role=worker": { project_id: "p1", bot_role: "worker", sections: { overview: "Goal: ship" }, constitution_hash: null },
-    "/projects/p1/decisions": { data: [{ id: "d1", title: "Use Postgres", detail: "operated already", options: ["postgres"], state: "proposed", author: "coder", created_at: "2026-02-01T00:00:00Z", decided_at: null }] },
-    "/projects/p1/events?after_seq=0&limit=1000": { data: [{ id: "e1", seq: 1, kind: "project.created", actor: "sys", message: "project created", payload: {}, created_at: "2026-02-01T00:00:00Z" }] },
-    "/projects/p1/locks": { data: [{ id: "l1", resource: "src/a.rs", holder: "alice", state: "held", detail: "refactor", created_at: "2026-02-01T00:00:00Z", released_at: null }] },
-    "/projects/p1/lock-requests": { data: [{ id: "r1", resource: "src/b.rs", requester: "bob", state: "pending", reason: "review", created_at: "2026-02-01T00:00:00Z", resolved_at: null }] },
+    "/projects/p1/context?bot_role=worker": {
+      project_id: "p1",
+      bot_role: "worker",
+      sections: { overview: "Goal: ship" },
+      constitution_hash: null,
+    },
+    "/projects/p1/decisions": {
+      data: [
+        {
+          id: "d1",
+          title: "Use Postgres",
+          detail: "operated already",
+          options: ["postgres"],
+          state: "proposed",
+          author: "coder",
+          created_at: "2026-02-01T00:00:00Z",
+          decided_at: null,
+        },
+      ],
+    },
+    "/projects/p1/events?after_seq=0&limit=1000": {
+      data: [
+        {
+          id: "e1",
+          seq: 1,
+          kind: "project.created",
+          actor: "sys",
+          message: "project created",
+          payload: {},
+          created_at: "2026-02-01T00:00:00Z",
+        },
+      ],
+    },
+    "/projects/p1/locks": {
+      data: [
+        {
+          id: "l1",
+          resource: "src/a.rs",
+          holder: "alice",
+          state: "held",
+          detail: "refactor",
+          created_at: "2026-02-01T00:00:00Z",
+          released_at: null,
+        },
+      ],
+    },
+    "/projects/p1/lock-requests": {
+      data: [
+        {
+          id: "r1",
+          resource: "src/b.rs",
+          requester: "bob",
+          state: "pending",
+          reason: "review",
+          created_at: "2026-02-01T00:00:00Z",
+          resolved_at: null,
+        },
+      ],
+    },
     "/projects/p1/handoffs": { data: [] },
     "/projects/p1/approvals": { data: [] },
     "/projects/p1/checkpoints": { data: [] },
-    "/projects/p1/war-room": { project_id: "p1", status: "active", state: { goal: "ship" }, contracts: [], living_spec: null, cost_summary: null, standup: null, checkpoints: [], leaderboard: [], canary_history: [], visual_qa: [], avo_lineage: null, epistemic_claims: [], rsi_status: null, trajectories: [], handoffs: [], decisions: [], events: [], kill_switch: { active: false, reason: "", paused_bots: {} } },
-    "/projects/p1/self-config/status": { project_id: "p1", state: "observed", version: 1, profile: {}, tune_version: 0, inferences: 0, tunings: 0 },
-    "/projects/p1/meta-compiler/lineage": { project_id: "p1", active_revision: null, revisions: [], benchmarks: [], hotswaps: [] },
-    "/projects/p1/perpetual/status": { project_id: "p1", telemetry: {}, active_goal: null, all_goals: [], tasks: [], stagnation_incidents: [], latest_consolidation: null },
+    "/projects/p1/war-room": {
+      project_id: "p1",
+      status: "active",
+      state: { goal: "ship" },
+      contracts: [],
+      living_spec: null,
+      cost_summary: null,
+      standup: null,
+      checkpoints: [],
+      leaderboard: [],
+      canary_history: [],
+      visual_qa: [],
+      avo_lineage: null,
+      epistemic_claims: [],
+      rsi_status: null,
+      trajectories: [],
+      handoffs: [],
+      decisions: [],
+      events: [],
+      kill_switch: { active: false, reason: "", paused_bots: {} },
+    },
+    "/projects/p1/self-config/status": {
+      project_id: "p1",
+      state: "observed",
+      version: 1,
+      profile: {},
+      tune_version: 0,
+      inferences: 0,
+      tunings: 0,
+    },
+    "/projects/p1/meta-compiler/lineage": {
+      project_id: "p1",
+      active_revision: null,
+      revisions: [],
+      benchmarks: [],
+      hotswaps: [],
+    },
+    "/projects/p1/perpetual/status": {
+      project_id: "p1",
+      telemetry: {},
+      active_goal: null,
+      all_goals: [],
+      tasks: [],
+      stagnation_incidents: [],
+      latest_consolidation: null,
+    },
   };
   return { ...base, ...overrides };
 }
@@ -192,7 +364,13 @@ test("counts the server did not send stay null instead of becoming zero", async 
   good["/projects/p1/state"] = { project_id: "p1", goal: "", phase: "" };
   good["/projects/p1/crew"] = {
     ...good["/projects/p1/crew"],
-    room: { name: "room", mode: "moderated", moderator: null, members: ["alice", "bob"], parked: false },
+    room: {
+      name: "room",
+      mode: "moderated",
+      moderator: null,
+      members: ["alice", "bob"],
+      parked: false,
+    },
   };
   const { inspector } = loadInspector((path) => good[path]);
   const inspection = await inspector.inspectProject("p1");
@@ -217,7 +395,10 @@ test("last_verified: null is never verified", async () => {
   // The distinction the panel renders: "never verified" is not "verified".
   assert.equal(inspection.state.data.last_verified, null);
 
-  good["/projects/p1/state"] = { ...good["/projects/p1/state"], last_verified: "2026-02-01T10:00:00Z" };
+  good["/projects/p1/state"] = {
+    ...good["/projects/p1/state"],
+    last_verified: "2026-02-01T10:00:00Z",
+  };
   const later = loadInspector((path) => good[path]);
   const withStamp = await later.inspector.inspectProject("p1");
   assert.equal(withStamp.state.data.last_verified, "2026-02-01T10:00:00Z");
@@ -273,7 +454,10 @@ test("a kill switch that was not reported is null, never a healthy off", async (
   assert.deepEqual(kill.paused_bots, {});
 
   const measured = payloads();
-  measured["/projects/p1/war-room"] = { ...measured["/projects/p1/war-room"], kill_switch: { active: true, reason: "incident", paused_bots: { alice: "task-1" } } };
+  measured["/projects/p1/war-room"] = {
+    ...measured["/projects/p1/war-room"],
+    kill_switch: { active: true, reason: "incident", paused_bots: { alice: "task-1" } },
+  };
   const engaged = loadInspector((path) => measured[path]);
   const engagedInspection = await engaged.inspector.inspectProject("p1");
   assert.equal(engagedInspection.warRoom.data.kill_switch.active, true);
@@ -291,7 +475,10 @@ test("a project record without an id or a name is unreadable, not rendered blank
 
 test("a crew member with no bot name is rejected, not shown as an unremovable agent", async () => {
   const good = payloads();
-  good["/projects/p1/crew"] = { ...good["/projects/p1/crew"], members: [{ role_in_project: "lead", status: "active" }] };
+  good["/projects/p1/crew"] = {
+    ...good["/projects/p1/crew"],
+    members: [{ role_in_project: "lead", status: "active" }],
+  };
   const { inspector } = loadInspector((path) => good[path]);
   const inspection = await inspector.inspectProject("p1");
   assert.equal(inspection.crew.status, "error");
@@ -311,7 +498,12 @@ test("a transcript digest is read as a block, and a non-block stays null", async
   const good = payloads();
   good["/projects/p1/memory"] = {
     ...good["/projects/p1/memory"],
-    transcript_digest: { messages: [{ from: "alice", intent: "proposal", text: "ship", at: "2026-02-01T00:00:00Z" }], total: 7, compacted_upto: 2, summary: "earlier: agreed" },
+    transcript_digest: {
+      messages: [{ from: "alice", intent: "proposal", text: "ship", at: "2026-02-01T00:00:00Z" }],
+      total: 7,
+      compacted_upto: 2,
+      summary: "earlier: agreed",
+    },
   };
   const { inspector } = loadInspector((path) => good[path]);
   const digest = (await inspector.inspectProject("p1")).memory.data.transcript_digest;
@@ -320,9 +512,15 @@ test("a transcript digest is read as a block, and a non-block stays null", async
   assert.equal(digest.summary, "earlier: agreed");
 
   const broken = payloads();
-  broken["/projects/p1/memory"] = { ...broken["/projects/p1/memory"], transcript_digest: "ship it" };
+  broken["/projects/p1/memory"] = {
+    ...broken["/projects/p1/memory"],
+    transcript_digest: "ship it",
+  };
   const brokenResult = loadInspector((path) => broken[path]);
-  assert.equal((await brokenResult.inspector.inspectProject("p1")).memory.data.transcript_digest, null);
+  assert.equal(
+    (await brokenResult.inspector.inspectProject("p1")).memory.data.transcript_digest,
+    null,
+  );
 });
 
 test("an agent with no brief is absent, not given an empty one", async () => {
@@ -337,10 +535,21 @@ test("an agent with no brief is absent, not given an empty one", async () => {
 
 test("an open question, risk, or contract with no text is shown, not dropped", async () => {
   const good = payloads();
-  good["/projects/p1/state"] = { ...good["/projects/p1/state"], open_risks: [{ description: "flaky probe" }] };
+  good["/projects/p1/state"] = {
+    ...good["/projects/p1/state"],
+    open_risks: [{ description: "flaky probe" }],
+  };
   good["/projects/p1/war-room"] = {
     ...good["/projects/p1/war-room"],
-    contracts: [{ task_id: "task-1", title: "", assignee_bot: "alice", status: "open", evidence_receipts: [] }],
+    contracts: [
+      {
+        task_id: "task-1",
+        title: "",
+        assignee_bot: "alice",
+        status: "open",
+        evidence_receipts: [],
+      },
+    ],
   };
   const { inspector } = loadInspector((path) => good[path]);
   const inspection = await inspector.inspectProject("p1");
@@ -353,7 +562,10 @@ test("an open question, risk, or contract with no text is shown, not dropped", a
 test("conversation pagination that does not advance stops instead of looping", async () => {
   // A server that ignores `offset` would otherwise spin forever on a project
   // with a full page of conversations.
-  const page = Array.from({ length: 500 }, (_, i) => ({ thread_id: `t${i}`, display_name: `c${i}` }));
+  const page = Array.from({ length: 500 }, (_, i) => ({
+    thread_id: `t${i}`,
+    display_name: `c${i}`,
+  }));
   const { inspector } = loadInspector(() => page);
   const inspection = await inspector.inspectProject("p1");
   assert.equal(inspection.conversations.status, "error");
@@ -374,20 +586,37 @@ test("the context read follows the requested role, and a role filter is not a fa
   // An architect role the server filters to fewer sections is a CORRECT answer:
   // the read succeeds with an empty `sections` map rather than reporting a
   // problem, because "this role may not see that" is not "the read failed".
-  good["/projects/p1/context?bot_role=architect"] = { project_id: "p1", bot_role: "architect", sections: {}, constitution_hash: null };
+  good["/projects/p1/context?bot_role=architect"] = {
+    project_id: "p1",
+    bot_role: "architect",
+    sections: {},
+    constitution_hash: null,
+  };
   const { inspector, calls } = loadInspector((path) => good[path]);
   const inspection = await inspector.inspectProject("p1", "architect");
   assert.equal(inspection.context.status, "ok");
   assert.deepEqual(inspection.context.data.sections, {});
   assert.equal(inspection.context.data.bot_role, "architect");
-  assert.equal(calls.some((c) => c.path.includes("bot_role=architect")), true);
+  assert.equal(
+    calls.some((c) => c.path.includes("bot_role=architect")),
+    true,
+  );
 });
 
 test("an enum this build does not know is carried through, never coerced", async () => {
   const good = payloads();
   good["/projects/p1/approvals"] = {
     project_id: "p1",
-    approvals: [{ request_id: "a1", bot_name: "alice", action_type: "write_file", risk_level: "cosmic", status: "awaiting_review", created_at: "2026-02-01T00:00:00Z" }],
+    approvals: [
+      {
+        request_id: "a1",
+        bot_name: "alice",
+        action_type: "write_file",
+        risk_level: "cosmic",
+        status: "awaiting_review",
+        created_at: "2026-02-01T00:00:00Z",
+      },
+    ],
   };
   const { inspector } = loadInspector((path) => good[path]);
   const approval = (await inspector.inspectProject("p1")).approvals.data[0];
@@ -487,7 +716,9 @@ test("the constitution route's stored value renders as the constitution", async 
   assert.equal(constitution.present, true);
   assert.equal(constitution.markdown, "# Constitution");
 
-  const plain = payloads({ "/projects/p1/constitution": { project_id: "p1", constitution: "# Plain" } });
+  const plain = payloads({
+    "/projects/p1/constitution": { project_id: "p1", constitution: "# Plain" },
+  });
   const plainResult = loadInspector((path) => plain[path]);
   const plainData = (await plainResult.inspector.inspectProject("p1")).constitution.data;
   assert.equal(plainData.present, true);

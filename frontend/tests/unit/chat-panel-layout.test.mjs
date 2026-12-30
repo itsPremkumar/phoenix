@@ -3,10 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 
-const source = readFileSync(
-  new URL("../../src/components/ChatView.tsx", import.meta.url),
-  "utf8",
-);
+const source = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
 // The inspector/workspace wiring moved to its own module; the declarations
 // this suite reads live there now, the rendered call sites stay in the shell.
 const wiringSource = readFileSync(
@@ -24,9 +21,7 @@ const declarations = new Map();
 function visit(node) {
   if (
     ts.isVariableDeclaration(node) &&
-    ["openWorkspace", "openInspector", "toggleInspector"].includes(
-      node.name.getText(ast),
-    )
+    ["openWorkspace", "openInspector", "toggleInspector"].includes(node.name.getText(ast))
   ) {
     declarations.set(node.name.getText(ast), node.initializer?.getText(ast));
   }

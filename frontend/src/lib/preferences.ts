@@ -38,12 +38,8 @@ interface SoulDocRecord {
   version: number;
 }
 
-
-
 /** `ok: false` carries the backend's own reason; it never means "no value". */
-export type PreferenceRead<T> =
-  | { ok: true; value: T | null }
-  | { ok: false; reason: string };
+export type PreferenceRead<T> = { ok: true; value: T | null } | { ok: false; reason: string };
 
 const PREFERENCE_READ_FAILED_EVENT = "phoenix:preference-read-failed";
 const PREFERENCE_WRITE_FAILED_EVENT = "phoenix:preference-write-failed";
@@ -72,12 +68,19 @@ export function reportPreferenceWriteFailure<TDetails extends object>(
   });
 }
 
-function reportFailure(kind: typeof PREFERENCE_READ_FAILED_EVENT | typeof PREFERENCE_WRITE_FAILED_EVENT,
-  namespace: string, reason: string): void {
+function reportFailure(
+  kind: typeof PREFERENCE_READ_FAILED_EVENT | typeof PREFERENCE_WRITE_FAILED_EVENT,
+  namespace: string,
+  reason: string,
+): void {
   dispatchPreferenceEvent(kind, { namespace, reason });
 }
 
-async function readRecord<T>(path: string, namespace: string, event: string): Promise<PreferenceRead<T>> {
+async function readRecord<T>(
+  path: string,
+  namespace: string,
+  event: string,
+): Promise<PreferenceRead<T>> {
   try {
     const res = await get<{ ok: boolean; data?: T }>(path);
     return { ok: true, value: res.data ?? null };
@@ -97,9 +100,11 @@ async function readRecord<T>(path: string, namespace: string, event: string): Pr
 function isStoredPreference<T>(value: unknown): value is PreferenceRecord<T> {
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
-  return typeof record["owner_id"] === "string"
-    && typeof record["namespace"] === "string"
-    && "payload" in record;
+  return (
+    typeof record["owner_id"] === "string" &&
+    typeof record["namespace"] === "string" &&
+    "payload" in record
+  );
 }
 
 /**
@@ -179,8 +184,6 @@ export async function writeServerPreference<T = Record<string, unknown>>(
   }
 }
 
-
-
 export async function listReadCursors(channel: string): Promise<ReadCursorRecord[]> {
   const res = await get<{ ok: boolean; data?: ReadCursorRecord[] }>(
     `/cursors/${encodeURIComponent(channel)}`,
@@ -193,13 +196,7 @@ export async function saveReadCursor(
   scopeId: string,
   seenAt: string,
 ): Promise<void> {
-  await send(
-    `/cursors/${encodeURIComponent(channel)}/${encodeURIComponent(scopeId)}`,
-    "PUT",
-    { seen_at: seenAt },
-  );
+  await send(`/cursors/${encodeURIComponent(channel)}/${encodeURIComponent(scopeId)}`, "PUT", {
+    seen_at: seenAt,
+  });
 }
-
-
-
-

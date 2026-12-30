@@ -12,10 +12,4 @@
  * consumer keeps its import path.
  */
 export type ToolStatusState =
-  | "success"
-  | "error"
-  | "failed"
-  | "partial"
-  | "running"
-  | "unknown"
-  | "not-reported";
+  "success" | "error" | "failed" | "partial" | "running" | "unknown" | "not-reported";

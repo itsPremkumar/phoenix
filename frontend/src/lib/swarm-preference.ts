@@ -22,21 +22,39 @@ export type SwarmModePreference = {
 };
 
 import {
-  reportPreferenceWriteFailure,
   readServerPreference,
-  writeServerPreference,
+  reportPreferenceWriteFailure,
   type StorageLike,
+  writeServerPreference,
 } from "./preferences";
 
 export type { StorageLike };
 
-const ALWAYS_VALID_MODES = new Set(["auto", "parallel", "map_reduce", "scatter_gather", "hierarchical", "debate", "ensemble", "coding_worktree", "read_fanout", "critical_path_split"]);
+const ALWAYS_VALID_MODES = new Set([
+  "auto",
+  "parallel",
+  "map_reduce",
+  "scatter_gather",
+  "hierarchical",
+  "debate",
+  "ensemble",
+  "coding_worktree",
+  "read_fanout",
+  "critical_path_split",
+]);
 
 /** The modes the Gateway actually mounts (mirrors `SWARM_MODES` in TeamOps). */
 export const KNOWN_SWARM_MODES: readonly string[] = [
-  "auto", "parallel", "map_reduce", "scatter_gather", "hierarchical",
-  "debate", "ensemble", "coding_worktree",
-  "read_fanout", "critical_path_split",
+  "auto",
+  "parallel",
+  "map_reduce",
+  "scatter_gather",
+  "hierarchical",
+  "debate",
+  "ensemble",
+  "coding_worktree",
+  "read_fanout",
+  "critical_path_split",
 ];
 
 /** Mode + human label, for the composer selector and the Team Ops surface. */
@@ -124,9 +142,13 @@ const serverBackedSwarmStorage: StorageLike = {
     const previous = cachedSwarmRaw;
     cachedSwarmRaw = null;
     swarmHydrated = true;
-    void writeServerPreference(SWARM_PREF_NS, { enabled: false, mode: "auto", concurrency: 4 }, () => {
-      cachedSwarmRaw = previous;
-    }).catch((error: unknown) => {
+    void writeServerPreference(
+      SWARM_PREF_NS,
+      { enabled: false, mode: "auto", concurrency: 4 },
+      () => {
+        cachedSwarmRaw = previous;
+      },
+    ).catch((error: unknown) => {
       reportPreferenceWriteFailure(SWARM_PREFERENCE_WRITE_FAILED_EVENT, error, {
         attempted: { enabled: false, mode: "auto", concurrency: 4 },
         previous: parseSwarmPreference(previous),
@@ -154,16 +176,21 @@ function parseSwarmPreference(raw: string | null | undefined): SwarmModePreferen
     return {
       enabled: parsed.enabled === true,
       mode: isSwarmModeShape(parsed.mode) ? (parsed.mode as string) : "auto",
-      concurrency: typeof parsed.concurrency === "number" && parsed.concurrency >= 0 && parsed.concurrency <= 1000
-        ? Math.floor(parsed.concurrency)
-        : 4,
+      concurrency:
+        typeof parsed.concurrency === "number" &&
+        parsed.concurrency >= 0 &&
+        parsed.concurrency <= 1000
+          ? Math.floor(parsed.concurrency)
+          : 4,
     };
   } catch {
     return null;
   }
 }
 
-export function readStoredSwarmPreference(storage: StorageLike | null | undefined): SwarmModePreference | null {
+export function readStoredSwarmPreference(
+  storage: StorageLike | null | undefined,
+): SwarmModePreference | null {
   if (!storage) return null;
   try {
     return parseSwarmPreference(storage.getItem(SWARM_MODE_STORAGE_KEY));
@@ -172,7 +199,10 @@ export function readStoredSwarmPreference(storage: StorageLike | null | undefine
   }
 }
 
-export function storeSwarmPreference(storage: StorageLike | null | undefined, pref: SwarmModePreference): boolean {
+export function storeSwarmPreference(
+  storage: StorageLike | null | undefined,
+  pref: SwarmModePreference,
+): boolean {
   if (!storage) return false;
   try {
     if (!pref.enabled && pref.mode === "auto" && pref.concurrency === 4) {
@@ -187,7 +217,10 @@ export function storeSwarmPreference(storage: StorageLike | null | undefined, pr
 }
 
 /** Whether a stored mode survives against the modes the current build offers. */
-export function reconcileSwarmMode(stored: unknown, available: Iterable<string>): { mode: string; restored: boolean } {
+export function reconcileSwarmMode(
+  stored: unknown,
+  available: Iterable<string>,
+): { mode: string; restored: boolean } {
   if (!isSwarmModeShape(stored)) return { mode: "auto", restored: false };
   const set = new Set(available);
   if (set.size === 0) return { mode: stored, restored: true };

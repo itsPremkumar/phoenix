@@ -98,7 +98,10 @@ test("discovery fills a capability the configured entry never declared", () => {
 test("a configured false is not overwritten by a discovery true", () => {
   // First-wins by name is the server's own merge order; the client must not
   // silently upgrade a deliberate "no".
-  const caps = modelCapabilities({ ...MODEL, supports_vision: false }, { id: "alpha-free", supports_vision: true });
+  const caps = modelCapabilities(
+    { ...MODEL, supports_vision: false },
+    { id: "alpha-free", supports_vision: true },
+  );
   assert.equal(caps.vision, false);
 });
 
@@ -117,8 +120,14 @@ test("an empty ladder is not a declared ladder", () => {
 });
 
 test("supports_reasoning_effort alone is honoured", () => {
-  assert.equal(modelCapabilities({ ...MODEL, supports_reasoning_effort: true }, null).reasoningEffort, true);
-  assert.equal(modelCapabilities({ ...MODEL, supports_reasoning_effort: false }, null).reasoningEffort, false);
+  assert.equal(
+    modelCapabilities({ ...MODEL, supports_reasoning_effort: true }, null).reasoningEffort,
+    true,
+  );
+  assert.equal(
+    modelCapabilities({ ...MODEL, supports_reasoning_effort: false }, null).reasoningEffort,
+    false,
+  );
 });
 
 test("tool support is inferred only from a real answer, never from silence", () => {
@@ -127,7 +136,10 @@ test("tool support is inferred only from a real answer, never from silence", () 
 });
 
 test("an explicit tools value wins over the ladder inference", () => {
-  const caps = modelCapabilities({ ...MODEL, supports_tools: false, reasoning_efforts: ["high"] }, null);
+  const caps = modelCapabilities(
+    { ...MODEL, supports_tools: false, reasoning_efforts: ["high"] },
+    null,
+  );
   assert.equal(caps.tools, false);
 });
 
@@ -138,14 +150,20 @@ test("an explicit tools value wins over the ladder inference", () => {
 test("a recognised modality parameter reports that modality only", () => {
   // The provider answered and named `image`, so the other two are real "no"s
   // rather than unknowns.
-  const caps = modelCapabilities({ ...MODEL }, { id: "x", supported_parameters: ["image", "temperature"] });
+  const caps = modelCapabilities(
+    { ...MODEL },
+    { id: "x", supported_parameters: ["image", "temperature"] },
+  );
   assert.equal(caps.imageGeneration, true);
   assert.equal(caps.video, false);
   assert.equal(caps.speech, false);
 });
 
 test("video and speech are read independently", () => {
-  const caps = modelCapabilities({ ...MODEL }, { id: "x", supported_parameters: ["video", "audio"] });
+  const caps = modelCapabilities(
+    { ...MODEL },
+    { id: "x", supported_parameters: ["video", "audio"] },
+  );
   assert.equal(caps.video, true);
   assert.equal(caps.speech, true);
   assert.equal(caps.imageGeneration, false);
@@ -159,19 +177,28 @@ test("a namespaced parameter is read from its base name", () => {
 test("an unrecognised parameter list reports unknown rather than all-no", () => {
   // Nothing was recognised, so we cannot tell "no modalities" from "a
   // vocabulary we do not know". That distinction is the whole point.
-  const caps = modelCapabilities({ ...MODEL }, { id: "x", supported_parameters: ["temperature", "top_p"] });
+  const caps = modelCapabilities(
+    { ...MODEL },
+    { id: "x", supported_parameters: ["temperature", "top_p"] },
+  );
   assert.equal(caps.imageGeneration, null);
   assert.equal(caps.video, null);
   assert.equal(caps.speech, null);
 });
 
 test("an entirely unknown vocabulary is still unknown", () => {
-  const caps = modelCapabilities({ ...MODEL }, { id: "x", supported_parameters: ["quantum_entanglement"] });
+  const caps = modelCapabilities(
+    { ...MODEL },
+    { id: "x", supported_parameters: ["quantum_entanglement"] },
+  );
   assert.equal(caps.imageGeneration, null);
 });
 
 test("a non-array parameter list is unknown", () => {
-  assert.equal(modelCapabilities({ ...MODEL }, { id: "x", supported_parameters: "image" }).imageGeneration, null);
+  assert.equal(
+    modelCapabilities({ ...MODEL }, { id: "x", supported_parameters: "image" }).imageGeneration,
+    null,
+  );
 });
 
 /* ------------------------------------------------------------------ */
@@ -189,7 +216,11 @@ test("the endpoint window is preferred over the published card", () => {
 });
 
 test("published plus completion is used when no endpoint window exists", () => {
-  const value = effectiveContextWindow({ id: "x", context_length: 100000, endpoint_max_completion_tokens: 8000 });
+  const value = effectiveContextWindow({
+    id: "x",
+    context_length: 100000,
+    endpoint_max_completion_tokens: 8000,
+  });
   assert.equal(value, 108000);
 });
 
@@ -212,7 +243,10 @@ test("a configured window is the fallback when discovery is silent", () => {
 });
 
 test("a discovery window beats the configured one", () => {
-  const caps = modelCapabilities({ ...MODEL, context_window: 128000 }, { id: "x", endpoint_context_length: 200000 });
+  const caps = modelCapabilities(
+    { ...MODEL, context_window: 128000 },
+    { id: "x", endpoint_context_length: 200000 },
+  );
   assert.equal(caps.contextWindow, 200000);
 });
 
@@ -259,7 +293,9 @@ test("every capability gets a badge, in a fixed order", () => {
 });
 
 test("the three states are visually distinct", () => {
-  const badges = capabilityBadges(modelCapabilities({ ...MODEL, supports_vision: true, supports_tools: false }, null));
+  const badges = capabilityBadges(
+    modelCapabilities({ ...MODEL, supports_vision: true, supports_tools: false }, null),
+  );
   const vision = badges.find((b) => b.key === "vision");
   const tools = badges.find((b) => b.key === "tools");
   const speech = badges.find((b) => b.key === "speech");
@@ -311,7 +347,10 @@ test("a router id resolves to its concrete gateway model", () => {
   // `alpha-free` is the router; discovery reports the real gateway model. The
   // UI must still be able to attach its richer facts.
   const index = indexDiscoveredModels([{ id: "space-bunny-free", context_length: 128000 }]);
-  assert.equal(findDiscoveredModel("free:opencode-zen:space-bunny-free", index).context_length, 128000);
+  assert.equal(
+    findDiscoveredModel("free:opencode-zen:space-bunny-free", index).context_length,
+    128000,
+  );
 });
 
 test("a bare id resolves through the free prefix", () => {

@@ -27,7 +27,11 @@ const code = ts.transpileModule(source, {
 // The module is deliberately import-free (a menu's rows are data, not a
 // dependency graph). If a value import ever creeps in it cannot resolve from
 // here, and this fails loudly instead of silently loading a second copy.
-assert.doesNotMatch(code, /^import\s/m, "insert-menu.ts must stay import-free so its rows stay pure data");
+assert.doesNotMatch(
+  code,
+  /^import\s/m,
+  "insert-menu.ts must stay import-free so its rows stay pure data",
+);
 
 const {
   INSERT_ACTIONS,
@@ -61,7 +65,11 @@ test("every action carries a label, a hint, a group and a declared picker kind",
     assert.ok(a.label.trim().length > 0, `${a.key} needs a label`);
     assert.ok(a.hint.trim().length > 0, `${a.key} needs a hint`);
     assert.ok(INSERT_GROUP_ORDER.includes(a.group), `${a.key} has no group`);
-    assert.equal(typeof a.isFilePicker, "boolean", `${a.key} must declare whether it opens a picker`);
+    assert.equal(
+      typeof a.isFilePicker,
+      "boolean",
+      `${a.key} must declare whether it opens a picker`,
+    );
   }
 });
 
@@ -159,8 +167,16 @@ test("an unknown key raises instead of quietly offering every file", () => {
   // defect this module replaced. A renamed row must fail here, not ship.
   assert.throws(() => acceptForActionKey("nope"), /no action named "nope"/);
   assert.equal(acceptForActionKey("upload-image"), "image/*");
-  assert.equal(acceptForActionKey("upload-file"), undefined, "the any-file row stays unfiltered by data, not by error");
-  assert.equal(findInsertAction("nope"), undefined, "the lookup itself stays non-throwing for callers that branch on it");
+  assert.equal(
+    acceptForActionKey("upload-file"),
+    undefined,
+    "the any-file row stays unfiltered by data, not by error",
+  );
+  assert.equal(
+    findInsertAction("nope"),
+    undefined,
+    "the lookup itself stays non-throwing for callers that branch on it",
+  );
 });
 
 /* ══ Source pins on the component ═════════════════════════════════════════ */

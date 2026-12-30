@@ -47,8 +47,7 @@ export function useTranscriptFollow({
     const reduce =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const behavior: ScrollBehavior =
-      reduce || jumpScrollRef.current ? "auto" : "smooth";
+    const behavior: ScrollBehavior = reduce || jumpScrollRef.current ? "auto" : "smooth";
     messagesEndRef.current?.scrollIntoView({ behavior });
     jumpScrollRef.current = false;
   }, [messages, messagesEndRef]);

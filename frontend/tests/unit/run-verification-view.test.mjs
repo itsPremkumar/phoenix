@@ -13,8 +13,8 @@
 // `backend/scripts/probe_dynamic_run_report.py`. Inventing tidy ones would let a
 // derivation pass here and fail on the payload.
 
-import test from "node:test";
 import assert from "node:assert/strict";
+import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 // `measuredCount`/`objectOr` come from ./api-envelope (the real module,
@@ -25,7 +25,9 @@ const {
   verificationPostureView,
   runVerificationView,
   measuredCount,
-} = await import(moduleUrl("run-verification-view", { stubs: { "./api-envelope": moduleUrl("api-envelope") } }));
+} = await import(
+  moduleUrl("run-verification-view", { stubs: { "./api-envelope": moduleUrl("api-envelope") } })
+);
 
 // ---------------------------------------------------------------------------
 // The real payload
@@ -34,7 +36,8 @@ const {
 /** `metadata` exactly as the digest-projection run returned it. */
 const realMetadata = () => ({
   acceptance_passed: false,
-  acceptance_reason: "digest projection completed graph mechanics only; no domain task was executed",
+  acceptance_reason:
+    "digest projection completed graph mechanics only; no domain task was executed",
   execution_label: "local_digest_projection",
   node_runner_bound: true,
   compensation_runner_bound: false,
@@ -95,7 +98,10 @@ test("the server's own reason is quoted, not paraphrased", () => {
 test("an unrun check with no reason says the reason is missing", () => {
   // Claiming "not run" while inventing why would be the same defect one step in.
   const [v] = nodeVerificationViews([
-    { event_type: "node_verification", payload: { node_id: "n", status: "not_run", passed: false } },
+    {
+      event_type: "node_verification",
+      payload: { node_id: "n", status: "not_run", passed: false },
+    },
   ]);
   assert.match(v.sentence, /not run —/);
   assert.match(v.sentence, /no reason/);
@@ -105,7 +111,12 @@ test("a check that genuinely failed reads as failed", () => {
   const [v] = nodeVerificationViews([
     {
       event_type: "node_verification",
-      payload: { node_id: "n", status: "failed", passed: false, reason: "assertion failed on line 12" },
+      payload: {
+        node_id: "n",
+        status: "failed",
+        passed: false,
+        reason: "assertion failed on line 12",
+      },
     },
   ]);
   assert.equal(v.ran, true);
@@ -116,7 +127,10 @@ test("a check that genuinely failed reads as failed", () => {
 
 test("a check that ran and passed reads as passed", () => {
   const [v] = nodeVerificationViews([
-    { event_type: "node_verification", payload: { node_id: "n", status: "completed", passed: true } },
+    {
+      event_type: "node_verification",
+      payload: { node_id: "n", status: "completed", passed: true },
+    },
   ]);
   assert.equal(v.ran, true);
   assert.equal(v.tone, "green");
@@ -144,9 +158,13 @@ test("a dropped passed flag with a real status is neither pass nor fail", () => 
 });
 
 test("the node id is taken from the payload, falling back to the task id", () => {
-  assert.equal(nodeVerificationViews([realVerificationEvent()])[0].nodeId, "task_05_dynamic_implementation");
   assert.equal(
-    nodeVerificationViews([{ event_type: "node_verification", task_id: "t-9", payload: {} }])[0].nodeId,
+    nodeVerificationViews([realVerificationEvent()])[0].nodeId,
+    "task_05_dynamic_implementation",
+  );
+  assert.equal(
+    nodeVerificationViews([{ event_type: "node_verification", task_id: "t-9", payload: {} }])[0]
+      .nodeId,
     "t-9",
   );
 });
@@ -179,7 +197,10 @@ test("an absent acceptance flag is unknown, never a limitation", () => {
 });
 
 test("a true acceptance flag says so and is not downgraded", () => {
-  const a = runAcceptanceView({ acceptance_passed: true, acceptance_reason: "all required leaves satisfied" });
+  const a = runAcceptanceView({
+    acceptance_passed: true,
+    acceptance_reason: "all required leaves satisfied",
+  });
   assert.equal(a.tone, "green");
   assert.equal(a.sentence, "all required leaves satisfied");
 });
@@ -209,7 +230,10 @@ test("a zero verifier count is a measurement and survives", () => {
   // them apart, and this is the regression that would collapse them.
   assert.equal(measuredCount(0), 0);
   assert.equal(verificationPostureView(realMetadata()).registeredVerifiers, 0);
-  assert.equal(verificationPostureView({ verification: { executor_bound: false } }).registeredVerifiers, null);
+  assert.equal(
+    verificationPostureView({ verification: { executor_bound: false } }).registeredVerifiers,
+    null,
+  );
 });
 
 test("an absent verification block is not reported, never 'unavailable'", () => {
@@ -256,7 +280,10 @@ test("a run with no declaration says nothing was checked", () => {
 
 test("a run whose checks all passed has no unrun flag", () => {
   const v = runVerificationView(realMetadata(), [
-    { event_type: "node_verification", payload: { node_id: "a", status: "completed", passed: true } },
+    {
+      event_type: "node_verification",
+      payload: { node_id: "a", status: "completed", passed: true },
+    },
   ]);
   assert.equal(v.hasUnrun, false);
   assert.equal(v.declaredNote, null);

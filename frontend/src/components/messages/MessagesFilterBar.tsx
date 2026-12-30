@@ -12,7 +12,7 @@
 // The counts come from `filterBarCounts`, which applies the other facet's
 // current choice, so each number is what pressing the chip would show.
 
-import { INBOX_CHIPS, chipLabel, type InboxChip } from "./inbox";
+import { chipLabel, INBOX_CHIPS, type InboxChip } from "./inbox";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 const CHIP_CLASS =

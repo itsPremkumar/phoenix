@@ -1,16 +1,12 @@
 "use client";
 
+import { Search } from "lucide-react";
 import type React from "react";
 import { useId, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { Search } from "lucide-react";
-import { VIEW_REGISTRY, railGroups, type WorkspaceView } from "@/lib/workspace-view";
 import { stepPaletteIndex } from "@/components/messages/palette";
-import {
-  PaletteBackdrop,
-  useActivePaletteOption,
-  usePaletteShell,
-} from "./palette-shared";
+import { railGroups, VIEW_REGISTRY, type WorkspaceView } from "@/lib/workspace-view";
+import { PaletteBackdrop, useActivePaletteOption, usePaletteShell } from "./palette-shared";
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -66,12 +62,7 @@ export function CommandPalette({
   const options = useMemo(() => groups.flatMap((group) => [...group.views]), [groups]);
   const optionId = (view: WorkspaceView) => `${baseId}-option-${view}`;
   // The active option may be below the fold of the listbox.
-  const { safeIndex, activeId } = useActivePaletteOption(
-    open,
-    options,
-    activeIndex,
-    optionId,
-  );
+  const { safeIndex, activeId } = useActivePaletteOption(open, options, activeIndex, optionId);
 
   const openView = (view: WorkspaceView) => {
     onOpenView(view);
@@ -163,7 +154,11 @@ export function CommandPalette({
             </p>
           ) : (
             groups.map((group) => (
-              <fieldset key={group.id} aria-label={group.label} className="m-0 min-w-0 border-0 p-0">
+              <fieldset
+                key={group.id}
+                aria-label={group.label}
+                className="m-0 min-w-0 border-0 p-0"
+              >
                 <p
                   aria-hidden="true"
                   className="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary"

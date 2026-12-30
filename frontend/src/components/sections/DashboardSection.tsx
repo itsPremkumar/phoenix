@@ -1,16 +1,31 @@
 "use client";
 
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import React, { useCallback, useState } from "react";
-import { fetchConsoleStats, fetchConsoleRuns, fetchConsoleUsage, fetchConsoleUsageRecords, fetchOpsVersion, type ConsoleStats, type ConsoleRun, type UsageRecordRow, USAGE_RECORD_LIMIT } from "@/lib/workspace";
-import { fetchFleetWorkers, fetchAnomaliesStrict, type FleetWorker, recoverWorker } from "@/lib/supervision";
-import { formatCost, formatTokenCount } from "@/lib/runs";
-import { AgentStatusPanel } from "@/components/AgentStatusPanel";
-import { Section, EmptyState, ErrorBox, StatCard, Btn, Badge, SkeletonList } from "@/components/ui";
-import { errMsg } from "@/lib/http";
-import { optStr } from "@/lib/api-envelope";
-import { runLoad } from "./section-helpers";
 import { RefreshCw, ShieldCheck } from "lucide-react";
+import React, { useCallback, useState } from "react";
+import { AgentStatusPanel } from "@/components/AgentStatusPanel";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { Badge, Btn, EmptyState, ErrorBox, Section, SkeletonList, StatCard } from "@/components/ui";
+import { optStr } from "@/lib/api-envelope";
+import { errMsg } from "@/lib/http";
+import { formatCost, formatTokenCount } from "@/lib/runs";
+import {
+  type FleetWorker,
+  fetchAnomaliesStrict,
+  fetchFleetWorkers,
+  recoverWorker,
+} from "@/lib/supervision";
+import {
+  type ConsoleRun,
+  type ConsoleStats,
+  fetchConsoleRuns,
+  fetchConsoleStats,
+  fetchConsoleUsage,
+  fetchConsoleUsageRecords,
+  fetchOpsVersion,
+  USAGE_RECORD_LIMIT,
+  type UsageRecordRow,
+} from "@/lib/workspace";
+import { runLoad } from "./section-helpers";
 
 function Bar(props: { label: string; value: number; max: number }) {
   const pct = props.max > 0 ? Math.min(100, Math.round((props.value / props.max) * 100)) : 0;
@@ -31,19 +46,32 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
   const [stats, setStats] = useState<ConsoleStats | null>(null);
   const [runs, setRuns] = useState<ConsoleRun[]>([]);
   const [series, setSeries] = useState<Array<{ day: string; tokens: number }>>([]);
-  const [byModel, setByModel] = useState<Array<{ model: string; tokens: number; cost: number | null }>>([]);
+  const [byModel, setByModel] = useState<
+    Array<{ model: string; tokens: number; cost: number | null }>
+  >([]);
   const [version, setVersion] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    await runLoad(setLoading, setError, () => Promise.all([fetchConsoleStats(), fetchConsoleRuns(15), fetchConsoleUsage(), fetchOpsVersion()]), ([s, r, u, v]) => {
-      setStats(s);
-      setRuns(r);
-      setSeries(u.series.slice(-14));
-      setByModel(u.byModel.slice(0, 8));
-      setVersion(v);
-    });
+    await runLoad(
+      setLoading,
+      setError,
+      () =>
+        Promise.all([
+          fetchConsoleStats(),
+          fetchConsoleRuns(15),
+          fetchConsoleUsage(),
+          fetchOpsVersion(),
+        ]),
+      ([s, r, u, v]) => {
+        setStats(s);
+        setRuns(r);
+        setSeries(u.series.slice(-14));
+        setByModel(u.byModel.slice(0, 8));
+        setVersion(v);
+      },
+    );
   }, []);
 
   useInitialLoad(load);
@@ -74,7 +102,15 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
       {loading ? (
         <SkeletonList rows={5} />
       ) : !stats ? (
-        <EmptyState title="No data" hint="Usage reporting needs a SQL database on the server." action={<Btn variant="ghost" onClick={() => void load()}>Try again</Btn>} />
+        <EmptyState
+          title="No data"
+          hint="Usage reporting needs a SQL database on the server."
+          action={
+            <Btn variant="ghost" onClick={() => void load()}>
+              Try again
+            </Btn>
+          }
+        />
       ) : (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -85,14 +121,18 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
               value={stats.agents === null ? "—" : stats.agents.toLocaleString()}
               sub={
                 stats.agents === null
-                  ? stats.agentsReason ?? "the Gateway did not report a count"
+                  ? (stats.agentsReason ?? "the Gateway did not report a count")
                   : undefined
               }
             />
             <StatCard label="Tokens" value={stats.tokens.toLocaleString()} />
             <StatCard
               label="Cost"
-              value={stats.cost !== null ? `${stats.cost.toFixed(2)}${stats.currency ? ` ${stats.currency}` : ""}` : ""}
+              value={
+                stats.cost !== null
+                  ? `${stats.cost.toFixed(2)}${stats.currency ? ` ${stats.currency}` : ""}`
+                  : ""
+              }
               sub={stats.cost === null ? "no pricing set" : undefined}
             />
           </div>
@@ -103,7 +143,9 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
               {series.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No daily data yet.</p>
               ) : (
-                series.map((p) => <Bar key={p.day} label={p.day} value={p.tokens} max={maxTokens} />)
+                series.map((p) => (
+                  <Bar key={p.day} label={p.day} value={p.tokens} max={maxTokens} />
+                ))
               )}
             </div>
             <div className="rounded-2xl border border-border/60 bg-card p-4">
@@ -115,7 +157,9 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
                   {byModel.map((m) => (
                     <div key={m.model} className="flex items-center gap-2 text-xs">
                       <span className="font-mono flex-1 min-w-0 truncate">{m.model}</span>
-                      <span className="font-mono text-muted-foreground">{m.tokens.toLocaleString()} tok</span>
+                      <span className="font-mono text-muted-foreground">
+                        {m.tokens.toLocaleString()} tok
+                      </span>
                       {/*
                         This used to be `{m.cost !== null && <span>…</span>}`,
                         which rendered *nothing* for an unpriced model. A missing
@@ -123,9 +167,7 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
                         leaves the row unexplained, so the absence is now named.
                       */}
                       <span className="font-mono text-muted-foreground/80">
-                        {m.cost !== null
-                          ? `${m.cost.toFixed(3)}`
-                          : "cost not priced"}
+                        {m.cost !== null ? `${m.cost.toFixed(3)}` : "cost not priced"}
                       </span>
                     </div>
                   ))}
@@ -137,14 +179,27 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
           <WatchdogBlock />
 
           <div className="rounded-2xl border border-border/60 bg-card p-4">
-            <p className="text-xs font-semibold mb-2">Recent runs</p>            {runs.length === 0 ? (
+            <p className="text-xs font-semibold mb-2">Recent runs</p>{" "}
+            {runs.length === 0 ? (
               <p className="text-xs text-muted-foreground">No runs recorded yet.</p>
             ) : (
               <div className="space-y-1.5">
                 {runs.map((r) => (
-                  <div key={r.run_id} className="flex items-center gap-2 text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex-wrap">
-                    <Badge tone={r.status === "success" || r.status === "completed" ? "green" : "gray"}>{r.status}</Badge>
-                    <button type="button" onClick={() => r.thread_id && props.onOpenThread(r.thread_id)} className="font-medium flex-1 min-w-32 text-left truncate hover:text-primary" title={r.thread_id}>
+                  <div
+                    key={r.run_id}
+                    className="flex items-center gap-2 text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex-wrap"
+                  >
+                    <Badge
+                      tone={r.status === "success" || r.status === "completed" ? "green" : "gray"}
+                    >
+                      {r.status}
+                    </Badge>
+                    <button
+                      type="button"
+                      onClick={() => r.thread_id && props.onOpenThread(r.thread_id)}
+                      className="font-medium flex-1 min-w-32 text-left truncate hover:text-primary"
+                      title={r.thread_id}
+                    >
                       {/* The server named no title for this run, so there is
                           nothing to show. An empty button would read as a
                           broken row. */}
@@ -153,7 +208,9 @@ export function DashboardSection(props: { onOpenThread: (id: string) => void }) 
                     {/* The server named no model for this run. "not reported" is
                         the honest cell; the old `"—"` fallback meant the same
                         glyph as an absent cost and an unknown status. */}
-                    <span className="font-mono text-muted-foreground">{r.model ?? "not reported"}</span>
+                    <span className="font-mono text-muted-foreground">
+                      {r.model ?? "not reported"}
+                    </span>
                     {/*
                       `r.tokens > 0 ? … : ""` left an empty cell for a run the
                       server reported as 0 tokens. An empty cell next to a model
@@ -215,7 +272,9 @@ function UsageRecordsTable() {
 
   const pageCount = rows ? Math.max(1, Math.ceil(rows.length / USAGE_PAGE_SIZE)) : 1;
   const current = Math.min(page, pageCount - 1);
-  const visible = rows ? rows.slice(current * USAGE_PAGE_SIZE, (current + 1) * USAGE_PAGE_SIZE) : [];
+  const visible = rows
+    ? rows.slice(current * USAGE_PAGE_SIZE, (current + 1) * USAGE_PAGE_SIZE)
+    : [];
 
   const costCell = (row: UsageRecordRow): string => {
     if (row.costMicros === null) return "unpriced";
@@ -255,13 +314,20 @@ function UsageRecordsTable() {
               </thead>
               <tbody>
                 {visible.map((row, index) => (
-                  <tr key={row.id ?? `${current}-${index}`} className="border-t border-border/60 align-top">
+                  <tr
+                    key={row.id ?? `${current}-${index}`}
+                    className="border-t border-border/60 align-top"
+                  >
                     <td className="py-1.5 pr-3 whitespace-nowrap">{row.at ?? "not reported"}</td>
                     <td className="py-1.5 pr-3 font-mono">{row.model ?? "not reported"}</td>
                     <td className="py-1.5 pr-3">{row.provider ?? "not reported"}</td>
                     <td className="py-1.5 pr-3 font-mono">{row.runId ?? "no run"}</td>
-                    <td className="py-1.5 pr-3 tabular-nums">{formatTokenCount(row.inputTokens)}</td>
-                    <td className="py-1.5 pr-3 tabular-nums">{formatTokenCount(row.outputTokens)}</td>
+                    <td className="py-1.5 pr-3 tabular-nums">
+                      {formatTokenCount(row.inputTokens)}
+                    </td>
+                    <td className="py-1.5 pr-3 tabular-nums">
+                      {formatTokenCount(row.outputTokens)}
+                    </td>
                     <td className="py-1.5 pr-3 tabular-nums">{costCell(row)}</td>
                   </tr>
                 ))}
@@ -270,13 +336,22 @@ function UsageRecordsTable() {
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span className="flex-1">
-              Rows {current * USAGE_PAGE_SIZE + 1}–{Math.min(rows.length, (current + 1) * USAGE_PAGE_SIZE)} of {rows.length}
+              Rows {current * USAGE_PAGE_SIZE + 1}–
+              {Math.min(rows.length, (current + 1) * USAGE_PAGE_SIZE)} of {rows.length}
               {rows.length >= USAGE_RECORD_LIMIT
                 ? ` (the newest ${USAGE_RECORD_LIMIT}; older records are not shown)`
                 : ""}
             </span>
-            <Btn variant="ghost" disabled={current === 0} onClick={() => setPage(current - 1)}>Prev</Btn>
-            <Btn variant="ghost" disabled={current >= pageCount - 1} onClick={() => setPage(current + 1)}>Next</Btn>
+            <Btn variant="ghost" disabled={current === 0} onClick={() => setPage(current - 1)}>
+              Prev
+            </Btn>
+            <Btn
+              variant="ghost"
+              disabled={current >= pageCount - 1}
+              onClick={() => setPage(current + 1)}
+            >
+              Next
+            </Btn>
           </div>
         </>
       )}
@@ -340,7 +415,9 @@ function WatchdogBlock() {
   return (
     <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
       <div className="flex items-center gap-2">
-        <ShieldCheck className={`size-4 ${observed && !issues ? "text-agent-status-online" : "text-muted-foreground"}`} />
+        <ShieldCheck
+          className={`size-4 ${observed && !issues ? "text-agent-status-online" : "text-muted-foreground"}`}
+        />
         <p className="text-xs font-semibold flex-1">Safety watchdog</p>
         <Badge tone={issues ? "amber" : observed ? "green" : "gray"}>
           {issues
@@ -364,12 +441,31 @@ function WatchdogBlock() {
         <div className="space-y-1.5">
           {anomalies.slice(0, 8).map((a, i) => {
             const worker = optStr(a["worker_id"]) ?? optStr(a["worker"]) ?? "worker";
-            const anomaly = optStr(a["anomaly_type"]) ?? optStr(a["type"]) ?? optStr(a["description"]) ?? "anomaly";
+            const anomaly =
+              optStr(a["anomaly_type"]) ??
+              optStr(a["type"]) ??
+              optStr(a["description"]) ??
+              "anomaly";
             return (
-              <div key={`${worker}-${anomaly}`} className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-2 flex-wrap">
+              <div
+                key={`${worker}-${anomaly}`}
+                className="flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-2 flex-wrap"
+              >
                 <span className="text-xs font-mono font-semibold flex-1 min-w-32">{worker}</span>
-                <span className="text-xs text-muted-foreground flex-1 min-w-40">{anomaly.slice(0, 120)}</span>
-                <Btn variant="ghost" onClick={() => { void recoverWorker(worker).then(() => { setMsg(`Recovery started for ${worker}.`); setAnomalies((prev) => prev.filter((_, j) => j !== i)); }).catch((e) => setMsg(errMsg(e))); }}>
+                <span className="text-xs text-muted-foreground flex-1 min-w-40">
+                  {anomaly.slice(0, 120)}
+                </span>
+                <Btn
+                  variant="ghost"
+                  onClick={() => {
+                    void recoverWorker(worker)
+                      .then(() => {
+                        setMsg(`Recovery started for ${worker}.`);
+                        setAnomalies((prev) => prev.filter((_, j) => j !== i));
+                      })
+                      .catch((e) => setMsg(errMsg(e)));
+                  }}
+                >
                   Fix it
                 </Btn>
               </div>

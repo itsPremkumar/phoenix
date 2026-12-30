@@ -1,10 +1,12 @@
 "use client";
 
+import { Activity, ClipboardCheck, FileText, Gavel, RefreshCw, ShieldCheck } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
-import { stampOr } from "@/lib/time";
+import { PageTabs, StateBoundary } from "@/components/patterns";
+import { Badge, Btn, SkeletonList } from "@/components/ui";
 import {
-  fetchProjectDetail,
   type DetailSection,
+  fetchProjectDetail,
   type ProjectConstitution,
   type ProjectDecision,
   type ProjectDetail,
@@ -12,9 +14,7 @@ import {
   type ProjectPendingWork,
   type ProjectStateDigest,
 } from "@/lib/project-detail";
-import { Badge, Btn, SkeletonList } from "@/components/ui";
-import { PageTabs, StateBoundary } from "@/components/patterns";
-import { Activity, ClipboardCheck, FileText, Gavel, RefreshCw, ShieldCheck } from "lucide-react";
+import { stampOr } from "@/lib/time";
 
 /**
  * Everything the Gateway already knows about one project, in one place.
@@ -90,7 +90,11 @@ const Counter = (props: { label: string; value: number | null }) => (
  */
 const When = (props: { value: string; prefix?: string }) => {
   if (!props.value) {
-    return <span className="text-muted-foreground">{props.prefix ? `${props.prefix} ` : ""}time not reported</span>;
+    return (
+      <span className="text-muted-foreground">
+        {props.prefix ? `${props.prefix} ` : ""}time not reported
+      </span>
+    );
   }
   const label = stampOr(props.value, "raw") ?? props.value;
   return (
@@ -116,7 +120,9 @@ function Failed(props: { label: string; section: DetailSection<unknown> }) {
   if (props.section.status !== "error") return null;
   return (
     <div className="rounded-lg border border-agent-status-error/40 bg-agent-status-error/5 px-2.5 py-2">
-      <p className="text-xs font-semibold text-agent-status-error">{props.label} could not be read</p>
+      <p className="text-xs font-semibold text-agent-status-error">
+        {props.label} could not be read
+      </p>
       <p className="text-xs text-agent-status-error/90 mt-0.5 break-words">{props.section.error}</p>
     </div>
   );
@@ -139,27 +145,39 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
         <Counter label="active agents" value={s.active_agents} />
         <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <p className="text-xs text-muted-foreground">phase</p>
-          <p className="text-sm font-semibold truncate" title={s.phase || "The server reported no phase."}>
+          <p
+            className="text-sm font-semibold truncate"
+            title={s.phase || "The server reported no phase."}
+          >
             {s.phase || <span className="text-muted-foreground font-normal">not reported</span>}
           </p>
         </div>
         <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <p className="text-xs text-muted-foreground">state</p>
-          <p className="text-sm font-semibold truncate" title={s.state || "The server reported no state word."}>
+          <p
+            className="text-sm font-semibold truncate"
+            title={s.state || "The server reported no state word."}
+          >
             {s.state || <span className="text-muted-foreground font-normal">not reported</span>}
           </p>
         </div>
         <div className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <p className="text-xs text-muted-foreground">arch version</p>
           <p className="text-sm font-semibold font-mono truncate">
-            {s.arch_version || <span className="text-muted-foreground font-normal">not reported</span>}
+            {s.arch_version || (
+              <span className="text-muted-foreground font-normal">not reported</span>
+            )}
           </p>
         </div>
       </div>
       <div className="text-xs space-y-1">
         <p>
           <span className="text-muted-foreground">Goal: </span>
-          {s.goal ? <span className="whitespace-pre-wrap">{s.goal}</span> : <span className="text-muted-foreground">none recorded</span>}
+          {s.goal ? (
+            <span className="whitespace-pre-wrap">{s.goal}</span>
+          ) : (
+            <span className="text-muted-foreground">none recorded</span>
+          )}
         </p>
         <p>
           <span className="text-muted-foreground">Last verified: </span>
@@ -199,7 +217,11 @@ function StateBlock(props: { section: DetailSection<ProjectStateDigest> }) {
           <ul className="mt-1 space-y-0.5">
             {s.open_risks.map((risk) => (
               <li key={risk} className="text-xs text-agent-status-attention/90">
-                {risk || <span className="italic text-muted-foreground">the server sent a risk with no text</span>}
+                {risk || (
+                  <span className="italic text-muted-foreground">
+                    the server sent a risk with no text
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -273,9 +295,15 @@ function PendingBlock(props: {
           <span
             key={label}
             className={`rounded-full px-2 py-0.5 text-xs font-medium border ${
-              value > 0 ? "border-border/70 bg-card text-foreground" : "border-border/40 bg-muted/40 text-muted-foreground"
+              value > 0
+                ? "border-border/70 bg-card text-foreground"
+                : "border-border/40 bg-muted/40 text-muted-foreground"
             }`}
-            title={label === "Decisions" && props.decisions.status !== "ok" ? "The decisions read failed, so this count is unknown." : undefined}
+            title={
+              label === "Decisions" && props.decisions.status !== "ok"
+                ? "The decisions read failed, so this count is unknown."
+                : undefined
+            }
           >
             {label} {label === "Decisions" && props.decisions.status !== "ok" ? "—" : value}
           </span>
@@ -286,8 +314,8 @@ function PendingBlock(props: {
       ) : (
         <p className="text-xs">
           <span className="text-muted-foreground">Waiting on you: </span>
-          {waiting} item{waiting === 1 ? "" : "s"}. Approvals and lock requests are actioned in the project’s live
-          control view.
+          {waiting} item{waiting === 1 ? "" : "s"}. Approvals and lock requests are actioned in the
+          project’s live control view.
         </p>
       )}
     </div>
@@ -305,10 +333,28 @@ function DecisionsBlock(props: { section: DetailSection<ProjectDecision[]> }) {
       {section.data.map((d) => (
         <li key={d.id} className="rounded-lg border border-border/60 bg-card px-2.5 py-1.5">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <p className="text-xs font-semibold">{d.title || <span className="text-muted-foreground">untitled decision</span>}</p>
-            {d.state ? <Badge tone={d.state === "accepted" || d.state === "approved" ? "green" : d.state === "rejected" ? "red" : "gray"}>{d.state}</Badge> : <Badge tone="gray">state not reported</Badge>}
+            <p className="text-xs font-semibold">
+              {d.title || <span className="text-muted-foreground">untitled decision</span>}
+            </p>
+            {d.state ? (
+              <Badge
+                tone={
+                  d.state === "accepted" || d.state === "approved"
+                    ? "green"
+                    : d.state === "rejected"
+                      ? "red"
+                      : "gray"
+                }
+              >
+                {d.state}
+              </Badge>
+            ) : (
+              <Badge tone="gray">state not reported</Badge>
+            )}
           </div>
-          {d.body ? <p className="text-xs text-muted-foreground mt-0.5 whitespace-pre-wrap">{d.body}</p> : null}
+          {d.body ? (
+            <p className="text-xs text-muted-foreground mt-0.5 whitespace-pre-wrap">{d.body}</p>
+          ) : null}
           {d.options.length > 0 ? (
             <p className="text-xs text-muted-foreground mt-0.5">Options: {d.options.join(" · ")}</p>
           ) : null}
@@ -342,16 +388,23 @@ function EventsBlock(props: { section: DetailSection<ProjectEvent[]> }) {
             <span className="text-muted-foreground shrink-0 font-mono text-xs">
               <When value={e.created_at} />
             </span>
-            <span className="font-medium shrink-0">{e.type || <span className="text-muted-foreground italic">untyped</span>}</span>
+            <span className="font-medium shrink-0">
+              {e.type || <span className="text-muted-foreground italic">untyped</span>}
+            </span>
             {e.actor ? <span className="text-muted-foreground shrink-0">by {e.actor}</span> : null}
             {e.payload ? (
-              <span className="text-muted-foreground truncate min-w-0 font-mono text-xs" title={JSON.stringify(e.payload, null, 2)}>
+              <span
+                className="text-muted-foreground truncate min-w-0 font-mono text-xs"
+                title={JSON.stringify(e.payload, null, 2)}
+              >
                 {JSON.stringify(e.payload)}
               </span>
             ) : null}
           </div>
           {e.message ? (
-            <p className="text-xs text-muted-foreground mt-0.5 whitespace-pre-wrap break-words">{e.message}</p>
+            <p className="text-xs text-muted-foreground mt-0.5 whitespace-pre-wrap break-words">
+              {e.message}
+            </p>
           ) : null}
         </li>
       ))}
@@ -404,13 +457,15 @@ export function ProjectOverviewPanel(props: {
   // and a filter that reaches for `.status` on it is one refactor away from
   // quietly reporting every section as failed.
   const failedSections = detail
-    ? ([
-        ["state", detail.state],
-        ["pending work", detail.pending],
-        ["constitution", detail.constitution],
-        ["decisions", detail.decisions],
-        ["activity", detail.events],
-      ] as Array<[string, DetailSection<unknown>]>)
+    ? (
+        [
+          ["state", detail.state],
+          ["pending work", detail.pending],
+          ["constitution", detail.constitution],
+          ["decisions", detail.decisions],
+          ["activity", detail.events],
+        ] as Array<[string, DetailSection<unknown>]>
+      )
         .filter(([, section]) => section.status === "error")
         .map(([label]) => label)
     : [];
@@ -424,7 +479,11 @@ export function ProjectOverviewPanel(props: {
         </h2>
         <div className="ml-auto flex items-center gap-1.5">
           {props.onOpenLive && (
-            <Btn variant="ghost" onClick={() => props.onOpenLive?.(props.projectId)} title="Open the live per-project control surface with this project selected">
+            <Btn
+              variant="ghost"
+              onClick={() => props.onOpenLive?.(props.projectId)}
+              title="Open the live per-project control surface with this project selected"
+            >
               <Activity className="size-3.5" /> Live controls
             </Btn>
           )}
@@ -444,8 +503,9 @@ export function ProjectOverviewPanel(props: {
           <>
             {detail.partial && (
               <p className="rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/5 px-2.5 py-1.5 text-xs text-agent-status-attention">
-                Partly unreadable: {failedSections.length} section{failedSections.length === 1 ? "" : "s"} did not answer (
-                {failedSections.join(", ")}). Everything else below is the server’s own data.
+                Partly unreadable: {failedSections.length} section
+                {failedSections.length === 1 ? "" : "s"} did not answer ({failedSections.join(", ")}
+                ). Everything else below is the server’s own data.
               </p>
             )}
 
@@ -456,7 +516,9 @@ export function ProjectOverviewPanel(props: {
                 id: entry.id,
                 label: entry.label,
                 ...(entry.id === "decisions"
-                  ? { count: detail.decisions.status === "ok" ? detail.decisions.data.length : null }
+                  ? {
+                      count: detail.decisions.status === "ok" ? detail.decisions.data.length : null,
+                    }
                   : entry.id === "activity"
                     ? { count: detail.events.status === "ok" ? detail.events.data.length : null }
                     : {}),
@@ -467,13 +529,22 @@ export function ProjectOverviewPanel(props: {
 
             {tab === "summary" && (
               <div role="tabpanel" aria-label={tabLabel("summary")} className="space-y-2.5">
-                <OverviewBlock title="Lifecycle state" icon={<ShieldCheck className="size-3.5 text-primary" />}>
+                <OverviewBlock
+                  title="Lifecycle state"
+                  icon={<ShieldCheck className="size-3.5 text-primary" />}
+                >
                   <StateBlock section={detail.state} />
                 </OverviewBlock>
-                <OverviewBlock title="Pending work" icon={<ClipboardCheck className="size-3.5 text-primary" />}>
+                <OverviewBlock
+                  title="Pending work"
+                  icon={<ClipboardCheck className="size-3.5 text-primary" />}
+                >
                   <PendingBlock section={detail.pending} decisions={detail.decisions} />
                 </OverviewBlock>
-                <OverviewBlock title="Constitution" icon={<FileText className="size-3.5 text-primary" />}>
+                <OverviewBlock
+                  title="Constitution"
+                  icon={<FileText className="size-3.5 text-primary" />}
+                >
                   <ConstitutionBlock section={detail.constitution} />
                 </OverviewBlock>
               </div>
@@ -481,7 +552,10 @@ export function ProjectOverviewPanel(props: {
 
             {tab === "decisions" && (
               <div role="tabpanel" aria-label={tabLabel("decisions")} className="space-y-2.5">
-                <OverviewBlock title="Decision log" icon={<Gavel className="size-3.5 text-primary" />}>
+                <OverviewBlock
+                  title="Decision log"
+                  icon={<Gavel className="size-3.5 text-primary" />}
+                >
                   <DecisionsBlock section={detail.decisions} />
                 </OverviewBlock>
               </div>
@@ -489,7 +563,10 @@ export function ProjectOverviewPanel(props: {
 
             {tab === "activity" && (
               <div role="tabpanel" aria-label={tabLabel("activity")} className="space-y-2.5">
-                <OverviewBlock title="Event feed" icon={<Activity className="size-3.5 text-primary" />}>
+                <OverviewBlock
+                  title="Event feed"
+                  icon={<Activity className="size-3.5 text-primary" />}
+                >
                   <EventsBlock section={detail.events} />
                 </OverviewBlock>
               </div>

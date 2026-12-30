@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Send } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Btn, inputCls } from "@/components/ui";
 import {
@@ -12,9 +12,9 @@ import {
   findMentionAtCaret,
   type MentionRow,
 } from "@/lib/agent-mentions";
+import { type MentionPreviewResponse, previewMentions } from "@/lib/groups-profile";
 import { errMsg } from "@/lib/http";
-import { previewMentions, type MentionPreviewResponse } from "@/lib/groups-profile";
-import { fetchGroupRoster, postGroupMessage, type GroupRoster } from "@/lib/teamops";
+import { fetchGroupRoster, type GroupRoster, postGroupMessage } from "@/lib/teamops";
 
 /**
  * The group-room `@` composer (Bot Mode 2.6).
@@ -37,7 +37,8 @@ import { fetchGroupRoster, postGroupMessage, type GroupRoster } from "@/lib/team
 
 /** The room's routing mode beside the composer: name plus what it means. */
 const MODE_SENTENCES: Record<string, string> = {
-  mention: "Mention-driven — addressed bots speak next; an unaddressed human message invites the moderator.",
+  mention:
+    "Mention-driven — addressed bots speak next; an unaddressed human message invites the moderator.",
   moderated: "Moderated — the moderator synthesises, then dispatches.",
   quorum: "Quorum — every member except the speaker deliberates.",
   parallel: "Parallel — every member except the speaker responds at once.",
@@ -51,12 +52,19 @@ type PreviewState =
   | { status: "error"; reason: string; draft: string; room: string };
 
 /** How the room will route this draft, in one line. */
-function routingLine(data: MentionPreviewResponse): { text: string; tone: "good" | "warn" | "neutral" } {
+function routingLine(data: MentionPreviewResponse): {
+  text: string;
+  tone: "good" | "warn" | "neutral";
+} {
   const speakers = data.next_speakers ?? [];
   if (speakers.length > 0) return { text: `Will route to: ${speakers.join(", ")}`, tone: "good" };
   if ((data.resolved_handles?.length ?? 0) > 0)
     return { text: "These tags resolved, but the room will not route on them.", tone: "warn" };
-  if (data.mode === "mention") return { text: "No route — an unaddressed human message invites the moderator.", tone: "neutral" };
+  if (data.mode === "mention")
+    return {
+      text: "No route — an unaddressed human message invites the moderator.",
+      tone: "neutral",
+    };
   return { text: "This mode decides the next speaker when the message lands.", tone: "neutral" };
 }
 
@@ -64,13 +72,18 @@ function routingLine(data: MentionPreviewResponse): { text: string; tone: "good"
 function DraftWithChips({ text, spans }: { text: string; spans: MentionPreviewResponse["spans"] }) {
   const parts: React.ReactNode[] = [];
   let cursor = 0;
-  const sorted = [...spans].sort((a, b) => a.start - b.start).filter((span) => span.end > span.start);
+  const sorted = [...spans]
+    .sort((a, b) => a.start - b.start)
+    .filter((span) => span.end > span.start);
   sorted.forEach((span) => {
     const start = Math.min(Math.max(span.start, 0), text.length);
     const end = Math.min(Math.max(span.end, start), text.length);
     if (start > cursor) parts.push(text.slice(cursor, start));
     parts.push(
-      <span key={`${start}-${end}`} className="rounded bg-primary/20 px-1 py-0.5 font-mono text-primary">
+      <span
+        key={`${start}-${end}`}
+        className="rounded bg-primary/20 px-1 py-0.5 font-mono text-primary"
+      >
         {text.slice(start, end)}
       </span>,
     );
@@ -184,7 +197,8 @@ export function MentionComposer({
       avatar: "",
       status: null,
       resolves: handles,
-      refusal: handles.length === 0 ? "The roster is empty, so this tag would address nobody." : null,
+      refusal:
+        handles.length === 0 ? "The roster is empty, so this tag would address nobody." : null,
     });
     return built;
   }, [roster]);
@@ -307,7 +321,9 @@ export function MentionComposer({
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
         <span>
           Routing mode:{" "}
-          <span className={`font-mono ${mode ? "text-foreground" : "italic"}`}>{mode || "not reported"}</span>
+          <span className={`font-mono ${mode ? "text-foreground" : "italic"}`}>
+            {mode || "not reported"}
+          </span>
           {moderator ? ` · moderator: ${moderator}` : ""}
         </span>
         {modeSentence ? (
@@ -315,7 +331,9 @@ export function MentionComposer({
             {modeSentence}
           </span>
         ) : mode ? (
-          <span className="italic opacity-80">This build has not named that mode — the preview below is the room&apos;s own answer.</span>
+          <span className="italic opacity-80">
+            This build has not named that mode — the preview below is the room&apos;s own answer.
+          </span>
         ) : null}
       </div>
 
@@ -349,7 +367,8 @@ export function MentionComposer({
           <div className="absolute left-0 right-16 z-20 mt-1 max-h-64 overflow-y-auto rounded-xl border border-border/60 bg-card shadow-lg">
             {rosterError && (
               <p className="border-b border-border/40 px-3 py-1.5 text-[11px] text-destructive">
-                The roster could not be read ({rosterError}) — the palette is incomplete, the preview is not.
+                The roster could not be read ({rosterError}) — the palette is incomplete, the
+                preview is not.
               </p>
             )}
             {actionable.length === 0 && refused.length === 0 && !rosterError && (
@@ -375,12 +394,17 @@ export function MentionComposer({
                     <span className="font-mono">{row.title}</span>
                     <span className="ml-1.5 text-[11px] text-muted-foreground">{row.subtitle}</span>
                   </span>
-                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{row.badge}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                    {row.badge}
+                  </span>
                 </button>
               ))}
             </div>
             {refused.map((row) => (
-              <p key={row.id} className="border-t border-border/40 px-3 py-1.5 text-[11px] text-destructive">
+              <p
+                key={row.id}
+                className="border-t border-border/40 px-3 py-1.5 text-[11px] text-destructive"
+              >
                 <span className="font-mono">{row.title}</span> cannot be used: {row.refusal}
               </p>
             ))}
@@ -394,14 +418,13 @@ export function MentionComposer({
       </div>
 
       {shownPreview.status === "checking" && (
-        <output className="block text-[11px] text-muted-foreground">
-          Checking with the room…
-        </output>
+        <output className="block text-[11px] text-muted-foreground">Checking with the room…</output>
       )}
       {shownPreview.status === "error" && (
         <p className="text-[11px] text-destructive" role="alert">
-          The room could not be asked how this routes: <span className="font-mono">{shownPreview.reason}</span>. The
-          send still goes through — the server remains the authority.
+          The room could not be asked how this routes:{" "}
+          <span className="font-mono">{shownPreview.reason}</span>. The send still goes through —
+          the server remains the authority.
         </p>
       )}
       {shownPreview.status === "ok" && shownPreview.data && (
@@ -411,7 +434,9 @@ export function MentionComposer({
               <DraftWithChips text={shownPreview.data.text} spans={shownPreview.data.spans} />
             </p>
           )}
-          <p className="text-[11px] font-medium text-foreground">{routingLine(shownPreview.data).text}</p>
+          <p className="text-[11px] font-medium text-foreground">
+            {routingLine(shownPreview.data).text}
+          </p>
           {shownPreview.data.unresolved.length > 0 && (
             <div className="space-y-0.5">
               {shownPreview.data.unresolved.map((u) => (

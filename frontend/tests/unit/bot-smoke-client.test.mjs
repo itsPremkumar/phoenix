@@ -62,7 +62,13 @@ test("a failed probe is a recorded result, not a transport error", async () => {
       ok: true,
       name: "quill",
       alive: false,
-      smoke: { status: "failed", run_id: "r-2", observed_status: "error", detail: "model refused", answered: false },
+      smoke: {
+        status: "failed",
+        run_id: "r-2",
+        observed_status: "error",
+        detail: "model refused",
+        answered: false,
+      },
       run_id: "r-2",
       reply: null,
       message_count: 0,
@@ -145,15 +151,21 @@ test("the badge vocabulary: unverified → passed, and never 'alive'", () => {
   assert.equal(passed.label, "smoke passed");
   assert.equal(passed.runId, "r-1", "the badge shows the run id the verdict came from");
 
-  const failed = bots.botSmokeBadge({ smoke: { status: "failed", run_id: "r-2", detail: "model refused" } });
+  const failed = bots.botSmokeBadge({
+    smoke: { status: "failed", run_id: "r-2", detail: "model refused" },
+  });
   assert.equal(failed.label, "smoke failed");
   assert.equal(failed.detail, "model refused");
 
-  const timeout = bots.botSmokeBadge({ smoke: { status: "timeout", run_id: "r-3", detail: "still running" } });
+  const timeout = bots.botSmokeBadge({
+    smoke: { status: "timeout", run_id: "r-3", detail: "still running" },
+  });
   assert.equal(timeout.label, "smoke timed out");
 
   // A verdict this build does not know is shown verbatim — never snapped.
-  const future = bots.botSmokeBadge({ smoke: { status: "quarantined", run_id: "r-4", detail: null } });
+  const future = bots.botSmokeBadge({
+    smoke: { status: "quarantined", run_id: "r-4", detail: null },
+  });
   assert.equal(future.state, "unknown");
   assert.equal(future.label, "smoke quarantined");
 
@@ -171,14 +183,21 @@ test("the badge vocabulary: unverified → passed, and never 'alive'", () => {
 });
 
 test("the detail page renders the probe action and the badge from the client", () => {
-  const view = readFileSync(new URL("../../src/components/bots/BotDetailView.tsx", import.meta.url), "utf8");
+  const view = readFileSync(
+    new URL("../../src/components/bots/BotDetailView.tsx", import.meta.url),
+    "utf8",
+  );
   const primitives = readFileSync(
     new URL("../../src/components/bots/detail-primitives.tsx", import.meta.url),
     "utf8",
   );
 
   assert.match(view, /runBotSmoke\(name\)/, "the Run smoke button drives the route");
-  assert.match(view, /<SmokeBadge badge=\{botSmokeBadge\(bot\)\} \/>/, "the badge renders the client view-model");
+  assert.match(
+    view,
+    /<SmokeBadge badge=\{botSmokeBadge\(bot\)\} \/>/,
+    "the badge renders the client view-model",
+  );
   // Presentation lives in the primitives module; the view must not grow a
   // second badge with its own vocabulary.
   assert.match(primitives, /export function SmokeBadge\(/);

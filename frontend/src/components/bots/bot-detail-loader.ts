@@ -21,8 +21,8 @@
  */
 
 import { apiFetch } from "@/lib/api-client";
+import { type BotDetailBundle, fetchBotDetail } from "@/lib/bot-detail";
 import { normalizeBot } from "@/lib/bots";
-import { fetchBotDetail, type BotDetailBundle } from "@/lib/bot-detail";
 import type { BotProfile } from "@/types/bots";
 
 /** What the existence read answered about one handle. */
@@ -36,8 +36,7 @@ type BotExistence =
 
 /** The page's landing after an existence-first load. */
 export type BotDetailLoad =
-  | { state: "known"; bundle: BotDetailBundle }
-  | { state: "unknown"; reason: string };
+  { state: "known"; bundle: BotDetailBundle } | { state: "unknown"; reason: string };
 
 /**
  * The route answered, but not with a bot profile.

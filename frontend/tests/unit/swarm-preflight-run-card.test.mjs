@@ -24,7 +24,7 @@ import test from "node:test";
 import ts from "@typescript/typescript6";
 import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { sliceThroughMarkers } from "../support/source-slices.mjs";
-import { moduleUrl, stubUrl } from "../support/test-modules.mjs";
+import { moduleUrl, rewriteModuleImports, stubUrl } from "../support/test-modules.mjs";
 import { assertNoForbiddenConstructs } from "./forbidden-constructs.mjs";
 
 const require = createRequire(import.meta.url);
@@ -46,8 +46,6 @@ const chat = [
 /** Collapse whitespace so a reflow cannot fail a source pin. */
 const flat = (source) => source.replace(/\s+/g, " ");
 
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 // The shipped components use the automatic JSX transform (tsconfig
 // `jsx: react-jsx`), so their JSX compiles to `react/jsx-runtime` calls. The
 // React stub remains only for components that import hooks from "react".
@@ -59,15 +57,9 @@ const jsxRuntimeStubUrl = stubUrl(`export * from "${resolveUrl("react/jsx-runtim
 
 /** Transpile the real component, rewiring only its imports. */
 const loadComponent = async (relative, stubs) => {
-  let source = read(relative);
-  for (const [specifier, url] of Object.entries(stubs)) {
-    const pattern = new RegExp(`from\\s*["']${escapeRegExp(specifier)}["']`, "g");
-    let matched = false;
-    source = source.replace(pattern, () => {
-      matched = true;
-      return `from "${url}"`;
-    });
-    if (!matched) throw new Error(`${relative} no longer imports ${specifier}`);
+  const { source, unmatched } = rewriteModuleImports(read(relative), stubs);
+  if (unmatched.length > 0) {
+    throw new Error(`${relative} no longer imports ${unmatched[0]}`);
   }
   const code = ts.transpileModule(source, {
     compilerOptions: {

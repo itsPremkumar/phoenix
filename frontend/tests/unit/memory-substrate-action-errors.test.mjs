@@ -17,7 +17,10 @@ const src = readFileSync(
 test("action failures do not share the records read's error state", () => {
   assert.match(src, /const \[substrateActionError, setSubstrateActionError\]/);
   // The records loader is the only writer of `substrateError` now.
-  const loadBody = src.slice(src.indexOf("const loadSubstrate = async"), src.indexOf("const loadSubstrateAuxiliary"));
+  const loadBody = src.slice(
+    src.indexOf("const loadSubstrate = async"),
+    src.indexOf("const loadSubstrateAuxiliary"),
+  );
   assert.match(loadBody, /setSubstrateError\(errMsg\(e\)\)/);
   for (const action of [
     "const inspectSubstrate",
@@ -38,7 +41,11 @@ test("action failures do not share the records read's error state", () => {
     const start = src.indexOf(action);
     assert.notEqual(start, -1, `${action} must exist`);
     const body = src.slice(start, start + 2500);
-    assert.match(body, /setSubstrateActionError\(errMsg\(e\)\)/, `${action} must keep its own error`);
+    assert.match(
+      body,
+      /setSubstrateActionError\(errMsg\(e\)\)/,
+      `${action} must keep its own error`,
+    );
   }
 });
 
@@ -54,5 +61,8 @@ test("the Records card names the records read, not the whole substrate", () => {
 });
 
 test("action failures render in their own box with a dismiss, not a fake retry", () => {
-  assert.match(src, /<ErrorBox\s+message=\{`Substrate action failed: \$\{substrateActionError\}`\}\s+onDismiss=\{\(\) => setSubstrateActionError\(null\)\}/);
+  assert.match(
+    src,
+    /<ErrorBox\s+message=\{`Substrate action failed: \$\{substrateActionError\}`\}\s+onDismiss=\{\(\) => setSubstrateActionError\(null\)\}/,
+  );
 });

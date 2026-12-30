@@ -152,24 +152,18 @@ export function filterRosterThreads<
 
 /** Add or remove one pin, preserving the order of the rest. */
 export function togglePinnedThread(pinned: readonly string[], id: string): string[] {
-  return pinned.includes(id)
-    ? pinned.filter((candidate) => candidate !== id)
-    : [...pinned, id];
+  return pinned.includes(id) ? pinned.filter((candidate) => candidate !== id) : [...pinned, id];
 }
 
 /** Pins stored by an earlier session. A corrupt entry reads as "none". */
-export function readPinnedThreads(
-  storage: ReadableStorage | null | undefined,
-): string[] {
+export function readPinnedThreads(storage: ReadableStorage | null | undefined): string[] {
   if (!storage) return [];
   try {
     const raw = storage.getItem(PINNED_THREADS_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (id): id is string => typeof id === "string" && id.length > 0,
-    );
+    return parsed.filter((id): id is string => typeof id === "string" && id.length > 0);
   } catch {
     return [];
   }

@@ -1,5 +1,5 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { createFrontendRepositoryContext } from "../support/repository-paths.mjs";
 
 // The request-id header name is a cross-language contract: the server constant

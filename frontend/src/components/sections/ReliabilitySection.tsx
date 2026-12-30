@@ -1,13 +1,24 @@
 "use client";
 
+import { AlertTriangle, RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
 import { Badge, Btn, EmptyState, Notice, SkeletonList, StatCard } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
-import { followVisibility } from "@/lib/visibility";
-import { fetchReliability, matrixHeadline, verdictTone, type ReliabilityMatrix } from "@/lib/reliability";
 import { errMsg } from "@/lib/http";
+import {
+  fetchReliability,
+  matrixHeadline,
+  type ReliabilityMatrix,
+  verdictTone,
+} from "@/lib/reliability";
 import { stampOr } from "@/lib/time";
-import { RefreshCw, ShieldCheck, AlertTriangle } from "lucide-react";
+import { followVisibility } from "@/lib/visibility";
 import { SectionTabPanel } from "./SectionTabPanel";
 
 /**
@@ -54,15 +65,21 @@ function seconds(value: number | null): string {
 function WorkloadRow({ workload }: { workload: ReliabilityMatrix["workloads"][number] }) {
   const tone = verdictTone(workload.verdict);
   return (
-    <div className={`rounded-xl border border-border/60 bg-card px-3 py-2.5 ${tone.broken ? "border-l-2 border-l-agent-status-attention/70" : ""}`}>
+    <div
+      className={`rounded-xl border border-border/60 bg-card px-3 py-2.5 ${tone.broken ? "border-l-2 border-l-agent-status-attention/70" : ""}`}
+    >
       <div className="flex items-start gap-2.5 flex-wrap">
         <Badge tone={tone.tone} title={workload.detail ?? undefined}>
           {tone.label}
         </Badge>
         <span className="font-mono text-xs text-muted-foreground shrink-0">{workload.key}</span>
         <div className="flex-1 min-w-40">
-          <p className="text-xs font-medium leading-snug">{workload.title ?? "Untitled workload"}</p>
-          {workload.detail && <p className="text-xs text-muted-foreground mt-0.5 break-words">{workload.detail}</p>}
+          <p className="text-xs font-medium leading-snug">
+            {workload.title ?? "Untitled workload"}
+          </p>
+          {workload.detail && (
+            <p className="text-xs text-muted-foreground mt-0.5 break-words">{workload.detail}</p>
+          )}
         </div>
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-muted-foreground">
@@ -89,7 +106,6 @@ const VALIDATION_TABS: ReadonlyArray<{ id: ValidationTab; label: string }> = [
   { id: "workloads", label: "Workloads" },
   { id: "ledger", label: "Ledger" },
 ];
-
 
 export function ReliabilitySection() {
   const [matrix, setMatrix] = useState<ReliabilityMatrix | null>(null);
@@ -122,19 +138,26 @@ export function ReliabilitySection() {
     // window and catches up when it is shown again.
     return followVisibility(
       () => window.setInterval(() => void load(), POLL_MS),
-      () => { void load(); },
+      () => {
+        void load();
+      },
     );
   }, [load]);
 
   const headline = matrix ? matrixHeadline(matrix) : null;
-  const brokenRows = matrix ? matrix.workloads.filter((row) => verdictTone(row.verdict).broken) : [];
+  const brokenRows = matrix
+    ? matrix.workloads.filter((row) => verdictTone(row.verdict).broken)
+    : [];
 
   const tabItems = VALIDATION_TABS.map((item) => ({
     id: item.id,
     label: item.label,
     // A count only appears once the ledger answered: an unread ledger is not
     // a measured zero.
-    count: item.id === "workloads" && matrix !== null && matrix.reported ? matrix.workloads.length : null,
+    count:
+      item.id === "workloads" && matrix !== null && matrix.reported
+        ? matrix.workloads.length
+        : null,
   }));
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
@@ -151,12 +174,24 @@ export function ReliabilitySection() {
           description="Every row is a real task submitted to this Gateway, judged by whether its side effect actually happened -- not by the status code it returned."
           eyebrow="Real-work validation"
           actions={
-            <Btn variant="ghost" onClick={() => void load(false)} ariaLabel="Refresh the validation matrix">
+            <Btn
+              variant="ghost"
+              onClick={() => void load(false)}
+              ariaLabel="Refresh the validation matrix"
+            >
               <RefreshCw className="size-3.5" />
               Refresh
             </Btn>
           }
-          tabs={<PageTabs aria-label="Validation domains" items={tabItems} value={tab} onChange={selectTab} variant="underline" />}
+          tabs={
+            <PageTabs
+              aria-label="Validation domains"
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+              variant="underline"
+            />
+          }
         />
 
         <StateBoundary
@@ -174,14 +209,17 @@ export function ReliabilitySection() {
               {/* A failed poll keeps the last known matrix on screen, so the
                   failure is disclosed beside it instead of replacing it. */}
               {error && (
-                <Notice tone="warn" message={`The last validation read failed: ${error} The matrix below is the last known state.`} />
+                <Notice
+                  tone="warn"
+                  message={`The last validation read failed: ${error} The matrix below is the last known state.`}
+                />
               )}
 
               {/* An unread ledger is a page-wide fact: no domain can honestly
                   show rows or counts when the Gateway could not read it. */}
               {!matrix.reported && <Notice message={matrix.reasonText} />}
 
-      {/* -- Overview ------------------------------------------ */}
+              {/* -- Overview ------------------------------------------ */}
               <SectionTabPanel label="Overview" active={tab === "overview"} className="space-y-4">
                 <SettingsCard
                   title="Matrix summary"
@@ -192,26 +230,40 @@ export function ReliabilitySection() {
                       <StatCard
                         label="workloads passed"
                         value={headline?.value ?? NOT_REPORTED}
-                        sub={headline?.tone === "gray" ? "not a passing matrix" : "evidence checks, not status codes"}
+                        sub={
+                          headline?.tone === "gray"
+                            ? "not a passing matrix"
+                            : "evidence checks, not status codes"
+                        }
                       />
                       <StatCard
                         label="recorded"
                         value={matrix.total === null ? "not reported" : String(matrix.total)}
-                        sub={matrix.truncated ? `showing ${matrix.returned} of ${matrix.total}` : "workloads in the ledger"}
+                        sub={
+                          matrix.truncated
+                            ? `showing ${matrix.returned} of ${matrix.total}`
+                            : "workloads in the ledger"
+                        }
                       />
                       <StatCard
                         label="not passing"
                         value={matrix.broken === null ? "not reported" : String(matrix.broken)}
                         sub="failed, errored, or unverified"
                       />
-                      <StatCard label="last ledger read" value={matrix.reported ? "reported" : "failed"} sub={matrix.reason} />
+                      <StatCard
+                        label="last ledger read"
+                        value={matrix.reported ? "reported" : "failed"}
+                        sub={matrix.reason}
+                      />
                     </div>
-                    {matrix.reported && headline && <p className="text-xs text-muted-foreground">{headline.detail}</p>}
+                    {matrix.reported && headline && (
+                      <p className="text-xs text-muted-foreground">{headline.detail}</p>
+                    )}
                   </div>
                 </SettingsCard>
               </SectionTabPanel>
 
-      {/* -- Workloads ----------------------------------------- */}
+              {/* -- Workloads ----------------------------------------- */}
               <SectionTabPanel label="Workloads" active={tab === "workloads"} className="space-y-4">
                 {brokenRows.length > 0 && (
                   <SettingsCard
@@ -222,13 +274,15 @@ export function ReliabilitySection() {
                       <div className="rounded-xl border border-agent-status-attention/40 bg-agent-status-attention/5 px-3 py-2.5">
                         <p className="text-xs font-medium flex items-center gap-1.5">
                           <AlertTriangle className="size-3.5 text-agent-status-attention" />
-                          {brokenRows.length} workload{brokenRows.length === 1 ? "" : "s"} did not pass
+                          {brokenRows.length} workload{brokenRows.length === 1 ? "" : "s"} did not
+                          pass
                         </p>
                         <ul className="mt-1.5 space-y-1 text-xs text-muted-foreground">
                           {brokenRows.map((row) => (
                             <li key={row.key} className="break-words">
-                              <span className="font-mono">{row.key}</span> {verdictTone(row.verdict).label}
-                          {row.detail ? ` -- ${row.detail}` : ""}
+                              <span className="font-mono">{row.key}</span>{" "}
+                              {verdictTone(row.verdict).label}
+                              {row.detail ? ` -- ${row.detail}` : ""}
                             </li>
                           ))}
                         </ul>
@@ -260,26 +314,37 @@ export function ReliabilitySection() {
 
                     {matrix.truncated && (
                       <p className="text-xs text-muted-foreground">
-                        Showing {matrix.returned} of {matrix.total} recorded workloads; the rest are not displayed.
+                        Showing {matrix.returned} of {matrix.total} recorded workloads; the rest are
+                        not displayed.
                       </p>
                     )}
                   </div>
                 </SettingsCard>
               </SectionTabPanel>
 
-      {/* -- Ledger -------------------------------------------- */}
+              {/* -- Ledger -------------------------------------------- */}
               <SectionTabPanel label="Ledger" active={tab === "ledger"} className="space-y-4">
                 <SettingsCard
                   title="Workload ledger"
                   description="The provenance of the matrix: where it was read, and whether that read succeeded."
                 >
-                  <SettingsRow label="Read status" description="A failed read accounts for nothing; it is not an empty ledger.">
-                    <Badge tone={matrix.reported ? "green" : "amber"}>{matrix.reported ? "reported" : "failed"}</Badge>
+                  <SettingsRow
+                    label="Read status"
+                    description="A failed read accounts for nothing; it is not an empty ledger."
+                  >
+                    <Badge tone={matrix.reported ? "green" : "amber"}>
+                      {matrix.reported ? "reported" : "failed"}
+                    </Badge>
                   </SettingsRow>
                   <SettingsRow label="Reason" description="The Gateway's own words for this read.">
-                    <span className="max-w-md text-right text-xs text-muted-foreground">{matrix.reasonText}</span>
+                    <span className="max-w-md text-right text-xs text-muted-foreground">
+                      {matrix.reasonText}
+                    </span>
                   </SettingsRow>
-                  <SettingsRow label="Rows returned" description="How many workload rows this response carries.">
+                  <SettingsRow
+                    label="Rows returned"
+                    description="How many workload rows this response carries."
+                  >
                     <span className="text-xs">
                       {matrix.returned}
                       {matrix.total !== null ? ` of ${matrix.total}` : ""}
@@ -298,4 +363,3 @@ export function ReliabilitySection() {
     </div>
   );
 }
-

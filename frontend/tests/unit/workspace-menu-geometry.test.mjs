@@ -17,9 +17,9 @@ import {
   FLIP_BELOW_THRESHOLD,
   MIN_PANEL_HEIGHT,
   PANEL_WIDTH,
+  placeFloatingPanel,
   TRIGGER_GAP,
   VIEWPORT_MARGIN,
-  placeFloatingPanel,
 } from "../../src/lib/workspace-menu-geometry.ts";
 
 /**
@@ -49,10 +49,7 @@ test("the 1060px menu in a 670px viewport is capped and stays on screen", () => 
     box.maxHeight < MENU_NATURAL_HEIGHT,
     `panel must be height-capped, got maxHeight=${box.maxHeight} for ${MENU_NATURAL_HEIGHT}px of content`,
   );
-  assert.ok(
-    box.maxHeight >= MIN_PANEL_HEIGHT,
-    "a capped menu must still be usable",
-  );
+  assert.ok(box.maxHeight >= MIN_PANEL_HEIGHT, "a capped menu must still be usable");
 
   // Every edge is inside the viewport, so no clipping ancestor can hide a row.
   assert.ok(box.top >= VIEWPORT_MARGIN, `top ${box.top} above the viewport`);
@@ -75,9 +72,7 @@ test("the menu never claims more height than the side it opens on", () => {
     naturalHeight: MENU_NATURAL_HEIGHT,
   });
 
-  const room = box.opensUp
-    ? HEADER_TRIGGER.top - TRIGGER_GAP - VIEWPORT_MARGIN
-    : roomBelow;
+  const room = box.opensUp ? HEADER_TRIGGER.top - TRIGGER_GAP - VIEWPORT_MARGIN : roomBelow;
   assert.ok(
     room >= MIN_PANEL_HEIGHT && box.maxHeight <= room,
     `maxHeight ${box.maxHeight} exceeds the ${room}px available on the chosen side`,

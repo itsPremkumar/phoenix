@@ -1,12 +1,18 @@
 "use client";
 
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useCallback, useState } from "react";
-import { type RunInfo, type RunUsage, fetchRunUsage, formatCost, formatTokenCount } from "@/lib/runs";
-import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
-import { UsageCallRow, UsageModelRow, UsageStatTiles } from "@/components/agent-ui/shared";
-import { errMsg } from "@/lib/http";
 import { Cpu } from "lucide-react";
+import { useCallback, useState } from "react";
+import { UsageCallRow, UsageModelRow, UsageStatTiles } from "@/components/agent-ui/shared";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { Badge, Btn, ErrorBox, SkeletonList } from "@/components/ui";
+import { errMsg } from "@/lib/http";
+import {
+  fetchRunUsage,
+  formatCost,
+  formatTokenCount,
+  type RunInfo,
+  type RunUsage,
+} from "@/lib/runs";
 
 /** Rows of the per-call table rendered before it is capped. */
 const MAX_CALL_ROWS = 200;
@@ -50,7 +56,9 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
   const totalTokens = usage ? usage.total_tokens : run.total_tokens;
   const totalCost = usage ? usage.total_cost : null;
   const callCount = usage ? usage.llm_call_count : run.llm_call_count;
-  const costSource = usage ? costLabel(usage, totalCost) : "unavailable until the run's usage is read";
+  const costSource = usage
+    ? costLabel(usage, totalCost)
+    : "unavailable until the run's usage is read";
 
   return (
     <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
@@ -88,14 +96,18 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
         {usage && usage.llm_call_count !== null && (
           <>
             {" · "}
-            {formatTokenCount(usage.lead_agent_tokens)} lead · {formatTokenCount(usage.subagent_tokens)} subagent ·{" "}
+            {formatTokenCount(usage.lead_agent_tokens)} lead ·{" "}
+            {formatTokenCount(usage.subagent_tokens)} subagent ·{" "}
             {formatTokenCount(usage.middleware_tokens)} middleware
           </>
         )}
       </p>
 
       {error ? (
-        <ErrorBox message={`Couldn't read this run's usage — token counts and cost are unavailable, not zero. (${error})`} onRetry={() => void load()} />
+        <ErrorBox
+          message={`Couldn't read this run's usage — token counts and cost are unavailable, not zero. (${error})`}
+          onRetry={() => void load()}
+        />
       ) : loading || !usage ? (
         <SkeletonList rows={2} />
       ) : (
@@ -104,11 +116,19 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
             <p className="text-[11px] font-semibold">
               Per model
               {usage.by_model_source === "run_totals" && (
-                <span className="font-normal text-muted-foreground"> — no per-model split was reported; this is the run total priced at its model</span>
+                <span className="font-normal text-muted-foreground">
+                  {" "}
+                  — no per-model split was reported; this is the run total priced at its model
+                </span>
               )}
-              {usage.by_model_source === "unavailable" && <span className="font-normal text-muted-foreground"> — this run reported no token usage</span>}
+              {usage.by_model_source === "unavailable" && (
+                <span className="font-normal text-muted-foreground">
+                  {" "}
+                  — this run reported no token usage
+                </span>
+              )}
             </p>
-                        {usage.by_model.map((row) => (
+            {usage.by_model.map((row) => (
               <UsageModelRow
                 key={row.model ?? "unknown"}
                 row={row}
@@ -122,7 +142,8 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
             <p className="text-[11px] font-semibold flex items-center gap-2 flex-wrap">
               Per LLM call
               <span className="font-normal text-muted-foreground">
-                one row per model call; a delegated subagent reports its cumulative usage for the whole execution
+                one row per model call; a delegated subagent reports its cumulative usage for the
+                whole execution
               </span>
               {!usage.calls_complete && (
                 <Badge tone="amber">
@@ -132,7 +153,8 @@ export function RunUsagePanel(props: { threadId: string; runId: string; run: Run
             </p>
             {usage.calls.length === 0 ? (
               <p className="text-[11px] text-muted-foreground">
-                No per-call usage events are persisted for this run (older runs only kept run-level totals).
+                No per-call usage events are persisted for this run (older runs only kept run-level
+                totals).
               </p>
             ) : (
               <div className="space-y-1 max-h-72 overflow-y-auto">

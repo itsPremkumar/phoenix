@@ -41,13 +41,15 @@ function loadClient(handler) {
       };
     }
     if (dependency === "@/lib/api-client") return { apiUrl: (path) => `/api${path}` };
-    if (dependency === "@/lib/api-envelope") return {
-      rows: (body) => (Array.isArray(body) ? body : (body?.data ?? body?.links ?? body?.goals ?? [])),
-      firstString: (row, keys, fallback = "") => {
-        for (const key of keys) if (typeof row?.[key] === "string") return row[key];
-        return fallback;
-      },
-    };
+    if (dependency === "@/lib/api-envelope")
+      return {
+        rows: (body) =>
+          Array.isArray(body) ? body : (body?.data ?? body?.links ?? body?.goals ?? []),
+        firstString: (row, keys, fallback = "") => {
+          for (const key of keys) if (typeof row?.[key] === "string") return row[key];
+          return fallback;
+        },
+      };
     if (dependency === "./groups-profile-model") return model;
     if (dependency === "./sse-channel") return { subscribeSseChannel: () => () => {} };
     assert.fail(`Unexpected dependency: ${dependency}`);
@@ -71,7 +73,11 @@ test("the room preview posts to /groups/mentions/preview with the room in the bo
     calls.push({ path, method, payload });
     return SERVER_RESPONSE;
   });
-  const res = await client.previewMentions("release-train", "@bot:backend-dev the flag flips Thursday", "operator");
+  const res = await client.previewMentions(
+    "release-train",
+    "@bot:backend-dev the flag flips Thursday",
+    "operator",
+  );
   assert.equal(calls.length, 1);
   assert.equal(calls[0].path, "/groups/mentions/preview");
   assert.equal(calls[0].method, "POST");
@@ -87,5 +93,8 @@ test("a failed preview rejects with the server's reason, never an empty resoluti
   const client = loadClient(async () => {
     throw new Error("Room 'ghost' not found");
   });
-  await assert.rejects(() => client.previewMentions("ghost", "@everyone hello"), /Room 'ghost' not found/);
+  await assert.rejects(
+    () => client.previewMentions("ghost", "@everyone hello"),
+    /Room 'ghost' not found/,
+  );
 });

@@ -15,9 +15,12 @@ function moduleUrl(relative) {
     const path = resolved.href.slice(new URL("../../src/lib/", import.meta.url).href.length);
     return `from "${moduleUrl(path)}"`;
   });
-  const compiled = ts.transpileModule(source, { compilerOptions: {
-    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
-  } }).outputText;
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+    },
+  }).outputText;
   const url = `data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`;
   urls.set(relative, url);
   return url;
@@ -37,8 +40,12 @@ function failureEntries() {
 }
 
 function browser(t, handler) {
-  const original = { window: globalThis.window, fetch: globalThis.fetch,
-    apiUrl: process.env.PHOENIX_API_URL, token: process.env.PHOENIX_API_TOKEN };
+  const original = {
+    window: globalThis.window,
+    fetch: globalThis.fetch,
+    apiUrl: process.env.PHOENIX_API_URL,
+    token: process.env.PHOENIX_API_TOKEN,
+  };
   globalThis.window = { location: { origin: "http://frontend.test", protocol: "http:" } };
   process.env.PHOENIX_API_URL = "http://operator.invalid";
   process.env.PHOENIX_API_TOKEN = "machine-token-must-stay-server-side";
@@ -50,15 +57,24 @@ function browser(t, handler) {
   t.after(() => {
     globalThis.window = original.window;
     globalThis.fetch = original.fetch;
-    for (const [name, value] of [["PHOENIX_API_URL", original.apiUrl], ["PHOENIX_API_TOKEN", original.token]]) {
-      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    for (const [name, value] of [
+      ["PHOENIX_API_URL", original.apiUrl],
+      ["PHOENIX_API_TOKEN", original.token],
+    ]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
     }
   });
-  return { calls, request: createApiClient({ request: phoenixFetch, getCookie: () => "csrf_token=csrf-value" }) };
+  return {
+    calls,
+    request: createApiClient({ request: phoenixFetch, getCookie: () => "csrf_token=csrf-value" }),
+  };
 }
 
 test("the complete SPA transport adds /api once and applies route transforms", async (t) => {
-  const { calls, request } = browser(t, () => Response.json({ data: [{ id: "thr_1", title: "Saved" }] }));
+  const { calls, request } = browser(t, () =>
+    Response.json({ data: [{ id: "thr_1", title: "Saved" }] }),
+  );
   const response = await request("/api/threads?limit=5&tag=one&tag=two");
   assert.equal(calls[0].url, "http://frontend.test/api/threads?limit=5&tag=one&tag=two");
   assert.equal((await response.json()).threads[0].thread_id, "thr_1");
@@ -68,8 +84,11 @@ test("the complete SPA transport adds /api once and applies route transforms", a
 
 test("browser requests use cookies, retain CSRF, and never inject the operator credential", async (t) => {
   const { calls, request } = browser(t, () => Response.json({ id: "thr_1" }));
-  await request("/api/threads", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ metadata: { title: "First" } }) });
+  await request("/api/threads", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ metadata: { title: "First" } }),
+  });
   assert.equal(config.phoenixApiToken(), null);
   assert.equal(config.phoenixBaseUrl(), "http://frontend.test");
   assert.equal(calls[0].init.headers.has("authorization"), false);
@@ -81,28 +100,44 @@ test("browser requests use cookies, retain CSRF, and never inject the operator c
 
 test("closing a request aborts the actual runtime fetch, not just its envelope", async (t) => {
   let entered;
-  const observed = new Promise((done) => { entered = done; });
-  const { request } = browser(t, (_url, init) => new Promise((_done, reject) => {
-    entered(init.signal);
-    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
-  }));
+  const observed = new Promise((done) => {
+    entered = done;
+  });
+  const { request } = browser(
+    t,
+    (_url, init) =>
+      new Promise((_done, reject) => {
+        entered(init.signal);
+        init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+      }),
+  );
   const controller = new AbortController();
   const pending = request("/api/models", { signal: controller.signal });
   const signal = await observed;
   controller.abort();
   assert.equal(signal.aborted, true);
-  await assert.rejects(pending, (error) => error instanceof ApiClientError && error.kind === "stopped");
+  await assert.rejects(
+    pending,
+    (error) => error instanceof ApiClientError && error.kind === "stopped",
+  );
 });
 
 test("an authorization deadline is reported as timeout, not a local user stop", async (t) => {
-  const { request } = browser(t, (_url, init) => new Promise((_done, reject) => {
-    if (init.signal.aborted) reject(init.signal.reason);
-    else init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
-  }));
+  const { request } = browser(
+    t,
+    (_url, init) =>
+      new Promise((_done, reject) => {
+        if (init.signal.aborted) reject(init.signal.reason);
+        else
+          init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+      }),
+  );
   const controller = new AbortController();
   controller.abort(new DOMException("Deadline exceeded", "TimeoutError"));
-  await assert.rejects(request("/api/models", { signal: controller.signal }),
-    (error) => error.kind === "timeout" && /timed out/.test(error.message));
+  await assert.rejects(
+    request("/api/models", { signal: controller.signal }),
+    (error) => error.kind === "timeout" && /timed out/.test(error.message),
+  );
 });
 
 test("multipart and binary uploads preserve their exact bytes and headers", async (t) => {
@@ -115,20 +150,38 @@ test("multipart and binary uploads preserve their exact bytes and headers", asyn
     headers: { "content-type": calls[0].init.headers.get("content-type") },
   }).formData();
   assert.deepEqual(new Uint8Array(await reconstructed.get("file").arrayBuffer()), bytes);
-  await request("/api/upload", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bytes });
+  await request("/api/upload", {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: bytes,
+  });
   assert.deepEqual(new Uint8Array(await new Response(calls[1].init.body).arrayBuffer()), bytes);
 });
 
 test("missing routes and real server failures remain distinct through the SPA", async (t) => {
-  const { request } = browser(t, (url) => String(url).includes("missing")
-    ? new Response(null, { status: 404 }) : Response.json({ detail: "Storage unavailable" }, { status: 503 }));
-  await assert.rejects(request("/api/missing"), (error) => error.status === 501 && /not implemented/.test(error.detail));
-  await assert.rejects(request("/api/failing"), (error) => error.status === 503 && error.detail === "Storage unavailable");
+  const { request } = browser(t, (url) =>
+    String(url).includes("missing")
+      ? new Response(null, { status: 404 })
+      : Response.json({ detail: "Storage unavailable" }, { status: 503 }),
+  );
+  await assert.rejects(
+    request("/api/missing"),
+    (error) => error.status === 501 && /not implemented/.test(error.detail),
+  );
+  await assert.rejects(
+    request("/api/failing"),
+    (error) => error.status === 503 && error.detail === "Storage unavailable",
+  );
 });
 
 test("invalid or cross-origin request paths cannot reach the runtime fetch", async (t) => {
   const { calls } = browser(t);
-  for (const path of ["https://external.invalid/api/threads", "//external.invalid/api/threads", "/api/../private", "/api/%2e%2e/private"]) {
+  for (const path of [
+    "https://external.invalid/api/threads",
+    "//external.invalid/api/threads",
+    "/api/../private",
+    "/api/%2e%2e/private",
+  ]) {
     await assert.rejects(phoenixFetch(path), (error) => error.kind === "route");
   }
   assert.equal(calls.length, 0);
@@ -148,10 +201,9 @@ test("a successful relayed request logs no failure", async (t) => {
 
 test("a 500 logs an error summary with status and envelope request_id, and the body stays readable", async (t) => {
   debugLog.clear();
-  browser(t, () => Response.json(
-    { detail: "Storage unavailable", request_id: "req-500-1" },
-    { status: 500 },
-  ));
+  browser(t, () =>
+    Response.json({ detail: "Storage unavailable", request_id: "req-500-1" }, { status: 500 }),
+  );
   const response = await phoenixFetch("/api/threads?limit=5");
   assert.equal(response.status, 500, "the status handling is unchanged");
   assert.deepEqual(
@@ -176,10 +228,12 @@ test("a request_id carried by a response header is logged for pass-through failu
   debugLog.clear();
   // The message-page rule returns the runtime's probe response verbatim, so
   // its x-request-id header reaches phoenixFetch unstripped.
-  browser(t, () => Response.json(
-    { detail: "page unavailable" },
-    { status: 503, headers: { "x-request-id": "req-header-1" } },
-  ));
+  browser(t, () =>
+    Response.json(
+      { detail: "page unavailable" },
+      { status: 503, headers: { "x-request-id": "req-header-1" } },
+    ),
+  );
   const response = await phoenixFetch("/api/threads/thr_1/messages/page?limit=50");
   assert.equal(response.status, 503);
   const entries = failureEntries();
@@ -196,7 +250,9 @@ test("a request_id carried by a response header is logged for pass-through failu
 
 test("a network failure logs an error summary with status 0 and no request_id", async (t) => {
   debugLog.clear();
-  browser(t, () => { throw new Error(`socket gone token=${SECRET_CANARY}`); });
+  browser(t, () => {
+    throw new Error(`socket gone token=${SECRET_CANARY}`);
+  });
   await assert.rejects(
     phoenixFetch("/api/models"),
     (error) => error.message.includes("socket gone"),
@@ -216,10 +272,12 @@ test("a network failure logs an error summary with status 0 and no request_id", 
 
 test("secrets in the URL, request body, auth header and error body never reach the log", async (t) => {
   debugLog.clear();
-  browser(t, () => Response.json(
-    { detail: `refused: Bearer ${SECRET_CANARY}`, prompt: PROMPT_CANARY, token: SECRET_CANARY },
-    { status: 403 },
-  ));
+  browser(t, () =>
+    Response.json(
+      { detail: `refused: Bearer ${SECRET_CANARY}`, prompt: PROMPT_CANARY, token: SECRET_CANARY },
+      { status: 403 },
+    ),
+  );
   const response = await phoenixFetch("/api/threads?api_key=query-secret&token=query-token", {
     method: "POST",
     headers: { Authorization: `Bearer ${SECRET_CANARY}`, "Content-Type": "application/json" },

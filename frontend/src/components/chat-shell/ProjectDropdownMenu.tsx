@@ -1,7 +1,5 @@
 "use client";
 
-import type React from "react";
-import { useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -18,14 +16,16 @@ import {
   Settings,
   SquareStack,
 } from "lucide-react";
-import { listBotProjects, type Project } from "@/lib/projects";
-import { projectOptionLabel } from "@/lib/project-labels";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import { pluralCount, projectStatusText } from "@/lib/chat-shell";
+import { projectOptionLabel } from "@/lib/project-labels";
+import { listBotProjects, type Project } from "@/lib/projects";
 import { threadTitle } from "@/lib/threads-ext";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
-import { FloatingMenuDialog } from "./FloatingMenuDialog";
-import type { Thread } from "@/types/chat";
 import type { WorkspaceView } from "@/lib/workspace-view";
+import type { Thread } from "@/types/chat";
+import { FloatingMenuDialog } from "./FloatingMenuDialog";
 
 const PROJECT_MENU_WIDTH = 320;
 
@@ -111,9 +111,10 @@ export function ProjectDropdownMenu({
   const [conversationsOpen, setConversationsOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [projectSearch, setProjectSearch] = useState("");
-  const [pendingProjectChange, setPendingProjectChange] = useState<
-    { projectId: string | null; label: string } | null
-  >(null);
+  const [pendingProjectChange, setPendingProjectChange] = useState<{
+    projectId: string | null;
+    label: string;
+  } | null>(null);
   const [membershipRefresh, setMembershipRefresh] = useState(0);
   const [membership, setMembership] = useState<
     | { botName: string; state: "loading" }
@@ -314,9 +315,7 @@ export function ProjectDropdownMenu({
         >
           <Folder className="size-3.5 text-primary shrink-0" />
           {scopeOnly && (
-            <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
-              Project
-            </span>
+            <span className="shrink-0 text-[11px] font-medium text-muted-foreground">Project</span>
           )}
           <span className="min-w-0 max-w-40 truncate font-semibold text-foreground">
             {scopeOnly && !project ? "No project" : projectName}
@@ -514,197 +513,197 @@ export function ProjectDropdownMenu({
           {/* Core Project Actions (Items required by User Specification Point 8) */}
           {!scopeOnly && (
             <div className="py-1 space-y-0.5">
-            {/* 1. Project Overview */}
-            {project && (
-              <button
-                type="button"
-                onClick={() => {
-                  close();
-                  if (onOpenOverview) onOpenOverview();
-                  else if (onOpenView) onOpenView("projects");
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
-              >
-                <SquareStack className="size-3.5 text-primary shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <span className="font-medium block truncate">Project overview</span>
-                  <span className="text-[11px] text-muted-foreground block truncate">
-                    Inspect goals, instructions & details
-                  </span>
-                </div>
-              </button>
-            )}
+              {/* 1. Project Overview */}
+              {project && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    if (onOpenOverview) onOpenOverview();
+                    else if (onOpenView) onOpenView("projects");
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
+                >
+                  <SquareStack className="size-3.5 text-primary shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-medium block truncate">Project overview</span>
+                    <span className="text-[11px] text-muted-foreground block truncate">
+                      Inspect goals, instructions & details
+                    </span>
+                  </div>
+                </button>
+              )}
 
-            {/* 1b. The whole project, not the summary beside the transcript.
+              {/* 1b. The whole project, not the summary beside the transcript.
                 "Project overview" toggles the in-chat inspector; this leaves the
                 conversation and opens the Projects view's own drill-down, which
                 re-reads every route the Gateway holds for this project. Two
                 controls that both said "details" would be indistinguishable, so
                 each names what it actually opens. */}
-            {project && onOpenDetails && (
-              <button
-                type="button"
-                onClick={() => {
-                  close();
-                  onOpenDetails(project.id);
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
-              >
-                <FolderSearch className="size-3.5 text-primary shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <span className="font-medium block truncate">Full project details</span>
-                  <span className="text-[11px] text-muted-foreground block truncate">
-                    Staff, crew, runs, memory & health
-                  </span>
-                </div>
-              </button>
-            )}
-
-            {/* 2. New Conversation */}
-            {project && (
-              <button
-                type="button"
-                onClick={() => {
-                  close();
-                  onNewConversation(project ? project.id : null);
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-primary/10 hover:text-primary transition-colors cursor-pointer"
-              >
-                <Plus className="size-3.5 text-primary shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <span className="font-medium block truncate">New conversation</span>
-                  <span className="text-[11px] text-muted-foreground block truncate">
-                    {project ? `Start chat inside ${project.name}` : "Start standalone chat"}
-                  </span>
-                </div>
-              </button>
-            )}
-
-            {/* 3. Existing Project Conversations */}
-            {project && (
-              <div className="rounded-lg transition-colors">
+              {project && onOpenDetails && (
                 <button
                   type="button"
-                  onClick={() => setConversationsOpen((v) => !v)}
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
+                  onClick={() => {
+                    close();
+                    onOpenDetails(project.id);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <MessageSquare className="size-3.5 text-muted-foreground shrink-0" />
-                    <div className="min-w-0">
-                      <span className="font-medium block truncate">
-                        Existing project conversations
-                      </span>
-                      <span className="text-[11px] text-muted-foreground block truncate">
-                        {threadCount > 0
-                          ? `${pluralCount(threadCount, "conversation")} recorded`
-                          : "No chats in this project yet"}
-                      </span>
-                    </div>
+                  <FolderSearch className="size-3.5 text-primary shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-medium block truncate">Full project details</span>
+                    <span className="text-[11px] text-muted-foreground block truncate">
+                      Staff, crew, runs, memory & health
+                    </span>
                   </div>
-                  <ChevronRight
-                    className={`size-3 text-muted-foreground transition-transform shrink-0 ${
-                      conversationsOpen ? "rotate-90" : ""
-                    }`}
-                  />
                 </button>
+              )}
 
-                {conversationsOpen && (
-                  <div className="ml-5 pl-2 border-l border-border/70 my-1 space-y-0.5 max-h-40 overflow-y-auto">
-                    {projectThreads.length === 0 ? (
-                      <p className="px-2 py-1 text-[11px] text-muted-foreground italic">
-                        No conversations in this project yet.
-                      </p>
-                    ) : (
-                      projectThreads.map((t) => {
-                        const isCurrent = t.thread_id === activeThreadId;
-                        const title = threadTitle(t as unknown as Record<string, unknown>);
-                        return (
-                          <button
-                            key={t.thread_id}
-                            type="button"
-                            onClick={() => {
-                              close();
-                              onSelectThread?.(t.thread_id);
-                            }}
-                            className={`w-full flex items-center gap-2 px-2 py-1 rounded-md text-left text-[11px] transition-colors cursor-pointer ${
-                              isCurrent
-                                ? "bg-primary text-primary-foreground font-semibold"
-                                : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                            }`}
-                          >
-                            <MessageSquare className="size-3 shrink-0" />
-                            <span className="truncate flex-1">{title}</span>
-                          </button>
-                        );
-                      })
-                    )}
+              {/* 2. New Conversation */}
+              {project && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    onNewConversation(project ? project.id : null);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-primary/10 hover:text-primary transition-colors cursor-pointer"
+                >
+                  <Plus className="size-3.5 text-primary shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-medium block truncate">New conversation</span>
+                    <span className="text-[11px] text-muted-foreground block truncate">
+                      {project ? `Start chat inside ${project.name}` : "Start standalone chat"}
+                    </span>
                   </div>
-                )}
-              </div>
-            )}
+                </button>
+              )}
 
-            {/* 4. Files & Knowledge — withheld in a project row (see `hideFiles`). */}
-            {!hideFiles && (
-              <button
-                type="button"
-                onClick={() => {
-                  close();
-                  if (onOpenFiles) onOpenFiles();
-                  else if (onOpenView) onOpenView("files");
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
-              >
-                <FileText className="size-3.5 text-muted-foreground shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <span className="font-medium block truncate">Files &amp; Knowledge</span>
-                  <span className="text-[11px] text-muted-foreground block truncate">
-                    Inspect workspace documents &amp; memory
-                  </span>
-                </div>
-              </button>
-            )}
+              {/* 3. Existing Project Conversations */}
+              {project && (
+                <div className="rounded-lg transition-colors">
+                  <button
+                    type="button"
+                    onClick={() => setConversationsOpen((v) => !v)}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <MessageSquare className="size-3.5 text-muted-foreground shrink-0" />
+                      <div className="min-w-0">
+                        <span className="font-medium block truncate">
+                          Existing project conversations
+                        </span>
+                        <span className="text-[11px] text-muted-foreground block truncate">
+                          {threadCount > 0
+                            ? `${pluralCount(threadCount, "conversation")} recorded`
+                            : "No chats in this project yet"}
+                        </span>
+                      </div>
+                    </div>
+                    <ChevronRight
+                      className={`size-3 text-muted-foreground transition-transform shrink-0 ${
+                        conversationsOpen ? "rotate-90" : ""
+                      }`}
+                    />
+                  </button>
 
-            {/* 5. Tasks */}
-            {project && (
-              <button
-                type="button"
-                onClick={() => {
-                  close();
-                  if (onOpenTasks) onOpenTasks();
-                  else if (onOpenView) onOpenView("kanban");
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
-              >
-                <ListTodo className="size-3.5 text-muted-foreground shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <span className="font-medium block truncate">Tasks</span>
-                  <span className="text-[11px] text-muted-foreground block truncate">
-                    View project kanban & backlog
-                  </span>
+                  {conversationsOpen && (
+                    <div className="ml-5 pl-2 border-l border-border/70 my-1 space-y-0.5 max-h-40 overflow-y-auto">
+                      {projectThreads.length === 0 ? (
+                        <p className="px-2 py-1 text-[11px] text-muted-foreground italic">
+                          No conversations in this project yet.
+                        </p>
+                      ) : (
+                        projectThreads.map((t) => {
+                          const isCurrent = t.thread_id === activeThreadId;
+                          const title = threadTitle(t as unknown as Record<string, unknown>);
+                          return (
+                            <button
+                              key={t.thread_id}
+                              type="button"
+                              onClick={() => {
+                                close();
+                                onSelectThread?.(t.thread_id);
+                              }}
+                              className={`w-full flex items-center gap-2 px-2 py-1 rounded-md text-left text-[11px] transition-colors cursor-pointer ${
+                                isCurrent
+                                  ? "bg-primary text-primary-foreground font-semibold"
+                                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                              }`}
+                            >
+                              <MessageSquare className="size-3 shrink-0" />
+                              <span className="truncate flex-1">{title}</span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
-              </button>
-            )}
+              )}
 
-            {/* 6. Project Settings */}
-            {project && (
-              <button
-                type="button"
-                onClick={() => {
-                  close();
-                  if (onOpenSettings) onOpenSettings();
-                  else if (onOpenView) onOpenView("projects");
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
-              >
-                <Settings className="size-3.5 text-muted-foreground shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <span className="font-medium block truncate">Project settings</span>
-                  <span className="text-[11px] text-muted-foreground block truncate">
-                    Edit instructions, members & status
-                  </span>
-                </div>
-              </button>
-            )}
+              {/* 4. Files & Knowledge — withheld in a project row (see `hideFiles`). */}
+              {!hideFiles && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    if (onOpenFiles) onOpenFiles();
+                    else if (onOpenView) onOpenView("files");
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
+                >
+                  <FileText className="size-3.5 text-muted-foreground shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-medium block truncate">Files &amp; Knowledge</span>
+                    <span className="text-[11px] text-muted-foreground block truncate">
+                      Inspect workspace documents &amp; memory
+                    </span>
+                  </div>
+                </button>
+              )}
+
+              {/* 5. Tasks */}
+              {project && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    if (onOpenTasks) onOpenTasks();
+                    else if (onOpenView) onOpenView("kanban");
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
+                >
+                  <ListTodo className="size-3.5 text-muted-foreground shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-medium block truncate">Tasks</span>
+                    <span className="text-[11px] text-muted-foreground block truncate">
+                      View project kanban & backlog
+                    </span>
+                  </div>
+                </button>
+              )}
+
+              {/* 6. Project Settings */}
+              {project && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    if (onOpenSettings) onOpenSettings();
+                    else if (onOpenView) onOpenView("projects");
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-foreground hover:bg-muted/70 transition-colors cursor-pointer"
+                >
+                  <Settings className="size-3.5 text-muted-foreground shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-medium block truncate">Project settings</span>
+                    <span className="text-[11px] text-muted-foreground block truncate">
+                      Edit instructions, members & status
+                    </span>
+                  </div>
+                </button>
+              )}
             </div>
           )}
 

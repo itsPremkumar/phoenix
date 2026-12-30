@@ -63,11 +63,7 @@ test("the row's own default flag is honoured when the top-level id is absent", a
   setResponses([
     {
       body: {
-        models: [
-          { id: "a", default: true },
-          { id: "b", default: false },
-          { id: "c" },
-        ],
+        models: [{ id: "a", default: true }, { id: "b", default: false }, { id: "c" }],
       },
     },
   ]);

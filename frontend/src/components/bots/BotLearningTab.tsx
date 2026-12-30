@@ -31,22 +31,29 @@ import { useState } from "react";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { Btn, inputCls } from "@/components/ui";
 import {
-  LEARNING_READ_LIMIT,
+  type BotLearningProposal,
+  type BotLearningRevision,
+  type BotLearningTimelineEvent,
   evaluateBotLearningProposal,
   fetchBotLearningLedger,
   fetchBotLearningProposals,
   fetchBotLearningTimeline,
+  LEARNING_READ_LIMIT,
   promoteBotLearningProposal,
   rollbackBotLearningRevision,
-  typedFailure,
-  type BotLearningProposal,
-  type BotLearningRevision,
-  type BotLearningTimelineEvent,
   type TypedFailure,
+  typedFailure,
 } from "@/lib/bot-detail";
 import { useAsyncRead } from "@/lib/use-async-read";
 
-import { ListState, Notice, Row, Section, VerbatimBadge, sectionReadState } from "./detail-primitives";
+import {
+  ListState,
+  Notice,
+  Row,
+  Section,
+  sectionReadState,
+  VerbatimBadge,
+} from "./detail-primitives";
 import { AgentHubCard, SECTION_TITLES } from "./hub";
 
 /**
@@ -94,7 +101,10 @@ function ProposalCard({
 }: {
   proposal: BotLearningProposal;
   busy: boolean;
-  onEvaluate: (proposal: BotLearningProposal, verdict: { score: number; passed: boolean; reasons: string }) => void;
+  onEvaluate: (
+    proposal: BotLearningProposal,
+    verdict: { score: number; passed: boolean; reasons: string },
+  ) => void;
   onPromote: (proposal: BotLearningProposal) => void;
 }) {
   const [score, setScore] = useState("");
@@ -109,7 +119,9 @@ function ProposalCard({
       <div className="flex flex-wrap items-center gap-1.5">
         <LearningStateChip state={proposal.state} />
         <span className="font-medium">{proposal.name ?? "(skill not reported)"}</span>
-        <span className="font-mono text-muted-foreground">{proposal.id ?? "(id not reported)"}</span>
+        <span className="font-mono text-muted-foreground">
+          {proposal.id ?? "(id not reported)"}
+        </span>
       </div>
 
       {(proposal.confidence !== null || proposal.salience !== null) && (
@@ -129,10 +141,15 @@ function ProposalCard({
       )}
 
       {evaluation === null ? (
-        <p className="italic text-muted-foreground">Not evaluated yet - the server has stored no verdict.</p>
+        <p className="italic text-muted-foreground">
+          Not evaluated yet - the server has stored no verdict.
+        </p>
       ) : (
         <div>
-          <Row label="Evaluation score" value={evaluation.score === null ? null : String(evaluation.score)} />
+          <Row
+            label="Evaluation score"
+            value={evaluation.score === null ? null : String(evaluation.score)}
+          />
           <Row
             label="Evaluation passed"
             value={evaluation.passed === null ? null : evaluation.passed ? "yes" : "no"}
@@ -184,8 +201,14 @@ function ProposalCard({
         <Btn
           variant="ghost"
           disabled={busy || !canEvaluate}
-          title={canEvaluate ? undefined : "A finite score is required before the server can store a verdict."}
-          onClick={() => onEvaluate(proposal, { score: parsedScore, passed, reasons: reasons.trim() })}
+          title={
+            canEvaluate
+              ? undefined
+              : "A finite score is required before the server can store a verdict."
+          }
+          onClick={() =>
+            onEvaluate(proposal, { score: parsedScore, passed, reasons: reasons.trim() })
+          }
         >
           Evaluate
         </Btn>
@@ -208,7 +231,11 @@ function ProposalCard({
 
 /** One timeline entry: state, actor, time, the server's outcome and its keys. */
 function TimelineRow({ event }: { event: BotLearningTimelineEvent }) {
-  const keys = [event.skill, event.revision === null ? null : `v${event.revision}`, event.proposal_id]
+  const keys = [
+    event.skill,
+    event.revision === null ? null : `v${event.revision}`,
+    event.proposal_id,
+  ]
     .filter((part): part is string => part !== null && part !== "")
     .join(" · ");
   return (
@@ -269,7 +296,10 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
     }
   };
 
-  const evaluate = (proposal: BotLearningProposal, verdict: { score: number; passed: boolean; reasons: string }) => {
+  const evaluate = (
+    proposal: BotLearningProposal,
+    verdict: { score: number; passed: boolean; reasons: string },
+  ) => {
     const proposalId = proposal.id;
     if (botId === null || proposalId === null) return;
     void act(`evaluate:${proposalId}`, async () => {
@@ -317,8 +347,8 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
     return (
       <AgentHubCard title={SECTION_TITLES.learningLedger}>
         <p className="text-sm text-muted-foreground">
-          not reported - the profile read returned no record id, so this bot&apos;s learning partition cannot be
-          addressed.
+          not reported - the profile read returned no record id, so this bot&apos;s learning
+          partition cannot be addressed.
         </p>
       </AgentHubCard>
     );
@@ -327,8 +357,8 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
   return (
     <AgentHubCard title={SECTION_TITLES.learningLedger}>
       <p className="mb-3 text-xs text-muted-foreground">
-        From <span className="font-mono">{LEARNING_SOURCE}</span>. Every row is this bot&apos;s own partition; a
-        transition the server refused is shown as a refusal, never as applied.
+        From <span className="font-mono">{LEARNING_SOURCE}</span>. Every row is this bot&apos;s own
+        partition; a transition the server refused is shown as a refusal, never as applied.
       </p>
 
       {notice !== null && <Notice tone="good">{notice}</Notice>}
@@ -422,7 +452,10 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
                   {(rows) => (
                     <ul className="space-y-1.5">
                       {rows.map((row) => (
-                        <li key={row.skill} className="rounded-lg border border-border/60 p-2 text-xs">
+                        <li
+                          key={row.skill}
+                          className="rounded-lg border border-border/60 p-2 text-xs"
+                        >
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-medium">{row.skill}</span>
                             <VerbatimBadge
@@ -432,7 +465,9 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
                           </div>
                           {row.body !== null && (
                             <details className="mt-1">
-                              <summary className="cursor-pointer text-muted-foreground">active body</summary>
+                              <summary className="cursor-pointer text-muted-foreground">
+                                active body
+                              </summary>
                               <div className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded bg-muted/40 p-2 font-mono">
                                 {row.body}
                               </div>
@@ -458,13 +493,20 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
                     <ul className="space-y-1.5">
                       {[...rows].reverse().map((revision, index) => {
                         const activeVersion =
-                          (value.active ?? []).find((row) => row.skill === revision.name)?.version ?? null;
-                        const isActive = activeVersion !== null && activeVersion === revision.version;
+                          (value.active ?? []).find((row) => row.skill === revision.name)
+                            ?.version ?? null;
+                        const isActive =
+                          activeVersion !== null && activeVersion === revision.version;
                         const canRollback = revision.name !== null && revision.version !== null;
                         return (
-                          <li key={revision.id ?? `revision-${index}`} className="rounded-lg border border-border/60 p-2 text-xs">
+                          <li
+                            key={revision.id ?? `revision-${index}`}
+                            className="rounded-lg border border-border/60 p-2 text-xs"
+                          >
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-medium">{revision.name ?? "(skill not reported)"}</span>
+                              <span className="font-medium">
+                                {revision.name ?? "(skill not reported)"}
+                              </span>
                               <VerbatimBadge
                                 value={revision.version === null ? null : `v${revision.version}`}
                                 empty="version not reported"
@@ -500,7 +542,9 @@ export function BotLearningTab({ botId }: { botId: string | null }) {
                             </div>
                             <p className="mt-0.5 text-muted-foreground">
                               from proposal{" "}
-                              <span className="font-mono">{revision.proposal_id ?? "not reported"}</span>
+                              <span className="font-mono">
+                                {revision.proposal_id ?? "not reported"}
+                              </span>
                             </p>
                           </li>
                         );

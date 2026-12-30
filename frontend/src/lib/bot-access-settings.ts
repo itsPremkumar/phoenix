@@ -27,8 +27,8 @@
  */
 
 import { asRecord } from "./api-envelope";
-import { get, send } from "./http";
 import { looksLikeRawKey } from "./coerce";
+import { get, send } from "./http";
 
 /* ── Approval modes ─────────────────────────────────────────────────────── */
 
@@ -64,11 +64,11 @@ function isSecretField(name: string): boolean {
   return (
     n === "key" ||
     n === "auth" ||
-    /(^|_)(api_?key|secret|token|password|passwd|credential|credentials|authorization|bearer)($|_)/.test(n)
+    /(^|_)(api_?key|secret|token|password|passwd|credential|credentials|authorization|bearer)($|_)/.test(
+      n,
+    )
   );
 }
-
-
 
 /**
  * Recursively drop credential-shaped fields and raw-key-shaped strings.
@@ -232,7 +232,8 @@ export function providerSettingsDraft(settings: ProviderSettings): ProviderSetti
  */
 export function providerSettingsPayload(draft: ProviderSettingsDraft): ProviderSettingsPayload {
   const payload: ProviderSettingsPayload = {};
-  if (draft.routing !== null) payload.routing = draft.routing.map((entry) => sanitizedRecord(entry.raw));
+  if (draft.routing !== null)
+    payload.routing = draft.routing.map((entry) => sanitizedRecord(entry.raw));
   if (draft.fallbacks !== null) payload.fallbacks = [...draft.fallbacks];
   if (draft.pools !== null) payload.pools = draft.pools.map((entry) => sanitizedRecord(entry.raw));
   return payload;
@@ -342,7 +343,10 @@ function parseGuardrailValue(text: string): unknown {
   if (trimmed === "false") return false;
   if (trimmed === "null") return null;
   if (trimmed !== "" && Number.isFinite(Number(trimmed))) return Number(trimmed);
-  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
     try {
       return JSON.parse(trimmed);
     } catch {
@@ -379,9 +383,7 @@ export function safetySettingsDraft(settings: SafetySettings): SafetySettingsDra
   return {
     approval_mode: settings.approval_mode,
     guardrails:
-      settings.guardrails === null
-        ? null
-        : settings.guardrails.map((entry) => ({ ...entry })),
+      settings.guardrails === null ? null : settings.guardrails.map((entry) => ({ ...entry })),
   };
 }
 
@@ -390,7 +392,10 @@ export function guardrailsToObject(entries: readonly GuardrailEntry[]): Record<s
   for (const entry of entries) {
     const key = entry.key.trim();
     if (!key) continue;
-    out[key] = entry.text === guardrailText(entry.original) ? entry.original : parseGuardrailValue(entry.text);
+    out[key] =
+      entry.text === guardrailText(entry.original)
+        ? entry.original
+        : parseGuardrailValue(entry.text);
   }
   return out;
 }
@@ -443,6 +448,9 @@ export async function fetchBotSafetySettings(name: string): Promise<SafetySettin
   return normalizeSafetySettings(await get<unknown>(safetyPath(name)));
 }
 
-export async function saveBotSafetySettings(name: string, payload: SafetySettingsPayload): Promise<SafetySettings> {
+export async function saveBotSafetySettings(
+  name: string,
+  payload: SafetySettingsPayload,
+): Promise<SafetySettings> {
   return normalizeSafetySettings(await put<unknown>(safetyPath(name), payload));
 }

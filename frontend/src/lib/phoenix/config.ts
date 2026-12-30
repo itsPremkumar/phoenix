@@ -27,12 +27,19 @@ function readEnv(key: string): string | undefined {
  * The value is normalised to have no trailing slash so path joins stay exact.
  */
 export function phoenixBaseUrl(): string {
-  const raw = typeof window !== "undefined"
-    ? window.location.origin
-    : readEnv("PHOENIX_API_URL") || DEFAULT_PHOENIX_BASE_URL;
+  const raw =
+    typeof window !== "undefined"
+      ? window.location.origin
+      : readEnv("PHOENIX_API_URL") || DEFAULT_PHOENIX_BASE_URL;
   const url = new URL(raw);
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash
-      || url.pathname.replace(/\/+$/, "") !== "") {
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    url.pathname.replace(/\/+$/, "") !== ""
+  ) {
     throw new Error("Phoenix HTTP transport requires a credential-free HTTP(S) origin");
   }
   return url.origin;

@@ -173,7 +173,10 @@ export function botDisplayName(bot: BotRosterIdentity): string {
  * "this one is unique" - so it degrades to the plain display name rather than
  * inventing a distinction.
  */
-export function botRosterLabel(bot: BotRosterIdentity, colliding: ReadonlySet<string> | null): string {
+export function botRosterLabel(
+  bot: BotRosterIdentity,
+  colliding: ReadonlySet<string> | null,
+): string {
   const label = botDisplayName(bot);
   if (!colliding?.has(label)) return label;
   const id = (bot.name ?? "").trim();

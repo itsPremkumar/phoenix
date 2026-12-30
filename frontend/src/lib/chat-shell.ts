@@ -20,7 +20,6 @@
  * class this module exists to prevent.
  */
 
-
 import type { BotProfile } from "@/types/bots";
 import type { Thread } from "@/types/chat";
 import { DEFAULT_AGENT_NAME } from "./default-agent";
@@ -175,7 +174,10 @@ export function presenceLabel(state: PresenceState): string {
 }
 
 /** The tooltip behind a presence dot; always names what it is based on. */
-export function presenceTitle(view: PresenceView, windowSeconds: number = PRESENCE_WINDOW_SECONDS): string {
+export function presenceTitle(
+  view: PresenceView,
+  windowSeconds: number = PRESENCE_WINDOW_SECONDS,
+): string {
   if (view.state === "recent") {
     return `Working within the last ${windowSeconds} seconds, read from the Gateway's last_active. A display reading, not a health verdict.`;
   }
@@ -337,10 +339,7 @@ function withAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * anything. `null` is the shape this file already uses for "the server did not
  * say", and the renderer distinguishes it from a real error.
  */
-export function railRowFor(
-  rows: ReadonlyArray<ProjectRailRow>,
-  projectId: string,
-): ProjectRailRow {
+export function railRowFor(rows: ReadonlyArray<ProjectRailRow>, projectId: string): ProjectRailRow {
   return (
     rows.find((row) => row.projectId === projectId) ?? {
       projectId,
@@ -386,7 +385,10 @@ export interface ConversationGroups {
  * The returned `projects` list is ordered by the caller's `projects` array so
  * the rail's order is the server's order, and unknown ids are appended after.
  */
-export function groupConversations(threads: ReadonlyArray<Thread>, projects: ReadonlyArray<Project>): ConversationGroups {
+export function groupConversations(
+  threads: ReadonlyArray<Thread>,
+  projects: ReadonlyArray<Project>,
+): ConversationGroups {
   const nameById = new Map(projects.map((project) => [project.id, project.name] as const));
   const standalone: Thread[] = [];
   const byProject = new Map<string, Thread[]>();
@@ -554,7 +556,9 @@ export function contextSentence(input: {
   const who = bot
     ? `You are talking to ${bot}.`
     : `You are talking to ${DEFAULT_AGENT_NAME}, which auto-routes.`;
-  const where = project ? ` This conversation is in project ${project}.` : " This conversation is not in any project.";
+  const where = project
+    ? ` This conversation is in project ${project}.`
+    : " This conversation is not in any project.";
   const what = conversation
     ? ` You are in ${conversation}.`
     : " This is a new conversation with nothing sent yet.";
@@ -759,7 +763,9 @@ export function projectQuickActions(projectId: string | null, phase: string | nu
     {
       id: "conversations",
       label: "Read this project's conversations",
-      route: projectId ? `GET /api/projects/${encodeURIComponent(projectId)}/threads` : "GET /api/projects/{id}/threads",
+      route: projectId
+        ? `GET /api/projects/${encodeURIComponent(projectId)}/threads`
+        : "GET /api/projects/{id}/threads",
       method: "GET",
       enabled: hasProject,
       reason: hasProject ? null : noProject,
@@ -767,7 +773,9 @@ export function projectQuickActions(projectId: string | null, phase: string | nu
     {
       id: "crew",
       label: "Read the project crew",
-      route: projectId ? `GET /api/projects/${encodeURIComponent(projectId)}/crew` : "GET /api/projects/{id}/crew",
+      route: projectId
+        ? `GET /api/projects/${encodeURIComponent(projectId)}/crew`
+        : "GET /api/projects/{id}/crew",
       method: "GET",
       enabled: hasProject,
       reason: hasProject ? null : noProject,
@@ -775,7 +783,9 @@ export function projectQuickActions(projectId: string | null, phase: string | nu
     {
       id: "approvals",
       label: "Read open approvals",
-      route: projectId ? `GET /api/projects/${encodeURIComponent(projectId)}/approvals` : "GET /api/projects/{id}/approvals",
+      route: projectId
+        ? `GET /api/projects/${encodeURIComponent(projectId)}/approvals`
+        : "GET /api/projects/{id}/approvals",
       method: "GET",
       enabled: hasProject,
       reason: hasProject ? null : noProject,
@@ -783,10 +793,16 @@ export function projectQuickActions(projectId: string | null, phase: string | nu
     {
       id: "set-phase",
       label: "Record the current phase",
-      route: projectId ? `POST /api/projects/${encodeURIComponent(projectId)}/phase` : "POST /api/projects/{id}/phase",
+      route: projectId
+        ? `POST /api/projects/${encodeURIComponent(projectId)}/phase`
+        : "POST /api/projects/{id}/phase",
       method: "POST",
       enabled: hasProject && hasPhase,
-      reason: !hasProject ? noProject : !hasPhase ? "The project has no phase recorded, and the route rejects an empty one." : null,
+      reason: !hasProject
+        ? noProject
+        : !hasPhase
+          ? "The project has no phase recorded, and the route rejects an empty one."
+          : null,
     },
   ];
 }

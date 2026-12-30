@@ -14,7 +14,10 @@ export const ArrowLeftRight = () => null;
 export const AtSign = () => null;
 export const Users = () => null;
 `);
-  const source = read("../../src/lib/mention-palette.tsx").replace('from "lucide-react"', `from "${lucide}"`);
+  const source = read("../../src/lib/mention-palette.tsx").replace(
+    'from "lucide-react"',
+    `from "${lucide}"`,
+  );
   const compiled = transpile(source, { jsx: ts.JsxEmit.ReactJSX }).replace(
     'from "react/jsx-runtime"',
     `from "${jsxRuntime}"`,
@@ -35,7 +38,14 @@ export const Users = () => null;
     ...overrides,
   });
   const everyone = (resolves) =>
-    row({ id: "everyone", mode: "everyone", token: "@everyone", title: "@everyone", badge: "everyone", resolves });
+    row({
+      id: "everyone",
+      mode: "everyone",
+      token: "@everyone",
+      title: "@everyone",
+      badge: "everyone",
+      resolves,
+    });
 
   return { mentionSections, row, everyone };
 }

@@ -328,20 +328,24 @@ export function threadRunRequest(body: unknown): Record<string, unknown> {
   const source = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const payload: Record<string, unknown> = { content: extractPrompt(source) };
   if ("assistant_id" in source) {
-    payload["assistant_id"] = typeof source["assistant_id"] === "string"
-      ? source["assistant_id"].trim()
-      : source["assistant_id"];
+    payload["assistant_id"] =
+      typeof source["assistant_id"] === "string"
+        ? source["assistant_id"].trim()
+        : source["assistant_id"];
   }
-  const config = source["config"] && typeof source["config"] === "object"
-    ? source["config"] as Record<string, unknown>
-    : {};
-  const configurable = config["configurable"] && typeof config["configurable"] === "object"
-    ? config["configurable"] as Record<string, unknown>
-    : {};
+  const config =
+    source["config"] && typeof source["config"] === "object"
+      ? (source["config"] as Record<string, unknown>)
+      : {};
+  const configurable =
+    config["configurable"] && typeof config["configurable"] === "object"
+      ? (config["configurable"] as Record<string, unknown>)
+      : {};
   const selectedModel = "model" in source ? source["model"] : configurable["model_name"];
   // Nested "default" is the composer's auto-route sentinel. An explicit
   // top-level model ID still reaches the runtime's authoritative validation.
-  const autoRouted = !("model" in source) && typeof selectedModel === "string" && selectedModel.trim() === "default";
+  const autoRouted =
+    !("model" in source) && typeof selectedModel === "string" && selectedModel.trim() === "default";
   if (selectedModel !== undefined && !autoRouted) {
     payload["model"] = typeof selectedModel === "string" ? selectedModel.trim() : selectedModel;
   }
@@ -407,7 +411,9 @@ async function messagePage(context: RelayContext, backend: RelayBackend): Promis
   });
   if (!page.ok) return page;
   const body = await page.json();
-  const data = rows(body, "data", "messages").map((row, index) => toMessageRow(row, offset + index + 1));
+  const data = rows(body, "data", "messages").map((row, index) =>
+    toMessageRow(row, offset + index + 1),
+  );
   const next = Math.max(0, offset);
   return jsonResponse({
     data,
@@ -543,13 +549,12 @@ async function answerOfRun(
   runId: string,
   backend: RelayBackend,
 ): Promise<string> {
-  const response = await backend.send(
-    `/threads/${encodeURIComponent(threadId)}/messages`,
-    { method: "GET" },
-  );
+  const response = await backend.send(`/threads/${encodeURIComponent(threadId)}/messages`, {
+    method: "GET",
+  });
   if (!response.ok) return "";
   const body = await response.json();
-  const rows = Array.isArray(body) ? body : (record(body)["data"] as unknown[]) ?? [];
+  const rows = Array.isArray(body) ? body : ((record(body)["data"] as unknown[]) ?? []);
   let text = "";
   for (const row of rows) {
     const message = record(row);

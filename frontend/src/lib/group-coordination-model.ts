@@ -29,13 +29,7 @@
  */
 
 export type ActivityState =
-  | "working"
-  | "idle"
-  | "blocked"
-  | "unresponsive"
-  | "crashed"
-  | "offline"
-  | "unknown";
+  "working" | "idle" | "blocked" | "unresponsive" | "crashed" | "offline" | "unknown";
 
 export type ActivityTone = "busy" | "ok" | "warn" | "bad" | "off" | "unknown";
 
@@ -206,12 +200,18 @@ export function reclaimAffordance(
     return {
       allowed: true,
       label: "Reclaim",
-      reason: conflict.detail || `${conflict.dead_holder} is crashed, so this subject is free to take`,
+      reason:
+        conflict.detail || `${conflict.dead_holder} is crashed, so this subject is free to take`,
     };
   }
-  if (claim.state === "orphaned") return { allowed: true, label: "Reclaim", reason: "Its holder crashed" };
+  if (claim.state === "orphaned")
+    return { allowed: true, label: "Reclaim", reason: "Its holder crashed" };
   if (claim.state !== "active") {
-    return { allowed: false, label: "Reclaim", reason: `This claim is ${claim.state}, so nobody is holding it` };
+    return {
+      allowed: false,
+      label: "Reclaim",
+      reason: `This claim is ${claim.state}, so nobody is holding it`,
+    };
   }
   return {
     allowed: false,
@@ -291,7 +291,14 @@ export function failureTitle(error: unknown): string {
 // still rendered verbatim if the mirror and the server ever disagree.
 
 /** The server's own vocabulary. `create_claim` 422s on anything outside it. */
-export const ASSIGNMENT_KINDS = ["file", "dir", "symbol", "task", "artifact", "requirement"] as const;
+export const ASSIGNMENT_KINDS = [
+  "file",
+  "dir",
+  "symbol",
+  "task",
+  "artifact",
+  "requirement",
+] as const;
 
 export const ASSIGNMENT_INTENTS = ["reading", "editing", "reviewing"] as const;
 
@@ -370,11 +377,17 @@ export function assignmentProblems(draft: AssignmentDraft): AssignmentProblem[] 
   }
 
   if (!ASSIGNMENT_KINDS.includes(draft.kind as (typeof ASSIGNMENT_KINDS)[number])) {
-    problems.push({ field: "kind", problem: `"${draft.kind}" is not one of ${ASSIGNMENT_KINDS.join(", ")}` });
+    problems.push({
+      field: "kind",
+      problem: `"${draft.kind}" is not one of ${ASSIGNMENT_KINDS.join(", ")}`,
+    });
   }
 
   if (!ASSIGNMENT_INTENTS.includes(draft.intent as (typeof ASSIGNMENT_INTENTS)[number])) {
-    problems.push({ field: "intent", problem: `"${draft.intent}" is not one of ${ASSIGNMENT_INTENTS.join(", ")}` });
+    problems.push({
+      field: "intent",
+      problem: `"${draft.intent}" is not one of ${ASSIGNMENT_INTENTS.join(", ")}`,
+    });
   }
 
   const ttl = draft.ttl_seconds;
@@ -454,16 +467,25 @@ function leaseLength(claim: WorkClaim, nowSeconds: number): string {
  * non-finite expiry is "not reported" — never rendered as never-expiring,
  * which is the one reading that would leave an operator trusting a dead lease.
  */
-export function claimExpiryView(claim: WorkClaim, nowSeconds: number): { label: string; tone: BadgeTone } {
+export function claimExpiryView(
+  claim: WorkClaim,
+  nowSeconds: number,
+): { label: string; tone: BadgeTone } {
   if (typeof claim.expires_at !== "number" || !Number.isFinite(claim.expires_at)) {
     return { label: "expiry not reported", tone: "gray" };
   }
   const remaining = claim.expires_at - nowSeconds;
   if (claim.state === "expired" || remaining <= 0) {
     const over = Math.max(0, -remaining);
-    return { label: over < 1 ? "expired just now" : `expired ${durationLabel(over)} ago`, tone: "gray" };
+    return {
+      label: over < 1 ? "expired just now" : `expired ${durationLabel(over)} ago`,
+      tone: "gray",
+    };
   }
-  return { label: `expires in ${durationLabel(remaining)}`, tone: remaining <= 30 ? "amber" : "green" };
+  return {
+    label: `expires in ${durationLabel(remaining)}`,
+    tone: remaining <= 30 ? "amber" : "green",
+  };
 }
 
 /**

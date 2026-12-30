@@ -1,17 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 const chatView = [
-  readFileSync(
-    new URL("../../src/components/ChatView.tsx", import.meta.url),
-    "utf8",
-  ),
-  readFileSync(
-    new URL("../../src/components/chat/use-thread-owner.ts", import.meta.url),
-    "utf8",
-  ),
+  readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
+  readFileSync(new URL("../../src/components/chat/use-thread-owner.ts", import.meta.url), "utf8"),
 ].join("\n");
 
 test("committing a bot-scoped draft keeps its bot selected during first-turn routing", () => {

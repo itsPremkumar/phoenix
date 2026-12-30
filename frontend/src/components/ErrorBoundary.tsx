@@ -42,7 +42,11 @@ export class ErrorBoundary extends React.Component<Props, State> {
   }
 
   override componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error(`Phoenix UI error${this.props.label ? ` (${this.props.label})` : ""}:`, error, info.componentStack);
+    console.error(
+      `Phoenix UI error${this.props.label ? ` (${this.props.label})` : ""}:`,
+      error,
+      info.componentStack,
+    );
   }
 
   override render() {

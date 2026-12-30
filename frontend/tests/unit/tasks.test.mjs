@@ -19,8 +19,23 @@ test("fetchRunTasks asks for the named run and carries the projection through", 
       engines: { graph: 1, swarm: 1 },
       engine_errors: {},
       tasks: [
-        { task_id: "g-task", run_id: "run-1", engine: "graph", status: "pending", native_status: "pending", title: "Draft" },
-        { task_id: "t1", run_id: "run-1", engine: "swarm", status: "running", native_status: "running", attempt_count: 1, max_attempts: 3 },
+        {
+          task_id: "g-task",
+          run_id: "run-1",
+          engine: "graph",
+          status: "pending",
+          native_status: "pending",
+          title: "Draft",
+        },
+        {
+          task_id: "t1",
+          run_id: "run-1",
+          engine: "swarm",
+          status: "running",
+          native_status: "running",
+          attempt_count: 1,
+          max_attempts: 3,
+        },
       ],
     };
   });
@@ -28,7 +43,10 @@ test("fetchRunTasks asks for the named run and carries the projection through", 
   assert.equal(projection.run_id, "run-1");
   assert.equal(projection.count, 2);
   assert.deepEqual(projection.engines, { graph: 1, swarm: 1 });
-  assert.deepEqual(projection.tasks.map((t) => t.engine), ["graph", "swarm"]);
+  assert.deepEqual(
+    projection.tasks.map((t) => t.engine),
+    ["graph", "swarm"],
+  );
   assert.equal(projection.tasks[1].attempt_count, 1);
 });
 
@@ -75,5 +93,9 @@ test("a non-count engine entry is dropped; a non-string reason is dropped", () =
     "run-1",
   );
   assert.deepEqual(projection.engines, { graph: 1, worse: 7 }, "counts stay, non-numbers do not");
-  assert.deepEqual(projection.engine_errors, { graph: "boom" }, "a non-string reason never becomes prose");
+  assert.deepEqual(
+    projection.engine_errors,
+    { graph: "boom" },
+    "a non-string reason never becomes prose",
+  );
 });

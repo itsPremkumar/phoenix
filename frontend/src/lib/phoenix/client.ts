@@ -7,10 +7,11 @@
  * `rules.ts` / `transform.ts`, and translates the chat stream. Nothing here
  * invents data; it is the same code path, just invoked from the client.
  */
-import { relay } from "./proxy";
+
 import { apiUrl, GATEWAY_BASE } from "../api-client";
 import { debugLog } from "../debug-log";
 import { REQUEST_ID_FALLBACK_HEADER, REQUEST_ID_HEADER } from "./http-headers";
+import { relay } from "./proxy";
 
 /** The only shape an API failure summary may carry into the debug log. */
 interface ApiFailureSummary {
@@ -32,7 +33,8 @@ function isLocalAbort(error: unknown, signal?: AbortSignal | null): boolean {
 
 function requestIdFromHeaders(response: Response): string | undefined {
   try {
-    const value = response.headers.get(REQUEST_ID_HEADER) ?? response.headers.get(REQUEST_ID_FALLBACK_HEADER);
+    const value =
+      response.headers.get(REQUEST_ID_HEADER) ?? response.headers.get(REQUEST_ID_FALLBACK_HEADER);
     const trimmed = value?.trim();
     return trimmed ? trimmed : undefined;
   } catch {
@@ -49,8 +51,9 @@ function requestIdFromEnvelope(value: unknown): string | undefined {
   // that single field is read; the rest of the body is never logged.
   const nested = record["error"];
   if (nested && typeof nested === "object") {
-    const inner = (nested as Record<string, unknown>)["request_id"]
-      ?? (nested as Record<string, unknown>)["requestId"];
+    const inner =
+      (nested as Record<string, unknown>)["request_id"] ??
+      (nested as Record<string, unknown>)["requestId"];
     if (typeof inner === "string" && inner.trim()) return inner.trim();
   }
   return undefined;

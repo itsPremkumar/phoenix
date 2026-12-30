@@ -64,15 +64,11 @@ export type SourceTone = "gray" | "blue" | "green" | "amber" | undefined;
  * never snapped to `builtin`, because "a source string from a newer Gateway
  * that happens to sort first" is not the same claim as "shipped with Phoenix".
  */
-const SOURCE_META: Record<
-  string,
-  { label: string; tone: SourceTone; blurb: string }
-> = {
+const SOURCE_META: Record<string, { label: string; tone: SourceTone; blurb: string }> = {
   builtin: {
     label: "built in",
     tone: "gray",
-    blurb:
-      "Ships with Phoenix. Edited through config.yaml or the registry API, not from here.",
+    blurb: "Ships with Phoenix. Edited through config.yaml or the registry API, not from here.",
   },
   config: {
     label: "config.yaml",
@@ -107,7 +103,7 @@ export function sourceMeta(source: string): {
 }
 
 export function isKnownSource(source: string): boolean {
-  return  Object.hasOwn(SOURCE_META, source);
+  return Object.hasOwn(SOURCE_META, source);
 }
 
 /** What the panel calls this definition, and where that name came from. */
@@ -339,14 +335,11 @@ export function catalogCounts(defs: SubagentDef[]): {
 }
 
 /** The headline sentence, which must disclose unknown rather than hide it. */
-export function countsSentence(
-  counts: ReturnType<typeof catalogCounts>,
-): string {
+export function countsSentence(counts: ReturnType<typeof catalogCounts>): string {
   if (counts.total === 0) return "The server reported no subagent definitions.";
   const parts = [`${counts.enabled} of ${counts.total} enabled`];
   if (counts.disabled) parts.push(`${counts.disabled} disabled`);
-  if (counts.unknown)
-    parts.push(`${counts.unknown} not reporting an enabled flag`);
+  if (counts.unknown) parts.push(`${counts.unknown} not reporting an enabled flag`);
   return parts.join(" | ");
 }
 

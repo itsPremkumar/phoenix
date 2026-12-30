@@ -375,7 +375,7 @@ test("an opened project leads with its staff list and can be renamed", () => {
   assert.match(save, /instructions: editing\.instructions/);
   // A blank name would silently rename the project to nothing, so it is refused
   // locally rather than discovered as a 422.
-  assert.match(save, /disabled=\{!editing\.name\.trim\(\)/);
+  assert.match(save, /disabled=\{\s*!editing\.name\.trim\(\)/);
   // The editor is reachable straight from the card, not only once expanded.
   assert.match(
     detail,

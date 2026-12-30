@@ -1,5 +1,15 @@
 "use client";
 
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  CircleDot,
+  Clock,
+  Network,
+  RefreshCw,
+  Search,
+  Wrench,
+} from "lucide-react";
 // External Alpha — read every cross-installation conversation.
 //
 // This is the transcript/forensics companion to the "Alpha Network" tab. Alpha
@@ -23,22 +33,9 @@
 //  5. A failed request is never an empty list.
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useAsyncRead } from "@/lib/use-async-read";
-import {
-  AlertTriangle,
-  ArrowDownToLine,
-  CircleDot,
-  Clock,
-  Network,
-  RefreshCw,
-  Search,
-  Wrench,
-} from "lucide-react";
-import { Badge, Btn, EmptyState, ErrorBox, Notice, SkeletonList, inputCls } from "@/components/ui";
 import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
 import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
-import { followVisibility, pollWhileVisible } from "@/lib/visibility";
-import { OBJECT_URL_REVOKE_MS } from "@/lib/timings";
+import { Badge, Btn, EmptyState, ErrorBox, inputCls, Notice, SkeletonList } from "@/components/ui";
 import {
   exportTranscript,
   getTranscript,
@@ -47,9 +44,8 @@ import {
   getTurnTrace,
   listPeerEvents,
   listTranscripts,
-  searchTranscripts,
-  transcriptRoleLabel,
   type PeerEvent,
+  searchTranscripts,
   type Transcript,
   type TranscriptAnalytics,
   type TranscriptEntry,
@@ -57,15 +53,19 @@ import {
   type TranscriptSearchResult,
   type TranscriptTurn,
   type TurnTrace,
+  transcriptRoleLabel,
 } from "@/lib/external-alpha";
-import { PhoenixLinkPanel } from "./PhoenixLinkPanel";
+import { errMsg } from "@/lib/http";
 import {
   getPhoenixLinkIdentity,
   getPhoenixLinkIdentityFailure,
   subscribePhoenixLinkIdentityFailure,
 } from "@/lib/phoenix-link";
-import { errMsg } from "@/lib/http";
 import { clockTime, hasTime } from "@/lib/time";
+import { OBJECT_URL_REVOKE_MS } from "@/lib/timings";
+import { useAsyncRead } from "@/lib/use-async-read";
+import { followVisibility, pollWhileVisible } from "@/lib/visibility";
+import { PhoenixLinkPanel } from "./PhoenixLinkPanel";
 
 type SubTab = "overview" | "conversations" | "search" | "timeline" | "forensics";
 
@@ -87,8 +87,10 @@ function tabLabel(id: SubTab): string {
 }
 
 function tone(value: string | null): "green" | "amber" | "red" | "gray" | "blue" {
-  if (value === "delivered" || value === "read" || value === "success" || value === "paired") return "green";
-  if (value === "failed" || value === "error" || value === "blocked" || value === "interrupted") return "red";
+  if (value === "delivered" || value === "read" || value === "success" || value === "paired")
+    return "green";
+  if (value === "failed" || value === "error" || value === "blocked" || value === "interrupted")
+    return "red";
   if (value === "queued" || value === "pending" || value === "running") return "amber";
   if (value === "delivering" || value === "peer_message") return "blue";
   return "gray";
@@ -112,7 +114,15 @@ function conversationTitle(transcript: Transcript, conversationId: string): stri
 }
 
 /** One labelled metric tile. The optional child is the honesty note. */
-function Metric({ label, value, children }: { label: string; value: React.ReactNode; children?: React.ReactNode }) {
+function Metric({
+  label,
+  value,
+  children,
+}: {
+  label: string;
+  value: React.ReactNode;
+  children?: React.ReactNode;
+}) {
   return (
     <div className="rounded-xl border border-border/60 bg-card/40 px-3 py-2">
       <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>
@@ -134,12 +144,21 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
       data-side={entry.side}
     >
       <div className="flex items-center gap-2 flex-wrap mb-1">
-        <Badge tone={isPeer ? "blue" : "green"} title={isPeer ? "Authored at the remote Phoenix installation" : "Produced by this installation's Agent"}>
+        <Badge
+          tone={isPeer ? "blue" : "green"}
+          title={
+            isPeer
+              ? "Authored at the remote Phoenix installation"
+              : "Produced by this installation's Agent"
+          }
+        >
           {transcriptRoleLabel(entry.role)}
         </Badge>
         <Badge tone="gray">{entry.kind}</Badge>
         {entry.status && <Badge tone={tone(entry.status)}>{entry.status}</Badge>}
-        {entry.sender_id && <span className="text-xs text-muted-foreground font-mono">{entry.sender_id}</span>}
+        {entry.sender_id && (
+          <span className="text-xs text-muted-foreground font-mono">{entry.sender_id}</span>
+        )}
         {hasTime(entry.created_at) && (
           <span className="text-xs text-muted-foreground ml-auto">
             <Clock className="size-2.5 inline" /> {clockTime(entry.created_at)}
@@ -148,7 +167,9 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
       </div>
 
       {entry.text ? (
-        <div className="text-[12px] leading-relaxed whitespace-pre-wrap break-words">{entry.text}</div>
+        <div className="text-[12px] leading-relaxed whitespace-pre-wrap break-words">
+          {entry.text}
+        </div>
       ) : (
         <div className="text-xs text-muted-foreground italic">No text on this entry.</div>
       )}
@@ -157,7 +178,10 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
       {entry.tool_calls && entry.tool_calls.length > 0 && (
         <div className="mt-1.5 space-y-1">
           {entry.tool_calls.map((call) => (
-            <div key={call.id ?? call.name ?? "tool"} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <div
+              key={call.id ?? call.name ?? "tool"}
+              className="flex items-center gap-1.5 text-xs text-muted-foreground"
+            >
               <Wrench className="size-2.5" />
               <span className="font-mono">{call.name ?? "tool"}</span>
               {call.status && <Badge tone={tone(call.status)}>{call.status}</Badge>}
@@ -174,7 +198,11 @@ function TranscriptRow({ entry }: { entry: TranscriptEntry }) {
       {entry.deliveries.length > 0 && (
         <div className="mt-1.5 flex flex-wrap gap-1">
           {entry.deliveries.map((delivery) => (
-            <Badge key={delivery.recipient_id ?? "recipient"} tone={tone(delivery.status)} title={delivery.error ?? undefined}>
+            <Badge
+              key={delivery.recipient_id ?? "recipient"}
+              tone={tone(delivery.status)}
+              title={delivery.error ?? undefined}
+            >
               {delivery.recipient_id ?? "recipient"}: {delivery.status ?? "not reported"}
             </Badge>
           ))}
@@ -203,9 +231,10 @@ function useTurnRead<T>(read: () => Promise<T>) {
     result.read.state === "ok"
       ? result.read.value
       : result.read.state === "error"
-        ? result.read.previous ?? null
+        ? (result.read.previous ?? null)
         : null;
-  const loading = result.read.state === "loading" || (result.read.state === "ok" && result.read.stale === true);
+  const loading =
+    result.read.state === "loading" || (result.read.state === "ok" && result.read.stale === true);
   const error = result.read.state === "error" ? result.read.reason : null;
   return { data, loading, error, load: result.reload };
 }
@@ -229,8 +258,14 @@ function TurnForensics({ conversationId, runId }: { conversationId: string; runI
                 fields it really carries are shown; nothing is summed here. */}
             <div className="grid gap-2 md:grid-cols-3">
               <Metric label="Messages" value={turn.count} />
-              <Metric label="Conversation" value={<span className="text-xs font-mono">{turn.conversation_id}</span>} />
-              <Metric label="Run" value={<span className="text-xs font-mono">{turn.run_id}</span>} />
+              <Metric
+                label="Conversation"
+                value={<span className="text-xs font-mono">{turn.conversation_id}</span>}
+              />
+              <Metric
+                label="Run"
+                value={<span className="text-xs font-mono">{turn.run_id}</span>}
+              />
             </div>
           </div>
 
@@ -313,14 +348,25 @@ function TracePanel({ conversationId, runId }: { conversationId: string; runId: 
           ) : (
             <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
               {data.trace.map((event) => (
-                <div key={String(event.event_id ?? event.seq ?? JSON.stringify(event))} className="rounded-lg border border-border/60 bg-card/30 px-2 py-1.5">
+                <div
+                  key={String(event.event_id ?? event.seq ?? JSON.stringify(event))}
+                  className="rounded-lg border border-border/60 bg-card/30 px-2 py-1.5"
+                >
                   <div className="flex items-center gap-2 flex-wrap text-xs">
                     <Badge tone="gray">{event.kind ?? "kind not reported"}</Badge>
-                    {event.seq != null && <span className="text-muted-foreground ml-auto">#{event.seq}</span>}
-                    {event.at && <span className="text-muted-foreground">{clockTime(event.at) ?? event.at}</span>}
+                    {event.seq != null && (
+                      <span className="text-muted-foreground ml-auto">#{event.seq}</span>
+                    )}
+                    {event.at && (
+                      <span className="text-muted-foreground">
+                        {clockTime(event.at) ?? event.at}
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs font-mono text-muted-foreground mt-0.5 break-words">
-                    {Object.keys(event.body).length === 0 ? "no payload" : JSON.stringify(event.body)}
+                    {Object.keys(event.body).length === 0
+                      ? "no payload"
+                      : JSON.stringify(event.body)}
                   </div>
                 </div>
               ))}
@@ -409,13 +455,19 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
     }
   }, []);
 
-  useEffect(() =>
-    pollWhileVisible(
-      () => { void refresh(); },
-      () => { void refresh(true); },
-      10000,
-    ),
-  [refresh]);
+  useEffect(
+    () =>
+      pollWhileVisible(
+        () => {
+          void refresh();
+        },
+        () => {
+          void refresh(true);
+        },
+        10000,
+      ),
+    [refresh],
+  );
 
   // Analytics is loaded lazily on first use of the Overview tab, so opening the
   // tab does not pay for counts nobody is looking at. A retry clears the error,
@@ -495,7 +547,9 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
     // while the document is hidden and catches up when it is shown again.
     return followVisibility(
       () => window.setInterval(() => void refreshEvents(), 10000),
-      () => { void refreshEvents(); },
+      () => {
+        void refreshEvents();
+      },
     );
   }, [live, refreshEvents, tab]);
 
@@ -513,7 +567,9 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
   const replyRuns = useMemo(
     () =>
       transcript
-        ? transcript.entries.flatMap((entry) => (entry.role === "local_reply" && entry.run_id ? [entry.run_id] : []))
+        ? transcript.entries.flatMap((entry) =>
+            entry.role === "local_reply" && entry.run_id ? [entry.run_id] : [],
+          )
         : [],
     [transcript],
   );
@@ -562,13 +618,23 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
           description="Every conversation this Phoenix exchanged with another Phoenix installation, with the local reply to each remote message."
           actions={
             <>
-              <Btn variant="ghost" onClick={() => void refresh()} disabled={refreshing} title="Re-read from the Gateway">
+              <Btn
+                variant="ghost"
+                onClick={() => void refresh()}
+                disabled={refreshing}
+                title="Re-read from the Gateway"
+              >
                 <RefreshCw className="size-3.5" /> Refresh
               </Btn>
               {/* Guarded: exporting with no conversation selected would request an
                   empty id and surface a meaningless 404. */}
               {selectedId && (
-                <Btn variant="ghost" onClick={() => void exportSelected()} disabled={exporting} title="Download the full transcript as JSON">
+                <Btn
+                  variant="ghost"
+                  onClick={() => void exportSelected()}
+                  disabled={exporting}
+                  title="Download the full transcript as JSON"
+                >
                   <ArrowDownToLine className="size-3.5" /> Export
                 </Btn>
               )}
@@ -588,8 +654,15 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
         />
 
         {notice && <Notice message={notice} />}
-        {indexError && <ErrorBox message={`External Phoenix: ${indexError}`} onRetry={() => void refresh()} />}
-        {exportError && <ErrorBox message={`Export failed: ${exportError}`} onRetry={() => void exportSelected()} />}
+        {indexError && (
+          <ErrorBox message={`External Phoenix: ${indexError}`} onRetry={() => void refresh()} />
+        )}
+        {exportError && (
+          <ErrorBox
+            message={`Export failed: ${exportError}`}
+            onRetry={() => void exportSelected()}
+          />
+        )}
         {linkIdentityFailure && (
           <ErrorBox
             message={`Phoenix Link identity: ${linkIdentityFailure}`}
@@ -624,18 +697,29 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                       <div className="grid gap-2 md:grid-cols-4">
                         <Metric label="Messages stored" value={analytics.totals.messages ?? "—"}>
                           {analytics.totals.messages === undefined && (
-                            <div className="text-xs text-muted-foreground">not reported by server</div>
+                            <div className="text-xs text-muted-foreground">
+                              not reported by server
+                            </div>
                           )}
                         </Metric>
                         <Metric label="Conversations" value={analytics.conversations} />
                         <Metric label="Peers known" value={analytics.totals.peers ?? "—"}>
                           {analytics.totals.peers == null && (
-                            <div className="text-xs text-muted-foreground">not reported by server</div>
+                            <div className="text-xs text-muted-foreground">
+                              not reported by server
+                            </div>
                           )}
                         </Metric>
-                        <Metric label="History retained" value={analytics.retention_days === null ? "—" : `${analytics.retention_days}d`}>
+                        <Metric
+                          label="History retained"
+                          value={
+                            analytics.retention_days === null ? "—" : `${analytics.retention_days}d`
+                          }
+                        >
                           {analytics.retention_days === null && (
-                            <div className="text-xs text-muted-foreground">retention not reported</div>
+                            <div className="text-xs text-muted-foreground">
+                              retention not reported
+                            </div>
                           )}
                         </Metric>
                       </div>
@@ -696,7 +780,10 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
             </SettingsCard>
 
             {(searching || searchError || searchResults) && (
-              <SettingsCard title="Results" description="Matching messages as the search route returns them.">
+              <SettingsCard
+                title="Results"
+                description="Matching messages as the search route returns them."
+              >
                 <div className="py-3">
                   <StateBoundary
                     loading={searching && searchResults === null}
@@ -706,7 +793,11 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                     emptyState={
                       searchResults && searchResults.count === 0 ? (
                         <EmptyState
-                          title={searchResults.empty_query ? "Type something to search" : "No messages matched"}
+                          title={
+                            searchResults.empty_query
+                              ? "Type something to search"
+                              : "No messages matched"
+                          }
                           hint="A miss is not proof the message was never sent. Retention prunes delivered history after the reported window."
                         />
                       ) : null
@@ -722,7 +813,8 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                             a capped window is not the whole history. */}
                         {searchResults.scan && (
                           <p className="text-xs text-muted-foreground">
-                            Search is bounded: {searchResults.scan}. A miss is not proof the message was never sent.
+                            Search is bounded: {searchResults.scan}. A miss is not proof the message
+                            was never sent.
                           </p>
                         )}
                         <div className="space-y-1.5 max-h-[30rem] overflow-y-auto pr-1">
@@ -738,10 +830,14 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                                   {hit.conversation_id ?? "conversation not reported"}
                                 </span>
                                 {hit.created_at && (
-                                  <span className="text-muted-foreground ml-auto">{clockTime(hit.created_at)}</span>
+                                  <span className="text-muted-foreground ml-auto">
+                                    {clockTime(hit.created_at)}
+                                  </span>
                                 )}
                               </div>
-                              <div className="whitespace-pre-wrap break-words">{hit.text ?? "No text on this hit."}</div>
+                              <div className="whitespace-pre-wrap break-words">
+                                {hit.text ?? "No text on this hit."}
+                              </div>
                               <div className="mt-0.5 font-mono text-muted-foreground">
                                 {hit.message_id ?? "message id not reported"}
                               </div>
@@ -782,14 +878,19 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                     empty={indexError === null && filtered.length === 0}
                     emptyState={
                       <EmptyState
-                        title={index.length === 0 ? "No cross-installation conversations" : "No conversations match that search"}
+                        title={
+                          index.length === 0
+                            ? "No cross-installation conversations"
+                            : "No conversations match that search"
+                        }
                         hint="This is not proof that no peer is reachable. Pair an installation in the Phoenix Network tab, then send a message."
                       />
                     }
                     skeleton={
                       <div className="space-y-2">
                         <p className="text-xs text-muted-foreground">
-                          Reading cross-installation conversations between this Phoenix and other Phoenix installations.
+                          Reading cross-installation conversations between this Phoenix and other
+                          Phoenix installations.
                         </p>
                         <SkeletonList rows={5} />
                       </div>
@@ -802,19 +903,28 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                           type="button"
                           onClick={() => setSelectedId(entry.conversation_id)}
                           className={`w-full text-left rounded-xl border px-3 py-2 ${
-                            selectedId === entry.conversation_id ? "border-primary/50 bg-card/60" : "border-border/60 bg-card/30"
+                            selectedId === entry.conversation_id
+                              ? "border-primary/50 bg-card/60"
+                              : "border-border/60 bg-card/30"
                           }`}
                         >
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-[12px] font-semibold font-mono">{entry.conversation_id}</span>
+                            <span className="text-[12px] font-semibold font-mono">
+                              {entry.conversation_id}
+                            </span>
                             {entry.state && <Badge tone={tone(entry.state)}>{entry.state}</Badge>}
                           </div>
                           <div className="text-xs text-muted-foreground mt-1 flex items-center gap-2 flex-wrap">
                             <span className="font-mono">{peerLabel(entry.peer_id)}</span>
                             <span>
-                              · {entry.messages === null ? "message count not reported" : `${entry.messages} messages`}
+                              ·{" "}
+                              {entry.messages === null
+                                ? "message count not reported"
+                                : `${entry.messages} messages`}
                             </span>
-                            {entry.updated_at && <span>· updated {clockTime(entry.updated_at)}</span>}
+                            {entry.updated_at && (
+                              <span>· updated {clockTime(entry.updated_at)}</span>
+                            )}
                           </div>
                         </button>
                       ))}
@@ -829,12 +939,17 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
               >
                 <div className="space-y-2 py-3">
                   {!selectedId ? (
-                    <EmptyState title="Select a conversation" hint="Its full cross-installation transcript appears here, newest last." />
+                    <EmptyState
+                      title="Select a conversation"
+                      hint="Its full cross-installation transcript appears here, newest last."
+                    />
                   ) : (
                     <>
                       {transcript && (
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[12px] font-semibold">{conversationTitle(transcript, selectedId)}</span>
+                          <span className="text-[12px] font-semibold">
+                            {conversationTitle(transcript, selectedId)}
+                          </span>
                           <Badge tone="blue">{peerLabel(transcript.peer_id)}</Badge>
                           <Badge tone="gray">{transcript.count} messages</Badge>
                         </div>
@@ -878,22 +993,31 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
             >
               <div className="space-y-2 py-3">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Btn variant={live ? "primary" : "ghost"} onClick={() => setLive((previous) => !previous)}>
-                    <CircleDot className="size-3.5" /> {live ? "Auto-refresh — stop" : "Auto-refresh"}
+                  <Btn
+                    variant={live ? "primary" : "ghost"}
+                    onClick={() => setLive((previous) => !previous)}
+                  >
+                    <CircleDot className="size-3.5" />{" "}
+                    {live ? "Auto-refresh — stop" : "Auto-refresh"}
                   </Btn>
                   <Badge tone={live ? "green" : "gray"}>
                     {live ? "Re-reading every 10s" : "Snapshot only"}
                   </Badge>
                   <Badge tone="gray">{events.length} events</Badge>
                   {eventsReadAt && (
-                    <span className="text-xs text-muted-foreground">read {clockTime(eventsReadAt)}</span>
+                    <span className="text-xs text-muted-foreground">
+                      read {clockTime(eventsReadAt)}
+                    </span>
                   )}
                   <Btn variant="ghost" onClick={() => void refreshEvents()}>
                     <RefreshCw className="size-3.5" /> Re-read
                   </Btn>
                 </div>
                 {eventsError && (
-                  <ErrorBox message={`Peer events: ${eventsError}`} onRetry={() => void refreshEvents()} />
+                  <ErrorBox
+                    message={`Peer events: ${eventsError}`}
+                    onRetry={() => void refreshEvents()}
+                  />
                 )}
                 <StateBoundary
                   empty={events.length === 0}
@@ -909,16 +1033,25 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                       .slice()
                       .reverse()
                       .map((event) => (
-                        <div key={event.id ?? JSON.stringify(event)} className="rounded-xl border border-border/60 bg-card/30 px-3 py-1.5">
+                        <div
+                          key={event.id ?? JSON.stringify(event)}
+                          className="rounded-xl border border-border/60 bg-card/30 px-3 py-1.5"
+                        >
                           <div className="flex items-center gap-2 flex-wrap text-xs">
                             <Badge tone="blue">{event.state ?? "state not reported"}</Badge>
-                            {event.id && <span className="font-mono text-muted-foreground">{event.id}</span>}
+                            {event.id && (
+                              <span className="font-mono text-muted-foreground">{event.id}</span>
+                            )}
                             {event.updated_at && (
-                              <span className="text-muted-foreground ml-auto">{clockTime(event.updated_at)}</span>
+                              <span className="text-muted-foreground ml-auto">
+                                {clockTime(event.updated_at)}
+                              </span>
                             )}
                           </div>
                           <div className="text-xs font-mono mt-0.5 break-words text-muted-foreground">
-                            {Object.keys(event.body).length === 0 ? "no payload" : JSON.stringify(event.body)}
+                            {Object.keys(event.body).length === 0
+                              ? "no payload"
+                              : JSON.stringify(event.body)}
                           </div>
                         </div>
                       ))}
@@ -937,7 +1070,10 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
             >
               <div className="space-y-3 py-3">
                 {!selectedId ? (
-                  <EmptyState title="Select a conversation first" hint="Forensics shows one local Agent turn in full: events, tool calls, tokens and errors." />
+                  <EmptyState
+                    title="Select a conversation first"
+                    hint="Forensics shows one local Agent turn in full: events, tool calls, tokens and errors."
+                  />
                 ) : replyRuns.length === 0 ? (
                   <EmptyState
                     title="No local Agent turns in this conversation"
@@ -947,7 +1083,9 @@ export function ExternalAlphaSection({ chatOnly = false }: { chatOnly?: boolean 
                   <>
                     <div className="flex items-center gap-2 flex-wrap">
                       <Network className="size-3.5 text-muted-foreground" />
-                      <span className="text-xs font-semibold">Local turns ({replyRuns.length})</span>
+                      <span className="text-xs font-semibold">
+                        Local turns ({replyRuns.length})
+                      </span>
                     </div>
                     {replyRuns.map((runId) => (
                       <div key={runId} className="space-y-2 rounded-xl border border-border/60 p-3">

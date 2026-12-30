@@ -10,9 +10,9 @@
  * node --test tests/unit/war-room-lifecycle.test.mjs
  */
 
-import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { test } from "node:test";
 
 import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs";
 
@@ -64,7 +64,11 @@ test("contribution problems mirror the server's bounds", () => {
     /body/i,
   );
   assert.match(
-    client.contributionProblems({ author: "a", stance: "supports", body: "x".repeat(32 * 1024 + 1) })[0],
+    client.contributionProblems({
+      author: "a",
+      stance: "supports",
+      body: "x".repeat(32 * 1024 + 1),
+    })[0],
     /32 KiB/,
   );
   // The server counts bytes, not characters: 200 multibyte characters exceed
@@ -159,7 +163,10 @@ test("a round badge reports no per-round status instead of stamping the room's s
   }));
   const run = await client.fetchWarRoom("room-1");
   assert.equal(run.status, "succeeded", "the room's own state stays on the run header");
-  assert.deepEqual(run.stages.map((stage) => stage.name), ["round_1", "round_2"]);
+  assert.deepEqual(
+    run.stages.map((stage) => stage.name),
+    ["round_1", "round_2"],
+  );
   for (const stage of run.stages) {
     assert.equal(stage.status, "not reported", "no per-round verdict exists on the wire");
   }

@@ -193,7 +193,13 @@ const ROOM = {
 };
 
 test("normalizeGroups keeps origins verbatim so an inherited member is not read as a direct one", () => {
-  const g = normalizeGroups({ bot: "tester", rooms: [ROOM], unreadable: [], rooms_checked: 3, note: "n" });
+  const g = normalizeGroups({
+    bot: "tester",
+    rooms: [ROOM],
+    unreadable: [],
+    rooms_checked: 3,
+    note: "n",
+  });
   assert.deepEqual(g.rooms[0].origins, ["inherited"]);
   assert.equal(g.rooms[0].effective, true);
   assert.equal(g.rooms[0].direct_count, 1);
@@ -302,7 +308,11 @@ test("normalizeCompanies keeps a terminated employment instead of dropping it", 
     note: "n",
   });
   assert.equal(c.companies.length, 1);
-  assert.equal(c.companies[0].employment.status, "terminated", "'no longer works here' is not 'never worked here'");
+  assert.equal(
+    c.companies[0].employment.status,
+    "terminated",
+    "'no longer works here' is not 'never worked here'",
+  );
   assert.equal(c.companies[0].role.name, "Engineer");
   assert.equal(c.companies[0].unit, null, "a dangling unit id stays null, never a stub");
   assert.equal(c.companies_checked, 2);
@@ -317,7 +327,9 @@ test("normalizeCompanies keeps an unread employment list as null, not []", () =>
 
 test("normalizeCompanies preserves an unrecognised company state verbatim", () => {
   const c = normalizeCompanies({
-    companies: [{ company_id: "c1", name: "Acme", archetype: "", state: "winding-down", employment: {} }],
+    companies: [
+      { company_id: "c1", name: "Acme", archetype: "", state: "winding-down", employment: {} },
+    ],
   });
   assert.equal(c.companies[0].state, "winding-down");
 });
@@ -371,11 +383,21 @@ test("kanbanTasksFor refuses to match everything for a blank bot name", () => {
 test("workRunsForBot returns nothing when the run store could not be read at all", () => {
   // `reported: false` is the Gateway's own refusal. Rendering its (absent)
   // runs as "idle" would be the exact inversion this page exists to stop.
-  assert.deepEqual(workRunsForBot({ reported: false, reason: "no run store", active_runs_by_bot: { tester: [{}] } }, "tester"), []);
+  assert.deepEqual(
+    workRunsForBot(
+      { reported: false, reason: "no run store", active_runs_by_bot: { tester: [{}] } },
+      "tester",
+    ),
+    [],
+  );
 });
 
 test("workRunsForBot delegates for a readable report", () => {
-  const report = { reported: true, reason: null, active_runs_by_bot: { tester: [{ run_id: "r1" }] } };
+  const report = {
+    reported: true,
+    reason: null,
+    active_runs_by_bot: { tester: [{ run_id: "r1" }] },
+  };
   assert.equal(workRunsForBot(report, "tester").length, 1);
 });
 
@@ -427,7 +449,11 @@ test("normalizePerformance keeps the unmeasured zero accompanied by the route's 
     failed_runs: 0,
     avg_duration_seconds: 0,
   });
-  assert.equal(p.reputation_score, null, "an unmeasured score is null, never 0 or a flattering 1.0");
+  assert.equal(
+    p.reputation_score,
+    null,
+    "an unmeasured score is null, never 0 or a flattering 1.0",
+  );
   assert.equal(p.success_rate_percent, null);
   assert.equal(p.total_runs, 0, "a measured zero is a real answer");
   assert.equal(p.basis, "no recorded runs - unverified");
@@ -466,16 +492,39 @@ const CHART = {
           department: "engineering",
           status: "active",
           reputation_score: 0.4,
-          subordinates: [{ name: "junior-qa", display_name: "J", role: "QA", department: "engineering" }],
+          subordinates: [
+            { name: "junior-qa", display_name: "J", role: "QA", department: "engineering" },
+          ],
         },
       ],
     },
   ],
   graph: {
     nodes: [
-      { id: "ceo", label: "Boss", role: "CEO", department: "executive", avatar: null, status: "active" },
-      { id: "tester", label: "Tester", role: "QA", department: "engineering", avatar: null, status: "active" },
-      { id: "junior-qa", label: "J", role: "QA", department: "engineering", avatar: null, status: "active" },
+      {
+        id: "ceo",
+        label: "Boss",
+        role: "CEO",
+        department: "executive",
+        avatar: null,
+        status: "active",
+      },
+      {
+        id: "tester",
+        label: "Tester",
+        role: "QA",
+        department: "engineering",
+        avatar: null,
+        status: "active",
+      },
+      {
+        id: "junior-qa",
+        label: "J",
+        role: "QA",
+        department: "engineering",
+        avatar: null,
+        status: "active",
+      },
     ],
     edges: [{ from: "ceo", to: "tester", relation: "reports_to" }],
   },
@@ -514,10 +563,7 @@ test("normalizeOrgPosition distinguishes 'no subordinates' from 'not reported'",
   );
   assert.deepEqual(empty.direct_reports, []);
 
-  const noTree = normalizeOrgPosition(
-    { graph: CHART.graph, total_bots: 3 },
-    "tester",
-  );
+  const noTree = normalizeOrgPosition({ graph: CHART.graph, total_bots: 3 }, "tester");
   assert.equal(noTree.direct_reports, null);
   assert.equal(noTree.is_root, null, "a bot the tree omits is neither a root nor a subordinate");
 });

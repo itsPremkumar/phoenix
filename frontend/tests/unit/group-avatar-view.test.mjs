@@ -5,8 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 // The Messages workspace is a shell plus its panel modules; these pins span
 // them, so they read the whole workspace.
@@ -59,10 +58,18 @@ test("every member list in the details pane passes it on", () => {
   // Direct presence rows and the shared membership-presence row cover the
   // direct, inherited and rule-matched lists without three copied call sites.
   const rows = messages.match(/<MemberRow[\s\S]*?\/>/g) ?? [];
-  assert.equal(rows.length, 2, `expected the direct row and shared membership row, found ${rows.length}`);
+  assert.equal(
+    rows.length,
+    2,
+    `expected the direct row and shared membership row, found ${rows.length}`,
+  );
   for (const row of rows) assert.match(row, /avatars=\{props\.avatars\}/);
   const sharedRows = messages.match(/<MembershipPresenceRow[\s\S]*?\/>/g) ?? [];
-  assert.equal(sharedRows.length, 2, `inherited and rule-matched lists share the same row, found ${sharedRows.length}`);
+  assert.equal(
+    sharedRows.length,
+    2,
+    `inherited and rule-matched lists share the same row, found ${sharedRows.length}`,
+  );
   for (const row of sharedRows) assert.match(row, /avatars=\{props\.avatars\}/);
 });
 

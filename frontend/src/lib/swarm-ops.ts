@@ -26,12 +26,7 @@ export interface SwarmStepResult {
 
 /** `POST /swarms/{id}/step` — one supervisor tick. */
 export async function stepSwarm(swarmId: string): Promise<SwarmStepResult> {
-  return send<SwarmStepResult>(
-    `/swarms/${encodeURIComponent(swarmId)}/step`,
-    "POST",
-    {},
-    120000,
-  );
+  return send<SwarmStepResult>(`/swarms/${encodeURIComponent(swarmId)}/step`, "POST", {}, 120000);
 }
 
 /** `POST /swarms/supervise` — one bounded sweep over every running swarm. */
@@ -73,11 +68,10 @@ export async function evaluateSwarmConsensus(
   votes: ConsensusVoteInput[],
   policy?: ConsensusPolicyInput,
 ): Promise<SwarmConsensusResult> {
-  return send<SwarmConsensusResult>(
-    `/swarms/${encodeURIComponent(swarmId)}/consensus`,
-    "POST",
-    { votes, policy: policy ?? null },
-  );
+  return send<SwarmConsensusResult>(`/swarms/${encodeURIComponent(swarmId)}/consensus`, "POST", {
+    votes,
+    policy: policy ?? null,
+  });
 }
 
 // ── Restart recovery ────────────────────────────────────────────────────────
@@ -113,12 +107,7 @@ export async function fetchRestartRecovery(): Promise<RestartRecoveryScan> {
 export async function resumeRestartRecovery(
   swarmId: string,
 ): Promise<{ swarm_id: string; resumed: boolean; requeued_claims: number; reason: string }> {
-  return send(
-    `/swarms/${encodeURIComponent(swarmId)}/restart-recovery/resume`,
-    "POST",
-    {},
-    120000,
-  );
+  return send(`/swarms/${encodeURIComponent(swarmId)}/restart-recovery/resume`, "POST", {}, 120000);
 }
 
 /** `POST /swarms/{id}/restart-recovery/abandon` — cancel with a named reason. */
@@ -126,15 +115,12 @@ export async function abandonRestartRecovery(
   swarmId: string,
   reason?: string,
 ): Promise<{ swarm_id: string; abandoned: boolean; reason: string }> {
-  return send(
-    `/swarms/${encodeURIComponent(swarmId)}/restart-recovery/abandon`,
-    "POST",
-    { reason: reason ?? null },
-  );
+  return send(`/swarms/${encodeURIComponent(swarmId)}/restart-recovery/abandon`, "POST", {
+    reason: reason ?? null,
+  });
 }
 
 // ── Recovery inventory (partial creates) ────────────────────────────────────
-
 
 /** `GET /swarms/recovery` — planning goals with a task graph and no swarm. */
 

@@ -1,11 +1,11 @@
 import type { JSX } from "react";
-import { cn } from "@/lib/utils";
 import {
-  STATUS_LABELS,
   isKnownStatus,
-  readAgentStatus,
   type KnownStatus,
+  readAgentStatus,
+  STATUS_LABELS,
 } from "@/lib/status-vocabulary";
+import { cn } from "@/lib/utils";
 
 /** Human wording for every status, shared by the dot and its consumers. */
 export { STATUS_LABELS };

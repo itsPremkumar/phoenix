@@ -21,8 +21,9 @@
 // level is how this panel used to render blank ids, "nobody yet" for decided
 // handoffs, and 0 for every pass count. The mappers below read `state` and
 // `body` together and keep an absent body count absent (`null`), never `0`.
-import { get, send, pick, failureText as sharedFailureText } from "./http";
+
 import { numOrNull, strOrNull } from "./coerce";
+import { get, pick, send, failureText as sharedFailureText } from "./http";
 import { sentinelSignalBodyFields } from "./sentinel-signal";
 
 /** The gateway's window for every capped Sentinel read. */
@@ -191,7 +192,10 @@ export async function getSentinelEscalations(
 ): Promise<SentinelEscalations> {
   const bounded = clampLimit(limit);
   const query = status ? `&status=${encodeURIComponent(status)}` : "";
-  const d = (await get<Record<string, unknown>>(`/autonomy/sentinel/escalations?limit=${bounded}${query}`)) ?? {};
+  const d =
+    (await get<Record<string, unknown>>(
+      `/autonomy/sentinel/escalations?limit=${bounded}${query}`,
+    )) ?? {};
   const escalations = records(d["escalations"]).map(toEscalation);
   const returned = numOrNull(d["returned"]);
   const total = numOrNull(d["total"]);
@@ -250,9 +254,12 @@ function toPassReport(raw: Record<string, unknown>): SentinelPassReport {
 }
 
 /** GET /sentinel/reports?limit=N — the pass ledger in the order the store returned it. */
-export async function getSentinelReports(limit = DEFAULT_ANALYTICS_LIMIT): Promise<SentinelReports> {
+export async function getSentinelReports(
+  limit = DEFAULT_ANALYTICS_LIMIT,
+): Promise<SentinelReports> {
   const bounded = clampLimit(limit);
-  const d = (await get<Record<string, unknown>>(`/autonomy/sentinel/reports?limit=${bounded}`)) ?? {};
+  const d =
+    (await get<Record<string, unknown>>(`/autonomy/sentinel/reports?limit=${bounded}`)) ?? {};
   return { reports: records(d["reports"]).map(toPassReport) };
 }
 
@@ -265,7 +272,9 @@ export async function getSentinelReports(limit = DEFAULT_ANALYTICS_LIMIT): Promi
  * instead of the flat RunReport fields the retired Python route sent.
  */
 export async function runSentinelPass(autoHeal = false): Promise<SentinelPassReport> {
-  const d = await send<Record<string, unknown>>("/autonomy/sentinel/run", "POST", { auto_heal: autoHeal });
+  const d = await send<Record<string, unknown>>("/autonomy/sentinel/run", "POST", {
+    auto_heal: autoHeal,
+  });
   return toPassReport(isRecord(d) ? d : {});
 }
 
@@ -315,7 +324,9 @@ export interface SentinelEscalationDecision {
  * POST /sentinel/escalations/{id}/acknowledge — mark one handoff as seen.
  * Admin-only; a 403 is the answer, not a failure to retry.
  */
-export async function acknowledgeSentinelEscalation(escalationId: string): Promise<SentinelEscalationDecision> {
+export async function acknowledgeSentinelEscalation(
+  escalationId: string,
+): Promise<SentinelEscalationDecision> {
   return decideEscalation(escalationId, "acknowledge", "acknowledged");
 }
 
@@ -327,7 +338,10 @@ const MAX_RESOLUTION_NOTE_CHARS = 2000;
  * Admin-only; the note is sent with the request, trimmed and bounded the way
  * the server trims and bounds it.
  */
-export async function resolveSentinelEscalation(escalationId: string, note = ""): Promise<SentinelEscalationDecision> {
+export async function resolveSentinelEscalation(
+  escalationId: string,
+  note = "",
+): Promise<SentinelEscalationDecision> {
   const trimmed = note.trim();
   // The server counts characters (Unicode scalar values) after trimming.
   // `Array.from` iterates the same unit; `s.length` counts UTF-16 code units
@@ -468,6 +482,7 @@ export function analyticsHealthView(a: SentinelAnalytics): SentinelHealthView {
   return {
     tone: "gray",
     label: "no signals on record",
-    reason: "the store returned no Sentinel signal and no handoff, so nothing here was measured as broken",
+    reason:
+      "the store returned no Sentinel signal and no handoff, so nothing here was measured as broken",
   };
 }

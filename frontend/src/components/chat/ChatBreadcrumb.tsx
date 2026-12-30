@@ -1,11 +1,11 @@
 "use client";
 
 import { ChevronDown, ChevronRight, Code2, FolderOpen, MessageSquare } from "lucide-react";
-import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
+import { BotGlyph, LeadGlyph, PresenceLine } from "@/components/chat-shell/Honest";
+import { botPresence, conversationTitle, projectStatusText } from "@/lib/chat-shell";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import type { Project } from "@/lib/projects";
-import { botPresence, conversationTitle, projectStatusText } from "@/lib/chat-shell";
-import { BotGlyph, LeadGlyph, PresenceLine } from "@/components/chat-shell/Honest";
+import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 import type { Thread } from "@/types/chat";
 
 type ChatBreadcrumbVariant = "chat" | "project-context";
@@ -54,10 +54,7 @@ export function BotIdentityAvatar(props: {
 }
 
 /** Bot display name + chevron used in the header identity trigger. */
-export function BotIdentityName(props: {
-  bot: BotProfile | null;
-  chevronClassName: string;
-}) {
+export function BotIdentityName(props: { bot: BotProfile | null; chevronClassName: string }) {
   const { bot, chevronClassName } = props;
   return (
     <>
@@ -97,7 +94,9 @@ export function ChatBreadcrumb(props: ChatBreadcrumbProps) {
       {bot ? (
         <span className="flex items-center gap-1.5 min-w-0">
           <BotGlyph initials={botInitials(bot)} avatar={bot.avatar} presence={presence} />
-          <span className={`${textSize} font-semibold truncate max-w-32`}>{botDisplayName(bot)}</span>
+          <span className={`${textSize} font-semibold truncate max-w-32`}>
+            {botDisplayName(bot)}
+          </span>
           {isChat ? (
             <span className="hidden sm:inline-flex">
               <PresenceLine view={presence} />
@@ -136,7 +135,9 @@ export function ChatBreadcrumb(props: ChatBreadcrumbProps) {
         ) : projectKnown ? (
           <span className={`${textSize} text-muted-foreground italic`}>No project</span>
         ) : (
-          <span className={`${textSize} text-destructive italic`}>project not in the loaded list</span>
+          <span className={`${textSize} text-destructive italic`}>
+            project not in the loaded list
+          </span>
         )}
       </span>
 
@@ -146,7 +147,9 @@ export function ChatBreadcrumb(props: ChatBreadcrumbProps) {
         <MessageSquare className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
         {title ? (
           <span
-            className={isChat ? "min-w-0 truncate text-xs sm:max-w-56" : "text-[11px] truncate max-w-56"}
+            className={
+              isChat ? "min-w-0 truncate text-xs sm:max-w-56" : "text-[11px] truncate max-w-56"
+            }
             title={title}
           >
             {title}

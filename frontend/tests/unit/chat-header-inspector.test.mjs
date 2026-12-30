@@ -19,9 +19,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  assertNoForbiddenConstructs,
   chatInspectorBlock,
   createChatTsxLoader,
-  assertNoForbiddenConstructs,
   read,
   stripComments,
 } from "./chat-test-helpers.mjs";
@@ -59,7 +59,7 @@ test("every panel the old asides rendered is still rendered under a tab", () => 
 
   const project = read("../../src/components/chat-shell/ProjectDetailPanel.tsx");
   for (const id of RETAINED_ASIDE_PANELS.project) {
-    assert.match(project, new RegExp(`\\["${id}",`), `project tab ${id} was lost`);
+    assert.match(project, new RegExp(`\\[\\s*"${id}",`), `project tab ${id} was lost`);
   }
 
   const block = chatInspectorBlock(read(CHAT)) + read(INSPECTOR_COLUMN);
@@ -69,7 +69,7 @@ test("every panel the old asides rendered is still rendered under a tab", () => 
   // exactly as the companion-layout test measures it.
   assert.match(
     panelSlice(block, "conversation", "files"),
-    /conversation:[\s\S]*<aside data-lion-pet-keepout=""[\s\S]*<ProjectDetailPanel/,
+    /conversation:[\s\S]*<aside\s+data-lion-pet-keepout=""[\s\S]*<ProjectDetailPanel/,
   );
   // The files / tasks / knowledge registry sections the header used to swap
   // into the main column.

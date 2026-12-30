@@ -23,7 +23,13 @@ import ts from "@typescript/typescript6";
 
 const OMNI = new URL("../../src/components/chat-shell/OmnisearchModal.tsx", import.meta.url);
 const source = readFileSync(OMNI, "utf8");
-const ast = ts.createSourceFile("OmnisearchModal.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const ast = ts.createSourceFile(
+  "OmnisearchModal.tsx",
+  source,
+  ts.ScriptTarget.Latest,
+  true,
+  ts.ScriptKind.TSX,
+);
 
 /** Every JSX <button> element in the file, in source order. */
 function buttonElements() {
@@ -61,14 +67,29 @@ function hasHiddenDescendant(node) {
 
 test("every omnisearch button carries an explicit aria-label", () => {
   const buttons = buttonOpenings();
-  assert.equal(buttons.length, 4, "shared action and result rows keep their button markup in one place each");
-  assert.equal((source.match(/<QuickAction\b/g) || []).length, 3, "all three quick actions use the shared button owner");
-  assert.equal((source.match(/<ResultRow\b/g) || []).length, 3, "all three result kinds use the shared button owner");
+  assert.equal(
+    buttons.length,
+    4,
+    "shared action and result rows keep their button markup in one place each",
+  );
+  assert.equal(
+    (source.match(/<QuickAction\b/g) || []).length,
+    3,
+    "all three quick actions use the shared button owner",
+  );
+  assert.equal(
+    (source.match(/<ResultRow\b/g) || []).length,
+    3,
+    "all three result kinds use the shared button owner",
+  );
   assert.match(source, /function QuickAction[\s\S]*?aria-label=\{label\}/);
   assert.match(source, /function ResultRow[\s\S]*?aria-label=\{label\}/);
   for (const button of buttons) {
     const label = attr(button, "aria-label");
-    assert.ok(label, `button at line ${ast.getLineAndCharacterOfPosition(button.getStart(ast)).line + 1} has no aria-label`);
+    assert.ok(
+      label,
+      `button at line ${ast.getLineAndCharacterOfPosition(button.getStart(ast)).line + 1} has no aria-label`,
+    );
     const value = label.initializer?.getText(ast) ?? "";
     assert.notEqual(value, '""', "an empty aria-label is the same defect spelled differently");
     assert.match(value, /\S/, "an aria-label must contain a name");
@@ -81,10 +102,7 @@ test("the icon-only clear control is named, and its icon is not exposed", () => 
     return label && /Clear search/.test(label.initializer?.getText(ast) ?? "");
   });
   assert.ok(clear, 'the clear-search button is labelled "Clear search"');
-  assert.ok(
-    hasHiddenDescendant(clear),
-    "the X icon is decorative: the button already has a name",
-  );
+  assert.ok(hasHiddenDescendant(clear), "the X icon is decorative: the button already has a name");
 });
 
 test("result buttons fall through to an identifier, never to an empty name", () => {

@@ -12,15 +12,13 @@ import ts from "@typescript/typescript6";
 
 const dataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
 
-const compiled = ts
-  .transpileModule(
-    readFileSync(
-      new URL("../../src/components/chat/composer/queued-send.ts", import.meta.url),
-      "utf8",
-    ),
-    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } },
-  )
-  .outputText;
+const compiled = ts.transpileModule(
+  readFileSync(
+    new URL("../../src/components/chat/composer/queued-send.ts", import.meta.url),
+    "utf8",
+  ),
+  { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } },
+).outputText;
 
 const q = await import(dataUrl(compiled));
 
@@ -69,7 +67,10 @@ test("cancel removes exactly the named message", () => {
   state = q.enqueueQueuedSend(state, message("2", "second"));
   state = q.enqueueQueuedSend(state, message("3", "third"));
   const after = q.cancelQueuedSend(state, "2");
-  assert.deepEqual(after.pending.map((item) => item.id), ["1", "3"]);
+  assert.deepEqual(
+    after.pending.map((item) => item.id),
+    ["1", "3"],
+  );
   assert.equal(q.cancelQueuedSend(after, "missing"), after, "an unknown id is a no-op");
 });
 
@@ -82,7 +83,10 @@ test("one settle dispatches exactly one message, and removes it", () => {
 
   const first = q.takeNextQueuedSend(state, "thread-a");
   assert.equal(first.next?.id, "1");
-  assert.deepEqual(first.state.pending.map((item) => item.id), ["2"]);
+  assert.deepEqual(
+    first.state.pending.map((item) => item.id),
+    ["2"],
+  );
 
   // Advancing with the returned state can never yield #1 again: taking is
   // also removing, so a second settle cannot dispatch a duplicate.
@@ -96,7 +100,10 @@ test("a message queued in another chat waits for its own chat", () => {
   state = q.enqueueQueuedSend(state, message("2", "for B", "thread-b"));
   const onB = q.takeNextQueuedSend(state, "thread-b");
   assert.equal(onB.next?.id, "2", "the FIFO head for B, not the global head");
-  assert.deepEqual(onB.state.pending.map((item) => item.id), ["1"]);
+  assert.deepEqual(
+    onB.state.pending.map((item) => item.id),
+    ["1"],
+  );
 });
 
 test("a message queued before a chat exists follows the settling chat", () => {

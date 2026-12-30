@@ -11,8 +11,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const component = read("../../src/components/lion-pet/LionPet.tsx");
 const style = read("../../src/components/lion-pet/lion-pet.css");
@@ -25,9 +24,7 @@ test("the pet renders its own close control", () => {
 test("closing the pet goes through the existing hide path", () => {
   // Not a second hide implementation: it must reuse the toggle that persists
   // `visible`, or the setting and the desktop-overlay bridge would drift apart.
-  const close = component.match(
-    /className="lion-pet-close-button"[\s\S]*?<\/button>/,
-  );
+  const close = component.match(/className="lion-pet-close-button"[\s\S]*?<\/button>/);
   assert.ok(close, "close control not found");
   assert.match(close[0], /toggleVisible\(\)/);
 });
@@ -35,9 +32,7 @@ test("closing the pet goes through the existing hide path", () => {
 test("the close control is a sibling of the pet, never nested inside it", () => {
   // A button inside a button is invalid HTML, and the inner click would also
   // bubble into the pet's own "pet the lion" handler on the way out.
-  const hitArea = component.match(
-    /className=\{?`?[^`]*lion-pet-hit-area[\s\S]*?<\/button>/,
-  );
+  const hitArea = component.match(/className=\{?`?[^`]*lion-pet-hit-area[\s\S]*?<\/button>/);
   assert.ok(hitArea, "pet hit area not found");
   assert.ok(
     !/lion-pet-close-button/.test(hitArea[0]),
@@ -46,9 +41,7 @@ test("the close control is a sibling of the pet, never nested inside it", () => 
 });
 
 test("dismissing the pet does not also pet it", () => {
-  const close = component.match(
-    /className="lion-pet-close-button"[\s\S]*?<\/button>/,
-  );
+  const close = component.match(/className="lion-pet-close-button"[\s\S]*?<\/button>/);
   assert.ok(close);
   assert.match(close[0], /onClick=\{\(event\) => \{\s*event\.stopPropagation\(\);/);
   assert.match(close[0], /onPointerDown=\{\(event\) => event\.stopPropagation\(\)\}/);
@@ -63,21 +56,15 @@ test("the close control is absolutely positioned, so placement geometry is uncha
 test("the invisible close control cannot steal clicks", () => {
   // `opacity: 0` alone leaves a button fully clickable. Without the guard an
   // invisible control sits over the pet's corner swallowing clicks.
-  const sharedControlRule = style.match(/\.lion-pet-settings-hint,\s*\.lion-pet-close-button\s*\{[^}]*\}/s)?.[0] ?? "";
-  assert.match(
-    sharedControlRule,
-    /opacity:\s*0;/,
-    "the shared control base starts invisible",
-  );
+  const sharedControlRule =
+    style.match(/\.lion-pet-settings-hint,\s*\.lion-pet-close-button\s*\{[^}]*\}/s)?.[0] ?? "";
+  assert.match(sharedControlRule, /opacity:\s*0;/, "the shared control base starts invisible");
   assert.match(
     style,
     /\.lion-pet-close-button\s*\{[^}]*pointer-events:\s*none;/s,
     "the close-specific rule disables pointer events while hidden",
   );
-  assert.match(
-    style,
-    /\.lion-pet-close-button:focus-visible\s*\{[^}]*pointer-events:\s*auto;/s,
-  );
+  assert.match(style, /\.lion-pet-close-button:focus-visible\s*\{[^}]*pointer-events:\s*auto;/s);
 });
 
 test("the close control meets the target-size floor and is reachable by keyboard", () => {

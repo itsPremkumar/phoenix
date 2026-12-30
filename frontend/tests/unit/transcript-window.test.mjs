@@ -18,10 +18,11 @@ const {
   revealEarlier,
 } = await import(moduleUrl("transcript-window"));
 
-const fresh = (threadId, total = 0) => nextWindowState(
-  { threadId: null, start: 0, pinned: false },
-  { threadId, total, hitIndex: null, scrolledUp: false },
-);
+const fresh = (threadId, total = 0) =>
+  nextWindowState(
+    { threadId: null, start: 0, pinned: false },
+    { threadId, total, hitIndex: null, scrolledUp: false },
+  );
 
 test("a thread opens on its most recent messages", () => {
   assert.equal(INITIAL, 60);
@@ -33,18 +34,27 @@ test("a thread opens on its most recent messages", () => {
 
 test("appends keep the window bounded, but never while the operator reads history", () => {
   const atBottom = nextWindowState(fresh("t1", 200), {
-    threadId: "t1", total: 201, hitIndex: null, scrolledUp: false,
+    threadId: "t1",
+    total: 201,
+    hitIndex: null,
+    scrolledUp: false,
   });
   assert.equal(atBottom.start, 141, "one new message hides one old one at the bottom");
   const reading = nextWindowState(fresh("t1", 200), {
-    threadId: "t1", total: 201, hitIndex: null, scrolledUp: true,
+    threadId: "t1",
+    total: 201,
+    hitIndex: null,
+    scrolledUp: true,
   });
   assert.equal(reading.start, 140, "scrolled up: nothing is removed above the viewport");
 });
 
 test("a search hit outside the window is always rendered", () => {
   const hit = nextWindowState(fresh("t1", 200), {
-    threadId: "t1", total: 200, hitIndex: 12, scrolledUp: true,
+    threadId: "t1",
+    total: 200,
+    hitIndex: 12,
+    scrolledUp: true,
   });
   assert.equal(hit.start, 12, "even while scrolled up, the hit must exist to scroll to");
   assert.equal(ensureIndexVisible(140, 12, 200), 12);
@@ -59,7 +69,10 @@ test("Show earlier reveals one chunk at a time and pins the window", () => {
   );
   assert.deepEqual(revealed, { threadId: "t1", start: 100, pinned: true });
   const afterAppend = nextWindowState(revealed, {
-    threadId: "t1", total: 201, hitIndex: null, scrolledUp: false,
+    threadId: "t1",
+    total: 201,
+    hitIndex: null,
+    scrolledUp: false,
   });
   assert.equal(afterAppend.start, 100, "pinned: an append does not undo the reveal");
   assert.equal(revealEarlier(30), 0, "clamped at the first message");
@@ -69,7 +82,10 @@ test("Show earlier reveals one chunk at a time and pins the window", () => {
 test("switching threads resets the window and the pin", () => {
   const pinned = { threadId: "t1", start: 5, pinned: true };
   const switched = nextWindowState(pinned, {
-    threadId: "t2", total: 300, hitIndex: null, scrolledUp: false,
+    threadId: "t2",
+    total: 300,
+    hitIndex: null,
+    scrolledUp: false,
   });
   assert.deepEqual(switched, { threadId: "t2", start: 240, pinned: false });
 });

@@ -112,9 +112,7 @@ const ORG_CHART = {
   data: [{ department: "Ops", members: [{ name: "Bot One", role: "worker", reports_to: "Lead" }] }],
 };
 
-const ORG_EVENTS = [
-  { id: "evt-1", event_type: "bot.paused", message: "Bot paused", actor: "ops" },
-];
+const ORG_EVENTS = [{ id: "evt-1", event_type: "bot.paused", message: "Bot paused", actor: "ops" }];
 
 function kanbanCard(id: string, title: string, status: string): KanbanTask {
   return {
@@ -210,9 +208,7 @@ describe("Team Ops workbench render honesty", () => {
     const message = await screen.findByText(
       /The bot roster could not be read: Gateway unreachable/,
     );
-    expect(screen.getByText(/Who's in this chat/)).toHaveTextContent(
-      /^Who's in this chat \(\?\)$/,
-    );
+    expect(screen.getByText(/Who's in this chat/)).toHaveTextContent(/^Who's in this chat \(\?\)$/);
     expect(screen.queryByText(/Who's in this chat \(0\)/)).toBeNull();
     expect(screen.queryByText(/Nobody registered yet/)).toBeNull();
 

@@ -1,4 +1,4 @@
-import { get, send, pick } from "./http";
+import { get, pick, send } from "./http";
 
 /**
  * Whether the Gateway reports follow-up suggestions as enabled.
@@ -29,20 +29,23 @@ export async function suggestionsEnabled(): Promise<boolean | null> {
 export async function suggestFollowUps(
   threadId: string,
   messages: Array<{ role: string; content: string }>,
-  n = 3
+  n = 3,
 ): Promise<string[]> {
   // Backend route: POST /api/threads/{thread_id}/suggestions {messages, n} -> {suggestions}
   const d = await send<Record<string, unknown>>(
     `/threads/${encodeURIComponent(threadId)}/suggestions`,
     "POST",
-    { messages: messages.slice(-8), n }
+    { messages: messages.slice(-8), n },
   );
   const list = d["suggestions"];
   return Array.isArray(list) ? list.filter((s): s is string => typeof s === "string") : [];
 }
 
 /** Rewrite a composer draft before sending. Returns the original text on failure. */
-export async function polishDraft(text: string, threadId?: string): Promise<{ text: string; changed: boolean }> {
+export async function polishDraft(
+  text: string,
+  threadId?: string,
+): Promise<{ text: string; changed: boolean }> {
   const d = await send<Record<string, unknown>>("/input-polish", "POST", {
     text,
     thread_id: threadId ?? undefined,

@@ -37,10 +37,7 @@ export function StatTile(props: {
       </div>
       <div className="min-w-0">
         <div className="text-sm font-bold leading-none">{props.value}</div>
-        <div
-          className="mt-1 text-xs leading-tight text-muted-foreground"
-          title={props.title}
-        >
+        <div className="mt-1 text-xs leading-tight text-muted-foreground" title={props.title}>
           {props.label}
         </div>
       </div>

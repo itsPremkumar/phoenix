@@ -28,20 +28,20 @@
  * permanent button beside the input.
  */
 
+import { Check, ChevronDown, Gauge, Search, X } from "lucide-react";
 import type React from "react";
 import { useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Gauge, Search, X } from "lucide-react";
+import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
+import { SwarmModeControl } from "@/components/SwarmModeControl";
 import {
   availableChatModeSections,
-  chatModesByGroup,
   CHAT_MODES,
-  executionChoiceRows,
   type ChatMode,
+  chatModesByGroup,
   type ExecutionModeSettings,
+  executionChoiceRows,
 } from "@/lib/chat-modes";
-import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
-import { SwarmModeControl } from "@/components/SwarmModeControl";
 
 /** `w-[26rem]`. Pinned so the width and the geometry cap agree. */
 const PANEL_WIDTH = 416;
@@ -99,7 +99,9 @@ function swarmTopologyLabel(swarmMode: string): string {
 
 /** The catalog label for a non-swarm value, or the value itself when undeclared. */
 function modeLabel(value: string): string {
-  const mode = CHAT_MODES.find((candidate) => candidate.group !== "swarm" && candidate.value === value);
+  const mode = CHAT_MODES.find(
+    (candidate) => candidate.group !== "swarm" && candidate.value === value,
+  );
   return mode ? mode.label : value;
 }
 
@@ -145,10 +147,7 @@ export function ComposerModes({
    * `modeSettings` omitted keeps the whole catalog; an explicitly absent
    * choice removes its rows from the sheet entirely.
    */
-  const availableSections = useMemo(
-    () => availableChatModeSections(modeSettings),
-    [modeSettings],
-  );
+  const availableSections = useMemo(() => availableChatModeSections(modeSettings), [modeSettings]);
   const availableCount = availableSections.reduce(
     (count, section) => count + section.modes.length,
     0,
@@ -166,9 +165,7 @@ export function ComposerModes({
       .map((section) => ({
         ...section,
         modes: section.modes.filter((mode) =>
-          `${section.label} ${mode.label} ${mode.description}`
-            .toLowerCase()
-            .includes(needle),
+          `${section.label} ${mode.label} ${mode.description}`.toLowerCase().includes(needle),
         ),
       }))
       .filter((section) => section.modes.length > 0);
@@ -182,9 +179,7 @@ export function ComposerModes({
     : `Mode: ${selectedLabel || modeLabel(value)}`;
 
   const isSelected = (mode: ChatMode): boolean =>
-    mode.group === "swarm"
-      ? swarm && mode.value === swarmMode
-      : !swarm && mode.value === value;
+    mode.group === "swarm" ? swarm && mode.value === swarmMode : !swarm && mode.value === value;
 
   const choose = (mode: ChatMode) => {
     if (disabled) return;
@@ -236,140 +231,138 @@ export function ComposerModes({
         width={PANEL_WIDTH}
         className="z-[100] m-0 max-h-none max-w-none overflow-y-auto overscroll-contain rounded-2xl border-0 bg-popover p-2 text-popover-foreground elev-3 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-reduce:animate-none dur-fast focus:outline-none"
       >
-              <div className="flex items-center justify-between gap-2 px-1 pb-1.5">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-foreground">Execution mode</p>
-                  <p className="text-xs text-muted-foreground">
-                    One home for every mode; the composer stays quiet.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeSheet}
-                  className="rounded-lg p-1.5 text-muted-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 hover:bg-muted hover:text-foreground"
-                  aria-label="Close execution modes"
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </button>
+        <div className="flex items-center justify-between gap-2 px-1 pb-1.5">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-foreground">Execution mode</p>
+            <p className="text-xs text-muted-foreground">
+              One home for every mode; the composer stays quiet.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={closeSheet}
+            className="rounded-lg p-1.5 text-muted-foreground motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 hover:bg-muted hover:text-foreground"
+            aria-label="Close execution modes"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {searchable && (
+          <div className="relative px-1 pb-1.5">
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={`Search ${availableCount} modes…`}
+              aria-label="Search execution modes"
+              className="w-full rounded-lg border border-border/70 bg-muted/40 py-1.5 pl-8 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 [@media(pointer:coarse)]:min-h-11"
+            />
+          </div>
+        )}
+
+        {choiceRows.length > 0 && (
+          <div className="mx-1 mb-1.5 rounded-lg border border-border/60 bg-muted/30 p-1.5">
+            <p className="px-1 pb-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+              Backend choices
+            </p>
+            {choiceRows.map((row) => (
+              <div
+                key={row.id}
+                className="flex items-baseline justify-between gap-2 px-1 py-0.5 text-xs"
+              >
+                <span className="shrink-0 text-muted-foreground">{row.label}</span>
+                <span className="min-w-0 truncate text-right">
+                  {row.availability === "effective"
+                    ? row.value
+                    : row.availability === "absent"
+                      ? "absent"
+                      : "not reported"}
+                  {row.limits.length > 0 && (
+                    <span className="text-muted-foreground">
+                      {" · "}
+                      {row.limits.map((limit) => `${limit.label} ${limit.value}`).join(", ")}
+                    </span>
+                  )}
+                </span>
               </div>
+            ))}
+          </div>
+        )}
 
-              {searchable && (
-                <div className="relative px-1 pb-1.5">
-                  <Search
-                    className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder={`Search ${availableCount} modes…`}
-                    aria-label="Search execution modes"
-                    className="w-full rounded-lg border border-border/70 bg-muted/40 py-1.5 pl-8 pr-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 [@media(pointer:coarse)]:min-h-11"
-                  />
+        <div className="max-h-[min(52vh,28rem)] overflow-y-auto px-1">
+          {matches === 0 ? (
+            <p className="px-2 py-3 text-xs text-muted-foreground">
+              No mode matches “{query.trim()}”. Clear the search to see all {availableCount} modes.
+            </p>
+          ) : (
+            sections.map((section) => (
+              <div key={section.group} className="pb-1.5 last:pb-0">
+                <div className="px-2 pb-0.5 pt-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+                  {section.label}
                 </div>
-              )}
-
-              {choiceRows.length > 0 && (
-                <div className="mx-1 mb-1.5 rounded-lg border border-border/60 bg-muted/30 p-1.5">
-                  <p className="px-1 pb-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
-                    Backend choices
-                  </p>
-                  {choiceRows.map((row) => (
-                    <div
-                      key={row.id}
-                      className="flex items-baseline justify-between gap-2 px-1 py-0.5 text-xs"
-                    >
-                      <span className="shrink-0 text-muted-foreground">{row.label}</span>
-                      <span className="min-w-0 truncate text-right">
-                        {row.availability === "effective"
-                          ? row.value
-                          : row.availability === "absent"
-                            ? "absent"
-                            : "not reported"}
-                        {row.limits.length > 0 && (
-                          <span className="text-muted-foreground">
-                            {" · "}
-                            {row.limits.map((limit) => `${limit.label} ${limit.value}`).join(", ")}
+                <div className="space-y-0.5">
+                  {section.modes.map((mode) => {
+                    const selected = isSelected(mode);
+                    const modeDisabled = disabled || (mode.group === "swarm" && !swarmAvailable);
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        disabled={modeDisabled}
+                        aria-pressed={selected}
+                        onClick={() => choose(mode)}
+                        className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 disabled:cursor-not-allowed disabled:opacity-50 ${
+                          selected
+                            ? "bg-primary/10 text-primary"
+                            : "text-foreground hover:bg-muted/60"
+                        }`}
+                      >
+                        <span className="flex size-4 shrink-0 justify-center pt-0.5">
+                          {selected && <Check className="size-3.5" aria-hidden="true" />}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-medium">{mode.label}</span>
+                          <span className="block text-xs leading-snug text-muted-foreground">
+                            {mode.description}
                           </span>
-                        )}
-                      </span>
-                    </div>
-                  ))}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
-
-              <div className="max-h-[min(52vh,28rem)] overflow-y-auto px-1">
-                {matches === 0 ? (
-                  <p className="px-2 py-3 text-xs text-muted-foreground">
-                    No mode matches “{query.trim()}”. Clear the search to see all {availableCount} modes.
-                  </p>
-                ) : (
-                  sections.map((section) => (
-                    <div key={section.group} className="pb-1.5 last:pb-0">
-                      <div className="px-2 pb-0.5 pt-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
-                        {section.label}
-                      </div>
-                      <div className="space-y-0.5">
-                        {section.modes.map((mode) => {
-                          const selected = isSelected(mode);
-                          const modeDisabled = disabled || (mode.group === "swarm" && !swarmAvailable);
-                          return (
-                            <button
-                              key={mode.id}
-                              type="button"
-                              disabled={modeDisabled}
-                              aria-pressed={selected}
-                              onClick={() => choose(mode)}
-                              className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left motion-safe:transition-colors motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 disabled:cursor-not-allowed disabled:opacity-50 ${
-                                selected
-                                  ? "bg-primary/10 text-primary"
-                                  : "text-foreground hover:bg-muted/60"
-                              }`}
-                            >
-                              <span className="flex size-4 shrink-0 justify-center pt-0.5">
-                                {selected && <Check className="size-3.5" aria-hidden="true" />}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate text-xs font-medium">{mode.label}</span>
-                                <span className="block text-xs leading-snug text-muted-foreground">
-                                  {mode.description}
-                                </span>
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {section.group === "swarm" && (
-                        <div className="mt-1 space-y-1 rounded-lg border border-border/60 bg-muted/30 p-1.5">
-                          {!swarmAvailable && (
-                            <p className="px-1 text-xs text-muted-foreground">
-                              Swarm dispatch is not wired on this surface.
-                            </p>
-                          )}
-                          {onSwarmModeChange && onSwarmConcurrencyChange && (
-                            <SwarmModeControl
-                              enabled={swarm}
-                              mode={swarmMode}
-                              concurrency={swarmConcurrency}
-                              onEnabledChange={onSwarmChange}
-                              onModeChange={onSwarmModeChange}
-                              onConcurrencyChange={onSwarmConcurrencyChange}
-                              disabled={disabled}
-                            />
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))
+                {section.group === "swarm" && (
+                  <div className="mt-1 space-y-1 rounded-lg border border-border/60 bg-muted/30 p-1.5">
+                    {!swarmAvailable && (
+                      <p className="px-1 text-xs text-muted-foreground">
+                        Swarm dispatch is not wired on this surface.
+                      </p>
+                    )}
+                    {onSwarmModeChange && onSwarmConcurrencyChange && (
+                      <SwarmModeControl
+                        enabled={swarm}
+                        mode={swarmMode}
+                        concurrency={swarmConcurrency}
+                        onEnabledChange={onSwarmChange}
+                        onModeChange={onSwarmModeChange}
+                        onConcurrencyChange={onSwarmConcurrencyChange}
+                        disabled={disabled}
+                      />
+                    )}
+                  </div>
                 )}
               </div>
+            ))
+          )}
+        </div>
 
-              {children && (
-                <div className="mt-1 space-y-2 border-t border-border/60 px-1 pt-2">
-                  {children}
-                </div>
-              )}
+        {children && (
+          <div className="mt-1 space-y-2 border-t border-border/60 px-1 pt-2">{children}</div>
+        )}
       </FloatingPortalPanel>
     </div>
   );

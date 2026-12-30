@@ -40,7 +40,11 @@ test("the client PATCHes the bot by name and re-reads the server's answer", () =
   // A 2xx is a request accepted, not proof the registry now reads the way the
   // form claims, so the response must be mapped back rather than echoed.
   assert.match(bots, /await res\.json\(\)/, "the response must be parsed and normalized");
-  assert.match(bots, /normalizeBot\(candidate\)/, "and mapped through the same normalizer as a read");
+  assert.match(
+    bots,
+    /normalizeBot\(candidate\)/,
+    "and mapped through the same normalizer as a read",
+  );
 });
 
 test("the panel derives its fields from the schema, never from a local list", () => {

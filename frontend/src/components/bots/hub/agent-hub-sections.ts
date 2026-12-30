@@ -263,15 +263,14 @@ export function buildAgentSummary(input: AgentSummaryInput): AgentSummaryItem[] 
     {
       label: "Tasks",
       value: input.tasks === null ? "not reported" : String(input.tasks),
-      sub:
-        input.tasks === null
-          ? "the board count was not reported"
-          : "assigned to this bot",
+      sub: input.tasks === null ? "the board count was not reported" : "assigned to this bot",
       // The board's total is a different fact from this bot's share, so it
       // never sits under the assigned count as if it were that count's
       // remainder; it stays available on hover and in the Board tasks section.
       ...(input.tasks !== null && input.boardTotal !== null
-        ? { title: `${input.boardTotal} task${input.boardTotal === 1 ? "" : "s"} on the board in total` }
+        ? {
+            title: `${input.boardTotal} task${input.boardTotal === 1 ? "" : "s"} on the board in total`,
+          }
         : {}),
     },
     {
@@ -279,7 +278,8 @@ export function buildAgentSummary(input: AgentSummaryInput): AgentSummaryItem[] 
       value: rateValue,
       sub: noRuns
         ? "nothing has run, so there is no rate to fail"
-        : (input.performanceBasis ?? (input.successRatePercent === null ? "no measured value" : "measured runs")),
+        : (input.performanceBasis ??
+          (input.successRatePercent === null ? "no measured value" : "measured runs")),
     },
     lastActiveItem,
     {

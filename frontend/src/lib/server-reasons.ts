@@ -38,7 +38,11 @@ const HTTP_PREFIX = /^Request failed \(HTTP \d{3}\)\.\s*/;
  * for the surfaces that need to branch on *what* the server said.
  */
 export function serverReason(err: unknown): string {
-  if (err instanceof Error && err.message && typeof (err as { status?: unknown }).status === "number") {
+  if (
+    err instanceof Error &&
+    err.message &&
+    typeof (err as { status?: unknown }).status === "number"
+  ) {
     return err.message.replace(HTTP_PREFIX, "");
   }
   return errMsg(err);

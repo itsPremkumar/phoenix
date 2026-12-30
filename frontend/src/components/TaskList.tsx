@@ -40,7 +40,6 @@
  * one plan start disagreeing.
  */
 
-import { useState } from "react";
 import {
   Ban,
   CheckCircle2,
@@ -51,6 +50,7 @@ import {
   ListTodo,
   type LucideIcon,
 } from "lucide-react";
+import { useState } from "react";
 import { useActivationKeys } from "@/lib/a11y";
 import type { TodoItem, TodoStatus } from "@/types/chat";
 
@@ -61,7 +61,14 @@ export interface TaskListProps {
   /** The plan. An empty array with `reported` of 0 renders nothing. */
   todos: TodoItem[];
   /** Pre-computed counters. Omitted means "derive nothing", not "zero". */
-  progress?: { total: number; completed: number; in_progress: number; pending: number; cancelled: number; settled: number };
+  progress?: {
+    total: number;
+    completed: number;
+    in_progress: number;
+    pending: number;
+    cancelled: number;
+    settled: number;
+  };
   /** How many items the model actually sent, before any backend cap. */
   reported?: number;
   /** True when the backend clipped the list; the UI must say so. */
@@ -152,7 +159,14 @@ export function TaskList({
   // claim the agent made a zero-step plan, which is a different statement.
   if (!reportedAtAll && todos.length === 0) return null;
 
-  const counts = progress ?? { total: todos.length, completed: 0, in_progress: 0, pending: 0, cancelled: 0, settled: 0 };
+  const counts = progress ?? {
+    total: todos.length,
+    completed: 0,
+    in_progress: 0,
+    pending: 0,
+    cancelled: 0,
+    settled: 0,
+  };
   const shown = reported ?? todos.length;
   const fraction = settledFraction(counts);
 
@@ -160,15 +174,21 @@ export function TaskList({
 
   if (isCompact) {
     return (
-      <span className={`inline-flex items-center gap-1.5 text-[11px] text-muted-foreground ${className}`} data-testid="task-list-compact">
+      <span
+        className={`inline-flex items-center gap-1.5 text-[11px] text-muted-foreground ${className}`}
+        data-testid="task-list-compact"
+      >
         <ListTodo className="size-3 shrink-0" aria-hidden="true" />
         <span className="font-mono">
           {counts.completed}/{counts.total || shown}
         </span>
-        {counts.in_progress > 0 && <span className="text-info">· {counts.in_progress} running</span>}
+        {counts.in_progress > 0 && (
+          <span className="text-info">· {counts.in_progress} running</span>
+        )}
         {counts.cancelled > 0 && <span className="text-warning">· {counts.cancelled} dropped</span>}
         <span className="sr-only">
-          {counts.completed} of {counts.total} steps done, {counts.in_progress} in progress, {counts.pending} pending, {counts.cancelled} dropped.
+          {counts.completed} of {counts.total} steps done, {counts.in_progress} in progress,{" "}
+          {counts.pending} pending, {counts.cancelled} dropped.
         </span>
       </span>
     );
@@ -191,7 +211,14 @@ export function TaskList({
           className="flex w-full items-center justify-between gap-2 bg-muted/50 px-3 py-2 text-left font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <span className="flex min-w-0 items-center gap-2">
-            {open ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+            {open ? (
+              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            ) : (
+              <ChevronRight
+                className="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            )}
             <ListTodo className="size-4 shrink-0 text-primary" aria-hidden="true" />
             <span className="truncate">{headline}</span>
             <span className="shrink-0 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
@@ -202,7 +229,8 @@ export function TaskList({
               progress only exists as a bar width is invisible to a screen
               reader, and this list updates on its own during a run. */}
           <output className="sr-only" aria-live="polite">
-            {counts.completed} of {counts.total} steps done. {counts.in_progress} in progress. {counts.pending} pending. {counts.cancelled} dropped.
+            {counts.completed} of {counts.total} steps done. {counts.in_progress} in progress.{" "}
+            {counts.pending} pending. {counts.cancelled} dropped.
           </output>
         </button>
       )}
@@ -212,7 +240,10 @@ export function TaskList({
           {/* A bar plus a breakdown, never a bare bar. See the file header. */}
           {variant === "panel" && counts.total > 0 && (
             <div className="px-3 pt-2.5">
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" role="presentation">
+              <div
+                className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                role="presentation"
+              >
                 <div
                   className="h-full rounded-full bg-success transition-[width] duration-500"
                   style={{ width: `${fraction * 100}%` }}
@@ -223,7 +254,11 @@ export function TaskList({
                 <Count label="Done" value={counts.completed} className="text-success" />
                 <Count label="Running" value={counts.in_progress} className="text-info" />
                 <Count label="Pending" value={counts.pending} />
-                <Count label="Dropped" value={counts.cancelled} className={counts.cancelled > 0 ? "text-warning" : undefined} />
+                <Count
+                  label="Dropped"
+                  value={counts.cancelled}
+                  className={counts.cancelled > 0 ? "text-warning" : undefined}
+                />
               </div>
             </div>
           )}
@@ -250,7 +285,10 @@ export function TaskList({
                     <span className="sr-only"> ({view.label})</span>
                   </span>
                   {variant === "panel" && (
-                    <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] ${view.badge}`} aria-hidden="true">
+                    <span
+                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] ${view.badge}`}
+                      aria-hidden="true"
+                    >
                       {view.label}
                     </span>
                   )}
@@ -260,12 +298,18 @@ export function TaskList({
           </ul>
 
           {truncated && shown > todos.length && (
-            <p className="border-t border-border/50 px-3 py-1.5 text-[11px] text-warning" data-testid="task-list-truncated">
-              Showing {todos.length} of {shown} steps — the model reported more than the view displays.
+            <p
+              className="border-t border-border/50 px-3 py-1.5 text-[11px] text-warning"
+              data-testid="task-list-truncated"
+            >
+              Showing {todos.length} of {shown} steps — the model reported more than the view
+              displays.
             </p>
           )}
           {todos.length === 0 && reportedAtAll && (
-            <p className="px-3 py-2 text-[11px] text-muted-foreground">The model reported a plan of zero steps.</p>
+            <p className="px-3 py-2 text-[11px] text-muted-foreground">
+              The model reported a plan of zero steps.
+            </p>
           )}
         </div>
       )}
@@ -273,7 +317,15 @@ export function TaskList({
   );
 }
 
-function Count({ label, value, className = "" }: { label: string; value: number; className?: string | undefined }) {
+function Count({
+  label,
+  value,
+  className = "",
+}: {
+  label: string;
+  value: number;
+  className?: string | undefined;
+}) {
   if (!value) return null;
   return (
     <span className={className}>

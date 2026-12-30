@@ -1,19 +1,17 @@
 "use client";
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Bot } from "lucide-react";
-import type { SubagentTask } from "@/lib/sse-reducer";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type SubagentTaskListProps,
+  subagentStatusView,
+} from "@/components/agent-ui/subagent-status";
+import { useScrollParent } from "@/components/hooks/use-scroll-parent";
 import type { ToolTiming } from "@/lib/activity";
 import { formatDuration, openTiming, settleTiming } from "@/lib/activity";
 import { subscribeClock } from "@/lib/clock";
-import { useScrollParent } from "@/components/hooks/use-scroll-parent";
-import { subagentStatusView, type SubagentTaskListProps } from "@/components/agent-ui/subagent-status";
+import type { SubagentTask } from "@/lib/sse-reducer";
 
 /** One row's height before it is measured: a status line plus one meta line. */
 const SUBAGENT_ROW_ESTIMATE = 44;
@@ -80,7 +78,12 @@ export function SubagentList({ tasks }: SubagentTaskListProps) {
     });
   }
 
-  const openWork = tasks.some((task) => task.status === "running" && timings[task.id]?.end === undefined && timings[task.id]?.observedRunning);
+  const openWork = tasks.some(
+    (task) =>
+      task.status === "running" &&
+      timings[task.id]?.end === undefined &&
+      timings[task.id]?.observedRunning,
+  );
 
   // Tick only while a duration is genuinely being measured, and then on the
   // shared heartbeat instead of a private interval: it is the same one-second
@@ -117,9 +120,7 @@ export function SubagentList({ tasks }: SubagentTaskListProps) {
       rows.getBoundingClientRect().top -
       scrollElement.getBoundingClientRect().top +
       scrollElement.scrollTop;
-    setScrollMargin((previous) =>
-      Math.abs(previous - margin) < 0.5 ? previous : margin,
-    );
+    setScrollMargin((previous) => (Math.abs(previous - margin) < 0.5 ? previous : margin));
   });
 
   if (tasks.length === 0) return null;
@@ -174,7 +175,15 @@ export function SubagentList({ tasks }: SubagentTaskListProps) {
   );
 }
 
-function SubagentRow({ task, timing, now }: { task: SubagentTask; timing?: ToolTiming; now: number }) {
+function SubagentRow({
+  task,
+  timing,
+  now,
+}: {
+  task: SubagentTask;
+  timing?: ToolTiming;
+  now: number;
+}) {
   const view = subagentStatusView(task.status);
   const Icon = view.Icon;
   const duration = formatDuration(timing, now);
@@ -188,15 +197,28 @@ function SubagentRow({ task, timing, now }: { task: SubagentTask; timing?: ToolT
   const tokens = task.usage ? `${task.usage.total_tokens} tokens` : null;
 
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5 text-xs" data-subagent-status={task.status}>
-      <Icon className={`mt-0.5 size-3.5 shrink-0 ${view.className} ${task.status === "running" ? "animate-spin" : ""}`} aria-hidden="true" />
+    <div
+      className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5 text-xs"
+      data-subagent-status={task.status}
+    >
+      <Icon
+        className={`mt-0.5 size-3.5 shrink-0 ${view.className} ${task.status === "running" ? "animate-spin" : ""}`}
+        aria-hidden="true"
+      />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground/90" title={task.description}>
+          <span
+            className="min-w-0 flex-1 truncate font-medium text-foreground/90"
+            title={task.description}
+          >
             {label}
           </span>
           <span className={`shrink-0 text-[11px] ${view.className}`}>{view.label}</span>
-          {duration && <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{duration}</span>}
+          {duration && (
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+              {duration}
+            </span>
+          )}
         </div>
 
         {task.message && (

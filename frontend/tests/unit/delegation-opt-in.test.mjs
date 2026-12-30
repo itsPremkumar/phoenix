@@ -23,8 +23,7 @@ import { moduleUrl } from "../support/test-modules.mjs";
 // that both the composer prop and the ChatView seed resolve to the same value.
 const { DEFAULT_DELEGATION_MODE } = await import(moduleUrl("delegation-preference"));
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const chat = [
   read("../../src/components/ChatView.tsx"),
@@ -84,7 +83,10 @@ test("both sides of the default agree on one source", () => {
   // The prop default in `Composer` and the state seed in `ChatView` are the same
   // claim written twice. A persistence layer between them would go wrong the day
   // one moved and the other did not.
-  assert.match(composer, /import .*DEFAULT_DELEGATION_MODE.*delegation-preference|delegation-preference/);
+  assert.match(
+    composer,
+    /import .*DEFAULT_DELEGATION_MODE.*delegation-preference|delegation-preference/,
+  );
   assert.match(chat, /DEFAULT_DELEGATION_MODE/);
 });
 

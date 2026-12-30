@@ -1,21 +1,8 @@
 "use client";
 
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import type React from "react";
 import { useCallback, useState } from "react";
-import { stampOr } from "@/lib/time";
-import {
-  Badge,
-  Btn,
-  EmptyState,
-  ErrorBox,
-  Field,
-  NOT_REPORTED,
-  Notice,
-  SkeletonList,
-  StatCard,
-  inputCls,
-} from "@/components/ui";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
 import {
   DataTablePage,
   PageHeader,
@@ -24,16 +11,22 @@ import {
   SettingsRow,
   StateBoundary,
 } from "@/components/patterns";
+import {
+  Badge,
+  Btn,
+  EmptyState,
+  ErrorBox,
+  Field,
+  inputCls,
+  NOT_REPORTED,
+  Notice,
+  SkeletonList,
+  StatCard,
+} from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { stampOr } from "@/lib/time";
 import { COPIED_SHORT_MS } from "@/lib/timings";
 import {
-  type LearningGraph,
-  type PendingApproval,
-  type RecoveryRun,
-  type SearchResults,
-  type ToolSpec,
-  type Toolset,
-  type VisibleTools,
   canDecideApproval,
   canResumeApproval,
   decideApproval,
@@ -44,10 +37,17 @@ import {
   fetchTools,
   fetchToolsets,
   fetchVisibleTools,
+  type LearningGraph,
+  type PendingApproval,
+  type RecoveryRun,
   resumeApproval,
   resumeRun,
   revokeApproval,
+  type SearchResults,
   searchSessions,
+  type ToolSpec,
+  type Toolset,
+  type VisibleTools,
 } from "@/lib/utilities";
 
 /**
@@ -68,11 +68,31 @@ type Panel = "tools" | "approvals" | "search" | "learning" | "recovery";
  * panels cannot drift apart; the blurb is the panel's one-line lead.
  */
 const PANELS: { id: Panel; label: string; blurb: string }[] = [
-  { id: "tools", label: "Tools", blurb: "Toolset groups, the tool catalogue and what the model can see" },
-  { id: "approvals", label: "Approvals", blurb: "Pending tool calls: decide the exact call, then resume the run" },
-  { id: "search", label: "Search", blurb: "Search past conversations and jump back to the message" },
-  { id: "learning", label: "Learning", blurb: "What the agent has learned: skills, memories and their links" },
-  { id: "recovery", label: "Recovery", blurb: "Runs interrupted mid-flight, with an explicit resume" },
+  {
+    id: "tools",
+    label: "Tools",
+    blurb: "Toolset groups, the tool catalogue and what the model can see",
+  },
+  {
+    id: "approvals",
+    label: "Approvals",
+    blurb: "Pending tool calls: decide the exact call, then resume the run",
+  },
+  {
+    id: "search",
+    label: "Search",
+    blurb: "Search past conversations and jump back to the message",
+  },
+  {
+    id: "learning",
+    label: "Learning",
+    blurb: "What the agent has learned: skills, memories and their links",
+  },
+  {
+    id: "recovery",
+    label: "Recovery",
+    blurb: "Runs interrupted mid-flight, with an explicit resume",
+  },
 ];
 
 /** The shared tab/panel label for one domain. */
@@ -314,8 +334,10 @@ function ToolsPanel() {
       <div className="space-y-2">
         <p className="text-xs text-agent-ink-secondary">
           {catalogueError ? "tool catalogue unavailable" : `${tools.length} registered`} ·{" "}
-          {visible ? `${visible.visible.length} visible to the model` : "visible tools not reported"} · tool
-          search <code>{visible?.tool_search ?? "not reported"}</code>
+          {visible
+            ? `${visible.visible.length} visible to the model`
+            : "visible tools not reported"}{" "}
+          · tool search <code>{visible?.tool_search ?? "not reported"}</code>
           {visible && visible.deferred.length > 0
             ? ` · ${visible.deferred.length} behind the bridge`
             : ""}
@@ -347,7 +369,10 @@ function ToolsPanel() {
           rowKey={(tool) => tool.name}
           empty={
             catalogueError ? (
-              <p>The tool catalogue is unavailable; an error is not evidence that no tools are registered.</p>
+              <p>
+                The tool catalogue is unavailable; an error is not evidence that no tools are
+                registered.
+              </p>
             ) : (
               <EmptyState
                 title="No tools are registered"
@@ -392,9 +417,13 @@ function ApprovalsPanel() {
       await runBusyAction(row.id, async () => {
         const resumed = await resumeApproval(row.id);
         if (resumed.run_id !== row.run_id || resumed.thread_id !== row.thread_id) {
-          throw new Error("The runtime returned continuation for a different run. Refresh before retrying.");
+          throw new Error(
+            "The runtime returned continuation for a different run. Refresh before retrying.",
+          );
         }
-        setNotice(`The runtime completed continuation for \`${row.tool}\`. Inspect the run for its authoritative result.`);
+        setNotice(
+          `The runtime completed continuation for \`${row.tool}\`. Inspect the run for its authoritative result.`,
+        );
         await load();
       });
     },
@@ -439,7 +468,10 @@ function ApprovalsPanel() {
         onReload={() => void load()}
       >
         {rows.length === 0 && error ? (
-          <Notice message="The approval list is unavailable; an error is not evidence that no calls are waiting." tone="neutral" />
+          <Notice
+            message="The approval list is unavailable; an error is not evidence that no calls are waiting."
+            tone="neutral"
+          />
         ) : rows.length === 0 ? (
           <EmptyState
             title="No approvals waiting for review or continuation"
@@ -448,7 +480,11 @@ function ApprovalsPanel() {
         ) : (
           <ul className="space-y-2">
             {rows.map((row) => (
-              <li key={row.id} data-approval-id={row.id} className="space-y-1.5 rounded-xl border border-agent-line-subtle p-2.5 text-xs">
+              <li
+                key={row.id}
+                data-approval-id={row.id}
+                className="space-y-1.5 rounded-xl border border-agent-line-subtle p-2.5 text-xs"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="font-semibold">{row.tool}</code>
@@ -476,7 +512,10 @@ function ApprovalsPanel() {
                       }
                     />
                   </Field>
-                  <Btn disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, true, "once")}>
+                  <Btn
+                    disabled={busy !== null || !canDecideApproval(row)}
+                    onClick={() => void decide(row, true, "once")}
+                  >
                     Allow once
                   </Btn>
                   <Btn
@@ -486,10 +525,18 @@ function ApprovalsPanel() {
                   >
                     Allow for session
                   </Btn>
-                  <Btn variant="danger" disabled={busy !== null || !canDecideApproval(row)} onClick={() => void decide(row, false, "once")}>
+                  <Btn
+                    variant="danger"
+                    disabled={busy !== null || !canDecideApproval(row)}
+                    onClick={() => void decide(row, false, "once")}
+                  >
                     Deny
                   </Btn>
-                  <Btn variant="ghost" disabled={busy !== null || !canResumeApproval(row)} onClick={() => void resume(row)}>
+                  <Btn
+                    variant="ghost"
+                    disabled={busy !== null || !canResumeApproval(row)}
+                    onClick={() => void resume(row)}
+                  >
                     Resume run
                   </Btn>
                   {(row.state === "pending" || row.state === "approved") && (
@@ -510,7 +557,10 @@ function ApprovalsPanel() {
                         className={inputCls}
                         value={revokeReasons[row.id] ?? ""}
                         onChange={(event) =>
-                          setRevokeReasons((previous) => ({ ...previous, [row.id]: event.target.value }))
+                          setRevokeReasons((previous) => ({
+                            ...previous,
+                            [row.id]: event.target.value,
+                          }))
                         }
                         placeholder="Why this approved call must not run"
                       />
@@ -613,7 +663,10 @@ function SearchPanel() {
             ) : (
               <ul className="space-y-1.5">
                 {results.hits.map((hit) => (
-                  <li key={hit.message_id} className="rounded-lg border border-agent-line-subtle px-2 py-1.5 text-xs">
+                  <li
+                    key={hit.message_id}
+                    className="rounded-lg border border-agent-line-subtle px-2 py-1.5 text-xs"
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs text-agent-ink-tertiary">
                         {when(hit.created_at)} · {hit.role} · score {hit.score.toFixed(2)}
@@ -626,7 +679,9 @@ function SearchPanel() {
                       {hit.content.slice(0, 400)}
                       {hit.truncated ? " …" : ""}
                     </p>
-                    <p className="font-mono text-xs text-agent-ink-secondary">thread {hit.thread_id}</p>
+                    <p className="font-mono text-xs text-agent-ink-secondary">
+                      thread {hit.thread_id}
+                    </p>
                   </li>
                 ))}
               </ul>
@@ -637,8 +692,10 @@ function SearchPanel() {
                 <ul className="space-y-1">
                   {results.sessions.map((session) => (
                     <li key={session.thread_id} className="text-xs text-agent-ink-secondary">
-                      <strong className="text-agent-ink-primary">{session.title ?? session.thread_id}</strong> ·{" "}
-                      {session.message_count} messages · last {when(session.last_message_at)}
+                      <strong className="text-agent-ink-primary">
+                        {session.title ?? session.thread_id}
+                      </strong>{" "}
+                      · {session.message_count} messages · last {when(session.last_message_at)}
                       {session.demoted ? " · demoted" : ""}
                     </li>
                   ))}
@@ -774,7 +831,9 @@ function RecoveryPanel() {
     async (run: RecoveryRun) => {
       await runBusyAction(run.id, async () => {
         await resumeRun(run.id);
-        setNotice(`Resume requested for run ${run.id}. The run's own lifecycle decides the outcome.`);
+        setNotice(
+          `Resume requested for run ${run.id}. The run's own lifecycle decides the outcome.`,
+        );
         await load();
       });
     },
@@ -823,8 +882,11 @@ function RecoveryPanel() {
 /* ══ Page shell ════════════════════════════════════════════════════ */
 
 export function UtilitiesSection() {
-  const [panel, setPanel] = useState<Panel>(() => typeof window !== "undefined"
-    && new URLSearchParams(window.location.search).has("approval") ? "approvals" : "tools");
+  const [panel, setPanel] = useState<Panel>(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("approval")
+      ? "approvals"
+      : "tools",
+  );
 
   /** Narrow a `PageTabs` selection back to this page's own panel union. */
   const selectPanel = (id: string) => {

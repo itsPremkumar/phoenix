@@ -28,8 +28,9 @@ const {
   executionChoiceRows,
 } = await import(moduleUrl("chat-modes"));
 
-const { buildDelegationGroups, buildEngineGroups, engineValue } =
-  await import(moduleUrl("delegation-mode-view"));
+const { buildDelegationGroups, buildEngineGroups, engineValue } = await import(
+  moduleUrl("delegation-mode-view")
+);
 const { SWARM_MODES } = await import(moduleUrl("swarm-preference"));
 
 const GROUPS = ["answer", "delegate", "multi-agent", "swarm"];
@@ -96,7 +97,9 @@ test("swarm labels keep the exact text the selector renders today", () => {
   // plain hyphen, so their whole label is the visible text; normalising the
   // separator here would silently shorten three options.
   for (const [value, label] of SWARM_MODES) {
-    const mode = CHAT_MODES.find((candidate) => candidate.group === "swarm" && candidate.value === value);
+    const mode = CHAT_MODES.find(
+      (candidate) => candidate.group === "swarm" && candidate.value === value,
+    );
     assert.ok(mode, value);
     assert.equal(mode.label, label.split(" — ")[0], value);
   }
@@ -125,16 +128,16 @@ test("every mode has a non-empty label and description", () => {
 
 test("modes live in exactly the four declared groups", () => {
   assert.deepEqual([...CHAT_MODE_GROUPS], GROUPS);
-  assert.deepEqual(
-    [...new Set(CHAT_MODES.map((mode) => mode.group))].sort(),
-    [...GROUPS].sort(),
-  );
+  assert.deepEqual([...new Set(CHAT_MODES.map((mode) => mode.group))].sort(), [...GROUPS].sort());
   for (const group of GROUPS) assert.ok(chatModesByGroup(group).length > 0, group);
 });
 
 test("grouping is complete and ordered answer → delegate → multi-agent → swarm", () => {
   const sections = chatModesByGroup();
-  assert.deepEqual(sections.map((section) => section.group), GROUPS);
+  assert.deepEqual(
+    sections.map((section) => section.group),
+    GROUPS,
+  );
   assert.equal(sections.flatMap((section) => section.modes).length, CHAT_MODES.length);
 });
 
@@ -190,7 +193,10 @@ test("a choice the backend reports as absent hides its modes instead of disablin
   );
   // Every other family is untouched.
   for (const group of ["answer", "delegate", "multi-agent"]) {
-    assert.ok(available.some((mode) => mode.group === group), group);
+    assert.ok(
+      available.some((mode) => mode.group === group),
+      group,
+    );
   }
 });
 

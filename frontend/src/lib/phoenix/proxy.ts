@@ -15,12 +15,7 @@
  *    with a generic sentence.
  */
 
-import {
-  phoenixApiToken,
-  phoenixBaseUrl,
-  pickRequestHeaders,
-  pickResponseHeaders,
-} from "./config";
+import { phoenixApiToken, phoenixBaseUrl, pickRequestHeaders, pickResponseHeaders } from "./config";
 import {
   jsonResponse,
   matchRule,
@@ -160,7 +155,8 @@ interface ParsedBody {
 /** Read the request body, tolerating an empty or non-JSON body. */
 async function readBody(request: Request): Promise<ParsedBody> {
   if (request.method === "GET" || request.method === "HEAD") return { parsed: undefined };
-  const contentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  const contentType =
+    request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
   if (contentType && !contentType.startsWith("text/") && !contentType.includes("json")) {
     // Multipart boundaries and non-UTF8 uploads must survive byte-for-byte.
     return { parsed: undefined, raw: await request.arrayBuffer() };
@@ -209,8 +205,7 @@ export async function relay(request: Request, path: string): Promise<Response> {
   // A body the relay could not parse is forwarded verbatim, so a request
   // transform — which reads a parsed body — is not applied to it. Applying it
   // would replace the body with a shape the caller never sent.
-  const forwardedBody =
-    rawBody === undefined && rule?.request ? rule.request(body, context) : body;
+  const forwardedBody = rawBody === undefined && rule?.request ? rule.request(body, context) : body;
 
   const response = await backend.send(target, {
     method: context.method,

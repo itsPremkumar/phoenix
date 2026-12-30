@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { batchItems, listBatches, type Batch, type BatchItem } from "@/lib/batches";
+import { type Batch, type BatchItem, batchItems, listBatches } from "@/lib/batches";
 import { followVisibility } from "@/lib/visibility";
 
 const ACTIVE_BATCH_STATES = new Set(["queued", "running", "cancelling"]);
@@ -174,9 +174,10 @@ export function ThreadBatchRunBoard(props: {
   useEffect(() => {
     if (!props.threadId || !sweep) return undefined;
     return followVisibility(
-      () => window.setInterval(() => {
-        if (hasActiveRef.current || hasErrorRef.current) void load();
-      }, 3_000),
+      () =>
+        window.setInterval(() => {
+          if (hasActiveRef.current || hasErrorRef.current) void load();
+        }, 3_000),
       () => {
         if (hasActiveRef.current || hasErrorRef.current) void load();
       },
@@ -218,56 +219,63 @@ export function ThreadBatchRunBoard(props: {
       {batches.map((batch) => {
         const batchItems = itemsByBatch[batch.id];
         return (
-        <div key={batch.id} className="mt-1 rounded border border-border/50 px-2 py-1 text-[11px]">
-          <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate" title={batch.title || batch.id}>
-              {batch.title || batch.id}
-            </span>
-            <span
-              className="rounded border border-border/70 px-1.5 py-0.5 font-mono"
-              data-batch-status={batch.status}
-            >
-              {batch.status || "status unavailable"}
-            </span>
-            <button
-              type="button"
-              aria-expanded={expandedBatchId === batch.id}
-              onClick={() => toggleBatch(batch.id)}
-              className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
-            >
-              {expandedBatchId === batch.id ? "Hide details" : "Details"}
-            </button>
-          </div>
-          {expandedBatchId === batch.id && (
-            <div className="mt-1 border-t border-border/50 pt-1">
-              {itemErrors[batch.id] ? (
-                <output className="block text-amber-600">
-                  Task details could not be read ({itemErrors[batch.id]}).
-                </output>
-              ) : !batchItems ? (
-                <p className="text-muted-foreground">
-                  {loadingItemBatch === batch.id ? "Loading task details…" : "No task details loaded."}
-                </p>
-              ) : batchItems.length === 0 ? (
-                <p className="text-muted-foreground">The server reported no task items.</p>
-              ) : (
-                batchItems.map((item) => (
-                  <div key={item.id} className="py-1">
-                    <p className="font-medium">
-                      {item.label || item.id} · {item.status || "status unavailable"}
-                    </p>
-                    {item.resultPreview && (
-                      <p className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">
-                        {item.resultPreview}
-                      </p>
-                    )}
-                    {item.error && <p className="mt-0.5 break-words text-destructive">{item.error}</p>}
-                  </div>
-                ))
-              )}
+          <div
+            key={batch.id}
+            className="mt-1 rounded border border-border/50 px-2 py-1 text-[11px]"
+          >
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate" title={batch.title || batch.id}>
+                {batch.title || batch.id}
+              </span>
+              <span
+                className="rounded border border-border/70 px-1.5 py-0.5 font-mono"
+                data-batch-status={batch.status}
+              >
+                {batch.status || "status unavailable"}
+              </span>
+              <button
+                type="button"
+                aria-expanded={expandedBatchId === batch.id}
+                onClick={() => toggleBatch(batch.id)}
+                className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
+              >
+                {expandedBatchId === batch.id ? "Hide details" : "Details"}
+              </button>
             </div>
-          )}
-        </div>
+            {expandedBatchId === batch.id && (
+              <div className="mt-1 border-t border-border/50 pt-1">
+                {itemErrors[batch.id] ? (
+                  <output className="block text-amber-600">
+                    Task details could not be read ({itemErrors[batch.id]}).
+                  </output>
+                ) : !batchItems ? (
+                  <p className="text-muted-foreground">
+                    {loadingItemBatch === batch.id
+                      ? "Loading task details…"
+                      : "No task details loaded."}
+                  </p>
+                ) : batchItems.length === 0 ? (
+                  <p className="text-muted-foreground">The server reported no task items.</p>
+                ) : (
+                  batchItems.map((item) => (
+                    <div key={item.id} className="py-1">
+                      <p className="font-medium">
+                        {item.label || item.id} · {item.status || "status unavailable"}
+                      </p>
+                      {item.resultPreview && (
+                        <p className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">
+                          {item.resultPreview}
+                        </p>
+                      )}
+                      {item.error && (
+                        <p className="mt-0.5 break-words text-destructive">{item.error}</p>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
         );
       })}
     </section>

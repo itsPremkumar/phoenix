@@ -35,7 +35,10 @@ import ts from "@typescript/typescript6";
  * silently yielding undefined.
  */
 
-const chatShellSource = readFileSync(new URL("../../src/lib/chat-shell.ts", import.meta.url), "utf8");
+const chatShellSource = readFileSync(
+  new URL("../../src/lib/chat-shell.ts", import.meta.url),
+  "utf8",
+);
 
 const NL = String.fromCharCode(10);
 
@@ -158,7 +161,9 @@ test("a nameless row is dropped rather than rendered as a blank unselectable row
 test("render order follows first appearance, so a reordering read shows a real change", async () => {
   const { dedupeBots } = await loadChatShell();
   const a = dedupeBots([{ name: "a" }, { name: "b" }, { name: "a" }]).map((x) => x.name);
-  const b = dedupeBots([{ name: "b" }, { name: "a" }, { name: "b" }, { name: "a" }]).map((x) => x.name);
+  const b = dedupeBots([{ name: "b" }, { name: "a" }, { name: "b" }, { name: "a" }]).map(
+    (x) => x.name,
+  );
   assert.deepEqual(a, ["a", "b"]);
   assert.deepEqual(b, ["b", "a"]);
 });
@@ -238,16 +243,38 @@ test("project rail counts loaded threads without fetching project histories", as
   ];
   const rows = await readProjectRailRows(projects, null);
 
-  assert.deepEqual([...countLoadedProjectConversations(threads)], [["p1", 2], ["p2", 1]]);
+  assert.deepEqual(
+    [...countLoadedProjectConversations(threads)],
+    [
+      ["p1", 2],
+      ["p2", 1],
+    ],
+  );
   assert.equal(rows[0].conversationCount, null, "crew refreshes do not own conversation counts");
-  assert.deepEqual(rows.map((row) => row.members), [[]]);
-  assert.deepEqual(rows.map((row) => row.projectId), ["p1"]);
-  const implementation = flat(chatShellSource.slice(
-    chatShellSource.indexOf("export async function readProjectRailRows"),
-    chatShellSource.indexOf("function withAbort"),
-  ));
-  assert.doesNotMatch(implementation, /projectThreads\(/, "history must not be re-read per project");
-  assert.match(implementation, /listProjectAgents\(project\.id, deadline\.signal\)/, "crew presence stays abortable");
+  assert.deepEqual(
+    rows.map((row) => row.members),
+    [[]],
+  );
+  assert.deepEqual(
+    rows.map((row) => row.projectId),
+    ["p1"],
+  );
+  const implementation = flat(
+    chatShellSource.slice(
+      chatShellSource.indexOf("export async function readProjectRailRows"),
+      chatShellSource.indexOf("function withAbort"),
+    ),
+  );
+  assert.doesNotMatch(
+    implementation,
+    /projectThreads\(/,
+    "history must not be re-read per project",
+  );
+  assert.match(
+    implementation,
+    /listProjectAgents\(project\.id, deadline\.signal\)/,
+    "crew presence stays abortable",
+  );
 });
 
 test("a timed-out project crew read aborts its request", async () => {
@@ -287,7 +314,11 @@ test("project rail crew reads stay under a fixed concurrency bound", async () =>
     const projects = Array.from({ length: 25 }, (_, index) => ({ id: `p${index}` }));
     const rows = await readProjectRailRows(projects, null, 100);
     assert.equal(rows.length, projects.length);
-    assert.equal(maximumActiveReads, 8, "bounded parallelism should still use the configured worker pool");
+    assert.equal(
+      maximumActiveReads,
+      8,
+      "bounded parallelism should still use the configured worker pool",
+    );
   } finally {
     cachedProjects.setProjectAgentReader(async () => []);
   }
@@ -310,9 +341,18 @@ test("a project rail deadline stops queued reads and returns every row", async (
     const projects = Array.from({ length: 25 }, (_, index) => ({ id: `p${index}` }));
     const rows = await readProjectRailRows(projects, null, 10);
     assert.equal(started, 8, "only the bounded worker pool starts network requests");
-    assert.equal(rows.length, projects.length, "queued projects still receive an honest timeout row");
-    assert.ok(rows.every((row) => /Timed out reading this project's team/.test(row.crewError ?? "")));
-    assert.ok(signals.every((signal) => signal.aborted), "active requests are cancelled at the shared deadline");
+    assert.equal(
+      rows.length,
+      projects.length,
+      "queued projects still receive an honest timeout row",
+    );
+    assert.ok(
+      rows.every((row) => /Timed out reading this project's team/.test(row.crewError ?? "")),
+    );
+    assert.ok(
+      signals.every((signal) => signal.aborted),
+      "active requests are cancelled at the shared deadline",
+    );
   } finally {
     cachedProjects.setProjectAgentReader(async () => []);
   }
@@ -455,7 +495,11 @@ test("the empty-state landing shows no Gateway API probe and no HTTP routes", ()
   assert.doesNotMatch(landing, /Gateway Starter Actions/, "the probe block must stay removed");
   assert.doesNotMatch(landing, /Direct API probe/);
   assert.doesNotMatch(landing, /starterActions\(/, "it must not build a probe list");
-  assert.doesNotMatch(landing, /<code[^>]*>\{action\.route\}<\/code>/, "no route in a code element");
+  assert.doesNotMatch(
+    landing,
+    /<code[^>]*>\{action\.route\}<\/code>/,
+    "no route in a code element",
+  );
   assert.doesNotMatch(landing, /action\.method === "POST"/, "no POST/GET branch for a probe");
   assert.doesNotMatch(landing, /data-read=/, "no probe result panel");
 
@@ -484,7 +528,11 @@ test("the rail has no trailing Create Project button; creation stays reachable e
     new URL("../../src/components/chat-shell/BotWorkspaceRail.tsx", import.meta.url),
     "utf8",
   );
-  assert.doesNotMatch(rail, /<span>Create Project<\/span>/, "the trailing button must stay removed");
+  assert.doesNotMatch(
+    rail,
+    /<span>Create Project<\/span>/,
+    "the trailing button must stay removed",
+  );
   assert.doesNotMatch(rail, /Quick "\+ New Project" action/, "its comment must go with it");
   assert.doesNotMatch(rail, /FolderPlus/, "and its icon import must not be left orphaned");
 
@@ -527,7 +575,11 @@ test("each project row carries a + that starts a conversation in THAT project", 
     /onClick=\{\(\) => onNewConversation\(row\.projectId\)\}/,
     "the + must open a conversation in ITS OWN project",
   );
-  assert.match(region, /aria-label=\{`New conversation in /, "and it must be named for a screen reader");
+  assert.match(
+    region,
+    /aria-label=\{`New conversation in /,
+    "and it must be named for a screen reader",
+  );
   assert.match(
     region,
     /title=\{`Start a new conversation in /,
@@ -557,11 +609,7 @@ test("an expanded project shows its agents, and never turns an unread crew into 
   );
 
   assert.match(rail, /row\.members === null/, "the unread case must be distinguished");
-  assert.match(
-    rail,
-    /No agents assigned\./,
-    "an empty crew is a real answer and says so",
-  );
+  assert.match(rail, /No agents assigned\./, "an empty crew is a real answer and says so");
   assert.match(rail, /row\.members\.length === 0/, "and it is checked as length, not truthiness");
   assert.match(rail, /row\.members\.map\(/, "the member list must be rendered");
   assert.match(rail, /<Users /, "with an icon, so the block reads as a group");
@@ -589,7 +637,10 @@ test("the project list describes the loaded conversation view accurately", () =>
   // Asserted on the copy, because the copy is the defect. A test that merely
   // checked the list renders would pass while the UI contradicted itself.
   const rail = flat(
-    readFileSync(new URL("../../src/components/chat-shell/BotWorkspaceRail.tsx", import.meta.url), "utf8"),
+    readFileSync(
+      new URL("../../src/components/chat-shell/BotWorkspaceRail.tsx", import.meta.url),
+      "utf8",
+    ),
   );
   const start = rail.indexOf("{projThreads.length === 0 ? (");
   assert.notEqual(start, -1, "the empty-project branch must exist");
@@ -615,10 +666,14 @@ test("the project list describes the loaded conversation view accurately", () =>
   );
   assert.match(
     region,
-    /loaded with \{currentBotDisplayName\}/,
+    /loaded\s+with\s+\$?\{currentBotDisplayName\}/,
     "and that branch must name the agent the count belongs to",
   );
-  assert.match(region, /\{currentBotDisplayName\}/, "the agent must be named, as the standalone copy does");
+  assert.match(
+    region,
+    /\{currentBotDisplayName\}/,
+    "the agent must be named, as the standalone copy does",
+  );
 
   assert.match(region, /No conversations loaded with/);
 });
@@ -642,7 +697,10 @@ test("the workspace top bar renders no location breadcrumb", () => {
   // so matching raw text would assert against my own explanation.
   const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   const bar = strip(
-    readFileSync(new URL("../../src/components/chat-shell/WorkspaceTopBar.tsx", import.meta.url), "utf8"),
+    readFileSync(
+      new URL("../../src/components/chat-shell/WorkspaceTopBar.tsx", import.meta.url),
+      "utf8",
+    ),
   );
 
   assert.doesNotMatch(
@@ -657,10 +715,20 @@ test("the workspace top bar renders no location breadcrumb", () => {
     "the breadcrumb's props must leave with the row, not linger as dead props",
   );
 
-  const chatView = strip(readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"));
+  const chatView = strip(
+    readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
+  );
   // `ChatView` keeps its own `threadLabel()` helper for error sentences, so
   // only the prop assignments are asserted — a bare `threadLabel` match would
   // fail on code that has nothing to do with this bar.
-  assert.doesNotMatch(chatView, /\bbotLabel=\{/, "ChatView must stop computing the agent label for the bar");
-  assert.doesNotMatch(chatView, /\bprojectLabel=\{/, "ChatView must stop computing the project label for the bar");
+  assert.doesNotMatch(
+    chatView,
+    /\bbotLabel=\{/,
+    "ChatView must stop computing the agent label for the bar",
+  );
+  assert.doesNotMatch(
+    chatView,
+    /\bprojectLabel=\{/,
+    "ChatView must stop computing the project label for the bar",
+  );
 });

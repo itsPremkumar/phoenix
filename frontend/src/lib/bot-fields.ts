@@ -256,10 +256,7 @@ function stableEqual(a: unknown, b: unknown): boolean {
     if (ka.length !== kb.length) return false;
     if (ka.some((k, i) => k !== kb[i])) return false;
     return ka.every((k) =>
-      stableEqual(
-        (a as Record<string, unknown>)[k],
-        (b as Record<string, unknown>)[k],
-      ),
+      stableEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]),
     );
   }
   return false;
@@ -273,7 +270,7 @@ function stableEqual(a: unknown, b: unknown): boolean {
  * throwing on a property read.
  */
 function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
 /**
@@ -284,9 +281,11 @@ function asRecord(value: unknown): Record<string, unknown> {
  * "unknown", never as agreement - a check that cannot run must not read as a
  * check that passed.
  */
-export function assertAgainstServerSchema(
-  schema: unknown,
-): { checked: number; divergences: string[]; status: "compared" | "unavailable" } {
+export function assertAgainstServerSchema(schema: unknown): {
+  checked: number;
+  divergences: string[];
+  status: "compared" | "unavailable";
+} {
   if (!schema || typeof schema !== "object") {
     return { checked: 0, divergences: [], status: "unavailable" };
   }
@@ -328,10 +327,14 @@ export function assertAgainstServerSchema(
     }
     if (field.kind === "number") {
       if (spec["minimum"] !== undefined && spec["minimum"] !== field.min) {
-        divergences.push(`${field.key}: minimum ${text(spec["minimum"])} here vs ${String(field.min)}`);
+        divergences.push(
+          `${field.key}: minimum ${text(spec["minimum"])} here vs ${String(field.min)}`,
+        );
       }
       if (spec["maximum"] !== undefined && spec["maximum"] !== field.max) {
-        divergences.push(`${field.key}: maximum ${text(spec["maximum"])} here vs ${String(field.max)}`);
+        divergences.push(
+          `${field.key}: maximum ${text(spec["maximum"])} here vs ${String(field.max)}`,
+        );
       }
     }
   }

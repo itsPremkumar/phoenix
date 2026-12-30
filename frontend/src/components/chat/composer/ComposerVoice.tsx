@@ -48,13 +48,10 @@ function useVoiceAvailability(): VoiceAvailability {
     void getCapabilities()
       .then((report) => {
         if (!active) return;
-        const voiceBlock =
-          report.voice && typeof report.voice === "object" ? report.voice : null;
+        const voiceBlock = report.voice && typeof report.voice === "object" ? report.voice : null;
         const enabled = voiceBlock?.enabled === true;
         const rows = Array.isArray(report.rows) ? report.rows : [];
-        const stt = rows.some(
-          (row) => row.capability === "stt" && row.status === "available",
-        );
+        const stt = rows.some((row) => row.capability === "stt" && row.status === "available");
         setAvailability(enabled && stt ? "available" : "unavailable");
       })
       .catch(() => {

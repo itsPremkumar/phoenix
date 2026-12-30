@@ -160,7 +160,10 @@ function gapNotice(data: string): SwarmEventGap {
   };
 }
 
-export function subscribeSwarmEvents(swarmId: string, handlers: SwarmEventStreamHandlers): SwarmEventStreamHandle {
+export function subscribeSwarmEvents(
+  swarmId: string,
+  handlers: SwarmEventStreamHandlers,
+): SwarmEventStreamHandle {
   const controller = new AbortController();
   let closed = false;
   let lastGap: SwarmEventGap | null = null;

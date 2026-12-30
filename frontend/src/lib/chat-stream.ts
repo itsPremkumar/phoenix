@@ -1,18 +1,18 @@
-import { apiFetch, ApiClientError } from "./api-client";
 import { abortableDelay } from "./abortable-delay";
+import { ApiClientError, apiFetch } from "./api-client";
 import { equalJitterBackoffMs } from "./coerce";
 import {
   createSseDecoder,
   createSseState,
+  type ReplayGapEvent,
   reduceSse,
   runIdFromLocation,
+  type SseErrorDetail,
+  type StreamMessage,
+  type SubagentTask,
   streamMessages,
   streamTasks,
   streamTodos,
-  type StreamMessage,
-  type SubagentTask,
-  type ReplayGapEvent,
-  type SseErrorDetail,
   type TodoPlan,
 } from "./sse-reducer";
 
@@ -132,24 +132,13 @@ export async function consumeChatStream(
   runId?: string | undefined;
   sse: boolean;
 }> {
-  const contentType = response.headers
-    ?.get("Content-Type")
-    ?.split(";")[0]
-    ?.trim()
-    .toLowerCase();
-  if (
-    contentType &&
-    contentType !== "text/event-stream" &&
-    contentType !== "text/plain"
-  ) {
+  const contentType = response.headers?.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+  if (contentType && contentType !== "text/event-stream" && contentType !== "text/plain") {
     throw new ApiClientError("response");
   }
   const sse = contentType === "text/event-stream";
   let state = createSseState(
-    runIdFromLocation(
-      response.headers?.get("Content-Location"),
-      options.threadId,
-    ),
+    runIdFromLocation(response.headers?.get("Content-Location"), options.threadId),
   );
   let text = "";
   let attempts = 0;
@@ -169,8 +158,7 @@ export async function consumeChatStream(
       (frame) => {
         const previousGap = state.replayGap;
         state = reduceSse(state, frame);
-        if (state.replayGap && state.replayGap !== previousGap)
-          options.onEvent?.(state.replayGap);
+        if (state.replayGap && state.replayGap !== previousGap) options.onEvent?.(state.replayGap);
         options.onUpdate(streamMessages(state), state.runId);
         options.onTasks?.(streamTasks(state));
         options.onTodos?.(streamTodos(state));
@@ -199,10 +187,7 @@ export async function consumeChatStream(
           parser.push(result.value);
         } else {
           text += decoder.decode(result.value, { stream: true });
-          options.onUpdate(
-            [{ id: "plain", runId: state.runId || "", content: text }],
-            state.runId,
-          );
+          options.onUpdate([{ id: "plain", runId: state.runId || "", content: text }], state.runId);
         }
       }
       if (!transportFailed) {
@@ -222,9 +207,7 @@ export async function consumeChatStream(
     if (!sse) {
       if (transportFailed) throw new ApiClientError("network");
       return {
-        messages: text.trim()
-          ? [{ id: "plain", runId: state.runId || "", content: text }]
-          : [],
+        messages: text.trim() ? [{ id: "plain", runId: state.runId || "", content: text }] : [],
         tasks: streamTasks(state),
         todos: streamTodos(state),
         runId: state.runId,
@@ -245,16 +228,14 @@ export async function consumeChatStream(
     // the Gateway can still replay from the beginning when Last-Event-ID is
     // omitted. The reducer deduplicates replayed event ids, so preserving the
     // current state is safe and avoids losing a run that already started.
-    if (!state.runId)
-      throw new StreamRunFailure(state.error ?? null);
+    if (!state.runId) throw new StreamRunFailure(state.error ?? null);
     // 2 attempts used to be the whole budget: a laptop that slept for two
     // seconds was enough to lose the rest of an answer irreversibly, because
     // every byte after `lastEventId` was still on the server and the client had
     // already given up asking for it.
     let joined = false;
     while (!joined) {
-      if (attempts >= MAX_REJOIN_ATTEMPTS)
-        throw new StreamRunFailure(state.error ?? null);
+      if (attempts >= MAX_REJOIN_ATTEMPTS) throw new StreamRunFailure(state.error ?? null);
       attempts += 1;
       const reconnectStatus: StreamReconnectStatus = {
         attempt: attempts,
@@ -264,10 +245,7 @@ export async function consumeChatStream(
       options.onReconnect?.(reconnectStatus);
       // A `retry:` frame is the server's own instruction and outranks the
       // ladder; only its absence falls through to the client backoff.
-      await waitForReconnect(
-        retryDelay > 0 ? retryDelay : rejoinDelayMs(attempts),
-        options.signal,
-      );
+      await waitForReconnect(retryDelay > 0 ? retryDelay : rejoinDelayMs(attempts), options.signal);
       if (options.signal.aborted) throw new ApiClientError("stopped");
       options.onReconnect?.({ ...reconnectStatus, phase: "connecting" });
       try {
@@ -277,9 +255,7 @@ export async function consumeChatStream(
             signal: options.signal,
             headers: {
               Accept: "text/event-stream",
-              ...(state.lastEventId
-                ? { "Last-Event-ID": state.lastEventId }
-                : {}),
+              ...(state.lastEventId ? { "Last-Event-ID": state.lastEventId } : {}),
             },
           },
         );
@@ -288,16 +264,12 @@ export async function consumeChatStream(
         // A failed transport join is still a reconnect attempt. HTTP refusals
         // and malformed responses carry useful server meaning and are not
         // hidden behind another retry.
-        if (error instanceof ApiClientError && error.kind === "network")
-          continue;
+        if (error instanceof ApiClientError && error.kind === "network") continue;
         throw error;
       }
       if (
-        response.headers
-          ?.get("Content-Type")
-          ?.split(";")[0]
-          ?.trim()
-          .toLowerCase() !== "text/event-stream"
+        response.headers?.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !==
+        "text/event-stream"
       ) {
         throw new ApiClientError("response");
       }

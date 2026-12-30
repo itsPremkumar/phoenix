@@ -37,10 +37,7 @@ test("every load takes a generation, and the newest one owns the board", () => {
     /const generation = loadGeneration\.current \+ 1;\s*loadGeneration\.current = generation;/,
     "each load must bump the generation before its first await",
   );
-  assert.match(
-    body,
-    /const isCurrent = \(\) => loadGeneration\.current === generation;/,
-  );
+  assert.match(body, /const isCurrent = \(\) => loadGeneration\.current === generation;/);
 });
 
 test("a stale response cannot apply its cards, projects or errors", () => {
@@ -61,10 +58,7 @@ test("a stale response cannot apply its cards, projects or errors", () => {
     /if \(isCurrent\(\)\) setCompanies\(c\);/,
     "the optional company list is discarded with its read",
   );
-  assert.match(
-    body,
-    /catch \(e\) \{\s*if \(isCurrent\(\)\) setError\(errMsg\(e\)\);/,
-  );
+  assert.match(body, /catch \(e\) \{\s*if \(isCurrent\(\)\) setError\(errMsg\(e\)\);/);
   assert.match(
     body,
     /finally \{\s*\/\/[\s\S]*?if \(isCurrent\(\)\) setLoading\(false\);/,
@@ -101,10 +95,7 @@ test("the retry control re-runs the load without handing it the click event", ()
 
 test("load-owned banners clear only once their read has answered again", () => {
   const gate = body.indexOf("if (!opts?.refresh) {");
-  const gateClose = body.indexOf(
-    "}",
-    body.indexOf("setServerBoardNotConfigured(null);", gate),
-  );
+  const gateClose = body.indexOf("}", body.indexOf("setServerBoardNotConfigured(null);", gate));
   const foreground = body.slice(gate, gateClose);
   const count = (text, pattern) =>
     (text.match(new RegExp(pattern.replace(/[()]/g, "\\$&"), "g")) ?? []).length;
@@ -113,7 +104,10 @@ test("load-owned banners clear only once their read has answered again", () => {
   assert.equal(count(foreground, "setError(null)"), 1);
   for (const [clear, owner] of [
     ["setServerBoardError(null)", "const server = await listPluginKanbanCards(activeScope);"],
-    ["setServerBoardNotConfigured(null)", "const server = await listPluginKanbanCards(activeScope);"],
+    [
+      "setServerBoardNotConfigured(null)",
+      "const server = await listPluginKanbanCards(activeScope);",
+    ],
     ["setProjectsError(null)", "listProjects()"],
   ]) {
     assert.equal(count(foreground, clear), 1, `${clear} is a foreground retry clear`);

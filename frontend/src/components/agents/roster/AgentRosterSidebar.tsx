@@ -1,20 +1,11 @@
-import { useMemo, useState } from "react";
+import { ChevronDown, EyeOff, Inbox, Pin, Plus, RefreshCw, Search, Users } from "lucide-react";
 import type { JSX, ReactNode } from "react";
-import {
-  ChevronDown,
-  EyeOff,
-  Inbox,
-  Pin,
-  Plus,
-  RefreshCw,
-  Search,
-  Users,
-} from "lucide-react";
+import { useMemo, useState } from "react";
 import { AgentCard, rosterReadState } from "@/components/agents/shared";
-import type { AgentRosterItem } from "@/types/agents";
 import type { AgentRosterSnapshot } from "@/lib/agent-roster";
 import { cn } from "@/lib/utils";
-import { AgentRosterTree, type AgentRosterSort } from "./AgentRosterTree";
+import type { AgentRosterItem } from "@/types/agents";
+import { type AgentRosterSort, AgentRosterTree } from "./AgentRosterTree";
 
 const SORT_OPTIONS: ReadonlyArray<{ id: AgentRosterSort; label: string }> = [
   { id: "name", label: "Name" },
@@ -110,7 +101,8 @@ function StaleReadError(props: { reason: string; onRetry: () => void }): JSX.Ele
       className="mb-2 flex items-start gap-2 rounded-lg border border-agent-status-attention/40 bg-agent-surface-card px-2 py-1.5 text-xs text-agent-ink-secondary"
     >
       <span className="min-w-0 flex-1">
-        The roster could not be refreshed: {props.reason}. The list below is the last successful read.
+        The roster could not be refreshed: {props.reason}. The list below is the last successful
+        read.
       </span>
       <button
         type="button"
@@ -177,8 +169,7 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
   const attention = useMemo(
     () =>
       agents.filter(
-        (agent) =>
-          !agent.hidden && (agent.attentionKind !== null || (agent.unreadCount ?? 0) > 0),
+        (agent) => !agent.hidden && (agent.attentionKind !== null || (agent.unreadCount ?? 0) > 0),
       ),
     [agents],
   );
@@ -298,7 +289,10 @@ export function AgentRosterSidebar(props: AgentRosterSidebarProps): JSX.Element 
           />
         </label>
 
-        <fieldset className="m-0 min-w-0 border-0 p-0 flex items-center gap-1" aria-label="Sort agents">
+        <fieldset
+          className="m-0 min-w-0 border-0 p-0 flex items-center gap-1"
+          aria-label="Sort agents"
+        >
           {SORT_OPTIONS.map((option) => (
             <button
               key={option.id}

@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import {
   Bot,
   CheckSquare,
@@ -11,19 +10,17 @@ import {
   Sparkles,
   Terminal,
 } from "lucide-react";
-import {
-  TOOL_STATUS_ICONS as STATUS_ICONS,
-  TOOL_STATUS_VIEWS as VIEWS,
-} from "@/lib/ui-catalog";
+import { useState } from "react";
 import { text } from "@/lib/api-envelope";
-import type { ToolCall, ToolCallStatus } from "@/types/chat";
-
 /**
  * Every state a tool call can be shown in - defined in `lib/tool-status.ts`
  * (a lib module may not import a component) and re-exported here so existing
  * consumers keep their import path. See that module for the state semantics.
  */
 import type { ToolStatusState } from "@/lib/tool-status";
+import { TOOL_STATUS_ICONS as STATUS_ICONS, TOOL_STATUS_VIEWS as VIEWS } from "@/lib/ui-catalog";
+import type { ToolCall, ToolCallStatus } from "@/types/chat";
+
 export type { ToolStatusState };
 
 export type ToolStatusView = {
@@ -50,9 +47,12 @@ export type ToolStatusView = {
  * about whether a call worked; it only reports what the run said.
  */
 export function toolStatusView(status?: ToolCallStatus): ToolStatusView {
-  const state: ToolStatusState = status === "completed" ? "success"
-    : typeof status === "string" && status in VIEWS ? status
-      : "not-reported";
+  const state: ToolStatusState =
+    status === "completed"
+      ? "success"
+      : typeof status === "string" && status in VIEWS
+        ? status
+        : "not-reported";
   return {
     state,
     isSuccess: state === "success",
@@ -83,7 +83,12 @@ interface ToolPillProps {
   inFlight?: boolean;
 }
 
-export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = false }: ToolPillProps) {
+export function ToolPill({
+  toolCall,
+  defaultOpen = false,
+  duration,
+  inFlight = false,
+}: ToolPillProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const isA2A = toolCall.name === "message_agent";
   const isApproval = toolCall.name === "request_approval";
@@ -98,13 +103,17 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
   // `running` is reachable only from the live path: the stream sets no status
   // until a result arrives, so without `inFlight` this resolves to the
   // honest "no result reported" that historical messages must keep.
-  const status = toolStatusView(toolCall.status === undefined && inFlight ? "running" : toolCall.status);
+  const status = toolStatusView(
+    toolCall.status === undefined && inFlight ? "running" : toolCall.status,
+  );
   const StatusIcon = STATUS_ICONS[status.state];
 
   return (
     <div
       className={`my-1.5 rounded-lg border text-xs overflow-hidden transition-colors ${
-        isA2A ? "border-blue-500/40 bg-blue-500/5 dark:bg-blue-500/10" : "border-border/80 bg-muted/40"
+        isA2A
+          ? "border-blue-500/40 bg-blue-500/5 dark:bg-blue-500/10"
+          : "border-border/80 bg-muted/40"
       }`}
       data-tool-id={toolCall.id}
       data-tool-status={status.state}
@@ -150,7 +159,10 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
           )}
           <span className={`text-[11px] font-sans ${status.className}`}>{status.label}</span>
           {duration && (
-            <span className="font-mono text-[11px] tabular-nums text-muted-foreground" title="Observed by this client">
+            <span
+              className="font-mono text-[11px] tabular-nums text-muted-foreground"
+              title="Observed by this client"
+            >
               {duration}
             </span>
           )}
@@ -172,7 +184,9 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
       {isOpen && (
         <div className="border-t border-border/60 bg-background/50 p-2.5 space-y-2">
           <div>
-            <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Status</div>
+            <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">
+              Status
+            </div>
             <div className={`flex items-center gap-1.5 text-[11px] ${status.className}`}>
               <StatusIcon className="size-3 shrink-0" aria-hidden="true" />
               <span className="font-semibold">{status.label}</span>
@@ -190,7 +204,9 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
             </div>
           ) : (
             <div>
-              <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">Arguments</div>
+              <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">
+                Arguments
+              </div>
               <pre className="p-2 rounded bg-muted/80 text-[11px] overflow-x-auto text-foreground font-mono">
                 {JSON.stringify(toolCall.args, null, 2)}
               </pre>
@@ -198,18 +214,23 @@ export function ToolPill({ toolCall, defaultOpen = false, duration, inFlight = f
           )}
           {status.outputHeading && toolCall.output ? (
             <div>
-              <div className={`text-[11px] font-semibold uppercase tracking-wider mb-1 ${status.className}`}>
+              <div
+                className={`text-[11px] font-semibold uppercase tracking-wider mb-1 ${status.className}`}
+              >
                 {status.outputHeading}
               </div>
-              <pre className={`p-2 rounded bg-muted/80 text-[11px] overflow-x-auto font-mono max-h-48 whitespace-pre-wrap ${
-                status.isSuccess ? "text-foreground" : status.className
-              }`}>
+              <pre
+                className={`p-2 rounded bg-muted/80 text-[11px] overflow-x-auto font-mono max-h-48 whitespace-pre-wrap ${
+                  status.isSuccess ? "text-foreground" : status.className
+                }`}
+              >
                 {toolCall.output}
               </pre>
             </div>
           ) : status.state === "not-reported" ? (
             <div className="text-[11px] text-muted-foreground italic">
-              This call reported no result, so its outcome is unknown — it is not shown as successful.
+              This call reported no result, so its outcome is unknown — it is not shown as
+              successful.
             </div>
           ) : null}
         </div>

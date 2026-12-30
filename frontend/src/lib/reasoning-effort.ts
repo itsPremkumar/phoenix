@@ -28,7 +28,15 @@
 import type { AIModel } from "@/types/chat";
 
 /** Weakest → strongest. Mirrors `CANONICAL_EFFORTS` on the server. */
-export const FALLBACK_LADDER: readonly string[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+export const FALLBACK_LADDER: readonly string[] = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
 
 /** Mirrors `EFFORT_LABELS` on the server. */
 export const FALLBACK_LABELS: Readonly<Record<string, string>> = {
@@ -85,11 +93,11 @@ const ALIASES: Readonly<Record<string, string>> = {
   no: "none",
   min: "minimal",
   "x-high": "xhigh",
-  "x_high": "xhigh",
+  x_high: "xhigh",
   "extra-high": "xhigh",
-  "extra_high": "xhigh",
+  extra_high: "xhigh",
   "very-high": "xhigh",
-  "very_high": "xhigh",
+  very_high: "xhigh",
   extreme: "max",
   maximum: "max",
   ultra: "max",
@@ -115,7 +123,9 @@ export function normalizeEffort(value: unknown): string | null {
  * An absent or empty list means the server declared nothing, which is a real
  * answer: that model has no effort control and the picker must be hidden.
  */
-export function modelEffortLadder(model: Pick<AIModel, "reasoning_efforts"> | null | undefined): string[] {
+export function modelEffortLadder(
+  model: Pick<AIModel, "reasoning_efforts"> | null | undefined,
+): string[] {
   const declared = model?.reasoning_efforts;
   if (!Array.isArray(declared) || declared.length === 0) return [];
   const seen = new Set<string>();
@@ -127,12 +137,17 @@ export function modelEffortLadder(model: Pick<AIModel, "reasoning_efforts"> | nu
 }
 
 /** True when this model serves at least one rung, so the picker is meaningful. */
-export function modelSupportsEffort(model: Pick<AIModel, "reasoning_efforts"> | null | undefined): boolean {
+export function modelSupportsEffort(
+  model: Pick<AIModel, "reasoning_efforts"> | null | undefined,
+): boolean {
   return modelEffortLadder(model).length > 0;
 }
 
 /** The strongest declared rung at or below `requested`; the weakest when below all. */
-export function clampEffort(requested: unknown, supported: readonly string[] | null | undefined): string | null {
+export function clampEffort(
+  requested: unknown,
+  supported: readonly string[] | null | undefined,
+): string | null {
   const target = normalizeEffort(requested);
   if (!target || !Array.isArray(supported) || supported.length === 0) return null;
   const targetIndex = FALLBACK_LADDER.indexOf(target);
@@ -151,7 +166,10 @@ export function clampEffort(requested: unknown, supported: readonly string[] | n
  * behind the user's back — the one case where silently lowering the level is
  * acceptable, because the alternative is refusing to run at all.
  */
-export function reconcileEffortForModel(selection: EffortChoice, model: Pick<AIModel, "reasoning_efforts"> | null | undefined): EffortChoice {
+export function reconcileEffortForModel(
+  selection: EffortChoice,
+  model: Pick<AIModel, "reasoning_efforts"> | null | undefined,
+): EffortChoice {
   const ladder = modelEffortLadder(model);
   if (ladder.length === 0) return DEFAULT_EFFORT;
   if (selection === DEFAULT_EFFORT) return DEFAULT_EFFORT;

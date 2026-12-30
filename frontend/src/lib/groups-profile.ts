@@ -17,10 +17,10 @@
  */
 
 import { apiUrl } from "@/lib/api-client";
-import { get, send } from "@/lib/http";
 import { firstString, rows } from "@/lib/api-envelope";
-import { subscribeSseChannel, type SseChannelStatus } from "./sse-channel";
+import { get, send } from "@/lib/http";
 import type { GroupGoal, GroupLink, GroupProfile } from "./groups-profile-model";
+import { type SseChannelStatus, subscribeSseChannel } from "./sse-channel";
 
 export * from "./groups-profile-model";
 
@@ -92,10 +92,9 @@ export async function removeGroupLink(room: string, linkId: string): Promise<voi
 }
 
 export async function reorderGroupLinks(room: string, linkIds: string[]): Promise<GroupLink[]> {
-  const d = (await send(`/groups/${enc(room)}/links/reorder`, "PATCH", { link_ids: linkIds })) as Record<
-    string,
-    unknown
-  >;
+  const d = (await send(`/groups/${enc(room)}/links/reorder`, "PATCH", {
+    link_ids: linkIds,
+  })) as Record<string, unknown>;
   return (d["links"] as GroupLink[]) ?? [];
 }
 
@@ -112,11 +111,19 @@ export async function fetchGroupGoals(room: string): Promise<GroupGoal[]> {
   })) as GroupGoal[];
 }
 
-export async function addGroupGoal(room: string, title: string, description = ""): Promise<GroupGoal> {
+export async function addGroupGoal(
+  room: string,
+  title: string,
+  description = "",
+): Promise<GroupGoal> {
   return (await send(`/groups/${enc(room)}/goals`, "POST", { title, description })) as GroupGoal;
 }
 
-export async function updateGroupGoal(room: string, goalId: string, updates: Partial<GroupGoal>): Promise<GroupGoal> {
+export async function updateGroupGoal(
+  room: string,
+  goalId: string,
+  updates: Partial<GroupGoal>,
+): Promise<GroupGoal> {
   return (await send(`/groups/${enc(room)}/goals/${enc(goalId)}`, "PATCH", updates)) as GroupGoal;
 }
 
@@ -177,7 +184,9 @@ export interface PinnedMessages {
 }
 
 export async function fetchPinnedMessages(room: string): Promise<PinnedMessages> {
-  return (await get<Record<string, unknown>>(`/groups/${enc(room)}/pinned`)) as unknown as PinnedMessages;
+  return (await get<Record<string, unknown>>(
+    `/groups/${enc(room)}/pinned`,
+  )) as unknown as PinnedMessages;
 }
 
 export async function pinMessage(room: string, messageId: string, actor: string): Promise<void> {
@@ -225,7 +234,9 @@ export interface ThreadRoots {
  * callers that only need the list.
  */
 export async function fetchThreadRoots(room: string): Promise<ThreadRoots> {
-  return (await get<Record<string, unknown>>(`/groups/${enc(room)}/threads`)) as unknown as ThreadRoots;
+  return (await get<Record<string, unknown>>(
+    `/groups/${enc(room)}/threads`,
+  )) as unknown as ThreadRoots;
 }
 
 // ── Search ─────────────────────────────────────────────────────────────────
@@ -266,12 +277,18 @@ export async function fetchUnreadMessages(room: string, reader: string): Promise
   )) as unknown as UnreadMessages;
 }
 
-export async function markMessageRead(room: string, messageId: string, actor: string): Promise<void> {
+export async function markMessageRead(
+  room: string,
+  messageId: string,
+  actor: string,
+): Promise<void> {
   await send(`/groups/${enc(room)}/messages/${enc(messageId)}/read`, "POST", { actor });
 }
 
 export async function fetchMessageReaders(room: string, messageId: string): Promise<string[]> {
-  const d = await get<Record<string, unknown>>(`/groups/${enc(room)}/messages/${enc(messageId)}/readers`);
+  const d = await get<Record<string, unknown>>(
+    `/groups/${enc(room)}/messages/${enc(messageId)}/readers`,
+  );
   return (d["readers"] as string[]) ?? [];
 }
 

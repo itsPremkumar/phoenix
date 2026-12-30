@@ -28,7 +28,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
-const { botRosterLabel, collidingBotLabels, botDisplayName } = await import("../../src/types/bots.ts")
+const { botRosterLabel, collidingBotLabels, botDisplayName } = await import(
+  "../../src/types/bots.ts"
+)
   .catch(() => import(moduleUrl("../types/bots")))
   .catch(async () => {
     // `types/bots.ts` lives one directory up from `lib/`, and `moduleUrl`
@@ -38,9 +40,7 @@ const { botRosterLabel, collidingBotLabels, botDisplayName } = await import("../
     const compiled = ts.transpileModule(source, {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
     }).outputText;
-    return import(
-      `data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`
-    );
+    return import(`data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`);
   });
 
 const bot = (name, display_name) => ({ name, display_name });
@@ -50,15 +50,34 @@ const bot = (name, display_name) => ({ name, display_name });
  * ones so the "do not over-disambiguate" half is actually exercised.
  */
 const LIVE_ROSTER = [
-  ...["bot_ed5fc1", "bot_f62dd2", "bot_66e659", "bot_f9fbc9", "bot_18484c", "bot_a949d0", "bot_998449", "bot_cb596e"].map((n) =>
-    bot(n, "Data Engineer"),
-  ),
-  ...["spec_solidity_security_47b1e0", "spec_solidity_security_d787c6", "spec_solidity_security_65be9e", "spec_solidity_security_3da5c6", "spec_solidity_security_8d3209", "spec_solidity_security_097adb", "spec_solidity_security_be3c29"].map((n) =>
-    bot(n, "Solidity_Security Specialist"),
-  ),
-  ...["spec_cuda_kernel_opt_131e8a", "spec_cuda_kernel_opt_ef2984", "spec_cuda_kernel_opt_c0df91", "spec_cuda_kernel_opt_d628ad", "spec_cuda_kernel_opt_4c60f3", "spec_cuda_kernel_opt_3e3f37", "spec_cuda_kernel_opt_0c12bb"].map((n) =>
-    bot(n, "Cuda_Kernel_Opt Specialist"),
-  ),
+  ...[
+    "bot_ed5fc1",
+    "bot_f62dd2",
+    "bot_66e659",
+    "bot_f9fbc9",
+    "bot_18484c",
+    "bot_a949d0",
+    "bot_998449",
+    "bot_cb596e",
+  ].map((n) => bot(n, "Data Engineer")),
+  ...[
+    "spec_solidity_security_47b1e0",
+    "spec_solidity_security_d787c6",
+    "spec_solidity_security_65be9e",
+    "spec_solidity_security_3da5c6",
+    "spec_solidity_security_8d3209",
+    "spec_solidity_security_097adb",
+    "spec_solidity_security_be3c29",
+  ].map((n) => bot(n, "Solidity_Security Specialist")),
+  ...[
+    "spec_cuda_kernel_opt_131e8a",
+    "spec_cuda_kernel_opt_ef2984",
+    "spec_cuda_kernel_opt_c0df91",
+    "spec_cuda_kernel_opt_d628ad",
+    "spec_cuda_kernel_opt_4c60f3",
+    "spec_cuda_kernel_opt_3e3f37",
+    "spec_cuda_kernel_opt_0c12bb",
+  ].map((n) => bot(n, "Cuda_Kernel_Opt Specialist")),
   ...["researcher", "product-manager", "research-lead"].map((n) => bot(n, "Researcher")),
   ...["coder", "backend-lead", "frontend-lead"].map((n) => bot(n, "Coder")),
   ...["tester", "qa-lead", "probe-employee"].map((n) => bot(n, "Tester")),
@@ -133,7 +152,11 @@ test("the whole colliding set is disambiguated, and nothing else is", () => {
   // separable - it is just that repeating the label back in parentheses next to
   // the other member adds noise and no information.
   const qualified = rendered.filter((r) => /\(.+\)$/.test(r));
-  assert.equal(qualified.length, 30, "35 rows collide; 5 of those ids are case-only copies of their label");
+  assert.equal(
+    qualified.length,
+    30,
+    "35 rows collide; 5 of those ids are case-only copies of their label",
+  );
   assert.ok(rendered.includes("Architect"), "the case-only pair keeps the plain label");
   assert.ok(rendered.includes("Architect (cto)"), "and the genuinely different id still qualifies");
   assert.ok(rendered.includes("Researcher"), "same for Researcher");
@@ -156,9 +179,15 @@ test("an absent collision set is unknown, not 'unique'", () => {
 test("a colliding label with no usable id is not given an empty qualifier", () => {
   const labels = new Set(["Data Engineer"]);
   // `display_name` present but `name` blank: appending "( )" would be noise.
-  assert.equal(botRosterLabel({ name: "", display_name: "Data Engineer" }, labels), "Data Engineer");
+  assert.equal(
+    botRosterLabel({ name: "", display_name: "Data Engineer" }, labels),
+    "Data Engineer",
+  );
   // name identical to the label: the qualifier would repeat the headline.
-  assert.equal(botRosterLabel({ name: "Data Engineer", display_name: "Data Engineer" }, labels), "Data Engineer");
+  assert.equal(
+    botRosterLabel({ name: "Data Engineer", display_name: "Data Engineer" }, labels),
+    "Data Engineer",
+  );
 });
 
 test("a case-only id difference is not a distinction", () => {
@@ -184,7 +213,10 @@ test("BotGallery computes collisions from the FULL roster, not the filtered view
   // A search that hides five of the eight "Data Engineer" cards must not make the
   // remaining three look unique - the qualifier vanishing as the user types
   // would be a new bug introduced by the fix.
-  const src = readFileSync(new URL("../../src/components/bots/BotGallery.tsx", import.meta.url), "utf8");
+  const src = readFileSync(
+    new URL("../../src/components/bots/BotGallery.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(
     src,
     /collidingBotLabels\(bots\)/,
@@ -194,13 +226,19 @@ test("BotGallery computes collisions from the FULL roster, not the filtered view
 });
 
 test("Kanban agent filter disambiguates collisions using the full roster", () => {
-  const src = readFileSync(new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url), "utf8");
+  const src = readFileSync(
+    new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(src, /collidingBotLabels\(props\.bots\)/);
   assert.match(src, /botRosterLabel\(b, botLabelCollisions\)/);
 });
 
 test("Kanban project filter disambiguates same-name projects by stable id", () => {
-  const src = readFileSync(new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url), "utf8");
+  const src = readFileSync(
+    new URL("../../src/components/sections/KanbanSection.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(src, /uniqueFilterLabels\(projects\.map/);
   assert.match(src, /projectFilterLabels\.get\(p\.id\)/);
 });

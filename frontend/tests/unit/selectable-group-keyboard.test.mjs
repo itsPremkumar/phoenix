@@ -6,12 +6,12 @@
 // `react-dom/server`'s element model (no DOM is needed: the group is a function
 // of its children), and the key handler is invoked with a fabricated event.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
 
 const require = createRequire(import.meta.url);
@@ -22,12 +22,12 @@ const OUT_DIR = join(tmpdir(), `selectable-group-${process.pid}`);
 mkdirSync(OUT_DIR, { recursive: true });
 
 const a11yUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(
-  "export function useFocusTrap() {} export function useScrollLock() {}"
+  "export function useFocusTrap() {} export function useScrollLock() {}",
 )}`;
 // ui.tsx renders the shared tab pill from primitives/Tabs; this suite only
 // drives SelectableGroup, so the import only has to resolve.
 const tabsUrl = `data:text/javascript;charset=utf-8,${encodeURIComponent(
-  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }"
+  "export const TAB_FOCUS = ''; export const TAB_DISABLED = ''; export function TabCount(props) { return props.count; }",
 )}`;
 const specifiers = {
   react: resolveUrl("react"),
@@ -46,7 +46,7 @@ let code = ts.transpileModule(read("../../src/components/ui.tsx"), {
 for (const [from, to] of Object.entries(specifiers)) {
   code = code.replace(
     new RegExp(`(from\\s+)"${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "g"),
-    `$1"${to}"`
+    `$1"${to}"`,
   );
 }
 const outPath = join(OUT_DIR, "ui.mjs");
@@ -63,13 +63,13 @@ test("the group has exactly one tab stop: the checked card", () => {
   assert.deepEqual(
     none.props.children.map((child) => child.props.tabIndex),
     [0, -1, -1],
-    "with nothing checked the first card is the stop"
+    "with nothing checked the first card is the stop",
   );
   const checked = render([card("A"), card("B", true), card("C")]);
   assert.deepEqual(
     checked.props.children.map((child) => child.props.tabIndex),
     [-1, 0, -1],
-    "the checked card is the group's stop"
+    "the checked card is the group's stop",
   );
   // The role is still the radiogroup the cards are announced in.
   assert.equal(none.props.role, "radiogroup");
@@ -77,7 +77,10 @@ test("the group has exactly one tab stop: the checked card", () => {
 });
 
 test("arrow keys move focus and activate through the card's own handler", () => {
-  const group = ui.SelectableGroup({ label: "choices", children: [card("A"), card("B"), card("C")] });
+  const group = ui.SelectableGroup({
+    label: "choices",
+    children: [card("A"), card("B"), card("C")],
+  });
   const calls = [];
   const radios = ["A", "B", "C"].map((label) => ({
     label,

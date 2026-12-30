@@ -21,7 +21,7 @@
 // compiler and reads files from disk. No network, no browser, no bundler, no
 // image decoding.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -37,9 +37,8 @@ const roots = ["components", "styles"].map((dir) => path.join(frontendRoot, "src
 // loader's stub slot is given the real branding module's own URL. Everything
 // downstream is the shipped source.
 const { branding } = await import(moduleUrl("branding"));
-const { DEFAULT_AGENT_NAME, DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_HINT, DEFAULT_AGENT_ROUTING_LINE } = await import(
-  moduleUrl("default-agent", { stubs: { "./branding": moduleUrl("branding") } })
-);
+const { DEFAULT_AGENT_NAME, DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_HINT, DEFAULT_AGENT_ROUTING_LINE } =
+  await import(moduleUrl("default-agent", { stubs: { "./branding": moduleUrl("branding") } }));
 
 /** Every `.tsx` in the render layer, sorted so a failure list is stable. */
 function componentSources() {
@@ -119,28 +118,45 @@ test("every no-bot branch renders that face, not a generic glyph", () => {
   // been selected - each one was caught by looking at the rendered page rather
   // than at the grep for the name.
   const sites = {
-    "../../src/components/chat-shell/Honest.tsx": "LeadGlyph, shared by the header, the rail and the breadcrumb",
-    "../../src/components/chat/ChatBreadcrumb.tsx": "the shared BotIdentityAvatar and its default face",
+    "../../src/components/chat-shell/Honest.tsx":
+      "LeadGlyph, shared by the header, the rail and the breadcrumb",
+    "../../src/components/chat/ChatBreadcrumb.tsx":
+      "the shared BotIdentityAvatar and its default face",
     "../../src/components/chat-shell/ChatShellLanding.tsx": "the empty-state hero",
-    "../../src/components/chat-shell/BotDropdownMenu.tsx": "the dropdown trigger, its summary header and its default-agent row",
+    "../../src/components/chat-shell/BotDropdownMenu.tsx":
+      "the dropdown trigger, its summary header and its default-agent row",
     "../../src/components/chat-shell/BotWorkspaceRail.tsx": "the rail's current-agent tile",
   };
   for (const [rel, why] of Object.entries(sites)) {
     const src = readFileSync(new URL(rel, import.meta.url), "utf8");
-    assert.match(src, /DEFAULT_AGENT_AVATAR/, `${rel} must render the default agent's avatar (${why})`);
+    assert.match(
+      src,
+      /DEFAULT_AGENT_AVATAR/,
+      `${rel} must render the default agent's avatar (${why})`,
+    );
   }
 
   // `LeadGlyph` is the shared glyph the header, the rail and the project
   // context all render, so it is the one that must actually carry the image.
-  const honest = readFileSync(new URL("../../src/components/chat-shell/Honest.tsx", import.meta.url), "utf8");
+  const honest = readFileSync(
+    new URL("../../src/components/chat-shell/Honest.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(honest, /<img src=\{DEFAULT_AGENT_AVATAR\}/, "LeadGlyph must render the lion image");
   assert.doesNotMatch(
     honest,
     /<Bot className="size-3\.5 text-primary"/,
     "the generic robot glyph must not come back as the default agent's face",
   );
-  const header = readFileSync(new URL("../../src/components/chat/ChatHeader.tsx", import.meta.url), "utf8");
-  assert.match(header, /<BotIdentityAvatar/, "the chat header delegates its identity tile to the shared avatar");
+  const header = readFileSync(
+    new URL("../../src/components/chat/ChatHeader.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    header,
+    /<BotIdentityAvatar/,
+    "the chat header delegates its identity tile to the shared avatar",
+  );
 });
 
 test("no surface in the render layer writes the old internal name inline", () => {
@@ -186,5 +202,9 @@ test("every surface that shows the name reads it from the constant", () => {
     const src = readFileSync(path.join(frontendRoot, "src", rel), "utf8");
     if (!uncommented(src).includes("DEFAULT_AGENT_NAME")) missing.push(`${rel} (${why})`);
   }
-  assert.deepEqual(missing, [], `these surfaces show the default agent but do not read its name: ${missing.join(", ")}`);
+  assert.deepEqual(
+    missing,
+    [],
+    `these surfaces show the default agent but do not read its name: ${missing.join(", ")}`,
+  );
 });

@@ -11,7 +11,7 @@ import test from "node:test";
 
 const composer = readFileSync(
   new URL("../../src/components/Composer.tsx", import.meta.url),
-  "utf8"
+  "utf8",
 );
 
 test("the palettes are listboxes with option rows", () => {
@@ -21,12 +21,12 @@ test("the palettes are listboxes with option rows", () => {
   assert.match(
     composer,
     /aria-selected=\{idx === selectedIndex\}/,
-    "the slash highlight is a selection state"
+    "the slash highlight is a selection state",
   );
   assert.match(
     composer,
     /aria-selected=\{index === mentionIndex\}/,
-    "the mention highlight is a selection state"
+    "the mention highlight is a selection state",
   );
 });
 
@@ -36,17 +36,21 @@ test("the textarea announces the highlighted row", () => {
   assert.match(
     composer,
     /aria-controls=\{activeListboxId\}/,
-    "the option must live in a listbox the textbox owns"
+    "the option must live in a listbox the textbox owns",
   );
   assert.match(
     composer,
     /const activeDescendant = activeMentionRow\s*\?/,
-    "the mention palette wins, matching the key handler's order"
+    "the mention palette wins, matching the key handler's order",
   );
 });
 
 test("option ids are derived from one per-instance base", () => {
-  assert.match(composer, /const paletteIdBase = useId\(\)/, "two composers on a page must not collide");
+  assert.match(
+    composer,
+    /const paletteIdBase = useId\(\)/,
+    "two composers on a page must not collide",
+  );
   assert.match(composer, /id=\{`\$\{mentionListboxId\}-\$\{row\.id\}`\}/);
   assert.match(composer, /id=\{`\$\{slashListboxId\}-\$\{idx\}`\}/);
 });

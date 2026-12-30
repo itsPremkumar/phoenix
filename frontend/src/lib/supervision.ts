@@ -1,4 +1,4 @@
-import { get, send, asList } from "./http";
+import { asList, get, send } from "./http";
 
 /**
  * Watchdog fleet state (workers, leases, liveness).
@@ -23,12 +23,16 @@ export async function supervisionAnomalies(): Promise<Array<Record<string, unkno
 }
 
 export async function recoverWorker(workerId: string): Promise<string> {
-  const d = await send<Record<string, unknown>>("/supervision/recover", "POST", { worker_id: workerId });
+  const d = await send<Record<string, unknown>>("/supervision/recover", "POST", {
+    worker_id: workerId,
+  });
   return JSON.stringify(d).slice(0, 1000);
 }
 
 export async function adoptOrphans(supervisorId: string): Promise<string> {
-  const d = await send<Record<string, unknown>>("/supervision/adopt", "POST", { supervisor_id: supervisorId });
+  const d = await send<Record<string, unknown>>("/supervision/adopt", "POST", {
+    supervisor_id: supervisorId,
+  });
   return JSON.stringify(d).slice(0, 1000);
 }
 
@@ -94,11 +98,18 @@ function asRecordList(v: unknown, what: string): Array<Record<string, unknown>> 
  *    "observed_worker_count":0,
  *    "watching":false}
  */
-const FLEET_RESERVED_KEYS = ["observed", "observed_reason", "observed_worker_count", "watching"] as const;
+const FLEET_RESERVED_KEYS = [
+  "observed",
+  "observed_reason",
+  "observed_worker_count",
+  "watching",
+] as const;
 
 /** Drop the reserved fleet-metadata siblings, leaving only real worker entries. */
 function workerEntries(rec: Record<string, unknown>): [string, unknown][] {
-  return Object.entries(rec).filter(([key]) => !(FLEET_RESERVED_KEYS as readonly string[]).includes(key));
+  return Object.entries(rec).filter(
+    ([key]) => !(FLEET_RESERVED_KEYS as readonly string[]).includes(key),
+  );
 }
 
 /** The server's own reason when it is not observing a fleet, else `null`. */
@@ -165,7 +176,9 @@ export async function fetchFleetWorkers(): Promise<FleetWorker[]> {
 export function watchdogDetail(workers: FleetWorker[]): string {
   const n = workers.length;
   if (n === 0) return "no workers reporting — no heartbeat received, nothing is being watched";
-  const anomalies = workers.filter((w) => w.unresolved_anomalies_count !== null && w.unresolved_anomalies_count > 0).length;
+  const anomalies = workers.filter(
+    (w) => w.unresolved_anomalies_count !== null && w.unresolved_anomalies_count > 0,
+  ).length;
   const base = `${n} ${n === 1 ? "worker" : "workers"} reporting`;
   return anomalies > 0 ? `${base} · ${anomalies} with unresolved anomalies` : base;
 }
@@ -175,9 +188,10 @@ export async function fetchAnomaliesStrict(): Promise<Array<Record<string, unkno
   const d = await get<unknown>("/supervision/anomalies");
   if (Array.isArray(d)) return asRecordList(d, "anomaly");
   if (d && typeof d === "object") {
-    const nested = [(d as Record<string, unknown>)["anomalies"], (d as Record<string, unknown>)["data"]].find((v) =>
-      Array.isArray(v),
-    );
+    const nested = [
+      (d as Record<string, unknown>)["anomalies"],
+      (d as Record<string, unknown>)["data"],
+    ].find((v) => Array.isArray(v));
     if (Array.isArray(nested)) return asRecordList(nested, "anomaly");
   }
   throw new Error("The server returned an unreadable anomaly payload.");

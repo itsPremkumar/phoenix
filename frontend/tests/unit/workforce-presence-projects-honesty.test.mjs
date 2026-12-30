@@ -17,11 +17,17 @@ test("a failed project read is disclosed rather than rendered as an empty picker
     src.indexOf("function useWorkforceProjectOptions"),
     src.indexOf("/** One workspace queue"),
   );
-  assert.match(sharedRead, /const \[projectsError, setProjectsError\] = useState<string \| null>\(null\)/);
+  assert.match(
+    sharedRead,
+    /const \[projectsError, setProjectsError\] = useState<string \| null>\(null\)/,
+  );
   assert.doesNotMatch(sharedRead, /\.catch\(\(\) => setProjects\(\[\]\)\)/);
   assert.match(sharedRead, /setProjectsError\(errMsg\(cause\)\)/);
   assert.match(body, /useWorkforceProjectOptions\(/);
-  assert.match(body, /Projects could not be listed — the empty picker below is not a claim that none exist/);
+  assert.match(
+    body,
+    /Projects could not be listed — the empty picker below is not a claim that none exist/,
+  );
 });
 
 test("a stale focus change cannot publish the previous project list", () => {

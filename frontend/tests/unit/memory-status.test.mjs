@@ -16,9 +16,15 @@ const stubUrl = controllableHttpStubUrl();
 
 // W2's `./sse-channel` is supplied by the shared helper (real source); only
 // the transport is recorded by this harness.
-const memory = await import(moduleUrl("memory", {
-  stubs: { "./http": stubUrl, "./sse-channel": moduleUrl("sse-channel"), "./api-envelope": moduleUrl("api-envelope") },
-}));
+const memory = await import(
+  moduleUrl("memory", {
+    stubs: {
+      "./http": stubUrl,
+      "./sse-channel": moduleUrl("sse-channel"),
+      "./api-envelope": moduleUrl("api-envelope"),
+    },
+  })
+);
 const { setHttpHandler, ApiError } = await import(stubUrl);
 
 const runtimeStatus = {
@@ -33,13 +39,15 @@ const runtimeStatus = {
   ],
 };
 
-const reconciliationDetails = [{
-  n1: "Phoenix uses SurrealDB",
-  n2: "Phoenix uses SQLite",
-  reason: "direct value contradiction",
-  first_id: "fact-new",
-  second_id: "fact-old",
-}];
+const reconciliationDetails = [
+  {
+    n1: "Phoenix uses SurrealDB",
+    n2: "Phoenix uses SQLite",
+    reason: "direct value contradiction",
+    first_id: "fact-new",
+    second_id: "fact-old",
+  },
+];
 
 test("fetchMemoryStatus reads exactly GET /memory/status and maps the runtime contract", async () => {
   setHttpHandler((path, method) => {
@@ -167,7 +175,7 @@ test("MemorySection keeps local_items and the tier breakdown as separate, labell
   assert.match(src, /Memory plugin tier breakdown/);
   assert.match(src, /never summed with it/);
   // A tier the plugin did not consult is absent, not zero.
-  assert.match(src, /not the same as\s+measured zero/);
+  assert.match(src, /not the same as\s+measured\s+zero/);
 });
 
 test("MemorySection renders the runtime contract and does not invent health or nested metrics", () => {

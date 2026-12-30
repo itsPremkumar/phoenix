@@ -1,11 +1,22 @@
 "use client";
 
+import {
+  Building2,
+  Cpu,
+  GitBranch,
+  Layers,
+  ListChecks,
+  MessageSquare,
+  ShieldCheck,
+  Star,
+  Wrench,
+  X,
+} from "lucide-react";
 import { useState } from "react";
-import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
-import { X, MessageSquare, Star, Cpu, Wrench, Layers, ListChecks, ShieldCheck, GitBranch, Building2 } from "lucide-react";
-import { createProject } from "@/lib/projects";
 import { completedRuns, failedRuns, totalRuns } from "@/lib/bots";
 import { errMsg } from "@/lib/http";
+import { createProject } from "@/lib/projects";
+import { type BotProfile, botDisplayName, botInitials } from "@/types/bots";
 
 interface BotDetailPanelProps {
   bot: BotProfile | null;
@@ -34,11 +45,9 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
     setProjectBusy(true);
     setProjectError(null);
     try {
-      const project = await createProject(
-        projectName.trim(),
-        projectInstructions.trim(),
-        [{ name: bot.name, role: "lead" }],
-      );
+      const project = await createProject(projectName.trim(), projectInstructions.trim(), [
+        { name: bot.name, role: "lead" },
+      ]);
       await onProjectCreated?.(project.id);
       onClose();
     } catch (error) {
@@ -123,7 +132,8 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-semibold inline-flex items-center gap-1.5">
-                  <Building2 className="size-3.5 text-primary" /> Create a project with {botDisplayName(bot)}
+                  <Building2 className="size-3.5 text-primary" /> Create a project with{" "}
+                  {botDisplayName(bot)}
                 </h3>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   This bot is attached as the project lead. Add more bots from the Projects page.
@@ -204,7 +214,9 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
               </h3>
               <div className="flex flex-wrap gap-1.5">
                 {bot.capabilities.map((c) => (
-                  <span key={c} className="text-xs px-2 py-1 rounded-lg bg-secondary font-mono">{c}</span>
+                  <span key={c} className="text-xs px-2 py-1 rounded-lg bg-secondary font-mono">
+                    {c}
+                  </span>
                 ))}
               </div>
             </section>
@@ -218,7 +230,12 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
                 </h3>
                 <div className="flex flex-wrap gap-1.5">
                   {bot.skills.map((s) => (
-                    <span key={s} className="text-xs px-2 py-0.5 rounded-md bg-primary/10 text-primary font-medium">{s}</span>
+                    <span
+                      key={s}
+                      className="text-xs px-2 py-0.5 rounded-md bg-primary/10 text-primary font-medium"
+                    >
+                      {s}
+                    </span>
                   ))}
                 </div>
               </section>
@@ -230,7 +247,9 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
                 </h3>
                 <div className="flex flex-wrap gap-1.5">
                   {bot.toolsets.map((t) => (
-                    <span key={t} className="text-xs px-2 py-0.5 rounded-md bg-muted font-mono">{t}</span>
+                    <span key={t} className="text-xs px-2 py-0.5 rounded-md bg-muted font-mono">
+                      {t}
+                    </span>
                   ))}
                 </div>
               </section>
@@ -240,15 +259,27 @@ export function BotDetailPanel({ bot, onClose, onChat, onProjectCreated }: BotDe
           <section className="rounded-xl border border-border/50 p-3 space-y-1.5 text-xs text-muted-foreground">
             <div className="flex items-center gap-1.5">
               <Cpu className="size-3.5" />
-              <span>Model: <span className="text-foreground font-medium font-mono">{bot.model || "default"}</span></span>
+              <span>
+                Model:{" "}
+                <span className="text-foreground font-medium font-mono">
+                  {bot.model || "default"}
+                </span>
+              </span>
             </div>
             {bot.succession_fallback && (
               <div className="flex items-center gap-1.5">
                 <GitBranch className="size-3.5" />
-                <span>Fallback: <span className="text-foreground font-medium font-mono">{bot.succession_fallback}</span></span>
+                <span>
+                  Fallback:{" "}
+                  <span className="text-foreground font-medium font-mono">
+                    {bot.succession_fallback}
+                  </span>
+                </span>
               </div>
             )}
-            {bot.last_active && <div>Last active: {new Date(bot.last_active).toLocaleString()}</div>}
+            {bot.last_active && (
+              <div>Last active: {new Date(bot.last_active).toLocaleString()}</div>
+            )}
           </section>
         </div>
 

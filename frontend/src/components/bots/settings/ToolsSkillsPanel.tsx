@@ -24,19 +24,19 @@
  *    answer.
  */
 
-import { useState } from "react";
 import { AlertTriangle, Download, Loader2 } from "lucide-react";
+import { useState } from "react";
 
 import { Btn } from "@/components/ui";
-import { errMsg } from "@/lib/http";
 import {
   fetchToolsSettings,
   installAvailability,
   saveToolsSettings,
   selectionDiff,
-  toggleSelection,
   type ToolsSettings,
+  toggleSelection,
 } from "@/lib/bot-tools-settings";
+import { errMsg } from "@/lib/http";
 import { installSkill as defaultInstallSkill } from "@/lib/skills";
 import {
   matchesSearchQuery,
@@ -166,7 +166,10 @@ export function ToolsSkillsPanel({
   };
 
   return (
-    <section className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4" data-panel="tools-skills">
+    <section
+      className="space-y-4 rounded-xl border border-border/60 bg-card/40 p-4"
+      data-panel="tools-skills"
+    >
       <SettingsPanelHeader
         title="Tools & skills"
         description="What this bot may use. The Gateway's stored selection is the only source of truth; a list it did not report is not an empty one."
@@ -210,7 +213,9 @@ export function ToolsSkillsPanel({
             selected={selectedSkills}
             disabled={saving}
             matches={matches}
-            onToggle={(item, on) => edit(() => setDraftSkills(toggleSelection(selectedSkills, item, on)))}
+            onToggle={(item, on) =>
+              edit(() => setDraftSkills(toggleSelection(selectedSkills, item, on)))
+            }
           />
 
           <SelectionSaveBar dirty={dirty} saving={saving} onSave={() => void save()} />
@@ -220,16 +225,16 @@ export function ToolsSkillsPanel({
       ) : (
         <div className="space-y-2" data-subview="skills-hub">
           <p className="text-xs text-muted-foreground">
-            Browse the skills this installation offers. Installing is a server action; the message after it is the
-            Gateway&apos;s own answer.
+            Browse the skills this installation offers. Installing is a server action; the message
+            after it is the Gateway&apos;s own answer.
           </p>
 
           {!install.available && (
             <output className="flex items-start gap-2 rounded-lg border border-agent-status-attention/40 bg-agent-status-attention/10 px-3 py-2 text-xs text-agent-status-attention">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
               <span>
-                <span className="font-medium">Installing skills is unavailable.</span> {install.reason} Nothing will be
-                installed.
+                <span className="font-medium">Installing skills is unavailable.</span>{" "}
+                {install.reason} Nothing will be installed.
               </span>
             </output>
           )}
@@ -242,9 +247,13 @@ export function ToolsSkillsPanel({
           />
 
           {availableSkills.length === 0 ? (
-            <p className="text-xs italic text-muted-foreground">No skills were offered to browse.</p>
+            <p className="text-xs italic text-muted-foreground">
+              No skills were offered to browse.
+            </p>
           ) : hubSkills.length === 0 ? (
-            <p className="text-xs italic text-muted-foreground">Nothing matches “{hubSearch.trim()}”.</p>
+            <p className="text-xs italic text-muted-foreground">
+              Nothing matches “{hubSearch.trim()}”.
+            </p>
           ) : (
             <ul className="space-y-1">
               {hubSkills.map((skill) => (
@@ -256,7 +265,7 @@ export function ToolsSkillsPanel({
                   <Btn
                     variant="ghost"
                     disabled={!install.available || installing !== null}
-                    title={install.available ? undefined : install.reason ?? undefined}
+                    title={install.available ? undefined : (install.reason ?? undefined)}
                     onClick={() => void runInstall(skill)}
                   >
                     {installing === skill ? (
@@ -277,7 +286,6 @@ export function ToolsSkillsPanel({
     </section>
   );
 }
-
 
 function TabButton({
   active,

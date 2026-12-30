@@ -1,5 +1,13 @@
+import {
+  optBool,
+  optCounts,
+  optNum,
+  asRecord as optObj,
+  optStr,
+  optStrList,
+  asRecordOrEmpty as rec,
+} from "./api-envelope";
 import { get } from "./http";
-import { asRecord as optObj, asRecordOrEmpty as rec, optStrList, optStr, optNum, optBool, optCounts } from "./api-envelope";
 
 type Rec = Record<string, unknown>;
 
@@ -45,7 +53,15 @@ export const CONTROL_PLANE_SCHEMA = "alpha.control-plane.v1";
 export const METRIC_BASES = ["measured", "unmeasured", "unavailable", "unowned"] as const;
 
 /** The seven source sections, in payload order (backend `SOURCE_SECTIONS`). */
-export const SOURCE_SECTIONS = ["mode", "loop_health", "ledger", "journal", "capability_fabric", "replay", "goals"] as const;
+export const SOURCE_SECTIONS = [
+  "mode",
+  "loop_health",
+  "ledger",
+  "journal",
+  "capability_fabric",
+  "replay",
+  "goals",
+] as const;
 
 export type SourceSectionId = (typeof SOURCE_SECTIONS)[number];
 
@@ -131,7 +147,12 @@ export interface LedgerData {
 }
 
 export interface JournalData {
-  integrity: { ok: boolean | null; checked: number | null; broken_at: number | null; reason: string | null } | null;
+  integrity: {
+    ok: boolean | null;
+    checked: number | null;
+    broken_at: number | null;
+    reason: string | null;
+  } | null;
   corrupt_lines: number | null;
   entry_count: number | null;
 }
@@ -311,7 +332,11 @@ function toMetric(raw: unknown): ControlPlaneMetric | null {
     // Preserve the server's value verbatim; the *view* decides whether the
     // basis permits rendering it. Coercing here would hide a payload defect.
     value:
-      (typeof rawValue === "number" && Number.isFinite(rawValue)) || typeof rawValue === "boolean" || typeof rawValue === "string" ? rawValue : null,
+      (typeof rawValue === "number" && Number.isFinite(rawValue)) ||
+      typeof rawValue === "boolean" ||
+      typeof rawValue === "string"
+        ? rawValue
+        : null,
     unit: optStr(m["unit"]) ?? "",
     basis: optStr(m["basis"]) ?? "",
     reason: optStr(m["reason"]) ?? "",
@@ -329,7 +354,8 @@ function toSummary(raw: unknown): ControlPlaneSummary {
     sources_unavailable: null,
     health_state: null,
   };
-  if (raw === undefined || raw === null || typeof raw !== "object" || Array.isArray(raw)) return empty;
+  if (raw === undefined || raw === null || typeof raw !== "object" || Array.isArray(raw))
+    return empty;
   const s = raw as Rec;
   return {
     measured: optNum(s["measured"]),
@@ -380,7 +406,9 @@ export function toControlPlane(raw: unknown): ControlPlane {
     capability_fabric: section(d["capability_fabric"], readFabric, omittedReason),
     replay: section(d["replay"], readReplay, omittedReason),
     goals: section(d["goals"], readGoals, omittedReason),
-    metrics: Array.isArray(d["metrics"]) ? d["metrics"].map(toMetric).filter((metric): metric is ControlPlaneMetric => metric !== null) : null,
+    metrics: Array.isArray(d["metrics"])
+      ? d["metrics"].map(toMetric).filter((metric): metric is ControlPlaneMetric => metric !== null)
+      : null,
     summary: toSummary(d["summary"]),
   };
 }
@@ -480,7 +508,8 @@ export function healthStateText(state: string | null): string {
  * share a rendering.
  */
 export function summaryCountsLine(summary: ControlPlaneSummary): string {
-  const part = (label: string, count: number | null): string => (count === null ? `${label} count not reported` : `${count} ${label}`);
+  const part = (label: string, count: number | null): string =>
+    count === null ? `${label} count not reported` : `${count} ${label}`;
   return [
     part("measured", summary.measured),
     part("unmeasured", summary.unmeasured),
@@ -506,7 +535,10 @@ export function unavailableSourcesLine(names: string[] | null): string | null {
  * source that arrived with no data says so too rather than rendering blanks.
  */
 export function sectionDisclosure<T>(envelope: SourceEnvelope<T>): string | null {
-  if (!envelope.available) return envelope.reason || "the Gateway reported this source unavailable without stating a reason";
+  if (!envelope.available)
+    return (
+      envelope.reason || "the Gateway reported this source unavailable without stating a reason"
+    );
   if (envelope.data === null) return "the Gateway reported this source available but sent no data";
   return null;
 }

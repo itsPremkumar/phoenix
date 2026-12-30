@@ -9,8 +9,8 @@
  * scope at all and a draft never claims it.
  */
 import { useMemo, useRef } from "react";
+import { type Project, projectWorkspaceFolder } from "@/lib/projects";
 import type { Thread } from "@/types/chat";
-import { projectWorkspaceFolder, type Project } from "@/lib/projects";
 
 export interface ProjectsWiringOptions {
   /** The loaded project list. */
@@ -45,8 +45,7 @@ export function useProjectsWiring({
 }: ProjectsWiringOptions): ProjectsWiring {
   /** Project owning the active thread (server field first, pending pick fallback). */
   const activeProjectId: string | null =
-    threads.find((t) => t.thread_id === activeThreadId)?.projectId ||
-    pendingProjectId;
+    threads.find((t) => t.thread_id === activeThreadId)?.projectId || pendingProjectId;
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? null,
@@ -61,9 +60,7 @@ export function useProjectsWiring({
    * filesystem jail.
    */
   const projectWorkspace = (projectId: string | null): string | null =>
-    projectId
-      ? projectWorkspaceFolder(projects.find((project) => project.id === projectId))
-      : null;
+    projectId ? projectWorkspaceFolder(projects.find((project) => project.id === projectId)) : null;
 
   /**
    * The project scope a new conversation is admitted with.

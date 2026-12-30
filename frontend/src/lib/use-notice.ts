@@ -15,9 +15,12 @@ export function useNoticeTimer(
 ): { flash: (message: string) => void; clear: () => void } {
   const timerRef = useRef<number | null>(null);
 
-  useEffect(() => () => {
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
 
   const clear = useCallback(() => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
@@ -25,14 +28,17 @@ export function useNoticeTimer(
     setNotice(null);
   }, [setNotice]);
 
-  const flash = useCallback((message: string) => {
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    setNotice(message);
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      setNotice(null);
-    }, delayMs);
-  }, [delayMs, setNotice]);
+  const flash = useCallback(
+    (message: string) => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      setNotice(message);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setNotice(null);
+      }, delayMs);
+    },
+    [delayMs, setNotice],
+  );
 
   return { flash, clear };
 }

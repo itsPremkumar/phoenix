@@ -23,8 +23,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { loadMentionPalette } from "../support/mention-palette-test-support.mjs";
 import { createMentionAgent as agent } from "../support/mention-agent-fixture.mjs";
+import { loadMentionPalette } from "../support/mention-palette-test-support.mjs";
 import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import { instantiateCommonJsSource } from "../support/transitive-import-stubs.mjs";
 
@@ -32,10 +32,9 @@ const dataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toStr
 const { read } = createInlineTestModuleTools(import.meta.url);
 
 // ── the pure grammar module (no imports) ─────────────────────────────────────
-const grammarSource = ts.transpileModule(
-  read("../../src/lib/agent-mentions.ts"),
-  { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } },
-).outputText;
+const grammarSource = ts.transpileModule(read("../../src/lib/agent-mentions.ts"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText;
 
 const m = instantiateCommonJsSource(grammarSource, (dependency) => {
   throw new Error(`agent-mentions must have no imports, found ${dependency}`);

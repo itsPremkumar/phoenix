@@ -72,7 +72,13 @@ const AGENT_STATUSES: readonly AgentStatus[] = [
   "paused",
 ];
 
-const ATTENTION_KINDS: readonly AttentionKind[] = ["approval", "input", "failure", "running", "unread"];
+const ATTENTION_KINDS: readonly AttentionKind[] = [
+  "approval",
+  "input",
+  "failure",
+  "running",
+  "unread",
+];
 
 /**
  * Every key the roster envelope may carry. At least one must be present for

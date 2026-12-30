@@ -18,9 +18,9 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 import {
+  assertNoForbiddenConstructs,
   chatInspectorBlock,
   createChatTsxLoader,
-  assertNoForbiddenConstructs,
   read,
   stripComments,
 } from "./chat-test-helpers.mjs";

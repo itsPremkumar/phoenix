@@ -21,8 +21,17 @@ const distIndex = join(root, "dist", "index.html");
 
 /** Directories that are outputs/tooling, never UI inputs. */
 const SKIP = new Set([
-  "node_modules", "dist", "tests", "test-results", "playwright-report",
-  ".pw-cache", ".pw-tmp", ".verification", "src-tauri", ".well-known", "scripts",
+  "node_modules",
+  "dist",
+  "tests",
+  "test-results",
+  "playwright-report",
+  ".pw-cache",
+  ".pw-tmp",
+  ".verification",
+  "src-tauri",
+  ".well-known",
+  "scripts",
 ]);
 
 /** Tooling files that do not change the rendered UI. */
@@ -49,21 +58,25 @@ let builtAt = 0;
 try {
   builtAt = statSync(distIndex).mtimeMs;
 } catch {
-  console.log("check:dist - no frontend/dist build present; nothing to verify (CI/clean checkout).");
+  console.log(
+    "check:dist - no frontend/dist build present; nothing to verify (CI/clean checkout).",
+  );
   process.exit(0);
 }
 
 const newest = newestInput(root);
 if (newest.mtimeMs <= builtAt) {
   const age = Math.round((builtAt - newest.mtimeMs) / 1000);
-  console.log(`check:dist - frontend/dist is current (newest input is ${age}s older than the build).`);
+  console.log(
+    `check:dist - frontend/dist is current (newest input is ${age}s older than the build).`,
+  );
   process.exit(0);
 }
 
 const delta = Math.round((newest.mtimeMs - builtAt) / 1000);
 console.error(
   `check:dist - frontend/dist is STALE by ${delta}s: ${relative(root, newest.path)} is newer than dist/index.html.\n` +
-  "The gateway serves frontend/dist from disk, so the browser would show an outdated UI.\n" +
-  "Rebuild with `bun run build` (once) or keep it fresh with `bun run build:watch`.",
+    "The gateway serves frontend/dist from disk, so the browser would show an outdated UI.\n" +
+    "Rebuild with `bun run build` (once) or keep it fresh with `bun run build:watch`.",
 );
 process.exit(1);

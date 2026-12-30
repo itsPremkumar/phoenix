@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { Building2, Loader2 } from "lucide-react";
-import { createProject, type Project } from "@/lib/projects";
-import { listCompanies, type CompanySummary } from "@/lib/company";
-import { errMsg } from "@/lib/http";
-import { Btn, ErrorBox, Field, inputCls } from "@/components/ui";
-import { FolderPicker } from "@/components/common/FolderPicker";
+import { useEffect, useState } from "react";
 import { CompanyOptionItems } from "@/components/common/EntityOptionItems";
+import { FolderPicker } from "@/components/common/FolderPicker";
+import { Btn, ErrorBox, Field, inputCls } from "@/components/ui";
+import { type CompanySummary, listCompanies } from "@/lib/company";
+import { errMsg } from "@/lib/http";
+import { createProject, type Project } from "@/lib/projects";
 
 /**
  * Create a project under the selected bot.
@@ -112,7 +112,14 @@ export function NewProjectDialog(props: {
 
         {error && <ErrorBox message={error} onRetry={() => void submit()} />}
 
-        <Field label="Project name" hint={trimmed.length > 128 ? "The Gateway accepts at most 128 characters." : "Required. Between 1 and 128 characters."}>
+        <Field
+          label="Project name"
+          hint={
+            trimmed.length > 128
+              ? "The Gateway accepts at most 128 characters."
+              : "Required. Between 1 and 128 characters."
+          }
+        >
           <input
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -136,7 +143,10 @@ export function NewProjectDialog(props: {
         </Field>
 
         <div className="grid grid-cols-2 gap-2">
-          <Field label="Project folder" hint="Optional. Browse picks a folder inside your workspace roots.">
+          <Field
+            label="Project folder"
+            hint="Optional. Browse picks a folder inside your workspace roots."
+          >
             <div className="flex gap-2">
               <input
                 value={folder}
@@ -193,20 +203,32 @@ export function NewProjectDialog(props: {
 
         {props.botName && (
           <label className="flex items-start gap-2 text-[11px]">
-            <input type="checkbox" checked={attachBot} onChange={(event) => setAttachBot(event.target.checked)} className="mt-0.5" />
+            <input
+              type="checkbox"
+              checked={attachBot}
+              onChange={(event) => setAttachBot(event.target.checked)}
+              className="mt-0.5"
+            />
             <span>
               Attach <strong>{props.botDisplayName || props.botName}</strong> as the project lead.
               <span className="block text-[11px] text-muted-foreground">
-                Sent as part of the create request, so the bot is a member from the moment the project exists.
+                Sent as part of the create request, so the bot is a member from the moment the
+                project exists.
               </span>
             </span>
           </label>
         )}
 
         <div className="flex items-center justify-end gap-2 pt-1">
-          <Btn variant="ghost" onClick={props.onClose}>Cancel</Btn>
+          <Btn variant="ghost" onClick={props.onClose}>
+            Cancel
+          </Btn>
           <Btn onClick={() => void submit()} disabled={!canSubmit}>
-            {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Building2 className="size-3.5" />}
+            {saving ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Building2 className="size-3.5" />
+            )}
             {saving ? "Creating…" : "Create project"}
           </Btn>
         </div>

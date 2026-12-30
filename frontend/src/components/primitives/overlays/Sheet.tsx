@@ -1,6 +1,6 @@
+import { X } from "lucide-react";
 import type * as React from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "../Button";
 import { useModalShell } from "./useBackdropDismiss";
@@ -71,7 +71,10 @@ export function Sheet({
         )}
       >
         <header className="flex items-center justify-between gap-3 border-b border-agent-line-subtle px-5 py-4">
-          <h2 id={titleId} className="min-w-0 truncate text-base font-semibold text-agent-ink-primary">
+          <h2
+            id={titleId}
+            className="min-w-0 truncate text-base font-semibold text-agent-ink-primary"
+          >
             {title}
           </h2>
           <Button

@@ -72,8 +72,14 @@ test("conversations group into Today, Yesterday and Earlier", () => {
     ],
     now,
   );
-  assert.deepEqual(groups.map((group) => group.label), ["Today", "Yesterday", "Earlier"]);
-  assert.deepEqual(groups.map((group) => group.items.length), [2, 1, 2]);
+  assert.deepEqual(
+    groups.map((group) => group.label),
+    ["Today", "Yesterday", "Earlier"],
+  );
+  assert.deepEqual(
+    groups.map((group) => group.items.length),
+    [2, 1, 2],
+  );
   // Order inside a group is the input order.
   assert.deepEqual(
     groups[0].items.map((thread) => thread.thread_id),
@@ -87,8 +93,14 @@ test("empty age groups are omitted, and a missing date is not 'today'", () => {
     [{ thread_id: "undated" }, { thread_id: "dated", created_at: local(16, 8) }],
     now,
   );
-  assert.deepEqual(groups.map((group) => group.id), ["today", "earlier"]);
-  assert.deepEqual(groups[1].items.map((thread) => thread.thread_id), ["undated"]);
+  assert.deepEqual(
+    groups.map((group) => group.id),
+    ["today", "earlier"],
+  );
+  assert.deepEqual(
+    groups[1].items.map((thread) => thread.thread_id),
+    ["undated"],
+  );
   assert.deepEqual(exports.groupThreadsByAge([], now), []);
 });
 
@@ -97,7 +109,10 @@ test("an unparseable timestamp falls to Earlier instead of claiming now", () => 
     [{ thread_id: "bad", updated_at: "not-a-date" }],
     new Date(2026, 11, 16, 12, 0, 0),
   );
-  assert.deepEqual(groups.map((group) => group.id), ["earlier"]);
+  assert.deepEqual(
+    groups.map((group) => group.id),
+    ["earlier"],
+  );
 });
 
 // ---------------------------------------------------------------------------

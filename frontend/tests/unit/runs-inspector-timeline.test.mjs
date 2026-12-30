@@ -27,8 +27,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import ts from "@typescript/typescript6";
 
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -49,7 +49,8 @@ const componentSource = read("../../src/components/sections/RunInspectorTimeline
  * would otherwise trip a check that no `Date.now()` is here, so the
  * implementation checks below run against comments stripped.
  */
-const stripComments = (source) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
+const stripComments = (source) =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
 const componentCode = stripComments(componentSource);
 
 /* ── fixtures ───────────────────────────────────────────────────────────────── */
@@ -74,34 +75,75 @@ const event = (over = {}) => ({
  * sequence nor a time for.
  */
 const STREAM = [
-  event({ seq: 1, eventType: "run.start", category: "trace", createdAt: "2026-09-28T14:53:31.035441+00:00" }),
-  event({ seq: 2, eventType: "llm.human.input", category: "message", createdAt: "2026-09-28T14:53:31.456069+00:00" }),
-  event({ seq: 3, eventType: "llm.error", category: "trace", severity: "error", createdAt: "2026-09-28T14:53:31.852597+00:00" }),
+  event({
+    seq: 1,
+    eventType: "run.start",
+    category: "trace",
+    createdAt: "2026-09-28T14:53:31.035441+00:00",
+  }),
+  event({
+    seq: 2,
+    eventType: "llm.human.input",
+    category: "message",
+    createdAt: "2026-09-28T14:53:31.456069+00:00",
+  }),
+  event({
+    seq: 3,
+    eventType: "llm.error",
+    category: "trace",
+    severity: "error",
+    createdAt: "2026-09-28T14:53:31.852597+00:00",
+  }),
   // A cancelled subagent: a recorded intervention, not a failure.
-  event({ seq: 5, eventType: "subagent.end", category: "subagent", severity: "warn", taskId: "task-7", content: { status: "cancelled" } }),
+  event({
+    seq: 5,
+    eventType: "subagent.end",
+    category: "subagent",
+    severity: "warn",
+    taskId: "task-7",
+    content: { status: "cancelled" },
+  }),
   // Out of order on purpose: seq 4 arrived after seq 5 in this page.
-  event({ seq: 4, eventType: "middleware:quantum_annealer", category: "middleware", createdAt: "2026-09-28T14:53:32.100000+00:00" }),
+  event({
+    seq: 4,
+    eventType: "middleware:quantum_annealer",
+    category: "middleware",
+    createdAt: "2026-09-28T14:53:32.100000+00:00",
+  }),
   // A row the store returned with neither a sequence nor a time.
   event({ seq: null, eventType: "run.end", category: "outputs", createdAt: null }),
 ];
 
-const ORDER = ["run.start", "llm.human.input", "llm.error", "subagent.end", "middleware:quantum_annealer", "run.end"];
+const ORDER = [
+  "run.start",
+  "llm.human.input",
+  "llm.error",
+  "subagent.end",
+  "middleware:quantum_annealer",
+  "run.end",
+];
 
 /* ══ 1. The filters keep the server's order ══════════════════════════════════ */
 
 test("every filter returns the events in the order the store returned them", () => {
   // Out-of-order `seq` is a fact about the read, not a defect to sort away.
-  assert.deepEqual(STREAM.map((row) => row.seq), [1, 2, 3, 5, 4, null]);
+  assert.deepEqual(
+    STREAM.map((row) => row.seq),
+    [1, 2, 3, 5, 4, null],
+  );
   for (const filter of ["all", "errors", "warnings"]) {
     const rows = timeline.filterTimelineEvents(STREAM, filter);
     const positions = rows.map((row) => STREAM.indexOf(row));
     assert.deepEqual(
       positions,
       positions.slice().sort((a, b) => a - b),
-      `${filter} must be a subsequence of the store's own order, never a re-sort`
+      `${filter} must be a subsequence of the store's own order, never a re-sort`,
     );
   }
-  assert.deepEqual(timeline.filterTimelineEvents(STREAM, "all").map((row) => row.eventType), ORDER);
+  assert.deepEqual(
+    timeline.filterTimelineEvents(STREAM, "all").map((row) => row.eventType),
+    ORDER,
+  );
 });
 
 test("'all' returns every event, in order, as its own list", () => {
@@ -112,28 +154,47 @@ test("'all' returns every event, in order, as its own list", () => {
   assert.deepEqual(
     STREAM.map((row) => row.eventType),
     ORDER,
-    "mutating the returned list must not reorder the caller's events"
+    "mutating the returned list must not reorder the caller's events",
   );
 });
 
 test("'errors' returns only error severity — never a warning", () => {
   const rows = timeline.filterTimelineEvents(STREAM, "errors");
-  assert.deepEqual(rows.map((row) => row.eventType), ["llm.error"]);
+  assert.deepEqual(
+    rows.map((row) => row.eventType),
+    ["llm.error"],
+  );
   for (const row of rows) {
-    assert.equal(row.severity, "error", "an Errors button that lists a warning makes a different claim than its label");
+    assert.equal(
+      row.severity,
+      "error",
+      "an Errors button that lists a warning makes a different claim than its label",
+    );
   }
 });
 
 test("'warnings' returns only warn severity — never an error", () => {
   const rows = timeline.filterTimelineEvents(STREAM, "warnings");
-  assert.deepEqual(rows.map((row) => row.eventType), ["subagent.end"]);
+  assert.deepEqual(
+    rows.map((row) => row.eventType),
+    ["subagent.end"],
+  );
   for (const row of rows) assert.equal(row.severity, "warn");
 });
 
 test("the table is the behaviour: three filters, three labels, three severities", () => {
-  assert.deepEqual(timeline.TIMELINE_FILTERS.map((option) => option.id), ["all", "errors", "warnings"]);
-  assert.deepEqual(timeline.TIMELINE_FILTERS.map((option) => option.label), ["All", "Errors", "Warnings"]);
-  assert.deepEqual(timeline.TIMELINE_FILTERS.map((option) => option.severity), [null, "error", "warn"]);
+  assert.deepEqual(
+    timeline.TIMELINE_FILTERS.map((option) => option.id),
+    ["all", "errors", "warnings"],
+  );
+  assert.deepEqual(
+    timeline.TIMELINE_FILTERS.map((option) => option.label),
+    ["All", "Errors", "Warnings"],
+  );
+  assert.deepEqual(
+    timeline.TIMELINE_FILTERS.map((option) => option.severity),
+    [null, "error", "warn"],
+  );
 });
 
 test("each filter's count is exactly the number of rows it will draw", () => {
@@ -142,7 +203,7 @@ test("each filter's count is exactly the number of rows it will draw", () => {
     assert.equal(
       timeline.filterCount(summary, option.id),
       timeline.filterTimelineEvents(STREAM, option.id).length,
-      `the ${option.label} count must be the number of rows it will show`
+      `the ${option.label} count must be the number of rows it will show`,
     );
   }
   assert.equal(timeline.filterCount(summary, "all"), 6);
@@ -166,17 +227,29 @@ test("a filter that matches nothing returns an empty list, not everything", () =
 /* ══ 2. A filter that matched nothing says so, in its own name ═══════════════ */
 
 test("an empty filtered list is named as the filter's answer, never the run's", () => {
-  const summary = timeline.timelineSummary([event(), event({ seq: 2, eventType: "run.end", category: "outputs" })]);
+  const summary = timeline.timelineSummary([
+    event(),
+    event({ seq: 2, eventType: "run.end", category: "outputs" }),
+  ]);
   const message = timeline.timelineNoMatchMessage("errors", summary);
-  assert.match(message, /The Errors filter matched none of the 2 events the Gateway returned for this run\./);
+  assert.match(
+    message,
+    /The Errors filter matched none of the 2 events the Gateway returned for this run\./,
+  );
   assert.match(message, /not a claim that the run recorded nothing/);
   // The opposite claim is the defect this wording exists to prevent.
   assert.doesNotMatch(message, /recorded no events/i);
   assert.doesNotMatch(message, /no events for this run/i);
-  assert.match(timeline.timelineNoMatchMessage("warnings", summary), /^The Warnings filter matched none of the 2 events/);
+  assert.match(
+    timeline.timelineNoMatchMessage("warnings", summary),
+    /^The Warnings filter matched none of the 2 events/,
+  );
   // Singular when the run really did record exactly one event.
   const one = timeline.timelineSummary([event()]);
-  assert.match(timeline.timelineNoMatchMessage("errors", one), /none of the 1 event the Gateway returned/);
+  assert.match(
+    timeline.timelineNoMatchMessage("errors", one),
+    /none of the 1 event the Gateway returned/,
+  );
 });
 
 /* ══ 3. The summary counts what the server reported ═════════════════════════ */
@@ -192,17 +265,33 @@ test("the summary counts every severity and names its store-order boundaries", (
     first: "2026-09-28T14:53:31.035441+00:00",
     last: "2026-09-28T14:53:32.100000+00:00",
   });
-  assert.equal(summary.total, summary.errors + summary.warnings + summary.info, "no row may fall between the buckets");
+  assert.equal(
+    summary.total,
+    summary.errors + summary.warnings + summary.info,
+    "no row may fall between the buckets",
+  );
 });
 
 test("an empty list is all-zero counts and two nulls — never a Date.now() value", () => {
   const summary = timeline.timelineSummary([]);
   assert.deepEqual(summary, { total: 0, errors: 0, warnings: 0, info: 0, first: null, last: null });
   for (const [key, value] of Object.entries(summary)) {
-    assert.notEqual(typeof value, "string", `${key} must be a number or null, never a synthesised value`);
+    assert.notEqual(
+      typeof value,
+      "string",
+      `${key} must be a number or null, never a synthesised value`,
+    );
   }
-  assert.notEqual(summary.first, new Date().toISOString(), "a 'now' fallback is exactly the fabricated stamp");
-  assert.equal(timeline.filterCount(summary, "all"), 0, "a count is 0 only because the server reported no events");
+  assert.notEqual(
+    summary.first,
+    new Date().toISOString(),
+    "a 'now' fallback is exactly the fabricated stamp",
+  );
+  assert.equal(
+    timeline.filterCount(summary, "all"),
+    0,
+    "a count is 0 only because the server reported no events",
+  );
 });
 
 test("a run whose every event is untimed has no boundaries, not invented ones", () => {
@@ -220,7 +309,12 @@ test("a run whose every event is untimed has no boundaries, not invented ones", 
 test("a null seq and a null createdAt are carried through, never invented", () => {
   const hollow = [
     event({ seq: null, eventType: "run.end", category: "outputs", createdAt: null }),
-    event({ seq: 2, eventType: "llm.error", severity: "error", createdAt: "2026-09-28T14:53:31.852597+00:00" }),
+    event({
+      seq: 2,
+      eventType: "llm.error",
+      severity: "error",
+      createdAt: "2026-09-28T14:53:31.852597+00:00",
+    }),
   ];
   const all = timeline.filterTimelineEvents(hollow, "all");
   assert.equal(all[0].seq, null, "an unreported seq stays null, never 0");
@@ -228,12 +322,19 @@ test("a null seq and a null createdAt are carried through, never invented", () =
   assert.equal(all[0].eventType, "run.end", "the row itself is still a row the run recorded");
 
   const errors = timeline.filterTimelineEvents(hollow, "errors");
-  assert.deepEqual(errors.map((row) => row.eventType), ["llm.error"]);
+  assert.deepEqual(
+    errors.map((row) => row.eventType),
+    ["llm.error"],
+  );
   const summary = timeline.timelineSummary(hollow);
   assert.equal(summary.total, 2);
   assert.equal(summary.errors, 1);
   assert.equal(summary.info, 1);
-  assert.equal(summary.first, "2026-09-28T14:53:31.852597+00:00", "an unreported time must not hide a real one");
+  assert.equal(
+    summary.first,
+    "2026-09-28T14:53:31.852597+00:00",
+    "an unreported time must not hide a real one",
+  );
   assert.equal(summary.last, "2026-09-28T14:53:31.852597+00:00");
 });
 
@@ -246,7 +347,11 @@ test("a severity this client cannot classify is counted, not relabelled as info"
   assert.equal(summary.warnings, 0);
   assert.deepEqual(timeline.filterTimelineEvents(odd, "errors"), []);
   assert.deepEqual(timeline.filterTimelineEvents(odd, "warnings"), []);
-  assert.equal(timeline.filterTimelineEvents(odd, "all").length, 1, "but it is still in the whole read");
+  assert.equal(
+    timeline.filterTimelineEvents(odd, "all").length,
+    1,
+    "but it is still in the whole read",
+  );
 });
 
 test("an event type this client has never seen survives filtering verbatim", () => {
@@ -255,10 +360,16 @@ test("an event type this client has never seen survives filtering verbatim", () 
   assert.ok(stranger, "an unknown event type must not be dropped");
   assert.equal(stranger.eventType, "middleware:quantum_annealer");
   assert.equal(stranger.category, "middleware");
-  assert.equal(stranger.severity, "info", "it is an ordinary row for filtering, and it keeps its own name");
   assert.equal(
-    timeline.filterTimelineEvents(STREAM, "errors").some((row) => row.eventType === "middleware:quantum_annealer"),
-    false
+    stranger.severity,
+    "info",
+    "it is an ordinary row for filtering, and it keeps its own name",
+  );
+  assert.equal(
+    timeline
+      .filterTimelineEvents(STREAM, "errors")
+      .some((row) => row.eventType === "middleware:quantum_annealer"),
+    false,
   );
   assert.equal(timeline.timelineSummary(STREAM).info, 4);
 });
@@ -267,7 +378,11 @@ test("an event type this client has never seen survives filtering verbatim", () 
 
 test("the module imports nothing at runtime, so it cannot fetch or read a clock", () => {
   const code = stripComments(transpiled);
-  assert.doesNotMatch(code, /^\s*import\s/m, "every import must be type-only and erased at transpile time");
+  assert.doesNotMatch(
+    code,
+    /^\s*import\s/m,
+    "every import must be type-only and erased at transpile time",
+  );
   assert.doesNotMatch(code, /Date\.now|new Date\(|fetch\(/, "no synthesised clock, no transport");
 });
 
@@ -276,24 +391,51 @@ test("the module imports nothing at runtime, so it cannot fetch or read a clock"
 test("the component is exported with the exact props the inspector wires it with", () => {
   assert.match(
     componentSource,
-    /export function RunInspectorTimeline\(props: \{ timeline: Timeline \| null; error: string \| null \}\)/,
-    'the call site is `<RunInspectorTimeline timeline={…} error={…} />`'
+    /export function RunInspectorTimeline\(props:\s*\{\s*timeline: Timeline \| null;\s*error: string \| null;?\s*\}\)/,
+    "the call site is `<RunInspectorTimeline timeline={…} error={…} />`",
   );
-  const exports = [...componentSource.matchAll(/^export (function|const|class) (\w+)/gm)].map((match) => match[2]);
-  assert.deepEqual(exports, ["RunInspectorTimeline"], "one named export, so the inspector cannot wire a different one");
+  const exports = [...componentSource.matchAll(/^export (function|const|class) (\w+)/gm)].map(
+    (match) => match[2],
+  );
+  assert.deepEqual(
+    exports,
+    ["RunInspectorTimeline"],
+    "one named export, so the inspector cannot wire a different one",
+  );
 });
 
 test("the component filters through this module and never re-derives a severity", () => {
   // The one severity mapping lives in runs-inspector.ts; the component may only
   // read `event.severity`, never rebuild it from an event type.
   assert.match(componentCode, /from "@\/lib\/runs-inspector-timeline"/);
-  for (const call of ["filterTimelineEvents", "timelineSummary", "filterCount", "timelineNoMatchMessage", "TIMELINE_FILTERS"]) {
-    assert.ok(componentCode.includes(call), `the component must use ${call} rather than its own copy`);
+  for (const call of [
+    "filterTimelineEvents",
+    "timelineSummary",
+    "filterCount",
+    "timelineNoMatchMessage",
+    "TIMELINE_FILTERS",
+  ]) {
+    assert.ok(
+      componentCode.includes(call),
+      `the component must use ${call} rather than its own copy`,
+    );
   }
-  assert.doesNotMatch(componentCode, /llm\.error|middleware:loop_detection|subagent\.end/, "no second severity table");
-  assert.doesNotMatch(componentCode, /Date\.now|new Date\(/, "the component never mints a timestamp");
+  assert.doesNotMatch(
+    componentCode,
+    /llm\.error|middleware:loop_detection|subagent\.end/,
+    "no second severity table",
+  );
+  assert.doesNotMatch(
+    componentCode,
+    /Date\.now|new Date\(/,
+    "the component never mints a timestamp",
+  );
   assert.match(componentCode, /import \{ absoluteStamp, clockTime \} from "@\/lib\/time"/);
-  assert.doesNotMatch(componentCode, /toLocaleTimeString|toLocaleString/, "no second time formatter");
+  assert.doesNotMatch(
+    componentCode,
+    /toLocaleTimeString|toLocaleString/,
+    "no second time formatter",
+  );
 });
 
 test("every state the component claims to render is present in its source", () => {
@@ -320,7 +462,11 @@ test("every state the component claims to render is present in its source", () =
   assert.match(componentCode, /const failed = props\.error !== null;/);
   assert.match(
     componentCode,
-    /title=\{`Event timeline\$\{failed \|\| !props\.timeline \? "" : ` \(\$\{props\.timeline\.events\.length\}\)`\}`\}/
+    /title=\{`Event timeline\$\{failed \|\| !props\.timeline \? "" : ` \(\$\{props\.timeline\.events\.length\}\)`\}`\}/,
   );
-  assert.match(componentCode, /failed \|\| !props\.timeline \? null/, "a failed or unread read shows no complete/partial badge");
+  assert.match(
+    componentCode,
+    /failed \|\| !props\.timeline \? null/,
+    "a failed or unread read shows no complete/partial badge",
+  );
 });

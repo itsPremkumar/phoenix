@@ -18,8 +18,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 // The read receipt and its visibility/position gate moved to the room-list
 // model, which owns the open room's read state.
 const HOOK = read("../../src/components/messages/use-room-list.ts");
@@ -31,11 +30,7 @@ test("RTM-12: a read receipt needs a visible tab and a transcript at the bottom"
     /document\.addEventListener\("visibilitychange", onVisibility\)/,
     "the hook must track the tab's visibility",
   );
-  assert.match(
-    HOOK,
-    /document\.visibilityState !== "hidden"/,
-    "a hidden tab is not visible",
-  );
+  assert.match(HOOK, /document\.visibilityState !== "hidden"/, "a hidden tab is not visible");
   assert.match(
     HOOK,
     /if \(!pageVisible \|\| !atBottom\) return;/,
@@ -73,11 +68,7 @@ test("RTM-5: the offline composer says Offline and offers a refresh, never polli
     /Live stream offline — refresh the room to see new messages/,
     "the offline title must say a refresh is needed",
   );
-  assert.match(
-    COMPOSER,
-    /Refresh/,
-    "the offline state must offer the refresh it asks for",
-  );
+  assert.match(COMPOSER, /Refresh/, "the offline state must offer the refresh it asks for");
   assert.doesNotMatch(
     COMPOSER,
     /falls back to polling|polling until confirmed|: "Polling"/,

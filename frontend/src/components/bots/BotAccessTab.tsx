@@ -26,17 +26,24 @@ import type { CapabilityScope } from "@/lib/bot-capabilities";
 import {
   CHANNEL_BINDING_READ_CAP,
   clearBotProviderKey,
+  type DetailState,
   fetchBotChannelBindings,
   fetchBotProviderKey,
   setBotProviderKey,
-  typedFailure,
-  type DetailState,
   type TypedFailure,
+  typedFailure,
 } from "@/lib/bot-detail";
 import type { AsyncRead } from "@/lib/use-async-read";
 import { settleRead } from "@/lib/use-async-read";
 
-import { ListState, Notice, Row, Section, VerbatimBadge, sectionReadState } from "./detail-primitives";
+import {
+  ListState,
+  Notice,
+  Row,
+  Section,
+  sectionReadState,
+  VerbatimBadge,
+} from "./detail-primitives";
 import { AgentHubCard, SECTION_TITLES } from "./hub";
 
 type ScopeState = DetailState<CapabilityScope> | { state: "loading" };
@@ -47,13 +54,7 @@ type IdleRead<T> =
   | { state: "error"; reason: string }
   | { state: "ok"; value: T };
 
-function MissingBotIdNotice({
-  title,
-  message,
-}: {
-  title: string;
-  message: string;
-}) {
+function MissingBotIdNotice({ title, message }: { title: string; message: string }) {
   return (
     <AgentHubCard title={title}>
       <p className="text-sm text-muted-foreground">{message}</p>
@@ -74,19 +75,32 @@ function useBotDetailRead<T>(
     if (read.state === "ok") setState({ state: "ok", value: read.value });
     else if (read.state === "error") setState({ state: "error", reason: read.reason });
   }, []);
-  const reload = useCallback((before?: () => void) => {
-    if (botId === null) return;
-    const t = ++token.current;
-    setState({ state: "loading" });
-    before?.();
-    void settleRead(() => fetchRef.current(botId), () => token.current !== t, land);
-  }, [botId, land]);
+  const reload = useCallback(
+    (before?: () => void) => {
+      if (botId === null) return;
+      const t = ++token.current;
+      setState({ state: "loading" });
+      before?.();
+      void settleRead(
+        () => fetchRef.current(botId),
+        () => token.current !== t,
+        land,
+      );
+    },
+    [botId, land],
+  );
   useEffect(() => {
     if (botId === null) return undefined;
     let live = true;
     const t = ++token.current;
-    void settleRead(() => fetchRef.current(botId), () => !live || token.current !== t, land);
-    return () => { live = false; };
+    void settleRead(
+      () => fetchRef.current(botId),
+      () => !live || token.current !== t,
+      land,
+    );
+    return () => {
+      live = false;
+    };
   }, [botId, land]);
   return [state, setState, reload];
 }
@@ -105,7 +119,10 @@ export function BotAccessTab({
   const retry = () => reloadChannels();
 
   /* ---- Provider-key reference (its own read, its own token) -------------- */
-  const [providerKey, setProviderKey, reloadProviderKey] = useBotDetailRead(botId, fetchBotProviderKey);
+  const [providerKey, setProviderKey, reloadProviderKey] = useBotDetailRead(
+    botId,
+    fetchBotProviderKey,
+  );
   const [keyProvider, setKeyProvider] = useState("");
   const [keyRef, setKeyRef] = useState("");
   const [keyBusy, setKeyBusy] = useState(false);
@@ -165,23 +182,29 @@ export function BotAccessTab({
         {(scope) => (
           <div className="space-y-2">
             <p className="text-xs text-muted-foreground">
-              From <span className="font-mono">GET /api/bots/{name}/capabilities</span> (the declared surface; the
-              grant editor is in the Capabilities section).
+              From <span className="font-mono">GET /api/bots/{name}/capabilities</span> (the
+              declared surface; the grant editor is in the Capabilities section).
             </p>
             {scope.declared === null ? (
               <p className="text-sm text-muted-foreground italic">
-                The Gateway sent no declared surface, so the MCP server list is unknown rather than empty.
+                The Gateway sent no declared surface, so the MCP server list is unknown rather than
+                empty.
               </p>
             ) : scope.declared.mcp_servers === null ? (
               <p className="text-sm text-muted-foreground italic">
                 The declared surface carries no MCP server list - not reported, not "none".
               </p>
             ) : scope.declared.mcp_servers.length === 0 ? (
-              <p className="text-sm text-muted-foreground">The server reported no MCP server on the declared surface.</p>
+              <p className="text-sm text-muted-foreground">
+                The server reported no MCP server on the declared surface.
+              </p>
             ) : (
               <ul className="flex flex-wrap gap-1.5">
                 {scope.declared.mcp_servers.map((server) => (
-                  <li key={server} className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-xs">
+                  <li
+                    key={server}
+                    className="rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-xs"
+                  >
                     {server}
                   </li>
                 ))}
@@ -190,7 +213,11 @@ export function BotAccessTab({
             <Row label="MCP enforcement" value={scope.enforcement["mcp_servers"]} />
             <Row
               label="Effective grant"
-              value={scope.effective === null ? null : `${scope.effective.length} capabilit${scope.effective.length === 1 ? "y" : "ies"} admitted`}
+              value={
+                scope.effective === null
+                  ? null
+                  : `${scope.effective.length} capabilit${scope.effective.length === 1 ? "y" : "ies"} admitted`
+              }
             />
           </div>
         )}
@@ -219,8 +246,12 @@ export function BotAccessTab({
           {(value) => (
             <div className="space-y-2">
               <p className="text-xs text-muted-foreground">
-                From <span className="font-mono">GET/PUT/DELETE /api/admin/bots/{botId}/provider-key</span>. This is
-                the REFERENCE (provider + key name) the bot points at; the response carries no secret value.
+                From{" "}
+                <span className="font-mono">
+                  GET/PUT/DELETE /api/admin/bots/{botId}/provider-key
+                </span>
+                . This is the REFERENCE (provider + key name) the bot points at; the response
+                carries no secret value.
               </p>
               <Row label="State" value={value.state} />
               {value.reference === null ? (
@@ -258,7 +289,11 @@ export function BotAccessTab({
               {value.cleared !== null && (
                 <Row
                   label="Cleared"
-                  value={value.cleared ? "yes - the reference was removed" : "no - there was no stored reference"}
+                  value={
+                    value.cleared
+                      ? "yes - the reference was removed"
+                      : "no - there was no stored reference"
+                  }
                 />
               )}
 
@@ -329,9 +364,10 @@ export function BotAccessTab({
       <AgentHubCard title={SECTION_TITLES.sandboxPolicy}>
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">
-            <span className="italic">not available yet</span> - the Gateway exposes no per-bot sandbox-policy read, so
-            this page cannot show one. The policy is held and enforced by the sandbox registry at run time; an
-            empty list here would claim &ldquo;no sandbox&rdquo;, which is not what an unexposed read means.
+            <span className="italic">not available yet</span> - the Gateway exposes no per-bot
+            sandbox-policy read, so this page cannot show one. The policy is held and enforced by
+            the sandbox registry at run time; an empty list here would claim &ldquo;no
+            sandbox&rdquo;, which is not what an unexposed read means.
           </p>
         </div>
       </AgentHubCard>
@@ -347,11 +383,7 @@ export function BotAccessTab({
           title={SECTION_TITLES.channels}
           state={sectionReadState(channels)}
           action={
-            <Btn
-              variant="ghost"
-              onClick={retry}
-              disabled={channels.state === "loading"}
-            >
+            <Btn variant="ghost" onClick={retry} disabled={channels.state === "loading"}>
               Retry
             </Btn>
           }
@@ -359,12 +391,14 @@ export function BotAccessTab({
           {(value) => (
             <div className="space-y-3">
               <p className="text-xs text-muted-foreground">
-                {value.bindings.length} channel{value.bindings.length === 1 ? "" : "s"} bound to this bot ·{" "}
-                {value.channels_checked} of {value.roster_size} roster channel
+                {value.bindings.length} channel{value.bindings.length === 1 ? "" : "s"} bound to
+                this bot · {value.channels_checked} of {value.roster_size} roster channel
                 {value.roster_size === 1 ? "" : "s"} checked
-                {value.capped ? ` (capped at ${CHANNEL_BINDING_READ_CAP}; the rest were not probed)` : ""}. Only a
-                binding whose bot id is this bot&apos;s is listed; a channel bound to another bot is not shown as
-                this bot&apos;s.
+                {value.capped
+                  ? ` (capped at ${CHANNEL_BINDING_READ_CAP}; the rest were not probed)`
+                  : ""}
+                . Only a binding whose bot id is this bot&apos;s is listed; a channel bound to
+                another bot is not shown as this bot&apos;s.
               </p>
 
               <ListState
@@ -375,7 +409,10 @@ export function BotAccessTab({
                 {(rows) => (
                   <ul className="space-y-1.5">
                     {rows.map((binding) => (
-                      <li key={binding.channel} className="rounded-lg border border-border/60 p-2 text-xs">
+                      <li
+                        key={binding.channel}
+                        className="rounded-lg border border-border/60 p-2 text-xs"
+                      >
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-medium">{binding.channel}</span>
                           <VerbatimBadge value={binding.status} empty="status not reported" />
@@ -415,9 +452,10 @@ export function BotAccessTab({
 
               {value.failures.length > 0 && (
                 <Notice tone="warn">
-                  {value.failures.length} channel{value.failures.length === 1 ? "" : "s"} could not be read (
-                  {value.failures.map((failure) => `${failure.name}: ${failure.reason}`).join("; ")}). Their binding
-                  is unknown, not absent.
+                  {value.failures.length} channel{value.failures.length === 1 ? "" : "s"} could not
+                  be read (
+                  {value.failures.map((failure) => `${failure.name}: ${failure.reason}`).join("; ")}
+                  ). Their binding is unknown, not absent.
                 </Notice>
               )}
             </div>

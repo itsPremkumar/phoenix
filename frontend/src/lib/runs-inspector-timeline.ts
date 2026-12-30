@@ -81,7 +81,10 @@ export function timelineFilterLabel(filter: TimelineFilter): string {
  * would paint an unfiltered stream under a filter label and claim a narrowing
  * that never happened.
  */
-export function filterTimelineEvents(events: TimelineEvent[], filter: TimelineFilter): TimelineEvent[] {
+export function filterTimelineEvents(
+  events: TimelineEvent[],
+  filter: TimelineFilter,
+): TimelineEvent[] {
   const option = optionFor(filter);
   if (option === undefined) return [];
   if (option.severity === null) return [...events];
@@ -124,7 +127,14 @@ export interface TimelineSummary {
  * than two invented ones.
  */
 export function timelineSummary(events: TimelineEvent[]): TimelineSummary {
-  const summary: TimelineSummary = { total: 0, errors: 0, warnings: 0, info: 0, first: null, last: null };
+  const summary: TimelineSummary = {
+    total: 0,
+    errors: 0,
+    warnings: 0,
+    info: 0,
+    first: null,
+    last: null,
+  };
   for (const event of events) {
     summary.total += 1;
     if (event.severity === "error") summary.errors += 1;

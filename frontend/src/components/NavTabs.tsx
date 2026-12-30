@@ -1,11 +1,16 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback, type MouseEvent } from "react";
+import { ChevronDown, LayoutGrid, type LucideIcon, Search } from "lucide-react";
+import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { PANEL_WIDTH } from "@/lib/workspace-menu-geometry";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
-import { VIEW_REGISTRY, workspaceViewUrl, type TabCategory, type WorkspaceView } from "@/lib/workspace-view";
-import { ChevronDown, LayoutGrid, Search, type LucideIcon } from "lucide-react";
+import { PANEL_WIDTH } from "@/lib/workspace-menu-geometry";
+import {
+  type TabCategory,
+  VIEW_REGISTRY,
+  type WorkspaceView,
+  workspaceViewUrl,
+} from "@/lib/workspace-view";
 
 // View ids, labels, icons, blurbs, categories and tab order live in the
 // single registry in lib/workspace-view.ts (VIEW_REGISTRY). This module
@@ -24,13 +29,7 @@ function selectFromWorkspaceLink(
   afterChange?: (() => void) | undefined,
 ): void {
   // Preserve native open-in-new-tab and open-in-new-window gestures.
-  if (
-    event.metaKey ||
-    event.ctrlKey ||
-    event.shiftKey ||
-    event.altKey ||
-    event.button !== 0
-  ) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
     return;
   }
   event.preventDefault();
@@ -252,7 +251,9 @@ export function NavTabs(props: {
         >
           <LayoutGrid className="size-3.5" />
           <span>{activeSecondary ? activeSecondary.label : "More Views"}</span>
-          <ChevronDown className={`size-3 transition-transform dur-fast ${dropdownOpen ? "rotate-180" : ""}`} />
+          <ChevronDown
+            className={`size-3 transition-transform dur-fast ${dropdownOpen ? "rotate-180" : ""}`}
+          />
         </button>
       </div>
 
@@ -323,9 +324,9 @@ export function NavTabs(props: {
 
             {matchedGroups.length === 0 ? (
               <p className="px-2.5 py-3 text-xs text-muted-foreground">
-                No view matches “{query.trim()}”. The filter reads each view's
-                name and its description, so a different word — or the primary
-                tabs above — is the next thing to try.
+                No view matches “{query.trim()}”. The filter reads each view's name and its
+                description, so a different word — or the primary tabs above — is the next thing to
+                try.
               </p>
             ) : (
               matchedGroups.map((entry, index) => (

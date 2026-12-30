@@ -2,8 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 export {
-  assertNoForbiddenConstructs,
   assertForbiddenScanDetectsAll,
+  assertNoForbiddenConstructs,
   forbiddenFindings,
   NON_NULL_ASSERTION,
   RAW_PALETTE,

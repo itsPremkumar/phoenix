@@ -1,11 +1,3 @@
-import {
-  captureProjectSection,
-  readProjectConstitution,
-  readProjectDecisions,
-  readProjectEvents,
-  readProjectPendingWork,
-  readProjectStateDigest,
-} from "./project-inspector";
 import type {
   InspectorSection,
   ProjectConstitution,
@@ -14,8 +6,22 @@ import type {
   ProjectPendingWork,
   ProjectStateDigest,
 } from "./project-inspector";
+import {
+  captureProjectSection,
+  readProjectConstitution,
+  readProjectDecisions,
+  readProjectEvents,
+  readProjectPendingWork,
+  readProjectStateDigest,
+} from "./project-inspector";
 
-export type { ProjectConstitution, ProjectDecision, ProjectEvent, ProjectPendingWork, ProjectStateDigest } from "./project-inspector";
+export type {
+  ProjectConstitution,
+  ProjectDecision,
+  ProjectEvent,
+  ProjectPendingWork,
+  ProjectStateDigest,
+} from "./project-inspector";
 
 export type DetailSection<T> = InspectorSection<T>;
 
@@ -30,11 +36,15 @@ export interface ProjectDetail {
   partial: boolean;
 }
 
-export function fetchProjectStateDigest(projectId: string): Promise<DetailSection<ProjectStateDigest>> {
+export function fetchProjectStateDigest(
+  projectId: string,
+): Promise<DetailSection<ProjectStateDigest>> {
   return captureProjectSection(() => readProjectStateDigest(projectId));
 }
 
-export function fetchProjectDecisions(projectId: string): Promise<DetailSection<ProjectDecision[]>> {
+export function fetchProjectDecisions(
+  projectId: string,
+): Promise<DetailSection<ProjectDecision[]>> {
   return captureProjectSection(() => readProjectDecisions(projectId));
 }
 
@@ -42,11 +52,15 @@ export function fetchProjectEvents(projectId: string): Promise<DetailSection<Pro
   return captureProjectSection(() => readProjectEvents(projectId));
 }
 
-export function fetchProjectPendingWork(projectId: string): Promise<DetailSection<ProjectPendingWork>> {
+export function fetchProjectPendingWork(
+  projectId: string,
+): Promise<DetailSection<ProjectPendingWork>> {
   return captureProjectSection(() => readProjectPendingWork(projectId));
 }
 
-export function fetchProjectConstitution(projectId: string): Promise<DetailSection<ProjectConstitution>> {
+export function fetchProjectConstitution(
+  projectId: string,
+): Promise<DetailSection<ProjectConstitution>> {
   return captureProjectSection(async () => {
     const constitution = await readProjectConstitution(projectId);
     return {

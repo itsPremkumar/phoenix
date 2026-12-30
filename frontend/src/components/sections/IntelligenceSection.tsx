@@ -1,36 +1,45 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
 import {
-  type ControlPlane,
+  Activity,
+  Blocks,
+  BookOpen,
+  History,
+  ListChecks,
+  RefreshCw,
+  Settings2,
+  Target,
+} from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
+import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
+import { Badge, Btn, EmptyState, ErrorBox, Notice, SkeletonList } from "@/components/ui";
+import { errMsg } from "@/lib/http";
+import {
   type CapabilitySummary,
+  CONTROL_PLANE_SCHEMA,
+  type ControlPlane,
   type FabricData,
+  fetchControlPlane,
   type GoalsData,
+  healthStateText,
+  healthStateTone,
   type JournalData,
   type LedgerData,
   type LoopHealthData,
   type ModeData,
+  metricBasisLabel,
+  metricBasisTone,
+  metricValueText,
   type ReplayData,
   SECTION_LABELS,
   SOURCE_SECTIONS,
   type SourceEnvelope,
   type SourceSectionId,
-  CONTROL_PLANE_SCHEMA,
-  fetchControlPlane,
-  healthStateText,
-  healthStateTone,
-  metricBasisLabel,
-  metricBasisTone,
-  metricValueText,
   sectionDisclosure,
   summaryCountsLine,
   unavailableSourcesLine,
 } from "@/lib/intelligence";
-import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, StateBoundary } from "@/components/patterns";
-import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
-import { errMsg } from "@/lib/http";
-import { Activity, Blocks, BookOpen, History, ListChecks, RefreshCw, Settings2, Target } from "lucide-react";
 
 const SECTION_ICONS: Record<SourceSectionId, React.ReactNode> = {
   mode: <Settings2 className="size-3.5" />,
@@ -87,7 +96,11 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5 flex-wrap">
             <Badge tone={d.enabled === true ? "blue" : d.enabled === false ? "gray" : "amber"}>
-              {d.enabled === true ? "learning enabled" : d.enabled === false ? "learning disabled" : "enabled not reported"}
+              {d.enabled === true
+                ? "learning enabled"
+                : d.enabled === false
+                  ? "learning disabled"
+                  : "enabled not reported"}
             </Badge>
             {d.mode !== null && <Badge tone="gray">{d.mode}</Badge>}
           </div>
@@ -97,7 +110,12 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
             <ul className="text-xs text-muted-foreground space-y-0.5">
               {Object.entries(d.permits).map(([mode, permitted]) => (
                 <li key={mode}>
-                  {mode}: {permitted === true ? "permitted" : permitted === false ? "not permitted" : "not reported"}
+                  {mode}:{" "}
+                  {permitted === true
+                    ? "permitted"
+                    : permitted === false
+                      ? "not permitted"
+                      : "not reported"}
                 </li>
               ))}
             </ul>
@@ -108,18 +126,26 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
     case "loop_health": {
       const d = props.data as LoopHealthData;
       const report = d.report;
-      if (!report) return <p className="text-xs text-muted-foreground">The composition returned no report.</p>;
+      if (!report)
+        return <p className="text-xs text-muted-foreground">The composition returned no report.</p>;
       return (
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <Badge tone={healthStateTone(report.regime)} title="Verdict from alpha.intelligence.loop_health">
+            <Badge
+              tone={healthStateTone(report.regime)}
+              title="Verdict from alpha.intelligence.loop_health"
+            >
               {healthStateText(report.regime)}
             </Badge>
             <span className="text-xs text-muted-foreground">
-              {report.scored_attempts === null ? "scored attempts not reported" : `${report.scored_attempts} scored attempts`}
+              {report.scored_attempts === null
+                ? "scored attempts not reported"
+                : `${report.scored_attempts} scored attempts`}
             </span>
           </div>
-          {report.reason !== null && <p className="text-xs text-agent-status-attention">{report.reason}</p>}
+          {report.reason !== null && (
+            <p className="text-xs text-agent-status-attention">{report.reason}</p>
+          )}
           {report.bottleneck !== null && report.bottleneck !== "" && (
             <p className="text-xs">
               <span className="font-semibold">Bottleneck:</span> {report.bottleneck}
@@ -138,14 +164,22 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
             </ul>
           )}
           <p className="text-xs text-muted-foreground">
-            {report.gain_per_attempt_trend === null ? "gain trend not reported" : `gain trend ${report.gain_per_attempt_trend}`} ·{" "}
+            {report.gain_per_attempt_trend === null
+              ? "gain trend not reported"
+              : `gain trend ${report.gain_per_attempt_trend}`}{" "}
+            ·{" "}
             {report.subsystems_agreeing === null || report.subsystems_total === null
               ? "subsystem agreement not reported"
               : `${report.subsystems_agreeing}/${report.subsystems_total} subsystems agree`}{" "}
-            · {d.observed_events === null ? "observed events not reported" : `${d.observed_events} observed events`}
+            ·{" "}
+            {d.observed_events === null
+              ? "observed events not reported"
+              : `${d.observed_events} observed events`}
           </p>
           {d.required_subsystems !== null && d.required_subsystems.length > 0 && (
-            <p className="text-xs text-muted-foreground">Requires: {d.required_subsystems.join(", ")}</p>
+            <p className="text-xs text-muted-foreground">
+              Requires: {d.required_subsystems.join(", ")}
+            </p>
           )}
         </div>
       );
@@ -163,7 +197,9 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
           ) : d.enabled_subsystems.length === 0 ? (
             <p className="text-xs text-muted-foreground">no subsystems enabled for the quorum</p>
           ) : (
-            <p className="text-xs text-muted-foreground">Quorum: {d.enabled_subsystems.join(", ")}</p>
+            <p className="text-xs text-muted-foreground">
+              Quorum: {d.enabled_subsystems.join(", ")}
+            </p>
           )}
         </div>
       );
@@ -186,22 +222,35 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
               <Badge tone="amber">chain integrity not reported</Badge>
             )}
             <span className="text-xs text-muted-foreground">
-              {integrity !== null && integrity.checked !== null ? `${integrity.checked} entries checked` : "entries checked not reported"}
+              {integrity !== null && integrity.checked !== null
+                ? `${integrity.checked} entries checked`
+                : "entries checked not reported"}
             </span>
           </div>
           <p className="text-xs text-muted-foreground">
-            {d.entry_count === null ? "recent entries not reported" : `${d.entry_count} recent entries`} ·{" "}
-            {d.corrupt_lines === null ? "corrupt lines not reported" : `${d.corrupt_lines} corrupt lines`}
+            {d.entry_count === null
+              ? "recent entries not reported"
+              : `${d.entry_count} recent entries`}{" "}
+            ·{" "}
+            {d.corrupt_lines === null
+              ? "corrupt lines not reported"
+              : `${d.corrupt_lines} corrupt lines`}
           </p>
-          {integrity !== null && integrity.ok === false && integrity.reason !== null && integrity.reason !== "" && (
-            <p className="text-xs text-agent-status-error">{integrity.reason}</p>
-          )}
+          {integrity !== null &&
+            integrity.ok === false &&
+            integrity.reason !== null &&
+            integrity.reason !== "" && (
+              <p className="text-xs text-agent-status-error">{integrity.reason}</p>
+            )}
         </div>
       );
     }
     case "capability_fabric": {
       const d = props.data as FabricData;
-      const counts = d.status_counts === null ? null : Object.entries(d.status_counts).sort(([a], [b]) => a.localeCompare(b));
+      const counts =
+        d.status_counts === null
+          ? null
+          : Object.entries(d.status_counts).sort(([a], [b]) => a.localeCompare(b));
       return (
         <div className="space-y-1.5 text-xs">
           <p>{d.active === null ? "active experts not reported" : `${d.active} active experts`}</p>
@@ -224,7 +273,8 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
     }
     case "replay": {
       const d = props.data as ReplayData;
-      const strata = d.strata === null ? null : Object.entries(d.strata).sort(([a], [b]) => a.localeCompare(b));
+      const strata =
+        d.strata === null ? null : Object.entries(d.strata).sort(([a], [b]) => a.localeCompare(b));
       return (
         <div className="space-y-1.5 text-xs">
           <p>
@@ -232,8 +282,13 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
             {d.capacity === null ? " (capacity not reported)" : ` of ${d.capacity} capacity`}
           </p>
           <p>
-            {d.utilisation === null ? "utilisation not reported" : `${Math.round(d.utilisation * 100)}% full`} ·{" "}
-            {d.oldest_age_seconds === null ? "oldest-item age not reported" : `oldest item ${Math.round(d.oldest_age_seconds)}s old`}
+            {d.utilisation === null
+              ? "utilisation not reported"
+              : `${Math.round(d.utilisation * 100)}% full`}{" "}
+            ·{" "}
+            {d.oldest_age_seconds === null
+              ? "oldest-item age not reported"
+              : `oldest item ${Math.round(d.oldest_age_seconds)}s old`}
           </p>
           {strata !== null && strata.length > 0 && (
             <div className="flex flex-wrap gap-1">
@@ -259,7 +314,11 @@ function SectionFacts(props: { id: SourceSectionId; data: unknown }): React.Reac
     default:
       // A section id this build does not know how to render: say so rather
       // than dropping its data silently.
-      return <p className="text-xs text-muted-foreground">No facts are declared for this section in this build.</p>;
+      return (
+        <p className="text-xs text-muted-foreground">
+          No facts are declared for this section in this build.
+        </p>
+      );
   }
 }
 
@@ -278,7 +337,9 @@ function SourceCard(props: { id: SourceSectionId; envelope: SourceEnvelope<unkno
           {SECTION_ICONS[props.id]}
           {SECTION_LABELS[props.id]}
         </h2>
-        <Badge tone={props.envelope.available ? "blue" : "red"}>{props.envelope.available ? "read" : "unavailable"}</Badge>
+        <Badge tone={props.envelope.available ? "blue" : "red"}>
+          {props.envelope.available ? "read" : "unavailable"}
+        </Badge>
       </div>
       {disclosure !== null && <p className="text-xs text-muted-foreground">{disclosure}</p>}
       {props.envelope.data !== null && <SectionFacts id={props.id} data={props.envelope.data} />}
@@ -293,10 +354,16 @@ function SourceCard(props: { id: SourceSectionId; envelope: SourceEnvelope<unkno
  */
 function CapabilitySummaryCard(props: { summary: CapabilitySummary }) {
   const titleId = React.useId();
-  const collections = Object.entries(props.summary.collections).sort(([a], [b]) => a.localeCompare(b));
+  const collections = Object.entries(props.summary.collections).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
   const total = collections.reduce((sum, [, count]) => sum + count, 0);
   return (
-    <section aria-labelledby={titleId} className="rounded-xl border border-border/60 p-3 space-y-2" data-capability-summary>
+    <section
+      aria-labelledby={titleId}
+      className="rounded-xl border border-border/60 p-3 space-y-2"
+      data-capability-summary
+    >
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <h2 id={titleId} className="text-xs font-semibold">
           Capability plane
@@ -321,7 +388,9 @@ function CapabilitySummaryCard(props: { summary: CapabilitySummary }) {
           <Badge tone="blue">{total} records</Badge>
         </div>
       )}
-      {props.summary.detail !== null && <p className="text-xs text-muted-foreground">{props.summary.detail}</p>}
+      {props.summary.detail !== null && (
+        <p className="text-xs text-muted-foreground">{props.summary.detail}</p>
+      )}
     </section>
   );
 }
@@ -356,7 +425,10 @@ export function IntelligenceSection() {
   }, [refresh]);
 
   if (initialLoading) return <SkeletonList rows={6} />;
-  if (plane === null) return <ErrorBox message={error ?? "the control plane read failed"} onRetry={() => void refresh()} />;
+  if (plane === null)
+    return (
+      <ErrorBox message={error ?? "the control plane read failed"} onRetry={() => void refresh()} />
+    );
 
   const summary = plane.summary;
   const unavailableLine = unavailableSourcesLine(summary.sources_unavailable);
@@ -369,7 +441,11 @@ export function IntelligenceSection() {
     sources: availableSources,
     metrics: plane.metrics === null ? null : plane.metrics.length,
   };
-  const tabItems = INTELLIGENCE_TABS.map((item) => ({ id: item.id, label: item.label, count: tabCounts[item.id] }));
+  const tabItems = INTELLIGENCE_TABS.map((item) => ({
+    id: item.id,
+    label: item.label,
+    count: tabCounts[item.id],
+  }));
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
   const selectTab = (id: string) => {
@@ -386,19 +462,36 @@ export function IntelligenceSection() {
           description="One composed read of every intelligence source: mode, loop health, evidence, journal, capability fabric, replay and goals — read-only, because this view performs no mutations."
           actions={
             <>
-              <Badge tone={healthStateTone(summary.health_state)} title="The loop-health regime, mirrored from the Gateway">
+              <Badge
+                tone={healthStateTone(summary.health_state)}
+                title="The loop-health regime, mirrored from the Gateway"
+              >
                 {healthStateText(summary.health_state)}
               </Badge>
-              <Btn onClick={() => void refresh()} disabled={busy} ariaLabel="Refresh: re-read every source">
+              <Btn
+                onClick={() => void refresh()}
+                disabled={busy}
+                ariaLabel="Refresh: re-read every source"
+              >
                 <RefreshCw className="size-3.5" />
                 {busy ? "Refreshing…" : "Refresh"}
               </Btn>
             </>
           }
-          tabs={<PageTabs aria-label="Intelligence domains" items={tabItems} value={tab} onChange={selectTab} variant="underline" />}
+          tabs={
+            <PageTabs
+              aria-label="Intelligence domains"
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+              variant="underline"
+            />
+          }
         />
 
-        {error !== null && <Notice tone="warn" message={`The last control-plane read failed: ${error}`} />}
+        {error !== null && (
+          <Notice tone="warn" message={`The last control-plane read failed: ${error}`} />
+        )}
         {plane.capability_summary !== null ? (
           <Notice
             tone="neutral"
@@ -421,7 +514,11 @@ export function IntelligenceSection() {
         )}
 
         {/* ── Overview ────────────────────────────────────────────────── */}
-        <SectionTabPanel label={tabLabel("overview")} active={tab === "overview"} className="space-y-4">
+        <SectionTabPanel
+          label={tabLabel("overview")}
+          active={tab === "overview"}
+          className="space-y-4"
+        >
           <SettingsCard
             title="Composed summary"
             description="Every count by basis, exactly as the Gateway reported it: an absent count reads 'not reported', never 0."
@@ -430,11 +527,17 @@ export function IntelligenceSection() {
               <p className="text-xs text-muted-foreground">{summaryCountsLine(summary)}</p>
             </div>
           </SettingsCard>
-          {plane.capability_summary !== null && <CapabilitySummaryCard summary={plane.capability_summary} />}
+          {plane.capability_summary !== null && (
+            <CapabilitySummaryCard summary={plane.capability_summary} />
+          )}
         </SectionTabPanel>
 
         {/* ── Sources ─────────────────────────────────────────────────── */}
-        <SectionTabPanel label={tabLabel("sources")} active={tab === "sources"} className="space-y-4">
+        <SectionTabPanel
+          label={tabLabel("sources")}
+          active={tab === "sources"}
+          className="space-y-4"
+        >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="md:col-span-2">
               <SourceCard id="loop_health" envelope={plane.loop_health} />
@@ -446,34 +549,57 @@ export function IntelligenceSection() {
         </SectionTabPanel>
 
         {/* ── Metrics ─────────────────────────────────────────────────── */}
-        <SectionTabPanel label={tabLabel("metrics")} active={tab === "metrics"} className="space-y-4">
-          <SettingsCard title="Metrics" description="the basis decides what renders — only a measured metric shows a number">
+        <SectionTabPanel
+          label={tabLabel("metrics")}
+          active={tab === "metrics"}
+          className="space-y-4"
+        >
+          <SettingsCard
+            title="Metrics"
+            description="the basis decides what renders — only a measured metric shows a number"
+          >
             <div className="py-3">
               <StateBoundary
                 empty={plane.metrics === null || plane.metrics.length === 0}
                 emptyState={
                   plane.metrics === null ? (
-                    <EmptyState title="The Gateway sent no metric list" hint="This is not a claim that there are zero metrics — no list arrived at all." />
+                    <EmptyState
+                      title="The Gateway sent no metric list"
+                      hint="This is not a claim that there are zero metrics — no list arrived at all."
+                    />
                   ) : (
-                    <EmptyState title="The Gateway reported no metrics" hint="The composition answered with an empty list." />
+                    <EmptyState
+                      title="The Gateway reported no metrics"
+                      hint="The composition answered with an empty list."
+                    />
                   )
                 }
               >
                 {plane.metrics !== null && (
                   <div className="divide-y divide-border/40">
                     {plane.metrics.map((metric) => (
-                      <div key={metric.name} className="px-3 py-2 space-y-1" data-metric={metric.name}>
+                      <div
+                        key={metric.name}
+                        className="px-3 py-2 space-y-1"
+                        data-metric={metric.name}
+                      >
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="text-xs font-medium">{metric.name}</span>
                           <span className="flex items-center gap-1.5">
                             <span className="text-xs font-mono">{metricValueText(metric)}</span>
-                            <Badge tone={metricBasisTone(metric.basis)} title={metric.reason || undefined}>
+                            <Badge
+                              tone={metricBasisTone(metric.basis)}
+                              title={metric.reason || undefined}
+                            >
                               {metricBasisLabel(metric.basis)}
                             </Badge>
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-muted-foreground">
-                          <span>{metric.reason || (metric.basis === "measured" ? "" : "no reason reported")}</span>
+                          <span>
+                            {metric.reason ||
+                              (metric.basis === "measured" ? "" : "no reason reported")}
+                          </span>
                           <span>{[metric.unit, metric.source].filter(Boolean).join(" · ")}</span>
                         </div>
                       </div>
@@ -486,8 +612,9 @@ export function IntelligenceSection() {
         </SectionTabPanel>
 
         <p className="text-xs text-muted-foreground">
-          schema {plane.schema_version ?? "not reported"} · read-only route GET /api/intelligence/control-plane · every figure is read from the
-          subsystem that owns it; nothing here is recomputed.
+          schema {plane.schema_version ?? "not reported"} · read-only route GET
+          /api/intelligence/control-plane · every figure is read from the subsystem that owns it;
+          nothing here is recomputed.
         </p>
       </div>
     </div>

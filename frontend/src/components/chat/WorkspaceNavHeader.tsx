@@ -16,14 +16,14 @@
  */
 
 import { Settings } from "lucide-react";
-import { NavTabs } from "@/components/NavTabs";
 import { WorkspaceVitals } from "@/components/chat/lazy-vitals";
 import { FreeCatalogMenu } from "@/components/FreeCatalogMenu";
-import type { FreeProviderHealth } from "@/lib/freeModels";
+import { NavTabs } from "@/components/NavTabs";
 import type { FreeCatalogTone } from "@/lib/freeCatalogTone";
+import type { FreeProviderHealth } from "@/lib/freeModels";
+import type { Project } from "@/lib/projects";
 import type { WorkspaceView } from "@/lib/workspace-view";
 import type { BotProfile } from "@/types/bots";
-import type { Project } from "@/lib/projects";
 
 export interface WorkspaceNavHeaderProps {
   /** Rail shell on: renders null — no tab row, vitals, Free or Settings here. */
@@ -104,9 +104,7 @@ export function WorkspaceNavHeader({
         explicitly-labelled line underneath.
         */}
         <span className="whitespace-nowrap">Settings</span>
-        <span className="sr-only">
-          {` — selected model: ${selectedModelName}`}
-        </span>
+        <span className="sr-only">{` — selected model: ${selectedModelName}`}</span>
         {selectedModelName ? (
           <span className="hidden lg:inline text-muted-foreground/80 font-normal">
             · {selectedModelName}
@@ -117,7 +115,10 @@ export function WorkspaceNavHeader({
   );
 
   return (
-    <header data-lion-pet-keepout="" className="border-b border-border/60 px-3 pt-2 pb-1.5 bg-card/20 shrink-0 space-y-1.5">
+    <header
+      data-lion-pet-keepout=""
+      className="border-b border-border/60 px-3 pt-2 pb-1.5 bg-card/20 shrink-0 space-y-1.5"
+    >
       <div className="overflow-x-auto">
         {/* Each badge is that tab's own measured count. The Projects tab must
           read the project list, not inherit the bot roster: an
@@ -136,9 +137,7 @@ export function WorkspaceNavHeader({
         never showed at all. */}
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <WorkspaceVitals onOpenVitals={() => setView("vitals")} />
-        <div className="flex items-center gap-1.5 ml-auto">
-          {controls}
-        </div>
+        <div className="flex items-center gap-1.5 ml-auto">{controls}</div>
       </div>
     </header>
   );

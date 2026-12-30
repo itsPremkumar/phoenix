@@ -91,7 +91,10 @@ function arenaFacts(config: ArenaCeiling | null): ModeFact[] {
     { label: "Max tokens per run", value: config.maxTokensPerRun },
     { label: "Max wall seconds per run", value: config.maxWallSecondsPerRun },
     { label: "Max judge attempts", value: config.maxJudgeAttempts },
-    { label: "Reasoning bank seeding", value: config.reasoningBankSeed === null ? null : config.reasoningBankSeed ? "on" : "off" },
+    {
+      label: "Reasoning bank seeding",
+      value: config.reasoningBankSeed === null ? null : config.reasoningBankSeed ? "on" : "off",
+    },
   ];
 }
 
@@ -126,7 +129,12 @@ export function buildModeFamilies(input: {
         label: `Mode · ${mode.mode}`,
         // An advertised mode this build does not implement is reported as
         // such. Snapping it to a known mode would invent capability.
-        value: mode.implemented === null ? "implementation not reported" : mode.implemented ? "implemented" : "not implemented",
+        value:
+          mode.implemented === null
+            ? "implementation not reported"
+            : mode.implemented
+              ? "implemented"
+              : "not implemented",
       });
     }
   }
@@ -135,7 +143,8 @@ export function buildModeFamilies(input: {
     {
       id: "arena",
       name: "Arena",
-      blurb: "Competitive sub-agents race one task against each other, then a judge picks the winner.",
+      blurb:
+        "Competitive sub-agents race one task against each other, then a judge picks the winner.",
       readiness: arenaLive ? "live" : "not-exposed",
       readinessNote: arenaLive
         ? ""
@@ -149,11 +158,13 @@ export function buildModeFamilies(input: {
     {
       id: "council",
       name: "Council",
-      blurb: "Several models settle one disagreement: a single pass, an ensemble, a council or a debate.",
+      blurb:
+        "Several models settle one disagreement: a single pass, an ensemble, a council or a debate.",
       // The strategy list is a client-side union and the only route is POST, so
       // naming the members here would present a source constant as a reading.
       readiness: "not-exposed",
-      readinessNote: "The Gateway exposes no read route for the strategy list, so it is not listed here.",
+      readinessNote:
+        "The Gateway exposes no read route for the strategy list, so it is not listed here.",
       view: "messages",
       action: "Messages - pick the strategy when a disagreement needs settling",
       facts: [],
@@ -166,7 +177,8 @@ export function buildModeFamilies(input: {
       // catalogue simply has no read for it. Badging it `live` here would put a
       // "measured" chip above zero measured facts.
       readiness: "not-exposed",
-      readinessNote: "This catalogue has no read for staged deliberation; open the view for its live state.",
+      readinessNote:
+        "This catalogue has no read for staged deliberation; open the view for its live state.",
       view: "deliberation",
       action: "Deliberation - stage the question and read the quorum outcome",
       facts: [],
@@ -174,11 +186,13 @@ export function buildModeFamilies(input: {
     {
       id: "workflow-tier",
       name: "Dynamic workflow tier",
-      blurb: "Per prompt the engine picks fast_direct, deep_reasoning, autonomous_workflow or multiagent_swarm.",
+      blurb:
+        "Per prompt the engine picks fast_direct, deep_reasoning, autonomous_workflow or multiagent_swarm.",
       // Choosing a tier by hand would contradict the "Default (auto-routed)"
       // label the workspace header already promises.
       readiness: "auto-routed",
-      readinessNote: "Auto-routed per prompt. The tier that was chosen is shown on each Workflow run.",
+      readinessNote:
+        "Auto-routed per prompt. The tier that was chosen is shown on each Workflow run.",
       view: "workflows",
       action: "Workflows - preview the perceived intent and the tier it selected",
       facts: [],
@@ -198,11 +212,13 @@ export function buildModeFamilies(input: {
     {
       id: "delegation",
       name: "Subagent delegation",
-      blurb: "The composer's picker: off, auto, an intent preset, or one named worker from the catalog.",
+      blurb:
+        "The composer's picker: off, auto, an intent preset, or one named worker from the catalog.",
       // The worker catalog IS readable (it backs the picker), but the process
       // ceilings are not, so this row links rather than restates them.
       readiness: "not-exposed",
-      readinessNote: "The worker catalog is live in the composer; the process-wide ceilings have no read route.",
+      readinessNote:
+        "The worker catalog is live in the composer; the process-wide ceilings have no read route.",
       view: "subagents",
       action: "Subagents - the catalog, live workers and per-run delegation progress",
       facts: [],

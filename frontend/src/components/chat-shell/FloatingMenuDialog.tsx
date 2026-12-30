@@ -1,8 +1,8 @@
 "use client";
 
 import type React from "react";
-import { createPortal } from "react-dom";
 import type { RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { FloatingMenuPanel } from "@/lib/use-floating-menu";
 
 interface FloatingMenuDialogProps {
@@ -14,7 +14,13 @@ interface FloatingMenuDialogProps {
 }
 
 /** A chat-shell picker panel placed and bounded against the viewport. */
-export function FloatingMenuDialog({ panel, panelRef, width, label, children }: FloatingMenuDialogProps) {
+export function FloatingMenuDialog({
+  panel,
+  panelRef,
+  width,
+  label,
+  children,
+}: FloatingMenuDialogProps) {
   return createPortal(
     <dialog
       open

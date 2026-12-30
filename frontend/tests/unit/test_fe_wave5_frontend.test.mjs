@@ -17,7 +17,7 @@ test("errMsg splits expired-session 401 from permission 403", () => {
   const src = read("src/lib/http.ts");
   const client = read("src/lib/api-client.ts");
   assert.match(src, /status === 401\) return "Your session has expired/);
-  assert.match(src, /status === 403\) return "Not allowed/);
+  assert.match(src, /err\.status === 403\)\s*return "Not allowed/);
   // W2 moved the 401 publication behind the shared client: http.ts registers
   // the callback and api-client.ts fires it on a 401 response. Both halves are
   // pinned so an expired session is still published, not just paraphrased.
@@ -78,21 +78,29 @@ test("a rejected preference write exposes a rollback hook and rethrows", async (
   const original = globalThis.__FAIL_WRITES__;
   globalThis.__FAIL_WRITES__ = true;
   let rolledBack = false;
-  await assert.rejects(() => preferences.writeServerPreference("ns", { a: 1 }, () => {
-    rolledBack = true;
-  }), /backend 500/);
+  await assert.rejects(
+    () =>
+      preferences.writeServerPreference("ns", { a: 1 }, () => {
+        rolledBack = true;
+      }),
+    /backend 500/,
+  );
   assert.equal(rolledBack, true, "the optimistic toggle must be rolled back");
   globalThis.__FAIL_WRITES__ = original;
 });
 
 /* ── FE-05/06: bounded IndexedDB archive ───────────────────────────────── */
 
-const history = await import(moduleUrl("history-store", {
-  stubs: {
-    "@/types/chat": stubUrl("export const ChatMessage = null; export const Thread = null;"),
-    "@/lib/generated/protocol": stubUrl('export const HISTORY_STORAGE_KEY = "alpha-chat-history";'),
-  },
-}));
+const history = await import(
+  moduleUrl("history-store", {
+    stubs: {
+      "@/types/chat": stubUrl("export const ChatMessage = null; export const Thread = null;"),
+      "@/lib/generated/protocol": stubUrl(
+        'export const HISTORY_STORAGE_KEY = "alpha-chat-history";',
+      ),
+    },
+  })
+);
 
 const thread = (id) => ({ thread_id: id, title: id, updated_at: new Date().toISOString() });
 const message = (id) => ({ id, role: "user", content: id, createdAt: new Date().toISOString() });
@@ -156,7 +164,9 @@ class FakeEventSource {
       handler({ data: JSON.stringify(data) });
     }
   }
-  close() { this.closed = true; }
+  close() {
+    this.closed = true;
+  }
 }
 FakeEventSource.instances = [];
 globalThis.EventSource = FakeEventSource;
@@ -169,7 +179,9 @@ test("SSE subscriptions expose connecting/online/offline and refetch on reopen",
     url: "/api/stream",
     events: ["room_event"],
     onStatus: (status) => statuses.push(status),
-    onReopen: () => { reopens += 1; },
+    onReopen: () => {
+      reopens += 1;
+    },
     onEvent: () => undefined,
   });
   const source = FakeEventSource.instances.at(-1);
@@ -218,7 +230,7 @@ test("the slash palette has an explicit registry-unavailable state", () => {
 test("notice timers are owned and cancelled", () => {
   const hook = read("src/lib/use-notice.ts");
   assert.match(hook, /clearTimeout\(timerRef\.current\)/);
-  assert.match(hook, /useEffect\(\(\) => \(\)/);
+  assert.match(hook, /useEffect\(\s*\(\) =>\s*\(\)/);
   const settings = read("src/components/sections/SettingsSection.tsx");
   assert.match(settings, /noticeTimerRef/);
   const chat = read("src/components/ChatView.tsx");

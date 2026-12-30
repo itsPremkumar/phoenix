@@ -241,7 +241,11 @@ test("the inbox card type names the server's fields, not body/priority_tier/verd
     assert.match(block, new RegExp(`\\b${real}\\b`), `the card type must declare ${real}`);
   }
   for (const invented of ["body", "priority_tier", "verdict"]) {
-    assert.doesNotMatch(block, new RegExp(`\\b${invented}\\b`), `the card type must not declare ${invented}`);
+    assert.doesNotMatch(
+      block,
+      new RegExp(`\\b${invented}\\b`),
+      `the card type must not declare ${invented}`,
+    );
   }
 });
 
@@ -271,25 +275,51 @@ test("admission rules keep the server's source_id, scope and per-strength cells"
   respond({
     ...CONFIG,
     admission: [
-      { id: "gh-1", source_id: "github", scope: null, explicit_cell: "admit", inferred_cell: "drop" },
-      { id: "ci-1", source_id: "ci", scope: "workspace-a", explicit_cell: "defer", inferred_cell: "defer" },
+      {
+        id: "gh-1",
+        source_id: "github",
+        scope: null,
+        explicit_cell: "admit",
+        inferred_cell: "drop",
+      },
+      {
+        id: "ci-1",
+        source_id: "ci",
+        scope: "workspace-a",
+        explicit_cell: "defer",
+        inferred_cell: "defer",
+      },
     ],
   });
   const config = await proactive.fetchProactiveEngineConfig();
   assert.deepEqual(config.admission, [
     { id: "gh-1", source_id: "github", scope: null, explicit_cell: "admit", inferred_cell: "drop" },
-    { id: "ci-1", source_id: "ci", scope: "workspace-a", explicit_cell: "defer", inferred_cell: "defer" },
+    {
+      id: "ci-1",
+      source_id: "ci",
+      scope: "workspace-a",
+      explicit_cell: "defer",
+      inferred_cell: "defer",
+    },
   ]);
 });
 
 test("a rule without a scope reports null, not an invented scope", async () => {
   respond({
     ...CONFIG,
-    admission: [{ id: "gh-1", source_id: "github", explicit_cell: "admit", inferred_cell: "defer" }],
+    admission: [
+      { id: "gh-1", source_id: "github", explicit_cell: "admit", inferred_cell: "defer" },
+    ],
   });
   const config = await proactive.fetchProactiveEngineConfig();
   assert.deepEqual(config.admission, [
-    { id: "gh-1", source_id: "github", scope: null, explicit_cell: "admit", inferred_cell: "defer" },
+    {
+      id: "gh-1",
+      source_id: "github",
+      scope: null,
+      explicit_cell: "admit",
+      inferred_cell: "defer",
+    },
   ]);
 });
 

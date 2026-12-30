@@ -73,7 +73,10 @@ test("the server's failure MESSAGE is never promoted to a support id", () => {
 
 test("every failure sentence carries the support line when one exists", () => {
   for (const kind of ["http", "network", "stream", "empty", "stopped"]) {
-    const withId = chatRequestErrorMessage({ kind, supportId: { code: "run_failed", correlationId: "req-1" } });
+    const withId = chatRequestErrorMessage({
+      kind,
+      supportId: { code: "run_failed", correlationId: "req-1" },
+    });
     assert.match(withId, /run_failed/, `${kind} must carry the code`);
     assert.match(withId, /req-1/, `${kind} must carry the support id`);
     // The sanitized sentence must survive intact, not be replaced by the id.
@@ -106,7 +109,11 @@ test("the support line cannot reintroduce untrusted detail into a failure messag
 
 test("the stream sentence still refuses a response body carrying markup", () => {
   // Pins the pre-existing contract this module must not weaken.
-  const message = chatRequestErrorMessage({ kind: "http", status: 500, supportId: { code: "e", correlationId: "c" } });
+  const message = chatRequestErrorMessage({
+    kind: "http",
+    status: 500,
+    supportId: { code: "e", correlationId: "c" },
+  });
   assert.match(message, /HTTP 500/);
   assert.match(message, /No assistant response was received/);
 });

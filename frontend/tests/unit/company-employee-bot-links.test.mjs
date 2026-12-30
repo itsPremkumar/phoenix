@@ -26,7 +26,10 @@ test("each company employee links to the canonical bot profile, when present", (
 });
 
 test("the company link opens the existing profile in the shared Bots workspace", () => {
-  assert.match(chat, /bots\.find\(\(candidate\) => candidate\.name\.toLowerCase\(\) === handle\.toLowerCase\(\)\)/);
+  assert.match(
+    chat,
+    /bots\.find\(\(candidate\) => candidate\.name\.toLowerCase\(\) === handle\.toLowerCase\(\)\)/,
+  );
   assert.match(chat, /setBotsTab\("profiles"\);\s*setInspectedBot\(bot\);\s*setView\("bots"\);/);
   assert.match(chat, /if \(!bot\) \{[\s\S]*?Bot profile \$\{handle\} is not present in the roster/);
 });

@@ -31,29 +31,46 @@ const messages = [
 
 test("the sidebar renders a busy dot only for a measured count", () => {
   // `busyCount` is null until presence was read for that room.
-  assert.match(sidebar, /entry\.busyCount !== null && entry\.busyCount > 0/,
-    "the dot must be gated on a measured count, not merely a present field");
-  assert.match(sidebar, /bg-emerald-500/,
-    "the measured dot stays the working colour");
+  assert.match(
+    sidebar,
+    /entry\.busyCount !== null && entry\.busyCount > 0/,
+    "the dot must be gated on a measured count, not merely a present field",
+  );
+  assert.match(sidebar, /bg-emerald-500/, "the measured dot stays the working colour");
 });
 
 test("the sidebar never treats a null busy count as zero working", () => {
-  assert.doesNotMatch(sidebar, /busyCount > 0\) \? .* : "0 working"/,
-    "an unread roster is not a measured zero");
+  assert.doesNotMatch(
+    sidebar,
+    /busyCount > 0\) \? .* : "0 working"/,
+    "an unread roster is not a measured zero",
+  );
 });
 
 test("the sidebar shows both membership counts or neither", () => {
-  assert.match(sidebar, /node\.direct_count !== null && node\.effective_count !== null/,
-    "one count standing in for the other fabricates membership");
-  assert.match(sidebar, /\$\{node\.direct_count\}\/\$\{node\.effective_count\}/,
-    "when they differ, both are rendered");
-  assert.match(sidebar, /added by hand, .* visible in total/,
-    "the tooltip says where the difference comes from");
+  assert.match(
+    sidebar,
+    /node\.direct_count !== null && node\.effective_count !== null/,
+    "one count standing in for the other fabricates membership",
+  );
+  assert.match(
+    sidebar,
+    /\$\{node\.direct_count\}\/\$\{node\.effective_count\}/,
+    "when they differ, both are rendered",
+  );
+  assert.match(
+    sidebar,
+    /added by hand, .* visible in total/,
+    "the tooltip says where the difference comes from",
+  );
 });
 
 test("a subgroup read failure is disclosed on the node", () => {
-  assert.match(sidebar, /Subgroups could not be read/,
-    "silently rendering no subgroups claims the group has none");
+  assert.match(
+    sidebar,
+    /Subgroups could not be read/,
+    "silently rendering no subgroups claims the group has none",
+  );
   assert.match(sidebar, /props\.error/);
 });
 
@@ -66,8 +83,11 @@ test("creating a subgroup discloses that it inherits the parent roster", () => {
   // operator has to see before it happens.
   assert.match(sidebar, /inherit/);
   assert.match(sidebar, /Start with .* members/);
-  assert.match(sidebar, /Later additions to the\s*\n?\s*parent are inherited/,
-    "the difference between copying now and inheriting later must be stated");
+  assert.match(
+    sidebar,
+    /Later additions to the\s*\n?\s*parent are inherited/,
+    "the difference between copying now and inheriting later must be stated",
+  );
 });
 
 test("the breadcrumb renders the whole ancestor chain", () => {
@@ -78,8 +98,11 @@ test("the breadcrumb renders the whole ancestor chain", () => {
 test("the details pane lists the groups nested under the open room", () => {
   assert.match(messages, /Groups inside this one/);
   assert.match(messages, /No groups inside this one yet/);
-  assert.match(messages, /subgroup\{subtree === 1 \? "" : "s"\}|Add a group inside/,
-    "the empty state has to say how to add one");
+  assert.match(
+    messages,
+    /subgroup\{subtree === 1 \? "" : "s"\}|Add a group inside/,
+    "the empty state has to say how to add one",
+  );
 });
 
 test("the details pane reports both counts in one headline", () => {
@@ -96,8 +119,7 @@ test("the roster panel keeps direct, inherited and rule-matched separate", () =>
 });
 
 test("an inherited member is labelled with the group it came from", () => {
-  assert.match(messages, /via \$\{b\.via\}/,
-    "'inherited' without a source is not actionable");
+  assert.match(messages, /via \$\{b\.via\}/, "'inherited' without a source is not actionable");
 });
 
 test("a roster read failure is not rendered as an empty membership", () => {
@@ -124,11 +146,7 @@ test("group rooms are listed once — one lens at a time, not a second listing",
     /section\.key === "groups" \? \(/,
     "the lens lives inside the conversation list's Groups section",
   );
-  assert.match(
-    messages,
-    /groupsTab === "tree" \? \(/,
-    "the tree renders only behind its tab",
-  );
+  assert.match(messages, /groupsTab === "tree" \? \(/, "the tree renders only behind its tab");
 });
 
 test("the GROUPS section is a tabbed surface, and the list is its default lens", () => {
@@ -152,17 +170,11 @@ test("every group row's roster is read, not just the open room's", () => {
     messages.indexOf("const loadMembers"),
   );
   assert.match(slice, /listRoomMembers\(name\)/);
-  assert.match(
-    messages,
-    /for \(const r of rooms\) void loadPresence\(r\.name\);/,
-  );
+  assert.match(messages, /for \(const r of rooms\) void loadPresence\(r\.name\);/);
 });
 
 test("the working lens counts only measured presence, and says what it missed", () => {
-  assert.match(
-    messages,
-    /const working = rows\.filter\(\(c\) => groupBusyCount\(c\.id\) > 0\)/,
-  );
+  assert.match(messages, /const working = rows\.filter\(\(c\) => groupBusyCount\(c\.id\) > 0\)/);
   assert.match(messages, /No bots are working right now/);
   assert.match(messages, /Presence was not read for/);
   assert.match(
@@ -178,11 +190,7 @@ test("a group row carries its members' measured presence, honestly", () => {
     /presenceDotClass\(entry\?\.state \?\? null\)/,
     "the dot comes from the shared vocabulary",
   );
-  assert.match(
-    messages,
-    /presence not read/,
-    "hover says why a dot is neutral",
-  );
+  assert.match(messages, /presence not read/, "hover says why a dot is neutral");
   assert.match(messages, /state not reported/);
 });
 
@@ -216,8 +224,7 @@ test("a partial merge reports the counts the server returned", () => {
 
 test("the add-a-group-inside control is disabled with a reason when no group is open", () => {
   assert.match(messages, /Add group inside/);
-  assert.match(messages, /Open a group first/,
-    "a disabled control must say what would enable it");
+  assert.match(messages, /Open a group first/, "a disabled control must say what would enable it");
 });
 
 test("the subgroup form only opens for an open group", () => {
@@ -241,11 +248,7 @@ test("group creation renders inside the Groups section, never the header", () =>
     messages.indexOf("renderGroupControls()", sectionAt) > sectionAt,
     "the Groups section renders the controls",
   );
-  assert.equal(
-    messages.split("Add group inside").length - 1,
-    1,
-    "one control, rendered once",
-  );
+  assert.equal(messages.split("Add group inside").length - 1, 1, "one control, rendered once");
   assert.equal(messages.split("<NewSubgroupForm").length - 1, 1);
 });
 

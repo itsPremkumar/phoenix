@@ -13,9 +13,18 @@ import { loadBotToolsSettings as load, recording } from "./bot-tools-settings-te
  * only when the draft really differs.
  */
 
-const panel = readFileSync(new URL("../../src/components/bots/settings/PluginsPanel.tsx", import.meta.url), "utf8");
-const client = readFileSync(new URL("../../src/lib/bot-tools-settings.ts", import.meta.url), "utf8");
-const shared = readFileSync(new URL("../../src/components/bots/settings/settings-panel-shared.tsx", import.meta.url), "utf8");
+const panel = readFileSync(
+  new URL("../../src/components/bots/settings/PluginsPanel.tsx", import.meta.url),
+  "utf8",
+);
+const client = readFileSync(
+  new URL("../../src/lib/bot-tools-settings.ts", import.meta.url),
+  "utf8",
+);
+const shared = readFileSync(
+  new URL("../../src/components/bots/settings/settings-panel-shared.tsx", import.meta.url),
+  "utf8",
+);
 
 // ── The parser ────────────────────────────────────────────────────────────
 
@@ -47,9 +56,16 @@ test("a sent-empty plugin list stays distinct from an absent one", () => {
 
 test("the parser tolerates a JSON-string value, alternate keys and a data wrapper", () => {
   const mod = load();
-  assert.deepEqual(mod.normalizePluginsSettings({ value: '{"enabled":["browser"]}' }).value.enabled, ["browser"]);
-  assert.deepEqual(mod.normalizePluginsSettings({ value: { plugins: ["memory"] } }).value.enabled, ["memory"]);
-  const wrapped = mod.normalizePluginsSettings({ data: { value: { enabled: ["browser"] }, version: "2" } });
+  assert.deepEqual(
+    mod.normalizePluginsSettings({ value: '{"enabled":["browser"]}' }).value.enabled,
+    ["browser"],
+  );
+  assert.deepEqual(mod.normalizePluginsSettings({ value: { plugins: ["memory"] } }).value.enabled, [
+    "memory",
+  ]);
+  const wrapped = mod.normalizePluginsSettings({
+    data: { value: { enabled: ["browser"] }, version: "2" },
+  });
   assert.deepEqual(wrapped.value.enabled, ["browser"]);
   assert.equal(wrapped.version, 2);
 });
@@ -116,7 +132,10 @@ test("an unreported plugin state is shown as 'not reported', never assumed enabl
   assert.match(panel, /none is assumed enabled/);
   // Each row's badge comes from the tri-state helper, and the switch never
   // treats unknown as checked.
-  assert.match(panel, /<FilteredSelectionList[\s\S]*?reported=\{baseline\}[\s\S]*?selected=\{selected\}/);
+  assert.match(
+    panel,
+    /<FilteredSelectionList[\s\S]*?reported=\{baseline\}[\s\S]*?selected=\{selected\}/,
+  );
   assert.match(shared, /reportedState\(reported, item\)/);
   assert.match(shared, /selected\?\.includes\(item\) \?\? false/);
 });

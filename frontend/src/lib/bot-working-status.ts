@@ -34,9 +34,9 @@
  *   explicitly that the monitor did not report for it.
  */
 
+import type { BotProfile } from "@/types/bots";
 import { apiFetch } from "./api-client";
 import { optBool, optNum } from "./api-envelope";
-import type { BotProfile } from "@/types/bots";
 import { isRecent, PRESENCE_WINDOW_SECONDS, relTime } from "./time";
 
 /* -------------------------------------------------------------------------- */
@@ -101,11 +101,9 @@ export interface FleetHealthOverview {
   stalled_workers: BotHealthRow[] | null;
 }
 
-export type ReadResult<T> =
-  { ok: true; value: T } | { ok: false; error: string };
+export type ReadResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
-const asString = (v: unknown): string | null =>
-  typeof v === "string" && v.length > 0 ? v : null;
+const asString = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
 
 /* -------------------------------------------------------------------------- */
 /* Reader                                                                     */
@@ -164,14 +162,10 @@ export function normalizeStalledWorker(raw: unknown): BotHealthRow | null {
  * proxy) renders the states it *did* report and `—` for the rest, instead of
  * collapsing the whole summary to zeros.
  */
-export function normalizeHealthOverview(
-  raw: Record<string, unknown>,
-): FleetHealthOverview {
+export function normalizeHealthOverview(raw: Record<string, unknown>): FleetHealthOverview {
   const summaryRaw = (raw["summary"] ?? {}) as Record<string, unknown>;
   const rows = Array.isArray(raw["bots"])
-    ? raw["bots"]
-        .map(normalizeHealthRow)
-        .filter((r): r is BotHealthRow => r !== null)
+    ? raw["bots"].map(normalizeHealthRow).filter((r): r is BotHealthRow => r !== null)
     : [];
   return {
     timestamp: asString(raw["timestamp"]),
@@ -203,9 +197,7 @@ export function normalizeHealthOverview(
  * server said nobody is here", and a failed read means "we do not know". Only
  * the caller can tell the difference, so both shapes survive to it.
  */
-export async function fetchBotHealthOverview(): Promise<
-  ReadResult<FleetHealthOverview>
-> {
+export async function fetchBotHealthOverview(): Promise<ReadResult<FleetHealthOverview>> {
   try {
     const res = await apiFetch("/bots/health/overview");
     return { ok: true, value: normalizeHealthOverview(await res.json()) };
@@ -225,9 +217,7 @@ export async function fetchBotHealthOverview(): Promise<
  * (`QA_Lead`) must still find its row. The FIRST row for a name wins so a
  * duplicate cannot silently flip a verdict.
  */
-export function healthRowIndex(
-  rows: readonly BotHealthRow[],
-): Map<string, BotHealthRow> {
+export function healthRowIndex(rows: readonly BotHealthRow[]): Map<string, BotHealthRow> {
   const index = new Map<string, BotHealthRow>();
   for (const row of rows) {
     const key = (row.bot_name ?? "").trim().toLowerCase();
@@ -405,15 +395,9 @@ export async function fetchPauseState(): Promise<ReadResult<PauseState>> {
     const raw = (await res.json()) as Record<string, unknown>;
     const rawPaused = raw["paused_bots"];
     let paused: Record<string, string> | null = null;
-    if (
-      rawPaused &&
-      typeof rawPaused === "object" &&
-      !Array.isArray(rawPaused)
-    ) {
+    if (rawPaused && typeof rawPaused === "object" && !Array.isArray(rawPaused)) {
       paused = {};
-      for (const [name, value] of Object.entries(
-        rawPaused as Record<string, unknown>,
-      )) {
+      for (const [name, value] of Object.entries(rawPaused as Record<string, unknown>)) {
         const reason =
           value && typeof value === "object"
             ? asString((value as Record<string, unknown>)["reason"])
@@ -421,7 +405,10 @@ export async function fetchPauseState(): Promise<ReadResult<PauseState>> {
         paused[name.trim().toLowerCase()] = reason ?? "paused by an operator";
       }
     }
-    const dataObj = (raw["data"] && typeof raw["data"] === "object" ? raw["data"] : {}) as Record<string, unknown>;
+    const dataObj = (raw["data"] && typeof raw["data"] === "object" ? raw["data"] : {}) as Record<
+      string,
+      unknown
+    >;
     return {
       ok: true,
       value: {
@@ -554,9 +541,7 @@ export interface RowHealthCounts {
   unclassified: number;
 }
 
-export function healthCountsFromRows(
-  rows: readonly BotHealthRow[],
-): RowHealthCounts {
+export function healthCountsFromRows(rows: readonly BotHealthRow[]): RowHealthCounts {
   const counts: RowHealthCounts = {
     total: rows.length,
     healthy: 0,
@@ -616,9 +601,7 @@ export function healthCountsFromRows(
  * the heartbeat side was read when it was not. The strip renders the null as
  * "not measurable", never as a perfect score.
  */
-export function measuredFleetHealthScore(
-  rows: readonly BotHealthRow[],
-): number | null {
+export function measuredFleetHealthScore(rows: readonly BotHealthRow[]): number | null {
   if (rows.length === 0) return null;
   if (!rows.some((row) => row.seconds_since_heartbeat != null)) return null;
   const counts = healthCountsFromRows(rows);
@@ -646,7 +629,9 @@ function responsiveWords(row: BotHealthRow): string {
  */
 export function workDetail(run: BotWorkRun): string {
   const parts: string[] = [];
-  parts.push(`Running on ${run.thread_title ? `thread "${run.thread_title}"` : "an untitled thread"}`);
+  parts.push(
+    `Running on ${run.thread_title ? `thread "${run.thread_title}"` : "an untitled thread"}`,
+  );
   parts.push(`run ${run.run_id.slice(0, 8)}`);
   parts.push(run.status === "running" ? "working" : `status ${run.status}`);
   const age = elapsedWords(run.elapsed_seconds);
@@ -902,8 +887,7 @@ export function workingStatusFor(
   return {
     key: "unknown",
     label: "Unknown",
-    detail:
-      "No activity recorded and no health report for this bot — nothing was measured.",
+    detail: "No activity recorded and no health report for this bot — nothing was measured.",
     tone: "muted",
     working: null,
     evidence: "none",
@@ -914,8 +898,7 @@ export function workingStatusFor(
 /* Filters over the derived status                                            */
 /* -------------------------------------------------------------------------- */
 
-export type WorkingFacet =
-  "all" | "working" | "stalled" | "not-working" | "unknown";
+export type WorkingFacet = "all" | "working" | "stalled" | "not-working" | "unknown";
 
 export const WORKING_FACETS: ReadonlyArray<{
   value: WorkingFacet;
@@ -933,9 +916,7 @@ export const WORKING_FACETS: ReadonlyArray<{
  * a stalled bot is not also counted as "not working" — so each option answers
  * for exactly one population and two options can never claim the same bot.
  */
-export function workingFacetOf(
-  status: WorkingStatus,
-): Exclude<WorkingFacet, "all"> {
+export function workingFacetOf(status: WorkingStatus): Exclude<WorkingFacet, "all"> {
   if (status.working === null) return "unknown";
   if (status.working) return "working";
   if (status.key === "stalled") return "stalled";

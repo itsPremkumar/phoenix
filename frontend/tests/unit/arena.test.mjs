@@ -14,7 +14,11 @@ test("Arena custom counts omit the named profile so the Gateway resolves a real 
     assert.deepEqual(payload, { task: "Compare implementations", mode: "decide", agents: 12 });
     return { run_id: "arena-1", status: "draft" };
   });
-  await arena.createArenaRun("Compare implementations", { mode: "decide", profile: "custom", agents: 12 });
+  await arena.createArenaRun("Compare implementations", {
+    mode: "decide",
+    profile: "custom",
+    agents: 12,
+  });
 });
 
 test("Arena start passes the explicit confirmation and uses the encoded route", async () => {
@@ -29,7 +33,10 @@ test("Arena start passes the explicit confirmation and uses the encoded route", 
 });
 
 test("the Arena UI is driven by backend-declared modes and configured competitor limits", () => {
-  const panel = readFileSync(new URL("../../src/components/teamops/arena-panel.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(
+    new URL("../../src/components/teamops/arena-panel.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(panel, /implemented_modes\.includes\(item\.mode\)/);
   assert.match(panel, /config\?\.max_agents/);
   assert.match(panel, /Confirm spend & start/);

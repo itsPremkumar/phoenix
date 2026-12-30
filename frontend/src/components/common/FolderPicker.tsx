@@ -11,10 +11,9 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-
-import { useFocusTrap } from "@/lib/a11y";
 import { Btn, Field, inputCls } from "@/components/ui";
-import { listWorkspaceDir, validateWorkspacePath, type FsEntry } from "@/lib/workspace-fs";
+import { useFocusTrap } from "@/lib/a11y";
+import { type FsEntry, listWorkspaceDir, validateWorkspacePath } from "@/lib/workspace-fs";
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -63,8 +62,15 @@ export function FolderPicker(props: {
   const crumbs = current.split(/[\\/]/).filter(Boolean);
 
   return (
-    <dialog open className="fixed inset-0 z-50 m-0 flex h-full w-full max-h-none max-w-none items-center justify-center border-0 bg-black/50 p-4 text-inherit" aria-label="Choose a folder">
-      <div ref={panelRef} className="w-full max-w-xl rounded-2xl border border-border bg-card elev-3 max-h-[80vh] flex flex-col overflow-hidden">
+    <dialog
+      open
+      className="fixed inset-0 z-50 m-0 flex h-full w-full max-h-none max-w-none items-center justify-center border-0 bg-black/50 p-4 text-inherit"
+      aria-label="Choose a folder"
+    >
+      <div
+        ref={panelRef}
+        className="w-full max-w-xl rounded-2xl border border-border bg-card elev-3 max-h-[80vh] flex flex-col overflow-hidden"
+      >
         <div className="p-3 border-b border-border/60 flex items-center gap-2">
           <p className="text-sm font-bold flex-1">Choose the project&apos;s folder</p>
           <button
@@ -78,9 +84,7 @@ export function FolderPicker(props: {
         </div>
 
         <div className="p-3 space-y-2 overflow-y-auto flex-1">
-          <p className="text-[11px] text-muted-foreground break-all">
-            {current || "—"}
-          </p>
+          <p className="text-[11px] text-muted-foreground break-all">{current || "—"}</p>
           {crumbs.length > 0 && (
             <button
               type="button"
@@ -103,7 +107,13 @@ export function FolderPicker(props: {
                 <li key={entry.name}>
                   <button
                     type="button"
-                    onClick={() => void navigate(current.endsWith("\\") || current.endsWith("/") ? current + entry.name : `${current}\\${entry.name}`)}
+                    onClick={() =>
+                      void navigate(
+                        current.endsWith("\\") || current.endsWith("/")
+                          ? current + entry.name
+                          : `${current}\\${entry.name}`,
+                      )
+                    }
                     className="w-full text-left text-xs px-2 py-1.5 rounded-lg hover:bg-muted/60 flex items-center gap-2 cursor-pointer"
                   >
                     <span aria-hidden="true">📁</span>
@@ -119,7 +129,10 @@ export function FolderPicker(props: {
             </ul>
           )}
 
-          <Field label="Or type a path" hint="Validated against the allowed workspace roots before it is used.">
+          <Field
+            label="Or type a path"
+            hint="Validated against the allowed workspace roots before it is used."
+          >
             <input
               value={manual || current}
               onChange={(e) => {

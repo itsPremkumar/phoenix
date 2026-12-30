@@ -316,7 +316,10 @@ export function buildMentionRows(input: {
       mode: "role",
       token: `@role:${role}`,
       title: `@role:${role}`,
-      subtitle: members.length === 1 ? "1 agent · department tag" : `${members.length} agents · department tag`,
+      subtitle:
+        members.length === 1
+          ? "1 agent · department tag"
+          : `${members.length} agents · department tag`,
       badge: role,
       avatar: "",
       status: null,
@@ -370,7 +373,8 @@ function scoreRow(row: MentionRow, query: string): number {
     if (!candidate) continue;
     if (candidate === needle) best = Math.max(best, 4);
     else if (candidate.startsWith(needle)) best = Math.max(best, 3);
-    else if (new RegExp(`(^|[^A-Za-z0-9_.\\-])${escapeRe(needle)}`).test(candidate)) best = Math.max(best, 2);
+    else if (new RegExp(`(^|[^A-Za-z0-9_.\\-])${escapeRe(needle)}`).test(candidate))
+      best = Math.max(best, 2);
     else if (candidate.includes(needle)) best = Math.max(best, 1);
     else if (isSubsequence(needle, candidate)) best = Math.max(best, 0);
   }
@@ -409,7 +413,11 @@ export interface MentionFilter {
  * the operator already ruled out. It narrows the palette only - the row still
  * inserts its own canonical token.
  */
-export function filterMentionRows(rows: MentionRow[], trigger: MentionTrigger, limit = MENTION_PALETTE_LIMIT): MentionFilter {
+export function filterMentionRows(
+  rows: MentionRow[],
+  trigger: MentionTrigger,
+  limit = MENTION_PALETTE_LIMIT,
+): MentionFilter {
   const namespace =
     trigger.kind === "bot"
       ? new Set(["mention", "switch"])
@@ -427,7 +435,7 @@ export function filterMentionRows(rows: MentionRow[], trigger: MentionTrigger, l
     scored.push({ row, score, index });
   });
 
-  scored.sort((a, b) => (b.score - a.score) || (a.index - b.index));
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
   const matched = scored.map((s) => s.row);
   return {
     matched,
@@ -474,7 +482,11 @@ export function actionableMentionRows(rows: MentionRow[]): MentionRow[] {
  * operator can keep typing, which is the detail that makes the interaction feel
  * continuous rather than fighting the caret.
  */
-export function applyMention(text: string, trigger: MentionTrigger, row: MentionRow): { text: string; caret: number } {
+export function applyMention(
+  text: string,
+  trigger: MentionTrigger,
+  row: MentionRow,
+): { text: string; caret: number } {
   const inserted = `${row.token} `;
   const next = `${text.slice(0, trigger.start)}${inserted}${text.slice(trigger.end)}`;
   return { text: next, caret: trigger.start + inserted.length };
@@ -527,7 +539,7 @@ export function parseMentions(
   for (let match = pattern.exec(body); match !== null; match = pattern.exec(body)) {
     const raw = match[0];
     const explicit = match[1];
-    const token = normaliseHandle(explicit ? match[2] ?? "" : match[3] ?? "");
+    const token = normaliseHandle(explicit ? (match[2] ?? "") : (match[3] ?? ""));
     let kind: MentionKind;
     if (explicit) {
       kind = explicit === "everyone" ? "all" : (explicit as MentionKind);
@@ -551,7 +563,11 @@ export function parseMentions(
         });
         continue;
       }
-      for (const handle of everyone) if (!seen.has(handle)) { seen.add(handle); resolved.push(handle); }
+      for (const handle of everyone)
+        if (!seen.has(handle)) {
+          seen.add(handle);
+          resolved.push(handle);
+        }
       continue;
     }
 
@@ -580,7 +596,11 @@ export function parseMentions(
         });
         continue;
       }
-      for (const handle of members) if (!seen.has(handle)) { seen.add(handle); resolved.push(handle); }
+      for (const handle of members)
+        if (!seen.has(handle)) {
+          seen.add(handle);
+          resolved.push(handle);
+        }
       continue;
     }
 

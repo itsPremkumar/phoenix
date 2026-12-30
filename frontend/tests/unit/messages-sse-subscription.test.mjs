@@ -32,7 +32,7 @@ test("re-opening the same room keeps the selection object, so the stream is not 
   // React then bails out and the [sel] effect does not resubscribe.
   assert.match(
     HOOK,
-    /setSel\(\(prev\) =>\s*\n\s*prev && prev\.kind === "group" && prev\.name === name\s*\n\s*\? prev\s*\n\s*: \{ kind: "group", name \},\s*\n\s*\)/,
+    /setSel\(\(prev\) =>\s*prev && prev\.kind === "group" && prev\.name === name\s*\?\s*prev\s*:\s*\{ kind: "group", name \},?\s*\)/,
     "openRoom must reuse the existing group selection for the same room",
   );
 });

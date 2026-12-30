@@ -44,14 +44,8 @@ test("the row offers exactly the thread actions the Gateway serves", () => {
     .filter((endpoint) => endpoint.path.startsWith("/api/threads/"))
     .map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
-  assert.ok(
-    routes.includes("PATCH /api/threads/{thread_id}"),
-    "rename needs the PATCH route",
-  );
-  assert.ok(
-    routes.includes("DELETE /api/threads/{thread_id}"),
-    "delete needs the DELETE route",
-  );
+  assert.ok(routes.includes("PATCH /api/threads/{thread_id}"), "rename needs the PATCH route");
+  assert.ok(routes.includes("DELETE /api/threads/{thread_id}"), "delete needs the DELETE route");
   // Archive exists for bots, companies and projects - not for threads. The
   // manifest is the authority, so an Archive menu item would be a control with
   // no route behind it.
@@ -88,10 +82,7 @@ test("both conversation lists share the one corrected thread rename client", () 
   );
   assert.match(rail, /import\s*\{[^}]*renameThread[^}]*\}\s*from "@\/lib\/threads-ext"/s);
   assert.match(railCode, /await renameThread\(thread\.thread_id, next\)/);
-  assert.match(
-    sidebar,
-    /await renameThread\(renaming\.id, renaming\.title\.trim\(\)\)/,
-  );
+  assert.match(sidebar, /await renameThread\(renaming\.id, renaming\.title\.trim\(\)\)/);
 });
 
 // ------------------------------------------------------------- row consistency
@@ -131,11 +122,7 @@ test("the shared row names every icon-only control", () => {
     /aria-label=\{`Conversation actions for \$\{displayTitle\}`\}/,
     "the overflow trigger must name the conversation it acts on",
   );
-  assert.match(
-    rowComponent,
-    /aria-pressed=\{pinned\}/,
-    "the pin control must expose its state",
-  );
+  assert.match(rowComponent, /aria-pressed=\{pinned\}/, "the pin control must expose its state");
   assert.match(
     rowComponent,
     /aria-label=\{`\$\{pinned \? "Unpin" : "Pin"\} \$\{displayTitle\}`\}/,
@@ -152,11 +139,7 @@ test("the row actions are a labelled dialog with a labelled rename field", () =>
   assert.match(rowComponent, /aria-label=\{`Actions for \$\{displayTitle\}`\}/);
   assert.match(rowComponent, /htmlFor=\{renameInputId\}/);
   assert.match(rowComponent, /id=\{renameInputId\}/);
-  assert.match(
-    rowComponent,
-    /event\.key === "Escape"/,
-    "Escape must leave the rename field",
-  );
+  assert.match(rowComponent, /event\.key === "Escape"/, "Escape must leave the rename field");
 });
 
 test("delete is confirmed before it removes history", () => {

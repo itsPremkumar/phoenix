@@ -502,7 +502,7 @@ test("RunsSection never renders a failed run-detail load as zero counts", () => 
   const src = read("../../src/components/sections/RunsSection.tsx");
   assert.doesNotMatch(src, /setDetail\(\{\s*messages:\s*0/);
   assert.match(src, /detailError/);
-  assert.match(src, /detailError \? \(/);
+  assert.match(src, /error=\{\s*detailError\s*\?/);
 });
 
 test("MemorySection flags failed loads instead of substituting empty data", () => {

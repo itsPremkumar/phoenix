@@ -30,12 +30,13 @@
  * Change `size-[4.5rem]` back to `size-18` in `ChatShellLanding.tsx` and this
  * file fails. That is the whole regression.
  */
-import test from "node:test";
+
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { blankSourceComments } from "../support/source-comments.mjs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { blankSourceComments } from "../support/source-comments.mjs";
 
 /** `frontend/src` — the tree this guard sweeps. */
 const SRC_DIR = fileURLToPath(new URL("../../src/", import.meta.url));
@@ -50,9 +51,40 @@ const FRONTEND_DIR = fileURLToPath(new URL("../../", import.meta.url));
  */
 const DEFAULT_SPACING = new Set(
   [
-    "0", "0.5", "1", "1.5", "2", "2.5", "3", "3.5", "4", "5", "6", "7", "8", "9",
-    "10", "11", "12", "14", "16", "20", "24", "28", "32", "36", "40", "44", "48",
-    "52", "56", "60", "64", "72", "80", "96",
+    "0",
+    "0.5",
+    "1",
+    "1.5",
+    "2",
+    "2.5",
+    "3",
+    "3.5",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "10",
+    "11",
+    "12",
+    "14",
+    "16",
+    "20",
+    "24",
+    "28",
+    "32",
+    "36",
+    "40",
+    "44",
+    "48",
+    "52",
+    "56",
+    "60",
+    "64",
+    "72",
+    "80",
+    "96",
   ].map((n) => n),
 );
 
@@ -63,12 +95,44 @@ const DEFAULT_SPACING = new Set(
  * same silent way: `p-18`, `gap-13` and `w-22` are all no-ops.
  */
 const SPACING_PREFIXES = [
-  "size", "p", "px", "py", "pt", "pr", "pb", "pl", "ps", "pe",
-  "m", "mx", "my", "mt", "mr", "mb", "ml", "ms", "me",
-  "gap", "gap-x", "gap-y", "space-x", "space-y",
-  "w", "h", "min-w", "min-h", "max-w", "max-h",
-  "top", "right", "bottom", "left", "inset",
-  "basis", "leading", "tracking",
+  "size",
+  "p",
+  "px",
+  "py",
+  "pt",
+  "pr",
+  "pb",
+  "pl",
+  "ps",
+  "pe",
+  "m",
+  "mx",
+  "my",
+  "mt",
+  "mr",
+  "mb",
+  "ml",
+  "ms",
+  "me",
+  "gap",
+  "gap-x",
+  "gap-y",
+  "space-x",
+  "space-y",
+  "w",
+  "h",
+  "min-w",
+  "min-h",
+  "max-w",
+  "max-h",
+  "top",
+  "right",
+  "bottom",
+  "left",
+  "inset",
+  "basis",
+  "leading",
+  "tracking",
 ];
 
 /** Read the numeric theme extensions, so a future config change is not a false alarm. */
@@ -76,9 +140,7 @@ function extendedSpacingKeys() {
   const config = readFileSync(join(FRONTEND_DIR, "tailwind.config.cjs"), "utf8");
   const match = config.match(/spacing\s*:\s*{([^}]*)}/);
   if (!match) return new Set();
-  return new Set(
-    [...match[1].matchAll(/["']?([\d.]+)["']?\s*:/g)].map((m) => m[1]),
-  );
+  return new Set([...match[1].matchAll(/["']?([\d.]+)["']?\s*:/g)].map((m) => m[1]));
 }
 
 const EXTENDED = extendedSpacingKeys();
@@ -115,11 +177,14 @@ test("no numeric spacing utility references a value the theme cannot produce", (
   const offenders = [];
   for (const file of tsxFiles(SRC_DIR)) {
     const source = blankSourceComments(readFileSync(file, "utf8"));
-    for (const match of source.matchAll(/["'`]([^"'`]*\b(?:size|p|m|gap|w|h)-[0-9][^"'`]*)["'`]/g)) {
+    for (const match of source.matchAll(
+      /["'`]([^"'`]*\b(?:size|p|m|gap|w|h)-[0-9][^"'`]*)["'`]/g,
+    )) {
       for (const token of match[1].split(/\s+/)) {
         if (!token || !isBareUtility(token)) continue;
         const hit = SPACING_PREFIXES.find(
-          (prefix) => token.startsWith(`${prefix}-`) && /^\d+(\.\d+)?$/.test(token.slice(prefix.length + 1)),
+          (prefix) =>
+            token.startsWith(`${prefix}-`) && /^\d+(\.\d+)?$/.test(token.slice(prefix.length + 1)),
         );
         if (!hit) continue;
         const numeric = token.slice(hit.length + 1);
@@ -155,7 +220,8 @@ test("the guard's own scan finds the class it claims to find", () => {
   const detect = (token) => {
     if (!isBareUtility(token)) return false;
     const hit = SPACING_PREFIXES.find(
-      (prefix) => token.startsWith(`${prefix}-`) && /^\d+(\.\d+)?$/.test(token.slice(prefix.length + 1)),
+      (prefix) =>
+        token.startsWith(`${prefix}-`) && /^\d+(\.\d+)?$/.test(token.slice(prefix.length + 1)),
     );
     if (!hit) return false;
     const numeric = token.slice(hit.length + 1);
@@ -168,5 +234,9 @@ test("the guard's own scan finds the class it claims to find", () => {
   assert.equal(detect("size-16"), false, "a real scale value must pass");
   assert.equal(detect("p-0.5"), false, "a real fractional scale value must pass");
   assert.equal(detect("w-full"), false, "a non-numeric utility is out of scope");
-  assert.equal(detect("hover:size-18"), false, "prefixed variants are out of this detector's scope");
+  assert.equal(
+    detect("hover:size-18"),
+    false,
+    "prefixed variants are out of this detector's scope",
+  );
 });

@@ -3,8 +3,8 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 
 import App from "./App";
-import { ErrorBoundary } from "./components/ErrorBoundary";
 import { BrowserSessionGate } from "./components/BrowserSessionGate";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { installGlobalErrorCapture } from "./lib/debug-log";
 import { installPerfReporting } from "./lib/perf";
 import { phoenixFetch } from "./lib/phoenix/client";
@@ -46,7 +46,9 @@ createRoot(container).render(
   <React.StrictMode>
     <BrowserRouter>
       <ErrorBoundary>
-        <BrowserSessionGate><App /></BrowserSessionGate>
+        <BrowserSessionGate>
+          <App />
+        </BrowserSessionGate>
         {showDebugPanel ? (
           <Suspense fallback={null}>
             <DebugPanel />

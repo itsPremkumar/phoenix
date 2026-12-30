@@ -171,10 +171,7 @@ test("every control hidden from the landing is still reachable one level down", 
 test("no forbidden construct in the landing or the new ChatView starter wiring", () => {
   const entries = [
     ["ChatShellLanding.tsx", landing],
-    [
-      "ChatView.tsx handlePickStarter",
-      sliceThroughMarkers(chat, "const handlePickStarter", "};"),
-    ],
+    ["ChatView.tsx handlePickStarter", sliceThroughMarkers(chat, "const handlePickStarter", "};")],
     ["ChatView.tsx <ChatShellEmptyState>", sliceThroughMarkers(chat, "<ChatShellEmptyState", "/>")],
   ];
   assertNoForbiddenConstructs(entries, (name) => `${name} introduces a forbidden construct`);

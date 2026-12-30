@@ -62,7 +62,9 @@ async function loadClient(routes) {
   `;
   const httpUrl = stubUrl(stub);
   const inspectorUrl = moduleUrl("project-inspector", { stubs: { "./http": httpUrl } });
-  const client = await import(moduleUrl("project-detail", { stubs: { "./project-inspector": inspectorUrl } }));
+  const client = await import(
+    moduleUrl("project-detail", { stubs: { "./project-inspector": inspectorUrl } })
+  );
   const { calls } = await import(httpUrl);
   return { ...client, calls };
 }
@@ -275,7 +277,10 @@ test("never-verified stays null so it cannot read as verified", async () => {
 
 test("open risks keep the server's text and drop the entries with none", async () => {
   const client = await loadClient({
-    "/projects/p/state": { project_id: "p", open_risks: [{ description: "slow provider" }, {}, "plain string"] },
+    "/projects/p/state": {
+      project_id: "p",
+      open_risks: [{ description: "slow provider" }, {}, "plain string"],
+    },
   });
   const { data } = await client.fetchProjectStateDigest("p");
   assert.deepEqual(data.open_risks, ["slow provider", "", "plain string"]);
@@ -320,7 +325,13 @@ test("events read the route's kind/message rows and sort newest first", async ()
   const client = await loadClient({
     "/projects/p/events": {
       data: [
-        { id: "e-old", kind: "created", actor: "sys", created_at: "2026-01-01T00:00:00+00:00", seq: 1 },
+        {
+          id: "e-old",
+          kind: "created",
+          actor: "sys",
+          created_at: "2026-01-01T00:00:00+00:00",
+          seq: 1,
+        },
         {
           id: "e-new",
           kind: "decided",

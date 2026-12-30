@@ -33,8 +33,7 @@ const read = (relative) =>
       module: ts.ModuleKind.ESNext,
     },
   }).outputText;
-const dataUrl = (code) =>
-  `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
+const dataUrl = (code) => `data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`;
 
 const timeCode = await read("../../src/lib/time.ts");
 const apiClientStub = `export async function apiFetch(){ throw new Error("raw transport"); }`;
@@ -148,10 +147,7 @@ test("status options are what the roster reports, verbatim and sorted", () => {
   assert.equal(hasUnreportedStatus([bot({ status: "active" })]), false);
   // The unreported bucket and a named state are different populations.
   assert.equal(filterBots(bots, criteria({ status: "sleeping" })).length, 2);
-  assert.equal(
-    filterBots(bots, criteria({ status: STATUS_NOT_REPORTED })).length,
-    1,
-  );
+  assert.equal(filterBots(bots, criteria({ status: STATUS_NOT_REPORTED })).length, 1);
   assert.equal(filterBots(bots, criteria({ status: "all" })).length, 5);
   assert.equal(
     filterBots(bots, criteria({ status: "paused" })).length,
@@ -207,59 +203,35 @@ test("working facets are disjoint and cover the population", () => {
   ]);
   const statusOf = (b) => verdicts.get(b.name);
   const buckets = {
-    working: filterBots(bots, criteria({ working: "working" }), statusOf).map(
+    working: filterBots(bots, criteria({ working: "working" }), statusOf).map((b) => b.name),
+    stalled: filterBots(bots, criteria({ working: "stalled" }), statusOf).map((b) => b.name),
+    "not-working": filterBots(bots, criteria({ working: "not-working" }), statusOf).map(
       (b) => b.name,
     ),
-    stalled: filterBots(bots, criteria({ working: "stalled" }), statusOf).map(
-      (b) => b.name,
-    ),
-    "not-working": filterBots(
-      bots,
-      criteria({ working: "not-working" }),
-      statusOf,
-    ).map((b) => b.name),
-    unknown: filterBots(bots, criteria({ working: "unknown" }), statusOf).map(
-      (b) => b.name,
-    ),
+    unknown: filterBots(bots, criteria({ working: "unknown" }), statusOf).map((b) => b.name),
   };
-  assert.deepEqual(
-    buckets.working,
-    ["a"],
-    "a stalled bot must not also read as working",
-  );
+  assert.deepEqual(buckets.working, ["a"], "a stalled bot must not also read as working");
   assert.deepEqual(
     buckets.stalled,
     ["b"],
     "stalled has its own bucket, so 'not working' is not a dumping ground",
   );
   assert.deepEqual(buckets["not-working"].sort(), ["c", "d"]);
-  assert.deepEqual(
-    buckets.unknown,
-    ["e"],
-    "an unread verdict is not a 'not working' verdict",
-  );
+  assert.deepEqual(buckets.unknown, ["e"], "an unread verdict is not a 'not working' verdict");
   // Exhaustive and non-overlapping: five bots, five buckets, no double counting.
   assert.equal(Object.values(buckets).flat().sort().join(","), "a,b,c,d,e");
-  assert.equal(
-    filterBots(bots, criteria({ working: "all" }), statusOf).length,
-    bots.length,
-  );
+  assert.equal(filterBots(bots, criteria({ working: "all" }), statusOf).length, bots.length);
 });
 
 test("a bot with no verdict derived for it belongs to the unknown bucket", () => {
   const bots = [bot({ name: "a" }), bot({ name: "b" })];
-  const statusOf = (b) =>
-    b.name === "a" ? verdict({ key: "working", working: true }) : undefined;
+  const statusOf = (b) => (b.name === "a" ? verdict({ key: "working", working: true }) : undefined);
   assert.deepEqual(
-    filterBots(bots, criteria({ working: "unknown" }), statusOf).map(
-      (b) => b.name,
-    ),
+    filterBots(bots, criteria({ working: "unknown" }), statusOf).map((b) => b.name),
     ["b"],
   );
   assert.deepEqual(
-    filterBots(bots, criteria({ working: "working" }), statusOf).map(
-      (b) => b.name,
-    ),
+    filterBots(bots, criteria({ working: "working" }), statusOf).map((b) => b.name),
     ["a"],
   );
 });
@@ -267,21 +239,13 @@ test("a bot with no verdict derived for it belongs to the unknown bucket", () =>
 /* ── the inbox and run facets ────────────────────────────────────────────── */
 
 test("the inbox facet separates unmeasured from zero", () => {
-  const bots = [
-    bot({ unread_count: 3 }),
-    bot({ unread_count: 0 }),
-    bot({ unread_count: null }),
-  ];
+  const bots = [bot({ unread_count: 3 }), bot({ unread_count: 0 }), bot({ unread_count: null })];
   assert.equal(filterBots(bots, criteria({ activity: "unread" })).length, 1);
   assert.equal(filterBots(bots, criteria({ activity: "read" })).length, 1);
-  assert.equal(
-    filterBots(bots, criteria({ activity: "not-reported" })).length,
-    1,
-  );
+  assert.equal(filterBots(bots, criteria({ activity: "not-reported" })).length, 1);
   assert.equal(filterBots(bots, criteria({ activity: "all" })).length, 3);
   assert.equal(
-    filterBots([bot({ unread_count: -2 })], criteria({ activity: "unread" }))
-      .length,
+    filterBots([bot({ unread_count: -2 })], criteria({ activity: "unread" })).length,
     0,
     "a negative is not unread",
   );
@@ -407,34 +371,22 @@ test("department sorting groups by the reported department", () => {
 
 test("activeFilterCount counts only the narrowing facets", () => {
   assert.equal(activeFilterCount(DEFAULT_BOT_FILTERS), 0);
-  assert.equal(
-    activeFilterCount(criteria({ search: "  x  ", working: "stalled" })),
-    2,
-  );
+  assert.equal(activeFilterCount(criteria({ search: "  x  ", working: "stalled" })), 2);
   assert.equal(
     activeFilterCount(criteria({ sort: "name" })),
     1,
     "a sort changes the view, so it is disclosed",
   );
-  assert.equal(
-    activeFilterCount(criteria({ department: "all", model: "all" })),
-    0,
-  );
+  assert.equal(activeFilterCount(criteria({ department: "all", model: "all" })), 0);
 });
 
 test("the disclosure names each facet with the facet's own value", () => {
   const labels = activeFilterLabels(
     criteria({ search: "cuda", working: "not-working", sort: "recent" }),
   );
-  assert.deepEqual(labels, [
-    'search "cuda"',
-    "working: not working",
-    "sorted recent",
-  ]);
+  assert.deepEqual(labels, ['search "cuda"', "working: not working", "sorted recent"]);
   assert.deepEqual(
-    activeFilterLabels(
-      criteria({ status: STATUS_NOT_REPORTED, model: MODEL_NOT_REPORTED }),
-    ),
+    activeFilterLabels(criteria({ status: STATUS_NOT_REPORTED, model: MODEL_NOT_REPORTED })),
     ["status not reported", "model not reported"],
   );
   assert.deepEqual(

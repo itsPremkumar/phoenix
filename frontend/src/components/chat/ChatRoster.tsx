@@ -1,16 +1,16 @@
 "use client";
 
+import { FileText, MessageSquare, Search } from "lucide-react";
 import type React from "react";
 import { useMemo, useState } from "react";
-import { FileText, MessageSquare, Search } from "lucide-react";
-import type { Thread } from "@/types/chat";
-import type { SearchHit } from "@/lib/history-store";
 import { text } from "@/lib/api-envelope";
-import { threadTitle } from "@/lib/threads-ext";
 import {
   filterRosterThreads as filterThreadsByMode,
   type RosterFilter,
 } from "@/lib/chat-experience";
+import type { SearchHit } from "@/lib/history-store";
+import { threadTitle } from "@/lib/threads-ext";
+import type { Thread } from "@/types/chat";
 
 /**
  * The one roster surface for agents and chats.
@@ -71,16 +71,11 @@ export interface ChatRosterProps {
  * A thread with no title falls back to its id, so an untitled conversation is
  * still findable by id instead of disappearing from search.
  */
-export function filterRosterThreads(
-  threads: Thread[],
-  search: string,
-): Thread[] {
+export function filterRosterThreads(threads: Thread[], search: string): Thread[] {
   const query = search.trim().toLowerCase();
   if (!query) return threads;
   return threads.filter((thread) =>
-    ((thread.title || "").trim() || thread.thread_id)
-      .toLowerCase()
-      .includes(query),
+    ((thread.title || "").trim() || thread.thread_id).toLowerCase().includes(query),
   );
 }
 
@@ -131,10 +126,7 @@ export function ChatRoster({
       {/* Quick Search across conversations */}
       <div className="px-3 pt-2.5 pb-1 shrink-0">
         <div className="relative flex items-center">
-          <Search
-            aria-hidden="true"
-            className="size-3.5 absolute left-2.5 text-muted-foreground"
-          />
+          <Search aria-hidden="true" className="size-3.5 absolute left-2.5 text-muted-foreground" />
           <input
             type="text"
             value={search}
@@ -178,11 +170,7 @@ export function ChatRoster({
             below would draw its empty groups and the failure would read as
             "you have no chats", which is a different and false claim. */}
         {threadsError && (
-          <p
-            role="alert"
-            data-roster-error=""
-            className="text-xs text-destructive mt-1"
-          >
+          <p role="alert" data-roster-error="" className="text-xs text-destructive mt-1">
             Conversations could not be read. {threadsError}
             {onRetryThreads && (
               <button
@@ -198,10 +186,7 @@ export function ChatRoster({
         {/* Loading is a skeleton, not the word "loading" over an empty list:
             the shape of a row says what is coming without claiming it arrived. */}
         {threadsLoading && threads.length === 0 && (
-          <output
-            className="mt-1.5 block space-y-1"
-            aria-label="Loading conversations"
-          >
+          <output className="mt-1.5 block space-y-1" aria-label="Loading conversations">
             {[0, 1, 2].map((row) => (
               <div
                 key={row}
@@ -219,8 +204,7 @@ export function ChatRoster({
           </p>
           {(serverHits ?? []).map((hit, index) => {
             const id = text(hit["thread_id"]) || text(hit["id"]) || String(index);
-            const title =
-              text(hit["title"]) || text(hit["display_name"]) || threadTitle(hit);
+            const title = text(hit["title"]) || text(hit["display_name"]) || threadTitle(hit);
             return (
               <button
                 key={id}
@@ -230,10 +214,7 @@ export function ChatRoster({
                 onClick={() => onSelectThread(id)}
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-muted-foreground [@media(pointer:coarse)]:min-h-11 hover:bg-muted/60 hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none"
               >
-                <MessageSquare
-                  aria-hidden="true"
-                  className="size-3.5 text-primary shrink-0"
-                />
+                <MessageSquare aria-hidden="true" className="size-3.5 text-primary shrink-0" />
                 <span className="truncate flex-1">{title}</span>
               </button>
             );
@@ -244,19 +225,12 @@ export function ChatRoster({
                 key={thread.thread_id}
                 type="button"
                 data-roster-hit="local"
-                aria-current={
-                  thread.thread_id === activeThreadId ? "page" : undefined
-                }
+                aria-current={thread.thread_id === activeThreadId ? "page" : undefined}
                 onClick={() => onSelectThread(thread.thread_id)}
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs text-muted-foreground [@media(pointer:coarse)]:min-h-11 hover:bg-muted/60 hover:text-foreground motion-safe:transition-colors motion-reduce:transition-none"
               >
-                <MessageSquare
-                  aria-hidden="true"
-                  className="size-3.5 text-primary shrink-0"
-                />
-                <span className="truncate flex-1">
-                  {thread.title || thread.thread_id}
-                </span>
+                <MessageSquare aria-hidden="true" className="size-3.5 text-primary shrink-0" />
+                <span className="truncate flex-1">{thread.title || thread.thread_id}</span>
               </button>
             ))}
         </div>
@@ -272,23 +246,14 @@ export function ChatRoster({
               key={`${hit.thread_id}-${hit.messageId}`}
               type="button"
               data-roster-hit="message"
-              aria-current={
-                hit.thread_id === activeThreadId ? "page" : undefined
-              }
+              aria-current={hit.thread_id === activeThreadId ? "page" : undefined}
               onClick={() => onSelectThread(hit.thread_id)}
               className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left motion-safe:transition-all motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11 text-muted-foreground hover:bg-muted/50 hover:text-foreground"
             >
-              <FileText
-                aria-hidden="true"
-                className="size-3.5 shrink-0 opacity-60 mt-0.5"
-              />
+              <FileText aria-hidden="true" className="size-3.5 shrink-0 opacity-60 mt-0.5" />
               <span className="flex-1 min-w-0">
-                <span className="block truncate text-xs font-medium">
-                  {hit.title}
-                </span>
-                <span className="block truncate text-xs opacity-80">
-                  {hit.snippet}
-                </span>
+                <span className="block truncate text-xs font-medium">{hit.title}</span>
+                <span className="block truncate text-xs opacity-80">{hit.snippet}</span>
               </span>
             </button>
           ))}

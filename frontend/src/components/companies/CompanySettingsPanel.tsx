@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { CheckCircle2, Loader2, Play, Trash2, XCircle } from "lucide-react";
-
-import { Field, inputCls } from "@/components/ui";
+import { type ReactElement, useCallback, useEffect, useState } from "react";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { Field, inputCls } from "@/components/ui";
 import { text } from "@/lib/api-envelope";
 import type { Overview, TickRecord } from "@/lib/company";
 import * as api from "@/lib/company";
@@ -11,9 +10,9 @@ import { type AsyncRead, settleRead } from "@/lib/use-async-read";
 import { reasonOf } from "./company-reasons";
 import {
   ActionButton,
+  Chip,
   CompanyCard,
   CompanyReadState,
-  Chip,
   MeasuredCount,
   Tile,
 } from "./company-state";
@@ -36,7 +35,13 @@ async function runBusyAction(
 }
 
 /** The charter form. It sends exactly the patch the old Overview panel sent. */
-function CharterForm({ data, onReload }: { data: Overview; onReload: () => Promise<void> }): ReactElement {
+function CharterForm({
+  data,
+  onReload,
+}: {
+  data: Overview;
+  onReload: () => Promise<void>;
+}): ReactElement {
   const company = data.company;
   const [tier, setTier] = useState(company.charter.autonomy_tier);
   const [daily, setDaily] = useState(
@@ -62,15 +67,32 @@ function CharterForm({ data, onReload }: { data: Overview; onReload: () => Promi
       hint="The display name and the bounds the loop operates inside. The slug and archetype stay as they were founded."
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Company name" hint="The display name; the slug and archetype stay as they were founded.">
-          <input value={name} onChange={(event) => setName(event.target.value)} className={inputCls} />
+        <Field
+          label="Company name"
+          hint="The display name; the slug and archetype stay as they were founded."
+        >
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            className={inputCls}
+          />
         </Field>
         <Field
           label="Autonomy tier"
           hint="Bounds what the loop may do without asking. T0 reads only; T4 restructures the org."
         >
-          <select value={tier} onChange={(event) => setTier(event.target.value)} className={inputCls}>
-            {["T0_observe", "T1_advise", "T2_execute_routine", "T3_self_direct", "T4_autonomous"].map((value) => (
+          <select
+            value={tier}
+            onChange={(event) => setTier(event.target.value)}
+            className={inputCls}
+          >
+            {[
+              "T0_observe",
+              "T1_advise",
+              "T2_execute_routine",
+              "T3_self_direct",
+              "T4_autonomous",
+            ].map((value) => (
               <option key={value} value={value}>
                 {value}
               </option>
@@ -171,7 +193,13 @@ function failureReason(entry: Record<string, unknown>): string {
 }
 
 /** The perpetual loop: policy, one manual tick, and the tick ledger. */
-function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<void> }): ReactElement {
+function LoopCard({
+  data,
+  onReload,
+}: {
+  data: Overview;
+  onReload: () => Promise<void>;
+}): ReactElement {
   const [ticks, setTicks] = useState<TickRecord[] | null>(null);
   const [tickErr, setTickErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -187,12 +215,20 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
   // that asks for a fresh read, not to the mount effect.
   const reloadTicks = useCallback(async () => {
     setTickErr(null);
-    await settleRead(() => api.listTicks(companyId, 25), () => false, landTicks);
+    await settleRead(
+      () => api.listTicks(companyId, 25),
+      () => false,
+      landTicks,
+    );
   }, [companyId, landTicks]);
 
   useEffect(() => {
     let live = true;
-    void settleRead(() => api.listTicks(companyId, 25), () => !live, landTicks);
+    void settleRead(
+      () => api.listTicks(companyId, 25),
+      () => !live,
+      landTicks,
+    );
     return () => {
       live = false;
     };
@@ -231,7 +267,8 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
           </p>
           {data.loop.consecutive_no_progress_ticks > 0 ? (
             <p className="mt-1 text-xs text-agent-status-attention">
-              {data.loop.consecutive_no_progress_ticks} consecutive tick(s) with no verified outcome.
+              {data.loop.consecutive_no_progress_ticks} consecutive tick(s) with no verified
+              outcome.
             </p>
           ) : null}
         </div>
@@ -266,8 +303,14 @@ function LoopCard({ data, onReload }: { data: Overview; onReload: () => Promise<
           value={<MeasuredCount value={data.loop.recent_outcomes.length} />}
           sub="in the storm window"
         />
-        <Tile label="Standup cadence" value={String(data.rituals.cadence["standup"] ?? "not reported")} />
-        <Tile label="Review cadence" value={String(data.rituals.cadence["review"] ?? "not reported")} />
+        <Tile
+          label="Standup cadence"
+          value={String(data.rituals.cadence["standup"] ?? "not reported")}
+        />
+        <Tile
+          label="Review cadence"
+          value={String(data.rituals.cadence["review"] ?? "not reported")}
+        />
       </div>
 
       <CompanyReadState
@@ -372,7 +415,15 @@ export function CompanySettingsPanel({
         ]}
         value={view}
         onChange={(id) =>
-          setView(id === "budget" ? "budget" : id === "loop" ? "loop" : id === "danger" ? "danger" : "charter")
+          setView(
+            id === "budget"
+              ? "budget"
+              : id === "loop"
+                ? "loop"
+                : id === "danger"
+                  ? "danger"
+                  : "charter",
+          )
         }
       />
       <CompanyTabPanel label="Charter" active={view === "charter"}>

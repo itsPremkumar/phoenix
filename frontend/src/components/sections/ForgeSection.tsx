@@ -1,44 +1,105 @@
 "use client";
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useNoticeTimer } from "@/lib/use-notice";
-import { epochSecondsStamp, rawTimestamp } from "@/lib/time";
-import { parseJsonInput } from "@/lib/json-input";
-
-import { useCallback, useState } from "react";
 import {
-  listWorkshopProposals, distillSkillDraft, publishSkillDraft, proposeSkillEvolution,
-  evaluateSkillEvolution, promoteSkillEvolution, rollbackSkillEvolution,
-} from "@/lib/workshop";
+  Check,
+  Hammer,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useCallback, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
+import {
+  type PendingAction,
+  PendingActionDialog,
+} from "@/components/primitives/overlays/ConfirmDialog";
+import {
+  Badge,
+  Btn,
+  EmptyState,
+  ErrorBox,
+  Field,
+  inputCls,
+  Notice,
+  SkeletonList,
+  SubTabs,
+  subTabIds,
+} from "@/components/ui";
+import type { BenchmarkCaseResult, BenchmarkRunReport, BenchmarkSuite } from "@/lib/benchmarks";
+import { listBenchmarkResults, listBenchmarkSuites, runBenchmarkSuite } from "@/lib/benchmarks";
+import type {
+  EvolutionIdentity,
+  EvolutionLedgerEvent,
+  EvolutionUpdateState,
+} from "@/lib/evolution";
+import {
+  checkForEvolutionUpdate,
+  gateEvolutionCandidate,
+  getEvolutionIdentity,
+  getEvolutionLedger,
+  getEvolutionUpdateState,
+  proposeEvolutionCandidate,
+  recordEvolutionBenchmark,
+  rollbackEvolutionCandidate,
+} from "@/lib/evolution";
+import { errMsg } from "@/lib/http";
+import { parseJsonInput } from "@/lib/json-input";
+import type { ApprovalRequest, PolicyDecision, PolicyRule } from "@/lib/policy";
+import {
+  addPolicy,
+  createApproval,
+  decideApproval,
+  evaluateAction,
+  listApprovals,
+  listPolicies,
+  removePolicy,
+} from "@/lib/policy";
+import { epochSecondsStamp, rawTimestamp } from "@/lib/time";
+import { useNoticeTimer } from "@/lib/use-notice";
 import type { SkillEvolutionProposal } from "@/lib/workshop";
 import {
-  getEvolutionLedger, getEvolutionIdentity, getEvolutionUpdateState, checkForEvolutionUpdate,
-  proposeEvolutionCandidate, recordEvolutionBenchmark, gateEvolutionCandidate, rollbackEvolutionCandidate,
-} from "@/lib/evolution";
-import type { EvolutionLedgerEvent, EvolutionIdentity, EvolutionUpdateState } from "@/lib/evolution";
-import {
-  listPolicies, evaluateAction, addPolicy, removePolicy,
-  listApprovals, createApproval, decideApproval,
-} from "@/lib/policy";
-import type { PolicyRule, PolicyDecision, ApprovalRequest } from "@/lib/policy";
-import { listBenchmarkSuites, listBenchmarkResults, runBenchmarkSuite } from "@/lib/benchmarks";
-import type { BenchmarkSuite, BenchmarkCaseResult, BenchmarkRunReport } from "@/lib/benchmarks";
-import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, SubTabs, subTabIds, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
-import { PendingActionDialog, type PendingAction } from "@/components/primitives/overlays/ConfirmDialog";
-import { errMsg } from "@/lib/http";
-import { RefreshCw, Play, Plus, Trash2, Check, X, RotateCcw, ShieldCheck, Hammer } from "lucide-react";
+  distillSkillDraft,
+  evaluateSkillEvolution,
+  listWorkshopProposals,
+  promoteSkillEvolution,
+  proposeSkillEvolution,
+  publishSkillDraft,
+  rollbackSkillEvolution,
+} from "@/lib/workshop";
 
 type Tone = "green" | "amber" | "gray" | "blue" | "red" | "purple" | "cyan" | "indigo";
 
 const STATUS_TONES: Record<string, Tone> = {
   // Skill evolution proposal statuses (backend skills_workshop router/engine)
-  proposed: "gray", evaluated: "blue", moderated: "blue", validated: "green",
-  promoted: "green", rejected: "red", rolled_back: "amber",
+  proposed: "gray",
+  evaluated: "blue",
+  moderated: "blue",
+  validated: "green",
+  promoted: "green",
+  rejected: "red",
+  rolled_back: "amber",
   // Policy verdicts / approval statuses (alpha/policy/engine.py)
-  allow: "green", deny: "red", approval: "amber",
-  pending: "amber", approved: "green",
+  allow: "green",
+  deny: "red",
+  approval: "amber",
+  pending: "amber",
+  approved: "green",
   // Update states (alpha/evolution/release_check.py)
-  CHECKING: "blue", UPDATE_AVAILABLE: "green", UP_TO_DATE: "blue", CHECK_FAILED: "red", IDLE: "gray",
+  CHECKING: "blue",
+  UPDATE_AVAILABLE: "green",
+  UP_TO_DATE: "blue",
+  CHECK_FAILED: "red",
+  IDLE: "gray",
 };
 
 function statusTone(status: string): Tone {
@@ -104,7 +165,11 @@ function BasisChips(props: { record?: unknown }) {
   const evidenceKind = strField(props.record, "evidence_kind");
   if (!basis && !evidenceKind) return null;
   const kindTone: Tone =
-    evidenceKind === "measured" || evidenceKind === "real" ? "green" : evidenceKind === "failed" ? "red" : "amber";
+    evidenceKind === "measured" || evidenceKind === "real"
+      ? "green"
+      : evidenceKind === "failed"
+        ? "red"
+        : "amber";
   return (
     <span className="inline-flex items-center gap-1 flex-wrap">
       {basis && <Badge tone="amber">basis: {basis}</Badge>}
@@ -167,8 +232,8 @@ export function ForgeSection() {
           }
         />
         <p className="text-xs text-muted-foreground">
-          Empty and unverified states are shown as such; API-provided `basis` / `evidence_kind` disclosures are
-          surfaced when present.
+          Empty and unverified states are shown as such; API-provided `basis` / `evidence_kind`
+          disclosures are surfaced when present.
         </p>
         {notice && <Notice message={notice} />}
         <div role="tabpanel" aria-label={tabLabel(panel)} className="space-y-4">
@@ -202,7 +267,8 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
   const [propTitle, setPropTitle] = useState("");
   const [propCandidate, setPropCandidate] = useState("");
   const [propEvidence, setPropEvidence] = useState("");
-  const { formError, setFormError, busy, setBusy, confirming, setConfirming } = useForgeActionState();
+  const { formError, setFormError, busy, setBusy, confirming, setConfirming } =
+    useForgeActionState();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -234,14 +300,18 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
     }
   };
 
-  const onEvaluate = (p: SkillEvolutionProposal) => runAction(p.id, "Evaluate", () => evaluateSkillEvolution(p.id));
+  const onEvaluate = (p: SkillEvolutionProposal) =>
+    runAction(p.id, "Evaluate", () => evaluateSkillEvolution(p.id));
 
   const onPromote = (p: SkillEvolutionProposal) => {
     setConfirming({
       title: `Promote proposal ${p.id}?`,
       description: `The active skill "${p.skill_name}" is only replaced if the gateway accepts the explicit approval (approve:true); auto-promote is off.`,
       confirmLabel: "Promote",
-      run: () => runAction(p.id, "Promote", () => promoteSkillEvolution(p.id, { approve: true, reason: "promoted from Forge UI" })),
+      run: () =>
+        runAction(p.id, "Promote", () =>
+          promoteSkillEvolution(p.id, { approve: true, reason: "promoted from Forge UI" }),
+        ),
     });
   };
 
@@ -251,7 +321,10 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
       description: "The retained pre-promotion body is restored.",
       confirmLabel: "Roll back",
       destructive: true,
-      run: () => runAction(p.id, "Rollback", () => rollbackSkillEvolution(p.id, "rolled back from Forge UI")),
+      run: () =>
+        runAction(p.id, "Rollback", () =>
+          rollbackSkillEvolution(p.id, "rolled back from Forge UI"),
+        ),
     });
   };
 
@@ -260,7 +333,10 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
     setDraft(null);
     setBusy(true);
     try {
-      const sources = dSources.split("\n").map((s) => s.trim()).filter(Boolean);
+      const sources = dSources
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
       if (sources.length === 0) throw new Error("At least one source skill is required.");
       const out = await distillSkillDraft({
         sources,
@@ -269,7 +345,9 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
       });
       setDraft(out);
       setPMarkdown(typeof out["body"] === "string" ? out["body"] : "");
-      props.onNotice(`Distilled proposal ${out.id || "(id not returned)"} from ${sources.length} source(s) — review the body below before publishing.`);
+      props.onNotice(
+        `Distilled proposal ${out.id || "(id not returned)"} from ${sources.length} source(s) — review the body below before publishing.`,
+      );
     } catch (e) {
       setFormError(errMsg(e));
     } finally {
@@ -289,7 +367,9 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
         body: pMarkdown,
         rationale: dDesc,
       });
-      props.onNotice(`Publish stored proposal ${out.id || "(id not returned)"} with state ${out.status} — the active skill was not modified.`);
+      props.onNotice(
+        `Publish stored proposal ${out.id || "(id not returned)"} with state ${out.status} — the active skill was not modified.`,
+      );
       setDraft(null);
     } catch (e) {
       setFormError(errMsg(e));
@@ -316,7 +396,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
         evidence,
       });
       props.onNotice(
-        `Proposal ${created.id || "(id not returned)"} created with status ${created.status} — the active skill was not modified.`
+        `Proposal ${created.id || "(id not returned)"} created with status ${created.status} — the active skill was not modified.`,
       );
       setPropCandidate("");
       setPropEvidence("");
@@ -351,7 +431,11 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
             <div className="py-3">
               <StateBoundary
                 loading={loading}
-                error={error ? `Couldn't load workshop proposals — they are unavailable, not empty. (${error})` : null}
+                error={
+                  error
+                    ? `Couldn't load workshop proposals — they are unavailable, not empty. (${error})`
+                    : null
+                }
                 empty={rows.length === 0}
                 emptyState={
                   <EmptyState
@@ -365,10 +449,15 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                 <div className="space-y-2">
                   {actionError && <ErrorBox message={actionError} />}
                   {rows.map((p) => (
-                    <div key={p.id} className="rounded-xl border border-border/60 bg-card p-3 space-y-2">
+                    <div
+                      key={p.id}
+                      className="rounded-xl border border-border/60 bg-card p-3 space-y-2"
+                    >
                       <div className="flex items-center gap-2 flex-wrap">
                         <Badge tone={statusTone(p.status)}>{p.status}</Badge>
-                        <span className="text-xs font-semibold">{p.skill_name || "(unnamed skill)"}</span>
+                        <span className="text-xs font-semibold">
+                          {p.skill_name || "(unnamed skill)"}
+                        </span>
                         <span className="text-xs font-mono text-muted-foreground">
                           candidate v{p.candidate_version || "?"}
                           {p.base_version ? ` (base v${p.base_version})` : ""}
@@ -378,7 +467,9 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
 
                       <div className="flex items-center gap-1 flex-wrap">
                         {p.evidence.length === 0 ? (
-                          <span className="text-xs text-muted-foreground">No evidence references recorded.</span>
+                          <span className="text-xs text-muted-foreground">
+                            No evidence references recorded.
+                          </span>
                         ) : (
                           p.evidence.map((e) => (
                             <Badge key={e.ref || JSON.stringify(e)} tone="cyan">
@@ -393,17 +484,26 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-xs font-semibold">Offline evaluation</span>
                             {typeof p.evaluation.validation_kind === "string" && (
-                              <Badge tone={p.evaluation.validation_kind === "structural-only" ? "amber" : "blue"}>
+                              <Badge
+                                tone={
+                                  p.evaluation.validation_kind === "structural-only"
+                                    ? "amber"
+                                    : "blue"
+                                }
+                              >
                                 {p.evaluation.validation_kind}
                               </Badge>
                             )}
                             {typeof p.evaluation.checks_passed === "number" && (
                               <span className="text-xs text-muted-foreground">
-                                {p.evaluation.checks_passed}/{p.evaluation.checks_total} checks passed
+                                {p.evaluation.checks_passed}/{p.evaluation.checks_total} checks
+                                passed
                               </span>
                             )}
                             {typeof p.evaluation.score === "number" && (
-                              <span className="text-xs text-muted-foreground">score {p.evaluation.score}</span>
+                              <span className="text-xs text-muted-foreground">
+                                score {p.evaluation.score}
+                              </span>
                             )}
                           </div>
                           {p.evaluation.validation_kind === "structural-only" && (
@@ -412,7 +512,9 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                             </p>
                           )}
                           {p.evaluation.error && (
-                            <p className="text-xs text-destructive">Evaluation error: {p.evaluation.error}</p>
+                            <p className="text-xs text-destructive">
+                              Evaluation error: {p.evaluation.error}
+                            </p>
                           )}
                           {(p.evaluation.findings ?? []).map((f) => (
                             <p key={f} className="text-xs text-muted-foreground">
@@ -429,11 +531,15 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                       {p.moderation ? (
                         <p className="text-xs text-muted-foreground">
                           moderation: <Badge tone="gray">{p.moderation.status ?? "unknown"}</Badge>{" "}
-                          {p.moderation.model ? `model ${p.moderation.model}` : "no model configured"}
+                          {p.moderation.model
+                            ? `model ${p.moderation.model}`
+                            : "no model configured"}
                           {p.moderation.reason ? ` — ${p.moderation.reason}` : ""}
                         </p>
                       ) : (
-                        <p className="text-xs text-muted-foreground">No moderation result recorded.</p>
+                        <p className="text-xs text-muted-foreground">
+                          No moderation result recorded.
+                        </p>
                       )}
 
                       {(p.notes ?? []).length > 0 && (
@@ -488,22 +594,53 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
             <SettingsCard title="Distill & publish a draft">
               <div className="py-3 space-y-2">
                 <Field label="Skill name">
-                  <input className={inputCls} value={dName} onChange={(e) => setDName(e.target.value)} placeholder="research" />
+                  <input
+                    className={inputCls}
+                    value={dName}
+                    onChange={(e) => setDName(e.target.value)}
+                    placeholder="research"
+                  />
                 </Field>
-                <Field label="Proposal title" hint="Stored as the proposal's title; required to publish.">
-                  <input className={inputCls} value={dTitle} onChange={(e) => setDTitle(e.target.value)} placeholder="Sharper research skill" />
+                <Field
+                  label="Proposal title"
+                  hint="Stored as the proposal's title; required to publish."
+                >
+                  <input
+                    className={inputCls}
+                    value={dTitle}
+                    onChange={(e) => setDTitle(e.target.value)}
+                    placeholder="Sharper research skill"
+                  />
                 </Field>
                 <Field label="Rationale / description" hint="Stored with a published proposal.">
-                  <input className={inputCls} value={dDesc} onChange={(e) => setDDesc(e.target.value)} placeholder="Why this skill exists" />
+                  <input
+                    className={inputCls}
+                    value={dDesc}
+                    onChange={(e) => setDDesc(e.target.value)}
+                    placeholder="Why this skill exists"
+                  />
                 </Field>
-                <Field label="Sources for distill (one per line)" hint="Skill names the distiller merges; at least one is required.">
-                  <textarea className={`${inputCls} font-mono h-20`} value={dSources} onChange={(e) => setDSources(e.target.value)} placeholder={"research\nwriting"} />
+                <Field
+                  label="Sources for distill (one per line)"
+                  hint="Skill names the distiller merges; at least one is required."
+                >
+                  <textarea
+                    className={`${inputCls} font-mono h-20`}
+                    value={dSources}
+                    onChange={(e) => setDSources(e.target.value)}
+                    placeholder={"research\nwriting"}
+                  />
                 </Field>
                 <div className="flex gap-1.5 flex-wrap">
                   <Btn disabled={busy} onClick={() => void onDistill()}>
                     Distill draft
                   </Btn>
-                  <Btn variant="ghost" disabled={busy || !pMarkdown} onClick={() => void onPublish()} ariaLabel="Publish: stores the markdown shown below as a review proposal">
+                  <Btn
+                    variant="ghost"
+                    disabled={busy || !pMarkdown}
+                    onClick={() => void onPublish()}
+                    ariaLabel="Publish: stores the markdown shown below as a review proposal"
+                  >
                     <Plus className="size-3.5" /> Publish
                   </Btn>
                 </div>
@@ -512,12 +649,22 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                 {draft && (
                   <div className="rounded-lg bg-muted/40 p-2.5 space-y-1.5">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-semibold">Draft: {strField(draft, "title") || draft.skill_name || dName || "(untitled)"}</span>
+                      <span className="text-xs font-semibold">
+                        Draft:{" "}
+                        {strField(draft, "title") || draft.skill_name || dName || "(untitled)"}
+                      </span>
                       <Badge tone={statusTone(draft.status)}>{draft.status}</Badge>
                       <BasisChips record={draft} />
                     </div>
-                    {strField(draft, "rationale") && <p className="text-xs text-muted-foreground">{strField(draft, "rationale")}</p>}
-                    <Field label="Markdown to publish (sent as body)" hint="Publish stores a review proposal; it does not replace the active skill.">
+                    {strField(draft, "rationale") && (
+                      <p className="text-xs text-muted-foreground">
+                        {strField(draft, "rationale")}
+                      </p>
+                    )}
+                    <Field
+                      label="Markdown to publish (sent as body)"
+                      hint="Publish stores a review proposal; it does not replace the active skill."
+                    >
                       <textarea
                         className={`${inputCls} font-mono h-32`}
                         value={pMarkdown}
@@ -528,8 +675,9 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                 )}
 
                 <p className="text-xs text-muted-foreground">
-                  Distill turns source skills into a stored proposal; Publish stores the authored markdown as a proposal
-                  for review. Neither changes the active skill, and both answer with the proposal record.
+                  Distill turns source skills into a stored proposal; Publish stores the authored
+                  markdown as a proposal for review. Neither changes the active skill, and both
+                  answer with the proposal record.
                 </p>
               </div>
             </SettingsCard>
@@ -537,10 +685,20 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
             <SettingsCard title="Propose an evolution (201 — active skill untouched)">
               <div className="py-3 space-y-2">
                 <Field label="Existing skill name">
-                  <input className={inputCls} value={propSkill} onChange={(e) => setPropSkill(e.target.value)} placeholder="research" />
+                  <input
+                    className={inputCls}
+                    value={propSkill}
+                    onChange={(e) => setPropSkill(e.target.value)}
+                    placeholder="research"
+                  />
                 </Field>
                 <Field label="Proposal title">
-                  <input className={inputCls} value={propTitle} onChange={(e) => setPropTitle(e.target.value)} placeholder="Research v2" />
+                  <input
+                    className={inputCls}
+                    value={propTitle}
+                    onChange={(e) => setPropTitle(e.target.value)}
+                    placeholder="Research v2"
+                  />
                 </Field>
                 <Field label="Candidate markdown" hint="The full replacement body for the skill.">
                   <textarea
@@ -550,7 +708,10 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
                     placeholder={"# research\n..."}
                   />
                 </Field>
-                <Field label="Evidence references (one per line)" hint='e.g. run:abc123, benchmark:workforce-smoke@v1'>
+                <Field
+                  label="Evidence references (one per line)"
+                  hint="e.g. run:abc123, benchmark:workforce-smoke@v1"
+                >
                   <textarea
                     className={`${inputCls} font-mono h-16`}
                     value={propEvidence}
@@ -566,10 +727,7 @@ function WorkshopPanel(props: { refreshKey: number; onNotice: (m: string) => voi
         )}
       </div>
 
-      <PendingActionDialog
-        pending={confirming}
-        onClose={() => setConfirming(null)}
-      />
+      <PendingActionDialog pending={confirming} onClose={() => setConfirming(null)} />
     </div>
   );
 }
@@ -595,8 +753,11 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
   const [humanApproved, setHumanApproved] = useState(false);
   const [autonomous, setAutonomous] = useState(false);
   const [rollbackReason, setRollbackReason] = useState("");
-  const [gateOutcome, setGateOutcome] = useState<{ promoted: boolean; reason: string } | null>(null);
-  const { formError, setFormError, busy, setBusy, confirming, setConfirming } = useForgeActionState();
+  const [gateOutcome, setGateOutcome] = useState<{ promoted: boolean; reason: string } | null>(
+    null,
+  );
+  const { formError, setFormError, busy, setBusy, confirming, setConfirming } =
+    useForgeActionState();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -640,7 +801,9 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
     try {
       const state = await checkForEvolutionUpdate();
       setUpdateState(state);
-      props.onNotice(`Update check answered: state ${state.state}${state.error ? ` — ${state.error}` : ""}`);
+      props.onNotice(
+        `Update check answered: state ${state.state}${state.error ? ` — ${state.error}` : ""}`,
+      );
     } catch (e) {
       setFormError(`Update check failed — ${errMsg(e)}`);
     } finally {
@@ -655,7 +818,11 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
     withForm("Propose candidate", async () => {
       if (!surface.trim() || !target.trim()) throw new Error("Surface and target are required.");
       const parsed = parseJsonInput(payload, "Payload") as Record<string, unknown>;
-      const out = await proposeEvolutionCandidate({ surface: surface.trim(), target: target.trim(), payload: parsed });
+      const out = await proposeEvolutionCandidate({
+        surface: surface.trim(),
+        target: target.trim(),
+        payload: parsed,
+      });
       const cid = strField(out, "candidate_id");
       if (cid) setCandidateId(cid);
       return out;
@@ -704,9 +871,18 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
           <div className="py-3 space-y-3">
             <StateBoundary
               loading={loading && !identity && !identityError}
-              error={identityError ? `Identity is unavailable, not unknown-by-default. (${identityError})` : null}
+              error={
+                identityError
+                  ? `Identity is unavailable, not unknown-by-default. (${identityError})`
+                  : null
+              }
               empty={identity === null}
-              emptyState={<EmptyState title="No identity record" hint="The gateway returned no identity payload." />}
+              emptyState={
+                <EmptyState
+                  title="No identity record"
+                  hint="The gateway returned no identity payload."
+                />
+              }
               skeleton={<SkeletonList rows={3} />}
               onRetry={() => void load()}
             >
@@ -719,13 +895,16 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
                   </div>
                   <p>
                     commit: <span className="font-mono">{identity.gitCommit}</span>{" "}
-                    <span className="text-muted-foreground">(source: {identity.gitCommitSource})</span>
+                    <span className="text-muted-foreground">
+                      (source: {identity.gitCommitSource})
+                    </span>
                   </p>
                   {identity.gitCommitNote && (
                     <p className="text-muted-foreground">{identity.gitCommitNote}</p>
                   )}
                   <p className="text-muted-foreground">
-                    {identity.os} • {identity.architecture} • {identity.runtime} • channel {identity.releaseChannel}
+                    {identity.os} • {identity.architecture} • {identity.runtime} • channel{" "}
+                    {identity.releaseChannel}
                   </p>
                   <div className="flex gap-1 flex-wrap">
                     {identity.capabilities.map((c) => (
@@ -742,7 +921,9 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
               <p className="text-xs font-semibold">Update state</p>
               <StateBoundary
                 loading={updateError === null && updateState === null}
-                error={updateError ? `Update state is unavailable, not idle. (${updateError})` : null}
+                error={
+                  updateError ? `Update state is unavailable, not idle. (${updateError})` : null
+                }
                 skeleton={<SkeletonList rows={1} />}
                 onRetry={() => void load()}
               >
@@ -750,14 +931,21 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
                   <div className="space-y-1 text-xs">
                     <div className="flex items-center gap-2 flex-wrap">
                       <Badge tone={statusTone(updateState.state)}>{updateState.state}</Badge>
-                      <span className="text-muted-foreground">checked {fmtEpochSafe(updateState.checkedAt)}</span>
+                      <span className="text-muted-foreground">
+                        checked {fmtEpochSafe(updateState.checkedAt)}
+                      </span>
                     </div>
                     <p className="text-muted-foreground">
                       installed {updateState.installedVersion ?? "—"} • latest{" "}
                       {updateState.latestTag ?? "no tag recorded"}
                     </p>
                     {updateState.error && <p className="text-destructive">{updateState.error}</p>}
-                    <Btn variant="ghost" disabled={checking} onClick={() => void onCheck()} ariaLabel="Check for updates: runs a GitHub latest-release check from the gateway">
+                    <Btn
+                      variant="ghost"
+                      disabled={checking}
+                      onClick={() => void onCheck()}
+                      ariaLabel="Check for updates: runs a GitHub latest-release check from the gateway"
+                    >
                       {checking ? "Checking…" : "Check for updates"}
                     </Btn>
                   </div>
@@ -785,11 +973,20 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
             >
               <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
                 {events.map((ev) => (
-                  <div key={`${ev.event}-${ev.candidate_id ?? ""}-${ev.at ?? ""}`} className="rounded-lg bg-muted/40 px-2 py-1.5 text-xs flex items-start gap-2 flex-wrap">
+                  <div
+                    key={`${ev.event}-${ev.candidate_id ?? ""}-${ev.at ?? ""}`}
+                    className="rounded-lg bg-muted/40 px-2 py-1.5 text-xs flex items-start gap-2 flex-wrap"
+                  >
                     <Badge tone={statusTone(ev.event)}>{ev.event}</Badge>
-                    {ev.candidate_id && <span className="font-mono text-muted-foreground">{ev.candidate_id}</span>}
-                    <span className="text-muted-foreground ml-auto">{epochSecondsStamp(ev.at)}</span>
-                    {strField(ev, "reason") && <span className="w-full text-muted-foreground">{strField(ev, "reason")}</span>}
+                    {ev.candidate_id && (
+                      <span className="font-mono text-muted-foreground">{ev.candidate_id}</span>
+                    )}
+                    <span className="text-muted-foreground ml-auto">
+                      {epochSecondsStamp(ev.at)}
+                    </span>
+                    {strField(ev, "reason") && (
+                      <span className="w-full text-muted-foreground">{strField(ev, "reason")}</span>
+                    )}
                     <BasisChips record={ev} />
                   </div>
                 ))}
@@ -804,38 +1001,84 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="space-y-2">
               <Field label="Surface">
-                <input className={inputCls} value={surface} onChange={(e) => setSurface(e.target.value)} placeholder="prompt" />
+                <input
+                  className={inputCls}
+                  value={surface}
+                  onChange={(e) => setSurface(e.target.value)}
+                  placeholder="prompt"
+                />
               </Field>
               <Field label="Target">
-                <input className={inputCls} value={target} onChange={(e) => setTarget(e.target.value)} placeholder="summarizer" />
+                <input
+                  className={inputCls}
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                  placeholder="summarizer"
+                />
               </Field>
               <Field label="Payload (JSON object)">
-                <textarea className={`${inputCls} font-mono h-16`} value={payload} onChange={(e) => setPayload(e.target.value)} />
+                <textarea
+                  className={`${inputCls} font-mono h-16`}
+                  value={payload}
+                  onChange={(e) => setPayload(e.target.value)}
+                />
               </Field>
               <Btn disabled={busy} onClick={() => void onPropose()}>
                 Propose candidate
               </Btn>
             </div>
             <div className="space-y-2">
-              <Field label="Candidate ID" hint="Prefilled from the propose answer when the API returns one.">
-                <input className={inputCls} value={candidateId} onChange={(e) => setCandidateId(e.target.value)} />
+              <Field
+                label="Candidate ID"
+                hint="Prefilled from the propose answer when the API returns one."
+              >
+                <input
+                  className={inputCls}
+                  value={candidateId}
+                  onChange={(e) => setCandidateId(e.target.value)}
+                />
               </Field>
               <Field label="Benchmark report (JSON)">
-                <textarea className={`${inputCls} font-mono h-16`} value={benchmarkJson} onChange={(e) => setBenchmarkJson(e.target.value)} />
+                <textarea
+                  className={`${inputCls} font-mono h-16`}
+                  value={benchmarkJson}
+                  onChange={(e) => setBenchmarkJson(e.target.value)}
+                />
               </Field>
               <Btn variant="ghost" disabled={busy} onClick={() => void onRecordBenchmark()}>
                 Record benchmark
               </Btn>
               <Field label="Gate baseline (JSON)">
-                <textarea className={`${inputCls} font-mono h-16`} value={baseline} onChange={(e) => setBaseline(e.target.value)} />
+                <textarea
+                  className={`${inputCls} font-mono h-16`}
+                  value={baseline}
+                  onChange={(e) => setBaseline(e.target.value)}
+                />
               </Field>
               <SettingsRow label="human_approved">
-                <input type="checkbox" aria-label="human_approved" checked={humanApproved} onChange={(e) => setHumanApproved(e.target.checked)} />
+                <input
+                  type="checkbox"
+                  aria-label="human_approved"
+                  checked={humanApproved}
+                  onChange={(e) => setHumanApproved(e.target.checked)}
+                />
               </SettingsRow>
-              <SettingsRow label="autonomous_mode" description="off unless a human explicitly grants it">
-                <input type="checkbox" aria-label="autonomous_mode (off unless a human explicitly grants it)" checked={autonomous} onChange={(e) => setAutonomous(e.target.checked)} />
+              <SettingsRow
+                label="autonomous_mode"
+                description="off unless a human explicitly grants it"
+              >
+                <input
+                  type="checkbox"
+                  aria-label="autonomous_mode (off unless a human explicitly grants it)"
+                  checked={autonomous}
+                  onChange={(e) => setAutonomous(e.target.checked)}
+                />
               </SettingsRow>
-              <Btn disabled={busy} onClick={() => void onGate()} ariaLabel="Gate: omission never grants autonomy - both flags default to false">
+              <Btn
+                disabled={busy}
+                onClick={() => void onGate()}
+                ariaLabel="Gate: omission never grants autonomy - both flags default to false"
+              >
                 <ShieldCheck className="size-3.5" /> Gate
               </Btn>
               {gateOutcome && (
@@ -843,13 +1086,23 @@ function EvolutionPanel(props: { refreshKey: number; onNotice: (m: string) => vo
                   <Badge tone={gateOutcome.promoted ? "green" : "amber"}>
                     {gateOutcome.promoted ? "promoted" : "not promoted"}
                   </Badge>
-                  <p className="text-muted-foreground">{gateOutcome.reason || "(no reason returned)"}</p>
+                  <p className="text-muted-foreground">
+                    {gateOutcome.reason || "(no reason returned)"}
+                  </p>
                 </div>
               )}
               <Field label="Rollback reason">
-                <input className={inputCls} value={rollbackReason} onChange={(e) => setRollbackReason(e.target.value)} />
+                <input
+                  className={inputCls}
+                  value={rollbackReason}
+                  onChange={(e) => setRollbackReason(e.target.value)}
+                />
               </Field>
-              <Btn variant="danger" disabled={busy || !candidateId.trim()} onClick={onRollbackCandidate}>
+              <Btn
+                variant="danger"
+                disabled={busy || !candidateId.trim()}
+                onClick={onRollbackCandidate}
+              >
                 <RotateCcw className="size-3.5" /> Rollback candidate
               </Btn>
             </div>
@@ -905,7 +1158,8 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
   const [note, setNote] = useState("");
   const [newAction, setNewAction] = useState("");
   const [newReason, setNewReason] = useState("");
-  const { formError, setFormError, busy, setBusy, confirming, setConfirming } = useForgeActionState();
+  const { formError, setFormError, busy, setBusy, confirming, setConfirming } =
+    useForgeActionState();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -931,7 +1185,9 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
     setDecision(null);
     try {
       if (!action.trim()) throw new Error("Action is required.");
-      setDecision(await evaluateAction(action.trim(), actor.trim() || "*", projectId.trim() || "*"));
+      setDecision(
+        await evaluateAction(action.trim(), actor.trim() || "*", projectId.trim() || "*"),
+      );
     } catch (e) {
       setEvalError(errMsg(e));
     } finally {
@@ -940,12 +1196,25 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
   };
 
   const withForm = (label: string, fn: () => Promise<unknown>) =>
-    runForgeForm({ label, run: fn, setError: setFormError, setBusy, onNotice: props.onNotice, reload: load });
+    runForgeForm({
+      label,
+      run: fn,
+      setError: setFormError,
+      setBusy,
+      onNotice: props.onNotice,
+      reload: load,
+    });
 
   const onAdd = () =>
     withForm("Add policy", async () => {
       if (!pattern.trim()) throw new Error("Action pattern is required.");
-      return addPolicy({ action_pattern: pattern.trim(), actor: actor.trim() || "*", project_id: projectId.trim() || "*", auto, note });
+      return addPolicy({
+        action_pattern: pattern.trim(),
+        actor: actor.trim() || "*",
+        project_id: projectId.trim() || "*",
+        auto,
+        note,
+      });
     });
 
   const onRemove = (p: PolicyRule) => {
@@ -974,14 +1243,26 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
         <SettingsCard title="Evaluate an action">
           <div className="py-3 space-y-2">
             <Field label="Action" hint="e.g. shell.exec, files.delete, chat.send">
-              <input className={inputCls} value={action} onChange={(e) => setAction(e.target.value)} />
+              <input
+                className={inputCls}
+                value={action}
+                onChange={(e) => setAction(e.target.value)}
+              />
             </Field>
             <div className="grid grid-cols-2 gap-2">
               <Field label="Actor">
-                <input className={inputCls} value={actor} onChange={(e) => setActor(e.target.value)} />
+                <input
+                  className={inputCls}
+                  value={actor}
+                  onChange={(e) => setActor(e.target.value)}
+                />
               </Field>
               <Field label="Project">
-                <input className={inputCls} value={projectId} onChange={(e) => setProjectId(e.target.value)} />
+                <input
+                  className={inputCls}
+                  value={projectId}
+                  onChange={(e) => setProjectId(e.target.value)}
+                />
               </Field>
             </div>
             <Btn disabled={evalBusy} onClick={() => void onEvaluate()}>
@@ -1000,7 +1281,9 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
                   {decision.matched_rule ? (
                     <span className="font-mono">{decision.matched_rule}</span>
                   ) : (
-                    <span className="text-muted-foreground">none — the engine failed closed to approval</span>
+                    <span className="text-muted-foreground">
+                      none — the engine failed closed to approval
+                    </span>
                   )}
                 </p>
               </div>
@@ -1010,7 +1293,8 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
 
         <SettingsCard title="Operator policies">
           <p className="py-3 text-xs text-muted-foreground">
-            These are the operator-added rows only — base rules live server-side and are not editable from here.
+            These are the operator-added rows only — base rules live server-side and are not
+            editable from here.
           </p>
           <div className="py-3">
             <StateBoundary
@@ -1028,7 +1312,10 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
             >
               <div className="space-y-1.5">
                 {policies.map((p) => (
-                  <div key={p.policy_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs space-y-1">
+                  <div
+                    key={p.policy_id}
+                    className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs space-y-1"
+                  >
                     <div className="flex items-center gap-2 flex-wrap">
                       <Badge tone={statusTone(p.auto)}>{p.auto}</Badge>
                       <span className="font-mono">{p.action_pattern}</span>
@@ -1036,12 +1323,19 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
                         actor {p.actor} • project {p.project_id}
                       </span>
                       <BasisChips record={p} />
-                      <Btn variant="danger" className="ml-auto" onClick={() => onRemove(p)} ariaLabel="Delete this policy">
+                      <Btn
+                        variant="danger"
+                        className="ml-auto"
+                        onClick={() => onRemove(p)}
+                        ariaLabel="Delete this policy"
+                      >
                         <Trash2 className="size-3.5" />
                       </Btn>
                     </div>
                     {p.note && <p className="text-muted-foreground">{p.note}</p>}
-                    <p className="text-xs text-muted-foreground">added {fmtCreatedAt(p.created_at)}</p>
+                    <p className="text-xs text-muted-foreground">
+                      added {fmtCreatedAt(p.created_at)}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -1049,10 +1343,19 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
           </div>
           <div className="py-3 space-y-2">
             <Field label="Action pattern">
-              <input className={inputCls} value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="shell.*" />
+              <input
+                className={inputCls}
+                value={pattern}
+                onChange={(e) => setPattern(e.target.value)}
+                placeholder="shell.*"
+              />
             </Field>
             <Field label="Verdict (auto)">
-              <select className={inputCls} value={auto} onChange={(e) => setAuto(e.target.value as "allow" | "deny" | "approval")}>
+              <select
+                className={inputCls}
+                value={auto}
+                onChange={(e) => setAuto(e.target.value as "allow" | "deny" | "approval")}
+              >
                 <option value="allow">allow</option>
                 <option value="deny">deny</option>
                 <option value="approval">approval</option>
@@ -1075,14 +1378,20 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
             error={error ? `Approvals are unavailable, not empty. (${error})` : null}
             empty={approvals.length === 0}
             emptyState={
-              <EmptyState title="No approval requests" hint="Nothing is waiting on a human decision right now." />
+              <EmptyState
+                title="No approval requests"
+                hint="Nothing is waiting on a human decision right now."
+              />
             }
             skeleton={<SkeletonList rows={2} />}
             onRetry={() => void load()}
           >
             <div className="space-y-1.5">
               {approvals.map((r) => (
-                <div key={r.request_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs flex items-center gap-2 flex-wrap">
+                <div
+                  key={r.request_id}
+                  className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs flex items-center gap-2 flex-wrap"
+                >
                   <Badge tone={statusTone(r.status)}>{r.status}</Badge>
                   <span className="font-mono">{r.action}</span>
                   <span className="text-muted-foreground">
@@ -1090,8 +1399,12 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
                   </span>
                   <BasisChips record={r} />
                   {r.reason && <span className="w-full text-muted-foreground">{r.reason}</span>}
-                  <span className="text-xs text-muted-foreground">{fmtCreatedAt(r.created_at)}</span>
-                  {r.decided_by && <span className="text-xs text-muted-foreground">decided by {r.decided_by}</span>}
+                  <span className="text-xs text-muted-foreground">
+                    {fmtCreatedAt(r.created_at)}
+                  </span>
+                  {r.decided_by && (
+                    <span className="text-xs text-muted-foreground">decided by {r.decided_by}</span>
+                  )}
                   {r.status === "pending" && (
                     <span className="ml-auto flex gap-1.5">
                       <Btn disabled={busy} onClick={() => void onDecide(r, true)}>
@@ -1109,10 +1422,18 @@ function PolicyPanel(props: { refreshKey: number; onNotice: (m: string) => void 
         </div>
         <div className="py-3 grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
           <Field label="Action to request">
-            <input className={inputCls} value={newAction} onChange={(e) => setNewAction(e.target.value)} />
+            <input
+              className={inputCls}
+              value={newAction}
+              onChange={(e) => setNewAction(e.target.value)}
+            />
           </Field>
           <Field label="Reason">
-            <input className={inputCls} value={newReason} onChange={(e) => setNewReason(e.target.value)} />
+            <input
+              className={inputCls}
+              value={newReason}
+              onChange={(e) => setNewReason(e.target.value)}
+            />
           </Field>
           <Btn disabled={busy} onClick={() => void onCreateApproval()}>
             <Plus className="size-3.5" /> Request approval
@@ -1180,7 +1501,9 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
     try {
       const r = await runBenchmarkSuite(name);
       setReport(r);
-      props.onNotice(`Suite "${name}" finished: ${r.passed}/${r.total} passed, ${r.failed} failed.`);
+      props.onNotice(
+        `Suite "${name}" finished: ${r.passed}/${r.total} passed, ${r.failed} failed.`,
+      );
       // Refresh the recorded-results list so the new rows appear below.
       try {
         setResults(await listBenchmarkResults());
@@ -1214,7 +1537,10 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
             >
               <div className="space-y-1.5">
                 {suites.map((s) => (
-                  <div key={`${s.name}@${s.version}`} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs flex items-center gap-2 flex-wrap">
+                  <div
+                    key={`${s.name}@${s.version}`}
+                    className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs flex items-center gap-2 flex-wrap"
+                  >
                     <span className="font-mono font-semibold">{s.name}</span>
                     <Badge tone="blue">{s.version}</Badge>
                     <span className="text-muted-foreground">{s.cases} cases</span>
@@ -1247,16 +1573,25 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
                   <BasisChips record={report} />
                 </div>
                 {report.results.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">The run returned no per-case rows.</p>
+                  <p className="text-xs text-muted-foreground">
+                    The run returned no per-case rows.
+                  </p>
                 ) : (
                   <div className="space-y-1">
                     {report.results.map((r) => (
-                      <div key={r.result_id || r.case_id} className="text-xs flex items-center gap-2 flex-wrap">
-                        <Badge tone={r.passed ? "green" : "red"}>{r.passed ? "pass" : "fail"}</Badge>
+                      <div
+                        key={r.result_id || r.case_id}
+                        className="text-xs flex items-center gap-2 flex-wrap"
+                      >
+                        <Badge tone={r.passed ? "green" : "red"}>
+                          {r.passed ? "pass" : "fail"}
+                        </Badge>
                         <span className="font-mono">{r.case_id}</span>
                         <span className="text-muted-foreground">score {r.score}</span>
                         <BasisChips record={r} />
-                        {r.detail && <span className="w-full text-muted-foreground">{r.detail}</span>}
+                        {r.detail && (
+                          <span className="w-full text-muted-foreground">{r.detail}</span>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1283,7 +1618,10 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
             >
               <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
                 {results.map((r) => (
-                  <div key={r.result_id} className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs space-y-1">
+                  <div
+                    key={r.result_id}
+                    className="rounded-lg bg-muted/40 px-2.5 py-2 text-xs space-y-1"
+                  >
                     <div className="flex items-center gap-2 flex-wrap">
                       <Badge tone={r.passed ? "green" : "red"}>{r.passed ? "pass" : "fail"}</Badge>
                       <span className="font-mono">{r.case_id}</span>
@@ -1303,8 +1641,8 @@ function BenchmarksPanel(props: { refreshKey: number; onNotice: (m: string) => v
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Suite case counts are the API&apos;s own tally of registered cases — not results. Pass/fail figures only ever
-        come from a run answer (passed/total) or a recorded result row.
+        Suite case counts are the API&apos;s own tally of registered cases — not results. Pass/fail
+        figures only ever come from a run answer (passed/total) or a recorded result row.
       </p>
     </div>
   );

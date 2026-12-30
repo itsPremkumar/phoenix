@@ -1,6 +1,6 @@
-import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import test from "node:test";
 import ts from "@typescript/typescript6";
 
 const transpile = (file) =>
@@ -24,7 +24,8 @@ const invite = load(transpile("invite.ts"), {
   "./generated/protocol": protocol,
 });
 
-const FULL = "alpha://connect?v=1&a=alpha-7f3a2b&u=http%3A%2F%2F192.168.1.20%3A8001&w=ws%3A%2F%2F192.168.1.20%3A8001%2Fws&n=Priya%27s+laptop&e=1700000900&ep=3&k=s3cret-value";
+const FULL =
+  "alpha://connect?v=1&a=alpha-7f3a2b&u=http%3A%2F%2F192.168.1.20%3A8001&w=ws%3A%2F%2F192.168.1.20%3A8001%2Fws&n=Priya%27s+laptop&e=1700000900&ep=3&k=s3cret-value";
 
 test("a full invite parses into every field", () => {
   const parsed = invite.parseInvite(FULL);
@@ -54,7 +55,10 @@ test("an address-only invite parses but is reported as not redeemable, with the 
 });
 
 test("a non-invite paste is refused as such rather than as a field error", () => {
-  assert.throws(() => invite.parseInvite("hello world"), /does not look like a Phoenix connection string/);
+  assert.throws(
+    () => invite.parseInvite("hello world"),
+    /does not look like a Phoenix connection string/,
+  );
 });
 
 test("an unknown version is refused and names the field", () => {
@@ -97,7 +101,10 @@ test("a malformed or hostile endpoint is refused and names the address field", (
 
 test("a websocket endpoint must be ws or wss", () => {
   assert.throws(
-    () => invite.parseInvite(`alpha://connect?v=1&a=alpha-1&u=http%3A%2F%2F10.0.0.5%3A8001&w=http%3A%2F%2F10.0.0.5`),
+    () =>
+      invite.parseInvite(
+        `alpha://connect?v=1&a=alpha-1&u=http%3A%2F%2F10.0.0.5%3A8001&w=http%3A%2F%2F10.0.0.5`,
+      ),
     /websocket address/,
   );
 });
@@ -107,13 +114,19 @@ test("expiry is advisory locally and tolerant of skew", () => {
   const parsed = invite.parseInvite(FULL); // expires at 1700000900
   assert.equal(invite.looksExpired(parsed, nowMs), false, "not yet expired");
   assert.equal(
-    invite.looksExpired(parsed, (parsed.expires_at + invite.CLOCK_SKEW_TOLERANCE_SECONDS + 1) * 1000),
+    invite.looksExpired(
+      parsed,
+      (parsed.expires_at + invite.CLOCK_SKEW_TOLERANCE_SECONDS + 1) * 1000,
+    ),
     true,
     "past the expiry plus skew tolerance",
   );
   // Inside the tolerance window it is still accepted, matching the server.
   assert.equal(
-    invite.looksExpired(parsed, (parsed.expires_at + invite.CLOCK_SKEW_TOLERANCE_SECONDS - 1) * 1000),
+    invite.looksExpired(
+      parsed,
+      (parsed.expires_at + invite.CLOCK_SKEW_TOLERANCE_SECONDS - 1) * 1000,
+    ),
     false,
   );
 });
@@ -136,5 +149,8 @@ test("unwrapPastedText strips the quoting chat clients add", () => {
 });
 
 test("a percent-encoded value that is not valid encoding is refused", () => {
-  assert.throws(() => invite.parseInvite("alpha://connect?v=1&a=%E0%A4%A"), /correctly encoded|unrecognised/);
+  assert.throws(
+    () => invite.parseInvite("alpha://connect?v=1&a=%E0%A4%A"),
+    /correctly encoded|unrecognised/,
+  );
 });

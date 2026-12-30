@@ -1,5 +1,5 @@
+import { bool, boolOrNull, numOrNull, rec, str, strOrNull } from "./coerce";
 import { get, send } from "./http";
-import { rec, str, strOrNull, bool, boolOrNull, numOrNull } from "./coerce";
 
 /**
  * The Gateway's connectivity surface.
@@ -124,8 +124,6 @@ export interface Connectivity {
   recheck: ConnectivityRecheck | null;
   notes: string[];
 }
-
-
 
 function toTarget(value: unknown): ConnectivityTarget {
   const r = rec(value);
@@ -288,7 +286,10 @@ function staleSentence(status: Connectivity): string | null {
  * into each other are: the link is down, the probe could not run (`unknown`),
  * and nothing was measured at all (a failed read, or `reported: false`).
  */
-export function connectivityView(status: Connectivity | null, readFailed: boolean): ConnectivityView {
+export function connectivityView(
+  status: Connectivity | null,
+  readFailed: boolean,
+): ConnectivityView {
   if (status === null) {
     return readFailed
       ? {
@@ -296,7 +297,8 @@ export function connectivityView(status: Connectivity | null, readFailed: boolea
           label: "internet not reported",
           tone: "gray",
           canRetry: true,
-          detail: "The connectivity status could not be read, so the link is unknown rather than fine.",
+          detail:
+            "The connectivity status could not be read, so the link is unknown rather than fine.",
           title:
             `Internet connectivity: NOT REPORTED. ${ROUTE} did not answer, so no state and no round-trip time are known. ` +
             "This dash is NOT a measured 0 ms and NOT a healthy link.",

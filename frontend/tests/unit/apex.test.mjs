@@ -326,7 +326,8 @@ test("acceptance submission sends every measured criterion and maps the server g
 
 test("acceptance submission preserves a server refusal", async () => {
   record("POST /apex/sessions/apx-77/acceptance", {
-    reject: "HTTP 409: acceptance evidence is accepted only after a linked RunManager run completes",
+    reject:
+      "HTTP 409: acceptance evidence is accepted only after a linked RunManager run completes",
   });
   await assert.rejects(
     apex.submitApexAcceptance("apx-77", [
@@ -351,11 +352,7 @@ test("operator replan sends a reason and explicit side-effect acknowledgement", 
       note: "supervisor may dispatch",
     },
   });
-  const result = await apex.requestApexReplan(
-    "apx/77",
-    "provider config was fixed",
-    true,
-  );
+  const result = await apex.requestApexReplan("apx/77", "provider config was fixed", true);
   assert.equal(lastCall().path, "/apex/sessions/apx%2F77/replan");
   assert.deepEqual(lastCall().body, {
     reason: "provider config was fixed",
@@ -391,10 +388,7 @@ test("the APEX panel creates against the confirmed mode and dispatches through t
   assert.match(source, /acknowledgePossibleSideEffects/);
   assert.match(source, /I reviewed the failed run/);
   assert.match(source, /awaiting verification/);
-  assert.match(
-    source,
-    /mission reaches COMPLETED only through an acceptance report/,
-  );
+  assert.match(source, /mission reaches COMPLETED only through an acceptance report/);
   assert.match(source, /Evaluate acceptance criteria/);
   assert.match(source, /submitApexAcceptance\(session\.session_id, results\)/);
   assert.match(source, /Submit evidence and evaluate/);
@@ -431,11 +425,7 @@ test("cycle posts an empty body rather than none, because the route declares a b
   assert.equal(result.steps[0].name, "load_session");
   assert.equal(result.changed, false);
   assert.equal(lastCall().method, "POST");
-  assert.deepEqual(
-    lastCall().body,
-    {},
-    "an absent body is a 422; the route wants a JSON object",
-  );
+  assert.deepEqual(lastCall().body, {}, "an absent body is a 422; the route wants a JSON object");
 });
 
 test("steer posts the instruction and never a prompt rewrite", async () => {
@@ -578,10 +568,7 @@ test("missing APEX counts stay visibly unreported in operator summaries", async 
 
 test("execution summaries distinguish run completion from acceptance", async () => {
   const { apexExecutionSummary } = await import(apexUrl);
-  assert.equal(
-    apexExecutionSummary({ dispatch_state: "idle", run_status: null }),
-    null,
-  );
+  assert.equal(apexExecutionSummary({ dispatch_state: "idle", run_status: null }), null);
   assert.equal(
     apexExecutionSummary({ dispatch_state: "starting", run_status: null }),
     "Preparing the run.",
@@ -609,8 +596,14 @@ test("execution summaries distinguish run completion from acceptance", async () 
 
 test("acceptance history labels automatic and owner-submitted verifier provenance", async () => {
   const { apexAcceptanceEvaluatorLabel } = await import(apexUrl);
-  assert.equal(apexAcceptanceEvaluatorLabel("run_tool_readback"), "Automatic exact-text file readback");
-  assert.equal(apexAcceptanceEvaluatorLabel("owner_submitted_measured_evidence"), "Owner-submitted evidence");
+  assert.equal(
+    apexAcceptanceEvaluatorLabel("run_tool_readback"),
+    "Automatic exact-text file readback",
+  );
+  assert.equal(
+    apexAcceptanceEvaluatorLabel("owner_submitted_measured_evidence"),
+    "Owner-submitted evidence",
+  );
   assert.equal(apexAcceptanceEvaluatorLabel("custom_probe"), "custom_probe");
   assert.equal(apexAcceptanceEvaluatorLabel(null), "Not reported");
 });
@@ -640,8 +633,7 @@ test("invariant rows carry live:false and the reason when a site is absent", asy
           live: false,
           module: "alpha.mission.acceptance",
           symbol: "assert_acceptance_passed",
-          reason:
-            "ModuleNotFoundError: No module named 'alpha.mission.acceptance'",
+          reason: "ModuleNotFoundError: No module named 'alpha.mission.acceptance'",
         },
       ],
     },
@@ -751,10 +743,7 @@ test("a refused read rejects rather than resolving to an empty status", async ()
 });
 
 test("the four profiles are exactly the ones the contract defines", () => {
-  assert.deepEqual(
-    [...apex.APEX_PROFILES],
-    ["off", "assist", "autonomous", "apex_max"],
-  );
+  assert.deepEqual([...apex.APEX_PROFILES], ["off", "assist", "autonomous", "apex_max"]);
 });
 
 /* ── The enable picker never adopts a profile it cannot send ────────────── */
@@ -769,10 +758,7 @@ test("the four profiles are exactly the ones the contract defines", () => {
  */
 
 test("the enable rungs are the contract profiles without off", () => {
-  assert.deepEqual(
-    [...apex.ENABLE_PROFILES],
-    ["assist", "autonomous", "apex_max"],
-  );
+  assert.deepEqual([...apex.ENABLE_PROFILES], ["assist", "autonomous", "apex_max"]);
   assert.equal(apex.ENABLE_PROFILES.includes("off"), false);
 });
 
@@ -801,11 +787,7 @@ test("the toggle adopts through the helper and offers only the enable rungs", ()
   // apart exactly where the defect lived — the value sent, the value shown.
   const source = read("../../src/components/sections/ApexSection.tsx");
 
-  assert.match(
-    source,
-    /profileToAdopt\(/,
-    "the toggle must adopt through profileToAdopt",
-  );
+  assert.match(source, /profileToAdopt\(/, "the toggle must adopt through profileToAdopt");
   assert.equal(
     /APEX_PROFILES\.includes\(/.test(source),
     false,
@@ -906,11 +888,7 @@ test("a confirmed switch change re-reads the rest of the panel, not just the swi
     source.indexOf("const toggle = async"),
     source.indexOf("if (loadError)"),
   );
-  assert.match(
-    toggleBody,
-    /onChanged\?\.\(\)/,
-    "the notify lives inside toggle()",
-  );
+  assert.match(toggleBody, /onChanged\?\.\(\)/, "the notify lives inside toggle()");
   assert.ok(
     toggleBody.indexOf("onChanged?.()") < toggleBody.indexOf("} catch (exc)"),
     "a failed write must not re-read the panel as though something changed",
@@ -929,9 +907,7 @@ test("'Run one cycle' resolves its subject at click time instead of reading it o
   const source = read("../../src/components/sections/ApexSection.tsx");
 
   assert.equal(
-    /status\?\.session\?\.available\s*\?\s*status\.session\.session_id/.test(
-      source,
-    ),
+    /status\?\.session\?\.available\s*\?\s*status\.session\.session_id/.test(source),
     false,
     "the cycle target must not be read back out of a status payload taken without a session id",
   );
@@ -946,8 +922,7 @@ test("'Run one cycle' resolves its subject at click time instead of reading it o
     source.indexOf("const blockingError"),
   );
   assert.ok(
-    cycleBody.indexOf('setBusy("cycle")') <
-      cycleBody.indexOf("await resolveSessionSubject()"),
+    cycleBody.indexOf('setBusy("cycle")') < cycleBody.indexOf("await resolveSessionSubject()"),
     "busy is set before the subject read, so a slow resolve cannot double-fire the button",
   );
   assert.match(
@@ -969,8 +944,7 @@ test("'Run one cycle' resolves its subject at click time instead of reading it o
     "a scope with no session says so instead of returning silently",
   );
   assert.ok(
-    cycleBody.indexOf("setSubjectError(subject.reason)") <
-      cycleBody.indexOf("if (!subject.id)"),
+    cycleBody.indexOf("setSubjectError(subject.reason)") < cycleBody.indexOf("if (!subject.id)"),
     "the failure is recorded before either branch acts on it",
   );
   // The status re-read has to be *named*, or the session block and its policy
@@ -993,11 +967,7 @@ test("a completed cycle re-reads the session card rather than leaving the pre-cy
     source.indexOf("function SessionControlCard("),
     source.indexOf("const mountedRef = useRef(true)"),
   );
-  assert.match(
-    cardSignature,
-    /reloadKey/,
-    "the card accepts a re-read trigger",
-  );
+  assert.match(cardSignature, /reloadKey/, "the card accepts a re-read trigger");
   assert.match(
     cardSignature,
     /reloadKey\?: number/,
@@ -1040,8 +1010,7 @@ test("a completed cycle re-reads the session card rather than leaving the pre-cy
     "the cycle bumps the trigger only after its own confirmed re-read",
   );
   assert.ok(
-    cycleBody.indexOf("await runApexCycle(") <
-      cycleBody.indexOf("setReloadKey("),
+    cycleBody.indexOf("await runApexCycle(") < cycleBody.indexOf("setReloadKey("),
     "nothing bumps before the cycle has actually completed",
   );
 });
@@ -1156,11 +1125,7 @@ test("disabling posts to /apex/disable and sends NO profile", async () => {
   assert.equal(lastCall().path, "/apex/disable");
   assert.deepEqual(lastCall().body, {});
   assert.equal(mode.enabled, false);
-  assert.equal(
-    mode.profile,
-    "assist",
-    "the retained profile is reported, not the one just passed",
-  );
+  assert.equal(mode.profile, "assist", "the retained profile is reported, not the one just passed");
 });
 
 test("a second enable reports changed=false rather than a fresh success", async () => {
@@ -1195,16 +1160,11 @@ test("a degraded mode store keeps its load_error instead of reading as a clean O
   record("GET /apex/mode", {
     body: {
       ...OFF_MODE,
-      load_error:
-        "JSONDecodeError: Expecting property name enclosed in double quotes",
+      load_error: "JSONDecodeError: Expecting property name enclosed in double quotes",
     },
   });
   const mode = await apex.fetchApexMode();
-  assert.equal(
-    mode.enabled,
-    false,
-    "fail-closed: an unreadable store grants nothing",
-  );
+  assert.equal(mode.enabled, false, "fail-closed: an unreadable store grants nothing");
   assert.match(mode.load_error, /JSONDecodeError/, "and it discloses why");
 });
 
@@ -1214,11 +1174,7 @@ test("an unrecognised stored profile keeps its load_note", async () => {
   });
   const mode = await apex.fetchApexMode();
   assert.equal(mode.enabled, true);
-  assert.equal(
-    mode.profile,
-    "apex_pro_max",
-    "rendered verbatim, never snapped to a known profile",
-  );
+  assert.equal(mode.profile, "apex_pro_max", "rendered verbatim, never snapped to a known profile");
   assert.equal(mode.load_note, "unknown profile");
 });
 
@@ -1237,10 +1193,7 @@ test("a refused toggle rejects with the server's reason", async () => {
   record("POST /apex/enable", {
     reject: "HTTP 403: APEX control actions require an administrator",
   });
-  await assert.rejects(
-    () => apex.setApexMode(true, { profile: "assist" }),
-    /administrator/,
-  );
+  await assert.rejects(() => apex.setApexMode(true, { profile: "assist" }), /administrator/);
 });
 
 test("an unknown profile's 422 names the valid profiles rather than a generic failure", async () => {
@@ -1248,10 +1201,7 @@ test("an unknown profile's 422 names the valid profiles rather than a generic fa
     reject:
       "HTTP 422: unknown APEX profile 'god_mode'; expected one of ['off', 'assist', 'autonomous', 'apex_max']",
   });
-  await assert.rejects(
-    () => apex.setApexMode(true, { profile: "god_mode" }),
-    /apex_max/,
-  );
+  await assert.rejects(() => apex.setApexMode(true, { profile: "god_mode" }), /apex_max/);
 });
 
 test("a refused mode read rejects rather than resolving to a defaulted OFF switch", async () => {
@@ -1286,7 +1236,9 @@ const SESSION_RECORD = {
   thread_id: "thread-1",
   blocked_reason: "",
   cycle_count: 4,
-  contract_snapshot: { budget: { max_total_tokens: 500000, max_tool_calls: 200, max_runtime_minutes: 60 } },
+  contract_snapshot: {
+    budget: { max_total_tokens: 500000, max_tool_calls: 200, max_runtime_minutes: 60 },
+  },
   usage: {
     tool_calls: 8,
     llm_calls: 3,
@@ -1386,7 +1338,34 @@ test("session fields absent from the payload map to null, never 0", async () => 
 
 test("session history uses the bounded owner-scoped list route and maps real run fields", async () => {
   record("GET /apex/sessions?state=completed&limit=50", {
-    body: { available: true, count: 1, sessions: [{ ...SESSION_RECORD, state: "completed", run_status: "success", acceptance: { report_id: "acc-1", passed: true, all_evaluated: true, all_hold: true, evaluator: "operator", generated_at: 1700000200, criteria: [{ criterion: "tests pass", verdict: "met", evidence: "CI run 42", evaluated: true, holds: true }] } }] },
+    body: {
+      available: true,
+      count: 1,
+      sessions: [
+        {
+          ...SESSION_RECORD,
+          state: "completed",
+          run_status: "success",
+          acceptance: {
+            report_id: "acc-1",
+            passed: true,
+            all_evaluated: true,
+            all_hold: true,
+            evaluator: "operator",
+            generated_at: 1700000200,
+            criteria: [
+              {
+                criterion: "tests pass",
+                verdict: "met",
+                evidence: "CI run 42",
+                evaluated: true,
+                holds: true,
+              },
+            ],
+          },
+        },
+      ],
+    },
   });
   const result = await apex.fetchApexSessions({ limit: 50, state: "completed" });
   assert.equal(lastCall().path, "/apex/sessions?state=completed&limit=50");
@@ -1508,7 +1487,7 @@ test("approvals reads GET /apex/approvals and keeps pending separate from count"
 
 test("approval cards show the protected operation and exact-request fingerprint", () => {
   const source = read("../../src/components/sections/ApexSection.tsx");
-  assert.match(source, /Operation:\s*\{\s*" "\s*\}\s*\{row\.action\.tool_name/);
+  assert.match(source, /Operation:\s*\{(?:\s*" "\s*\}\s*)?row\.action\.tool_name/);
   assert.match(source, /Exact arguments fingerprint:/);
   assert.match(source, /Tool arguments are hidden/);
 });
@@ -1551,11 +1530,7 @@ test("a bounded approvals list keeps the whole count beside the rows it sent", a
     },
   });
   const list = await apex.fetchApexApprovals();
-  assert.equal(
-    list.count,
-    500,
-    "the backlog is the whole set, not the returned rows",
-  );
+  assert.equal(list.count, 500, "the backlog is the whole set, not the returned rows");
   assert.equal(list.returned, 200);
   assert.equal(list.truncated, true);
   assert.notEqual(list.count, list.approvals.length);
@@ -1574,11 +1549,7 @@ test("truncation is derived when the Gateway sends no flag", async () => {
 test("an unbounded approvals list is not reported as truncated", async () => {
   record("GET /apex/approvals", { body: APPROVALS_BODY });
   const list = await apex.fetchApexApprovals();
-  assert.equal(
-    list.returned,
-    null,
-    "an unbounded read reports no bound rather than guessing one",
-  );
+  assert.equal(list.returned, null, "an unbounded read reports no bound rather than guessing one");
   assert.equal(list.truncated, false);
 });
 
@@ -1611,11 +1582,7 @@ test("a verdict posts to the approval's approve route with the note", async () =
   assert.equal(lastCall().method, "POST");
   assert.deepEqual(lastCall().body, { note: "looks fine" });
   assert.equal(outcome.approval.status, "approved");
-  assert.equal(
-    outcome.resumed,
-    true,
-    "the response says the park was released",
-  );
+  assert.equal(outcome.resumed, true, "the response says the park was released");
   assert.equal(outcome.session.state, "active");
 });
 
@@ -1659,10 +1626,7 @@ test("a second verdict's 409 rejects with the server's reason", async () => {
     reject:
       "HTTP 409: approval apr-1 was already decided ('rejected'); a verdict is never overwritten",
   });
-  await assert.rejects(
-    () => apex.decideApexApproval("apr-1", "approve"),
-    /already decided/,
-  );
+  await assert.rejects(() => apex.decideApexApproval("apr-1", "approve"), /already decided/);
 });
 
 /* ── Goals — the Goal Operating System's HTTP surface ────────────────────── */
@@ -1833,17 +1797,9 @@ test("a failed mode read renders unknown, never off", () => {
   const view = apex.apexChipView(null, "gateway unreachable");
   assert.equal(view.tone, "unknown");
   assert.equal(view.state, "unknown");
-  assert.equal(
-    view.profile,
-    "",
-    "an unknown reading carries no profile to display",
-  );
+  assert.equal(view.profile, "", "an unknown reading carries no profile to display");
   assert.match(view.title, /not known/);
-  assert.match(
-    view.title,
-    /gateway unreachable/,
-    "the tooltip must carry the server's own reason",
-  );
+  assert.match(view.title, /gateway unreachable/, "the tooltip must carry the server's own reason");
 });
 
 test("an unreadable mode store is unknown even though the server reports off", () => {
@@ -1880,10 +1836,7 @@ test("off renders off with no profile, even one the record retains", () => {
 });
 
 test("on renders the profile in force, its scope, and what the control does not do", () => {
-  const view = apex.apexChipView(
-    { ...ON_MODE, profile: "autonomous", scope_key: "u1" },
-    null,
-  );
+  const view = apex.apexChipView({ ...ON_MODE, profile: "autonomous", scope_key: "u1" }, null);
   assert.equal(view.tone, "on");
   assert.equal(view.state, "ON");
   assert.equal(view.profile, "autonomous");

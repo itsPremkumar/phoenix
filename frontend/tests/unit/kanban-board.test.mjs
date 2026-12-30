@@ -120,15 +120,35 @@ test("mergeServerCards is idempotent across repeated syncs", () => {
 });
 
 test("company board mirrors retain the company owner and namespace duplicate task ids", () => {
-  const mirrored = board.mergeServerCards([], [
-    serverTask("company-a::TASK-1", { companyId: "company-a", status: "in_review", priority: "high" }),
-    serverTask("company-b::TASK-1", { companyId: "company-b", status: "blocked", priority: "critical" }),
-  ]);
+  const mirrored = board.mergeServerCards(
+    [],
+    [
+      serverTask("company-a::TASK-1", {
+        companyId: "company-a",
+        status: "in_review",
+        priority: "high",
+      }),
+      serverTask("company-b::TASK-1", {
+        companyId: "company-b",
+        status: "blocked",
+        priority: "critical",
+      }),
+    ],
+  );
 
   assert.equal(mirrored.length, 2);
-  assert.deepEqual(mirrored.map((card) => card.serverCompanyId), ["company-a", "company-b"]);
-  assert.deepEqual(mirrored.map((card) => card.status), ["review", "blocked"]);
-  assert.deepEqual(mirrored.map((card) => card.priority), ["high", "urgent"]);
+  assert.deepEqual(
+    mirrored.map((card) => card.serverCompanyId),
+    ["company-a", "company-b"],
+  );
+  assert.deepEqual(
+    mirrored.map((card) => card.status),
+    ["review", "blocked"],
+  );
+  assert.deepEqual(
+    mirrored.map((card) => card.priority),
+    ["high", "urgent"],
+  );
 });
 
 test("a mirror pairs with its server row by durable identity, not by raw spelling", () => {
@@ -211,17 +231,20 @@ test("an aggregate row that does not model the timer keeps the local one", () =>
 /* ── KAN-5: the mirror carries every field the card model has ────────────── */
 
 test("a server card is mirrored with its progress, deadline, evidence, tests, files and acceptance", () => {
-  const [card] = board.mergeServerCards([], [
-    serverTask("srv-9", {
-      source: "kanban",
-      progress: 40,
-      deadline: "2026-06-01",
-      evidence: "commit abc123",
-      tests: "42 passed",
-      files: ["a.ts", "b.ts"],
-      acceptance: "reviewed and tested",
-    }),
-  ]);
+  const [card] = board.mergeServerCards(
+    [],
+    [
+      serverTask("srv-9", {
+        source: "kanban",
+        progress: 40,
+        deadline: "2026-06-01",
+        evidence: "commit abc123",
+        tests: "42 passed",
+        files: ["a.ts", "b.ts"],
+        acceptance: "reviewed and tested",
+      }),
+    ],
+  );
 
   assert.equal(card.progress, 40);
   assert.equal(card.deadline, "2026-06-01");

@@ -7,8 +7,9 @@
 // is verified against a SECOND path (the UI render or a direct native read) so
 // no step can pass because the other one silently failed. Persistence behind
 // the writes is the SurrealDB datastore the fixture owns.
-import { expect, test } from "@playwright/test";
+
 import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
 
 function fixture() {
   const path = process.env.PHOENIX_E2E_FIXTURE_PATH;
@@ -81,7 +82,10 @@ test.describe("five systems end to end", () => {
     // The card renders on the board AND the canonical plugin store holds it.
     const card = page.getByText(title, { exact: true }).first();
     await expect(card).toBeVisible();
-    const cards = await nativeJson(page.request, "/plugins/phoenix.kanban.core/v1/cards?board_id=default");
+    const cards = await nativeJson(
+      page.request,
+      "/plugins/phoenix.kanban.core/v1/cards?board_id=default",
+    );
     const row = (cards.cards ?? []).find((entry) => entry.title === title);
     expect(row, "the card must be durably stored under the canonical plugin store").toBeTruthy();
     const cardId = row.card_id ?? row.id;
@@ -120,7 +124,9 @@ test.describe("five systems end to end", () => {
     await expect(page.getByText(renamed, { exact: true })).toHaveCount(0);
   });
 
-  test("project: create in the UI with instructions/folder/company, read, update, delete", async ({ page }) => {
+  test("project: create in the UI with instructions/folder/company, read, update, delete", async ({
+    page,
+  }) => {
     await openWorkspace(page);
     const name = `e2e project ${stamp()}`;
     await openView(page, "projects");
@@ -136,7 +142,10 @@ test.describe("five systems end to end", () => {
     if (await folder.isVisible()) {
       await folder.fill(".e2e-workspace");
     }
-    await page.getByRole("button", { name: /^Create/ }).first().click();
+    await page
+      .getByRole("button", { name: /^Create/ })
+      .first()
+      .click();
 
     const projects = await nativeJson(page.request, "/projects");
     const created = (projects.data ?? []).find((entry) => entry.name === name);
@@ -153,7 +162,13 @@ test.describe("five systems end to end", () => {
     expect(body.name).toBe(`${name} v2`);
     expect(body.folder).toBe(".e2e-workspace-2");
 
-    await nativeSend(page.request, `/projects/${encodeURIComponent(projectId)}`, "DELETE", undefined, 200);
+    await nativeSend(
+      page.request,
+      `/projects/${encodeURIComponent(projectId)}`,
+      "DELETE",
+      undefined,
+      200,
+    );
     const after = await page.request.get(
       `${fixture().api_url}/api/projects/${encodeURIComponent(projectId)}`,
     );
@@ -168,7 +183,10 @@ test.describe("five systems end to end", () => {
     const groupInput = page.getByPlaceholder("project-atlas");
     await expect(groupInput.first()).toBeVisible();
     await groupInput.first().fill(room);
-    await page.getByRole("button", { name: /^Create/ }).first().click();
+    await page
+      .getByRole("button", { name: /^Create/ })
+      .first()
+      .click();
 
     const groups = await nativeJson(page.request, "/groups");
     expect(
@@ -177,10 +195,15 @@ test.describe("five systems end to end", () => {
     ).toBe(true);
 
     // Post, edit, then delete one message through the routes the composer uses.
-    const posted = await nativeSend(page.request, `/groups/${encodeURIComponent(room)}/messages`, "POST", {
-      sender: "e2e-operator",
-      content: "first message",
-    });
+    const posted = await nativeSend(
+      page.request,
+      `/groups/${encodeURIComponent(room)}/messages`,
+      "POST",
+      {
+        sender: "e2e-operator",
+        content: "first message",
+      },
+    );
     const messageId = posted?.data?.id ?? posted?.id;
     expect(messageId, "a posted message returns its id").toBeTruthy();
     await nativeSend(
@@ -190,7 +213,9 @@ test.describe("five systems end to end", () => {
       { content: "first message (edited)" },
     );
     const readBack = await nativeJson(page.request, `/groups/${encodeURIComponent(room)}/messages`);
-    const stored = (readBack.data ?? readBack.messages ?? []).find((entry) => entry.id === messageId);
+    const stored = (readBack.data ?? readBack.messages ?? []).find(
+      (entry) => entry.id === messageId,
+    );
     expect(stored?.content ?? stored?.text).toBe("first message (edited)");
     await nativeSend(
       page.request,
@@ -217,7 +242,10 @@ test.describe("five systems end to end", () => {
     await nameInput.first().fill(name);
     await page.getByRole("button", { name: /^Create company$/ }).click();
 
-    const companies = await nativeJson(page.request, "/plugins/phoenix.company.workspace/v1/companies");
+    const companies = await nativeJson(
+      page.request,
+      "/plugins/phoenix.company.workspace/v1/companies",
+    );
     const created = (companies.companies ?? []).find((entry) => entry.name === name);
     expect(created, "the company must be provisioned and durably stored").toBeTruthy();
     const companyId = created.id;
@@ -252,17 +280,23 @@ test.describe("five systems end to end", () => {
     await openWorkspace(page);
     const name = `e2e-bot-${stamp()}`;
     const created = await nativeSend(page.request, "/bots", "POST", { name, role: "coder" }, 200);
-    expect(created.ok !== false, `the forge must accept a new bot: ${created.reason ?? ""}`).toBe(true);
+    expect(created.ok !== false, `the forge must accept a new bot: ${created.reason ?? ""}`).toBe(
+      true,
+    );
 
     const profile = await nativeJson(page.request, `/bots/${encodeURIComponent(name)}`);
     const body = profile.data ?? profile;
     expect(body.name ?? name).toBeTruthy();
 
-    await nativeSend(page.request, `/bots/${encodeURIComponent(name)}`, "PATCH", { display_name: "E2E Bot" });
+    await nativeSend(page.request, `/bots/${encodeURIComponent(name)}`, "PATCH", {
+      display_name: "E2E Bot",
+    });
     const renamed = await nativeJson(page.request, `/bots/${encodeURIComponent(name)}`);
     expect(((renamed.data ?? renamed).display_name ?? "") === "E2E Bot").toBe(true);
 
-    await nativeSend(page.request, `/bots/${encodeURIComponent(name)}/pause`, "POST", { reason: "e2e pause" });
+    await nativeSend(page.request, `/bots/${encodeURIComponent(name)}/pause`, "POST", {
+      reason: "e2e pause",
+    });
     const paused = await nativeJson(page.request, `/bots/${encodeURIComponent(name)}`);
     expect((paused.data ?? paused).state).toBe("suspended");
     await nativeSend(page.request, `/bots/${encodeURIComponent(name)}/resume`, "POST", {});
@@ -270,16 +304,29 @@ test.describe("five systems end to end", () => {
     expect((resumed.data ?? resumed).state).toBe("active");
 
     // The audit trail records every transition — the same log the detail page polls.
-    const events = await nativeJson(page.request, `/bots/events?actor=${encodeURIComponent(name)}&limit=50`);
+    const events = await nativeJson(
+      page.request,
+      `/bots/events?actor=${encodeURIComponent(name)}&limit=50`,
+    );
     expect((events.events ?? []).length).toBeGreaterThan(0);
 
-    const deleted = await nativeSend(page.request, `/bots/${encodeURIComponent(name)}`, "DELETE", undefined, 200);
+    const deleted = await nativeSend(
+      page.request,
+      `/bots/${encodeURIComponent(name)}`,
+      "DELETE",
+      undefined,
+      200,
+    );
     expect(deleted.deleted).toBe(true);
-    const after = await page.request.get(`${fixture().api_url}/api/bots/${encodeURIComponent(name)}`);
+    const after = await page.request.get(
+      `${fixture().api_url}/api/bots/${encodeURIComponent(name)}`,
+    );
     expect(after.status(), "a deleted bot must not answer reads").toBe(404);
   });
 
-  test("workspace refresh: an agent-visible write updates an open board without reload", async ({ page }) => {
+  test("workspace refresh: an agent-visible write updates an open board without reload", async ({
+    page,
+  }) => {
     await openWorkspace(page);
     const title = `e2e refresh card ${stamp()}`;
     await openView(page, "kanban");
@@ -288,7 +335,10 @@ test.describe("five systems end to end", () => {
     // The card is written by the agent path (the plugin store), then the
     // window event the chat fires after a settled tool call tells the open
     // board to re-read. Same contract, without needing the model.
-    const cards = await nativeJson(page.request, "/plugins/phoenix.kanban.core/v1/cards?board_id=default");
+    const cards = await nativeJson(
+      page.request,
+      "/plugins/phoenix.kanban.core/v1/cards?board_id=default",
+    );
     const before = new Set((cards.cards ?? []).map((entry) => entry.title));
     const posted = await nativeSend(page.request, "/plugins/phoenix.kanban.core/v1/cards", "POST", {
       title,
@@ -300,7 +350,10 @@ test.describe("five systems end to end", () => {
     await expect(page.getByText(title, { exact: true }).first()).toBeVisible({ timeout: 15000 });
     expect(before.has(title)).toBe(false);
 
-    const stored = await nativeJson(page.request, "/plugins/phoenix.kanban.core/v1/cards?board_id=default");
+    const stored = await nativeJson(
+      page.request,
+      "/plugins/phoenix.kanban.core/v1/cards?board_id=default",
+    );
     const row = (stored.cards ?? []).find((entry) => entry.title === title);
     expect(row).toBeTruthy();
     await nativeSend(

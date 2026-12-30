@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { type RefObject, useLayoutEffect, useState } from "react";
 
 /** Resolve the nearest ancestor whose vertical overflow can scroll. */
 export function useScrollParent(

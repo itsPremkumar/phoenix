@@ -12,7 +12,8 @@ import { stubModuleUrl } from "../support/transitive-import-stubs.mjs";
 
 const http = await import(stubModuleUrl("./http"));
 const envelope = await import(stubModuleUrl("./api-envelope"));
-const { ApiError, failureText, clampLimit, assertReason, REASON_MIN_LENGTH, REASON_MAX_LENGTH } = http;
+const { ApiError, failureText, clampLimit, assertReason, REASON_MIN_LENGTH, REASON_MAX_LENGTH } =
+  http;
 const { objectOr, measuredCount, optCounts, optStrList, asRecord, record } = envelope;
 
 const withStatus = (status, message) => Object.assign(new Error(message), { status });
@@ -20,8 +21,14 @@ const withStatus = (status, message) => Object.assign(new Error(message), { stat
 /* ── failureText: the default (any numeric status, non-empty message) ───── */
 
 test("failureText keeps a status-carrying refusal verbatim", () => {
-  assert.equal(failureText(new ApiError(403, "completion mutations require an administrator")), "completion mutations require an administrator");
-  assert.equal(failureText(withStatus(404, "no harness bundle 'b1' is stored")), "no harness bundle 'b1' is stored");
+  assert.equal(
+    failureText(new ApiError(403, "completion mutations require an administrator")),
+    "completion mutations require an administrator",
+  );
+  assert.equal(
+    failureText(withStatus(404, "no harness bundle 'b1' is stored")),
+    "no harness bundle 'b1' is stored",
+  );
   assert.equal(failureText(withStatus(401, "session refused")), "session refused");
   assert.equal(failureText(withStatus(0, "boom")), "boom");
 });
@@ -81,8 +88,14 @@ test("assertReason exposes the shared reason bounds", () => {
 test("assertReason default refuses only an over-long reason (harness/mods shape)", () => {
   assert.doesNotThrow(() => assertReason(""));
   assert.doesNotThrow(() => assertReason("x".repeat(2000)));
-  assert.throws(() => assertReason("x".repeat(2001)), /reason must be at most 2000 characters \(got 2001\)/);
-  assert.throws(() => assertReason("x".repeat(2001), { label: "outcome" }), /outcome must be at most 2000 characters \(got 2001\)/);
+  assert.throws(
+    () => assertReason("x".repeat(2001)),
+    /reason must be at most 2000 characters \(got 2001\)/,
+  );
+  assert.throws(
+    () => assertReason("x".repeat(2001), { label: "outcome" }),
+    /outcome must be at most 2000 characters \(got 2001\)/,
+  );
 });
 
 test("assertReason with minLength refuses empty and over-long alike (completion/side-effects shape)", () => {
@@ -151,19 +164,39 @@ test("asRecord and record return the record itself or null", () => {
 test("the consolidated clients import asRecord and keep no local copy", () => {
   const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
   const files = [
-    "memory", "project-inspector", "bot-subagent-preset",
-    "bot-capabilities", "bot-detail", "bot-routines",
+    "memory",
+    "project-inspector",
+    "bot-subagent-preset",
+    "bot-capabilities",
+    "bot-detail",
+    "bot-routines",
   ];
   for (const name of files) {
     const source = read(`../../src/lib/${name}.ts`);
     assert.match(source, /from "\.\/api-envelope"/, `${name}.ts imports api-envelope`);
-    assert.equal(/\bfunction\s+asRecord\s*\(/.test(source), false, `${name}.ts no longer defines asRecord`);
-    assert.equal(/\bconst\s+asRecord\s*=/.test(source), false, `${name}.ts no longer defines asRecord`);
+    assert.equal(
+      /\bfunction\s+asRecord\s*\(/.test(source),
+      false,
+      `${name}.ts no longer defines asRecord`,
+    );
+    assert.equal(
+      /\bconst\s+asRecord\s*=/.test(source),
+      false,
+      `${name}.ts no longer defines asRecord`,
+    );
     assert.equal(/\bconst\s+asRow\b/.test(source), false, `${name}.ts no longer defines asRow`);
-    assert.equal(/\bfunction\s+record\s*\(/.test(source), false, `${name}.ts no longer defines record`);
+    assert.equal(
+      /\bfunction\s+record\s*\(/.test(source),
+      false,
+      `${name}.ts no longer defines record`,
+    );
   }
   const detail = read("../../src/lib/project-detail.ts");
-  assert.match(detail, /from "\.\/project-inspector"/, "project-detail delegates wire decoding to project-inspector");
+  assert.match(
+    detail,
+    /from "\.\/project-inspector"/,
+    "project-detail delegates wire decoding to project-inspector",
+  );
   assert.doesNotMatch(detail, /\bfunction\s+asRecord\s*\(|\bconst\s+asRecord\s*=/);
 });
 
@@ -179,25 +212,53 @@ test("the slice-2 clients import the canonical scalar readers and keep no exact 
   // and memory's trimmed-text readers reject whitespace-only strings.
   const expectations = [
     ["bot-capabilities", ["optNum"], [/\bconst\s+asNumber\b/]],
-    ["bot-detail", ["optNum", "optStr", "optBool"], [/\bconst\s+asString\b/, /\bconst\s+asNumber\b/, /\bconst\s+asBool\b/]],
-    ["bot-routines", ["optNum", "optStr", "optBool"], [/\bconst\s+asString\b/, /\bconst\s+asNumber\b/, /\bconst\s+asBool\b/]],
+    [
+      "bot-detail",
+      ["optNum", "optStr", "optBool"],
+      [/\bconst\s+asString\b/, /\bconst\s+asNumber\b/, /\bconst\s+asBool\b/],
+    ],
+    [
+      "bot-routines",
+      ["optNum", "optStr", "optBool"],
+      [/\bconst\s+asString\b/, /\bconst\s+asNumber\b/, /\bconst\s+asBool\b/],
+    ],
     ["bot-working-status", ["optNum", "optBool"], [/\bconst\s+asBool\b/, /\bconst\s+asCount\b/]],
     ["group-activity", ["optNum"], [/\bfunction\s+asNumber\s*\(/]],
     ["teamops", ["optNum"], [/\bconst\s+asNumber\b/, /\bconst\s+numberOrNull\b/]],
-    ["memory", ["optNum", "optBool"], [/\bfunction\s+asBool\s*\(/, /\bfunction\s+asFiniteNumber\s*\(/, /\bfunction\s+asNullableNumber\s*\(/]],
+    [
+      "memory",
+      ["optNum", "optBool"],
+      [
+        /\bfunction\s+asBool\s*\(/,
+        /\bfunction\s+asFiniteNumber\s*\(/,
+        /\bfunction\s+asNullableNumber\s*\(/,
+      ],
+    ],
   ];
   for (const [name, imports, forbidden] of expectations) {
     const source = read(`../../src/lib/${name}.ts`);
     const envelopeImport = source.match(/import\s*\{([^}]*)\}\s*from\s*"\.\/api-envelope"/);
     assert.ok(envelopeImport, `${name}.ts imports api-envelope`);
     for (const imported of imports) {
-      assert.match(envelopeImport[1], new RegExp(`\\b${imported}\\b`), `${name}.ts imports canonical ${imported}`);
+      assert.match(
+        envelopeImport[1],
+        new RegExp(`\\b${imported}\\b`),
+        `${name}.ts imports canonical ${imported}`,
+      );
     }
     for (const pattern of forbidden) {
       assert.equal(pattern.test(source), false, `${name}.ts no longer defines ${pattern.source}`);
     }
   }
   // The divergent empty-string readers stay local by design (see above).
-  assert.match(read("../../src/lib/bot-capabilities.ts"), /\bconst\s+asString\b/, "bot-capabilities keeps its empty-string-rejecting asString");
-  assert.match(read("../../src/lib/bot-working-status.ts"), /\bconst\s+asString\b/, "bot-working-status keeps its empty-string-rejecting asString");
+  assert.match(
+    read("../../src/lib/bot-capabilities.ts"),
+    /\bconst\s+asString\b/,
+    "bot-capabilities keeps its empty-string-rejecting asString",
+  );
+  assert.match(
+    read("../../src/lib/bot-working-status.ts"),
+    /\bconst\s+asString\b/,
+    "bot-working-status keeps its empty-string-rejecting asString",
+  );
 });

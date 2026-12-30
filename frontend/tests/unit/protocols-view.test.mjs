@@ -42,10 +42,7 @@ test("a failed card registration does not replace the registry list", () => {
   assert.match(registerBody, /setRegisterError\(errMsg\(e\)\)/);
   // The registry read's `error` belongs to the read, not to this write.
   assert.doesNotMatch(registerBody, /setError\(/);
-  assert.match(
-    section,
-    /<ErrorBox message=\{`Registration failed: \$\{registerError\}`\}/,
-  );
+  assert.match(section, /<ErrorBox\s+message=\{`Registration failed: \$\{registerError\}`\}/);
 });
 
 test("the task id field debounces both task-scoped reads and drops stale pairs", () => {

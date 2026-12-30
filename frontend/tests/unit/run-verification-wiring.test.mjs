@@ -84,8 +84,6 @@ test("the module states that nothing declared a verification rather than that al
   // Scoped to CODE, not prose: the module's own rules table quotes
   // "all checks passed" as the wrong rendering, so a whole-file search matches
   // the documentation of the rule instead of a violation of it.
-  const code = view
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/(^|\n)\s*\/\/[^\n]*/g, "$1");
+  const code = view.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|\n)\s*\/\/[^\n]*/g, "$1");
   assert.doesNotMatch(code, /all checks passed/, "the phrase may appear only in the docs");
 });

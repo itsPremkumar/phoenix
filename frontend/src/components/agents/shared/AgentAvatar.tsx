@@ -40,7 +40,10 @@ function accentFor(name: string): string {
  * letters, and an empty name to "?" so the tile is never blank.
  */
 function initialsFor(name: string): string {
-  const words = name.trim().split(/[\s_-]+/).filter(Boolean);
+  const words = name
+    .trim()
+    .split(/[\s_-]+/)
+    .filter(Boolean);
   const first = words[0];
   const second = words[1];
   if (first && second) return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();

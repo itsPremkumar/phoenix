@@ -15,7 +15,7 @@
 // direction rule, and the test transpiles this file with a `require` that
 // refuses anything else.
 
-import { isInboundToUser, type DirectedMessage } from "@/lib/messages-view";
+import { type DirectedMessage, isInboundToUser } from "@/lib/messages-view";
 
 /** The conversation shapes the workspace selects. */
 type HeaderConversationKind = "group" | "dm";
@@ -75,10 +75,7 @@ export interface RoomHeaderContract {
  * the absence of an answer - so such a thread falls through to `a2u`/`direct`
  * rather than telling you to observe a room you may be in.
  */
-export function directFlow(
-  messages: readonly DirectedMessage[],
-  me: string,
-): DirectFlow {
+export function directFlow(messages: readonly DirectedMessage[], me: string): DirectFlow {
   if (!me) return "direct";
   const provesAgentOnly =
     messages.length > 0 &&
@@ -95,10 +92,7 @@ export function directFlow(
 }
 
 /** The named agents a direct thread involves, in first-appearance order. */
-function directParticipants(
-  messages: readonly DirectedMessage[],
-  me: string,
-): string[] {
+function directParticipants(messages: readonly DirectedMessage[], me: string): string[] {
   const names: string[] = [];
   const add = (name: string | null | undefined) => {
     if (!name || name === me || name === "?" || name === "all") return;

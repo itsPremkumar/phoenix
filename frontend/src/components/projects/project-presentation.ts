@@ -44,7 +44,8 @@ export function initials(name: string): string {
  */
 export function projectStatusDotClass(status: string): string {
   const value = status.trim().toLowerCase();
-  if (value === "active" || value === "running" || value === "online") return "bg-agent-status-online";
+  if (value === "active" || value === "running" || value === "online")
+    return "bg-agent-status-online";
   if (value === "paused") return "bg-agent-status-paused";
   if (value === "archived" || value === "offline") return "bg-agent-status-offline";
   if (value === "error" || value === "failed") return "bg-agent-status-error";

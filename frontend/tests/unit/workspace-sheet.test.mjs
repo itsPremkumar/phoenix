@@ -63,9 +63,7 @@ const messages = [
         status: "completed",
       },
     ],
-    artifacts: [
-      { id: "a1", name: "report.md", type: "document", content: "# R" },
-    ],
+    artifacts: [{ id: "a1", name: "report.md", type: "document", content: "# R" }],
   },
   { id: "m3", role: "user", content: "Thanks", createdAt: null },
 ];
@@ -163,31 +161,25 @@ test("a call with no tab is never counted in the badge", () => {
 });
 
 test("every bucket the badge counts has a tab to render it in", () => {
-  const source = readFileSync(
-    new URL("../../src/lib/workspace-sheet.ts", import.meta.url),
-    "utf8",
-  );
+  const source = readFileSync(new URL("../../src/lib/workspace-sheet.ts", import.meta.url), "utf8");
   const iface = source.match(/export interface WorkspaceContent \{([\s\S]*?)\n\}/)[1];
   const buckets = [...iface.matchAll(/^\s*(\w+):/gm)]
     .map((m) => m[1])
     .filter((key) => key !== "total");
 
-  const rowKeys = [
-    ...source.match(/const ROW_KEYS = \[([^\]]+)\]/)[1].matchAll(/"(\w+)"/g),
-  ].map((m) => m[1]);
+  const rowKeys = [...source.match(/const ROW_KEYS = \[([^\]]+)\]/)[1].matchAll(/"(\w+)"/g)].map(
+    (m) => m[1],
+  );
 
   const view = readFileSync(
     new URL("../../src/components/WorkspaceSheet.tsx", import.meta.url),
     "utf8",
   );
-  const counted = [...view.matchAll(/case "(\w+)":\s*\n\s*return content\.(\w+)\.length;/g)]
-    .map((m) => m[2]);
-
-  assert.equal(
-    counted.length,
-    4,
-    "every WorkspaceTab case must name the bucket it counts",
+  const counted = [...view.matchAll(/case "(\w+)":\s*\n\s*return content\.(\w+)\.length;/g)].map(
+    (m) => m[2],
   );
+
+  assert.equal(counted.length, 4, "every WorkspaceTab case must name the bucket it counts");
   assert.deepEqual(
     [...buckets].sort(),
     [...counted].sort(),

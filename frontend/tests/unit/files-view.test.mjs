@@ -98,17 +98,18 @@ test("the empty and unselected states keep their exact sentences", () => {
   assert.match(section, /title="No conversation selected"/);
   assert.match(section, /uploads belong to a conversation\./);
   assert.match(section, /title="No files yet"/);
-  assert.match(
-    section,
-    /Supported: PDF, Word, Excel, PowerPoint, text and more\./,
-  );
+  assert.match(section, /Supported: PDF, Word, Excel, PowerPoint, text and more\./);
   assert.match(section, /file\(s\) uploaded\. The agent can now read them\./);
 });
 
 test("no raw palette class, no suppressed check and no non-null assertion", () => {
   const code = stripComments(section);
   assert.doesNotMatch(code, RAW_PALETTE, "raw palette class");
-  assert.doesNotMatch(code, /@ts-ignore|@ts-expect-error|eslint-disable|\bas any\b/, "suppressed check");
+  assert.doesNotMatch(
+    code,
+    /@ts-ignore|@ts-expect-error|eslint-disable|\bas any\b/,
+    "suppressed check",
+  );
   assert.doesNotMatch(code, NON_NULL_ASSERTION, "non-null assertion");
   assert.doesNotMatch(code, /window\.confirm/, "window.confirm");
 });

@@ -8,18 +8,19 @@
  * decision is `inspectorSurfaceVisible` in `ChatInspector`, and this hook only
  * supplies its inputs and the transitions that change them.
  */
-import { useEffect, useMemo, useState } from "react";
+
 import type { Dispatch, SetStateAction } from "react";
-import type { ChatMessage } from "@/types/chat";
-import { collectWorkspaceContent, type WorkspaceContent } from "@/lib/workspace-sheet";
-import { inspectorTabFromSearch, writeInspectorTabToUrl } from "@/components/chat/inspector-url";
+import { useEffect, useMemo, useState } from "react";
 import {
+  CHAT_INSPECTOR_TABS,
+  type ChatInspectorTab,
   inspectorSurfaceVisible,
   matchesWideInspectorLayout,
   useWideInspectorLayout,
-  CHAT_INSPECTOR_TABS,
-  type ChatInspectorTab,
 } from "@/components/chat/ChatInspector";
+import { inspectorTabFromSearch, writeInspectorTabToUrl } from "@/components/chat/inspector-url";
+import { collectWorkspaceContent, type WorkspaceContent } from "@/lib/workspace-sheet";
+import type { ChatMessage } from "@/types/chat";
 
 export interface InspectorWiringOptions {
   /** The visible transcript: the workspace sheet's content is derived from it. */
@@ -52,9 +53,7 @@ export interface InspectorWiring {
   closeWorkspace: () => void;
 }
 
-export function useInspectorWiring({
-  messages,
-}: InspectorWiringOptions): InspectorWiring {
+export function useInspectorWiring({ messages }: InspectorWiringOptions): InspectorWiring {
   // Agent workspace sheet: open state plus whether the operator
   // deliberately closed it (which disables auto-open for this thread).
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
@@ -72,14 +71,10 @@ export function useInspectorWiring({
   // the tab is part of the address (`?inspector=files`), so a reload or a
   // shared link lands on the same panel, and an unknown value resolves to the
   // default instead of selecting a retired panel.
-  const [activeContextTab, setActiveContextTab] =
-    useState<ChatInspectorTab>(() => {
-      if (typeof window === "undefined") return "conversation";
-      return (
-        inspectorTabFromSearch(window.location.search, CHAT_INSPECTOR_TABS) ??
-        "conversation"
-      );
-    });
+  const [activeContextTab, setActiveContextTab] = useState<ChatInspectorTab>(() => {
+    if (typeof window === "undefined") return "conversation";
+    return inspectorTabFromSearch(window.location.search, CHAT_INSPECTOR_TABS) ?? "conversation";
+  });
   const inspectorVisible = inspectorSurfaceVisible({
     inspectorOpen,
     workspaceRequested: workspaceOpen,
@@ -133,14 +128,10 @@ export function useInspectorWiring({
     setWorkspaceDismissed(true);
     setWorkspaceAutoOpened(false);
   };
-  const workspaceContent = useMemo(
-    () => collectWorkspaceContent(messages),
-    [messages],
-  );
+  const workspaceContent = useMemo(() => collectWorkspaceContent(messages), [messages]);
   // The count the content effect left waiting behind the toggle when it could
   // not open the sheet. Null means nothing is waiting.
-  const inspectorBadge =
-    workspaceOpen && !inspectorVisible ? workspaceContent.total : null;
+  const inspectorBadge = workspaceOpen && !inspectorVisible ? workspaceContent.total : null;
   // A first turn that produces files/commands/pages/artifacts opens
   // the sheet on its own — the product of the session deserves to be
   // seen. An explicit close wins permanently for the thread, and a

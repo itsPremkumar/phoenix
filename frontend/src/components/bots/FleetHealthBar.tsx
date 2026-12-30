@@ -1,7 +1,7 @@
 "use client";
 
+import { Bot, CheckCircle2, ListChecks, PauseCircle, Star } from "lucide-react";
 import type { FleetHealth } from "@/types/bots";
-import { Bot, CheckCircle2, PauseCircle, Star, ListChecks } from "lucide-react";
 import { StatTile } from "./StatTile";
 
 /**

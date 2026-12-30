@@ -200,7 +200,9 @@ export interface EnterpriseTelemetry {
 export async function fetchEnterpriseHierarchy(): Promise<EnterpriseHierarchyChart> {
   // The Gateway wraps this read in { data: ... } while the other enterprise
   // reads arrive unwrapped; accept both so the wrapper cannot blank the tab.
-  const raw = await req<EnterpriseHierarchyChart & { data?: EnterpriseHierarchyChart }>("/enterprise/hierarchy");
+  const raw = await req<EnterpriseHierarchyChart & { data?: EnterpriseHierarchyChart }>(
+    "/enterprise/hierarchy",
+  );
   return raw?.data ?? raw ?? {};
 }
 
@@ -223,9 +225,6 @@ export async function createEnterpriseRFC(payload: {
   });
 }
 
-
-
-
 export async function fetchEnterpriseTreasury(): Promise<TreasuryTelemetry> {
   return req<TreasuryTelemetry>("/enterprise/treasury");
 }
@@ -238,37 +237,67 @@ export async function resetTreasuryCircuitBreaker(deptId: string): Promise<Treas
   });
 }
 
-export async function fetchMissionPipeline(): Promise<{ epics: Array<{ epic_id: string; title: string; target_department: string; status: string }>; sprints: DAGSprint[] }> {
-  return req<{ epics: Array<{ epic_id: string; title: string; target_department: string; status: string }>; sprints: DAGSprint[] }>("/enterprise/missions/pipeline");
+export async function fetchMissionPipeline(): Promise<{
+  epics: Array<{ epic_id: string; title: string; target_department: string; status: string }>;
+  sprints: DAGSprint[];
+}> {
+  return req<{
+    epics: Array<{ epic_id: string; title: string; target_department: string; status: string }>;
+    sprints: DAGSprint[];
+  }>("/enterprise/missions/pipeline");
 }
 
-export async function stepSprintDAG(sprintId: string): Promise<{ status: string; progress_percent: number; advanced_tasks: string[] }> {
-  return req<{ status: string; progress_percent: number; advanced_tasks: string[] }>(`/enterprise/sprints/${sprintId}/step`, {
-    method: "POST",
-  });
+export async function stepSprintDAG(
+  sprintId: string,
+): Promise<{ status: string; progress_percent: number; advanced_tasks: string[] }> {
+  return req<{ status: string; progress_percent: number; advanced_tasks: string[] }>(
+    `/enterprise/sprints/${sprintId}/step`,
+    {
+      method: "POST",
+    },
+  );
 }
 
 export async function fetchCouncilReleases(): Promise<ReleaseCandidate[]> {
   return req<ReleaseCandidate[]>("/enterprise/council/releases");
 }
 
-export async function runHoldoutBenchmark(releaseId: string): Promise<{ holdout_benchmark_score: number; holdout_passed: boolean }> {
-  return req<{ holdout_benchmark_score: number; holdout_passed: boolean }>(`/enterprise/council/releases/${releaseId}/benchmark`, {
-    method: "POST",
-  });
+export async function runHoldoutBenchmark(
+  releaseId: string,
+): Promise<{ holdout_benchmark_score: number; holdout_passed: boolean }> {
+  return req<{ holdout_benchmark_score: number; holdout_passed: boolean }>(
+    `/enterprise/council/releases/${releaseId}/benchmark`,
+    {
+      method: "POST",
+    },
+  );
 }
 
-export async function signCouncilRelease(releaseId: string, role: string, botName: string): Promise<{ signature: CryptographicSignature; release_status: string }> {
-  return req<{ signature: CryptographicSignature; release_status: string }>(`/enterprise/council/releases/${releaseId}/sign`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ role, bot_name: botName }),
-  });
+export async function signCouncilRelease(
+  releaseId: string,
+  role: string,
+  botName: string,
+): Promise<{ signature: CryptographicSignature; release_status: string }> {
+  return req<{ signature: CryptographicSignature; release_status: string }>(
+    `/enterprise/council/releases/${releaseId}/sign`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role, bot_name: botName }),
+    },
+  );
 }
 
-
-export async function triggerEnterpriseHeartbeat(): Promise<{ cycle: number; system_latency_p95_ms: number | null; telemetry: EnterpriseTelemetry }> {
-  return req<{ cycle: number; system_latency_p95_ms: number | null; telemetry: EnterpriseTelemetry }>("/enterprise/heartbeat", {
+export async function triggerEnterpriseHeartbeat(): Promise<{
+  cycle: number;
+  system_latency_p95_ms: number | null;
+  telemetry: EnterpriseTelemetry;
+}> {
+  return req<{
+    cycle: number;
+    system_latency_p95_ms: number | null;
+    telemetry: EnterpriseTelemetry;
+  }>("/enterprise/heartbeat", {
     method: "POST",
   });
 }

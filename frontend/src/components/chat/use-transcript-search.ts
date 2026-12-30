@@ -11,11 +11,8 @@
  * follows scrolling; this module owns only the search half.
  */
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import {
-  findTranscriptMatches,
-  toSearchable,
-} from "@/lib/transcript-search";
 import type { TranscriptMatch } from "@/lib/transcript-search";
+import { findTranscriptMatches, toSearchable } from "@/lib/transcript-search";
 import type { ChatMessage } from "@/types/chat";
 
 export interface TranscriptSearch {
@@ -48,21 +45,14 @@ export function useTranscriptSearch(messages: ChatMessage[]): TranscriptSearch {
   // A new prompt clears the bar: hits belong to the transcript
   // that produced them, not to whatever arrives next.
   const matches = useMemo(
-    () =>
-      open
-        ? findTranscriptMatches(messages.map(toSearchable), deferredQuery)
-        : [],
+    () => (open ? findTranscriptMatches(messages.map(toSearchable), deferredQuery) : []),
     [messages, open, deferredQuery],
   );
   const current =
     matches.length > 0
-      ? (matches[
-          ((index % matches.length) + matches.length) % matches.length
-        ] ?? null)
+      ? (matches[((index % matches.length) + matches.length) % matches.length] ?? null)
       : null;
-  const currentIndex = current
-    ? matches.findIndex((m) => m.messageId === current.messageId)
-    : -1;
+  const currentIndex = current ? matches.findIndex((m) => m.messageId === current.messageId) : -1;
 
   /** Step the current hit and scroll it into view. */
   const stepSearch = (direction: 1 | -1) => {
@@ -104,9 +94,7 @@ export function useTranscriptSearch(messages: ChatMessage[]): TranscriptSearch {
       const target = e.target as HTMLElement | null;
       const typing =
         target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable);
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
       if (typing) return;
       e.preventDefault();
       setOpen(true);

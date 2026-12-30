@@ -85,21 +85,13 @@ test("normalizeEffort maps every 'no explicit request' spelling to null, not to 
     "provider",
     "inherit",
   ]) {
-    assert.equal(
-      normalizeEffort(input),
-      null,
-      `${String(input)} should be null`,
-    );
+    assert.equal(normalizeEffort(input), null, `${String(input)} should be null`);
   }
 });
 
 test("normalizeEffort refuses a value that names no rung", () => {
   for (const input of ["bogus", "gpt-5", "veryhigh", 42, true, {}, []]) {
-    assert.equal(
-      normalizeEffort(input),
-      null,
-      `${String(input)} should be unrecognized`,
-    );
+    assert.equal(normalizeEffort(input), null, `${String(input)} should be unrecognized`);
   }
 });
 
@@ -113,24 +105,26 @@ test("normalizeEffort never treats a boolean as a rung", () => {
 // --- a model's declared ladder ------------------------------------------------
 
 test("a declared ladder is ordered by the canonical ladder, not by the server's order", () => {
-  assert.deepEqual(
-    modelEffortLadder({ reasoning_efforts: ["max", "low", "high"] }),
-    ["low", "high", "max"],
-  );
+  assert.deepEqual(modelEffortLadder({ reasoning_efforts: ["max", "low", "high"] }), [
+    "low",
+    "high",
+    "max",
+  ]);
 });
 
 test("a declared ladder drops unknown rungs and duplicates", () => {
-  assert.deepEqual(
-    modelEffortLadder({ reasoning_efforts: ["low", "low", "nope", "HIGH"] }),
-    ["low", "high"],
-  );
+  assert.deepEqual(modelEffortLadder({ reasoning_efforts: ["low", "low", "nope", "HIGH"] }), [
+    "low",
+    "high",
+  ]);
 });
 
 test("an alias inside a declared ladder is rewritten, not discarded", () => {
-  assert.deepEqual(
-    modelEffortLadder({ reasoning_efforts: ["off", "x-high", "high"] }),
-    ["none", "high", "xhigh"],
-  );
+  assert.deepEqual(modelEffortLadder({ reasoning_efforts: ["off", "x-high", "high"] }), [
+    "none",
+    "high",
+    "xhigh",
+  ]);
 });
 
 test("a model that declares nothing is not a model that declares zero levels", () => {
@@ -148,19 +142,14 @@ test("a model that declares nothing is not a model that declares zero levels", (
 });
 
 test("one declared rung is still a ladder the picker can use", () => {
-  assert.deepEqual(modelEffortLadder({ reasoning_efforts: ["high"] }), [
-    "high",
-  ]);
+  assert.deepEqual(modelEffortLadder({ reasoning_efforts: ["high"] }), ["high"]);
   assert.equal(modelSupportsEffort({ reasoning_efforts: ["high"] }), true);
 });
 
 // --- clamping matches the server ---------------------------------------------
 
 test("clamp picks the strongest declared rung at or below the request", () => {
-  assert.equal(
-    clampEffort("high", ["low", "medium", "high", "xhigh", "max"]),
-    "high",
-  );
+  assert.equal(clampEffort("high", ["low", "medium", "high", "xhigh", "max"]), "high");
   assert.equal(
     clampEffort("xhigh", ["low", "medium", "high"]),
     "high",
@@ -181,17 +170,12 @@ test("clamp never returns more effort than requested, except to reach the declar
   for (const request of FALLBACK_LADDER) {
     const clamped = clampEffort(request, ladder);
     if (!clamped) continue;
-    const belowFloor =
-      FALLBACK_LADDER.indexOf(request) < FALLBACK_LADDER.indexOf(ladder[0]);
+    const belowFloor = FALLBACK_LADDER.indexOf(request) < FALLBACK_LADDER.indexOf(ladder[0]);
     if (belowFloor) {
       // Deliberate: a request under the floor is raised to it, because the
       // alternative is a provider 400 rather than a cheaper answer. The picker
       // discloses this raise in the open menu rather than applying it silently.
-      assert.equal(
-        clamped,
-        ladder[0],
-        `${request} should be raised to the floor`,
-      );
+      assert.equal(clamped, ladder[0], `${request} should be raised to the floor`);
       continue;
     }
     assert.ok(
@@ -222,10 +206,7 @@ test("a selection the new model does not serve falls back to Default, not to a s
 
 test("Default survives every model, including one with no ladder", () => {
   for (const model of [OPENAI, GPT51, NO_LADDER, UNDECLARED, null]) {
-    assert.equal(
-      reconcileEffortForModel(DEFAULT_EFFORT, model),
-      DEFAULT_EFFORT,
-    );
+    assert.equal(reconcileEffortForModel(DEFAULT_EFFORT, model), DEFAULT_EFFORT);
   }
 });
 
@@ -274,24 +255,14 @@ test("a model with no ladder offers only Default, so the menu is never a dead co
 test("the model default is labelled on its rung and named in the Default hint", () => {
   const options = effortOptions(OPENAI);
   assert.equal(options.find((o) => o.value === "high").isModelDefault, true);
-  assert.match(
-    options[0].hint,
-    /High/,
-    "the Default hint must disclose the entry's own rung",
-  );
+  assert.match(options[0].hint, /High/, "the Default hint must disclose the entry's own rung");
   // A model that pins no rung must not claim one does.
-  assert.doesNotMatch(
-    effortOptions({ reasoning_efforts: ["low"] })[0].hint,
-    /entry runs/,
-  );
+  assert.doesNotMatch(effortOptions({ reasoning_efforts: ["low"] })[0].hint, /entry runs/);
 });
 
 test("every rung carries a trade-off hint, and Default is not left blank", () => {
   for (const option of effortOptions(OPENAI)) {
-    assert.ok(
-      option.hint && option.hint.length > 10,
-      `${option.value} needs a hint`,
-    );
+    assert.ok(option.hint && option.hint.length > 10, `${option.value} needs a hint`);
   }
 });
 
@@ -299,10 +270,7 @@ test("the option list honours server-supplied labels", () => {
   const options = effortOptions(OPENAI, FALLBACK_LADDER, {
     xhigh: "Extra High (server)",
   });
-  assert.equal(
-    options.find((o) => o.value === "xhigh").label,
-    "Extra High (server)",
-  );
+  assert.equal(options.find((o) => o.value === "xhigh").label, "Extra High (server)");
   // An unlabelled rung still renders something readable rather than blank.
   assert.equal(options.find((o) => o.value === "max").label, "max");
 });
@@ -319,44 +287,24 @@ test("the trigger label is the selected rung, or Default", () => {
 // --- why the control is unavailable ------------------------------------------
 
 test("a model with rungs is available, with no reason to state", () => {
-  assert.equal(
-    effortUnavailableReason(OPENAI, [OPENAI, NO_LADDER], "openai"),
-    null,
-  );
+  assert.equal(effortUnavailableReason(OPENAI, [OPENAI, NO_LADDER], "openai"), null);
 });
 
 test("unavailability states a reason instead of rendering a dead control", () => {
-  const reason = effortUnavailableReason(
-    NO_LADDER,
-    [OPENAI, NO_LADDER],
-    "plain",
-  );
-  assert.ok(
-    reason && /declares no reasoning-effort levels/.test(reason),
-    String(reason),
-  );
+  const reason = effortUnavailableReason(NO_LADDER, [OPENAI, NO_LADDER], "plain");
+  assert.ok(reason && /declares no reasoning-effort levels/.test(reason), String(reason));
 });
 
 test("with auto-routing selected, the reason points at the model rather than at a missing model", () => {
   const withRungs = effortUnavailableReason(null, [OPENAI], "default");
   assert.ok(withRungs && /Pick a model/.test(withRungs), String(withRungs));
   const noneAtAll = effortUnavailableReason(null, [NO_LADDER], "default");
-  assert.ok(
-    noneAtAll && /No configured model/.test(noneAtAll),
-    String(noneAtAll),
-  );
+  assert.ok(noneAtAll && /No configured model/.test(noneAtAll), String(noneAtAll));
 });
 
 test("an unresolvable model id is reported as fixed, never as a load failure", () => {
-  const reason = effortUnavailableReason(
-    undefined,
-    [OPENAI],
-    "model-that-vanished",
-  );
-  assert.ok(
-    reason && /declares no reasoning-effort levels/.test(reason),
-    String(reason),
-  );
+  const reason = effortUnavailableReason(undefined, [OPENAI], "model-that-vanished");
+  assert.ok(reason && /declares no reasoning-effort levels/.test(reason), String(reason));
 });
 
 // --- source pins: the control is actually wired to the request ---------------
@@ -414,10 +362,7 @@ test("a model switch re-resolves the effort instead of carrying a dead rung acro
 test("a stored effort is only restored when the serving model declares that rung", () => {
   assert.match(chatView, /reconcileEffortForModel\(savedEffort,/);
   // A rung that no longer applies must be cleared in SurrealDB preferences.
-  assert.match(
-    chatView,
-    /reasoning_effort:\s*null/,
-  );
+  assert.match(chatView, /reasoning_effort:\s*null/);
 });
 
 test("the picker offers no rung the model did not declare", () => {

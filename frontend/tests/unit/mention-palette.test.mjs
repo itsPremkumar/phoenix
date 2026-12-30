@@ -70,7 +70,10 @@ test("a refused @everyone with real targets keeps its row and adds no empty stat
   // Over the fan-out ceiling is a refusal too, but the roster is not empty;
   // claiming "No agents available" there would be false.
   const sections = mentionSections([everyone(["ada", "grace"])]);
-  assert.equal(sections.some((section) => section.id === "empty"), false);
+  assert.equal(
+    sections.some((section) => section.id === "empty"),
+    false,
+  );
   assert.equal(sections.flatMap((section) => section.rows).length, 1);
 });
 
@@ -81,7 +84,10 @@ test("ordinary rows are grouped in tag, mode, broad order with flat indices", ()
     everyone(["ada"]),
   ];
   const sections = mentionSections(rows);
-  assert.deepEqual(sections.map((section) => section.id), ["tag", "mode", "broad"]);
+  assert.deepEqual(
+    sections.map((section) => section.id),
+    ["tag", "mode", "broad"],
+  );
   assert.deepEqual(
     sections.flatMap((section) => section.rows.map(({ index }) => index)),
     [0, 1, 2],

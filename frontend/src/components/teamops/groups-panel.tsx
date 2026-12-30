@@ -1,13 +1,13 @@
 "use client";
 
+import { MessagesSquare, Play, Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
-import { createGroup, groupMessages, startGroupRun, type GroupRoom } from "@/lib/teamops";
-import { Badge, Btn, EmptyState, ErrorBox, Field, SkeletonList, inputCls } from "@/components/ui";
-import { OpsCard, rowStamp, textOf, type ReadErrorMap } from "@/components/teamops/shared";
 import { MentionComposer } from "@/components/groups/MentionComposer";
+import { OpsCard, type ReadErrorMap, rowStamp, textOf } from "@/components/teamops/shared";
+import { Badge, Btn, EmptyState, ErrorBox, Field, inputCls, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import { createGroup, type GroupRoom, groupMessages, startGroupRun } from "@/lib/teamops";
 import type { TimeInput } from "@/lib/time";
-import { Plus, Play, RefreshCw, MessagesSquare } from "lucide-react";
 
 /** The Group chats subtab: room creation, room messages and autonomous runs. */
 export function GroupsPanel(props: {
@@ -30,7 +30,9 @@ export function GroupsPanel(props: {
    * a failed read into `[]`, so a 404/500 rendered "No messages yet — say hello
    * below" and this catch could never fire.
    */
-  const [groupMsgs, setGroupMsgs] = useState<Record<string, Array<Record<string, unknown>> | null>>({});
+  const [groupMsgs, setGroupMsgs] = useState<Record<string, Array<Record<string, unknown>> | null>>(
+    {},
+  );
   const [groupMsgError, setGroupMsgError] = useState<Record<string, string | null>>({});
   /** Room whose autonomous run is in flight; blocks a duplicate start. */
   const [runningGroup, setRunningGroup] = useState<string | null>(null);
@@ -79,38 +81,91 @@ export function GroupsPanel(props: {
   };
 
   return (
-        <div role="tabpanel" aria-label="Group chats" className="space-y-3 focus-visible:outline-none">
-          <div className="rounded-2xl border border-border/60 bg-card p-4">
-            <Field label="New group room" hint="Comma-separated member bot names, e.g. researcher, reviewer.">
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="Room name…" className={inputCls} aria-label="Group room name" />
-                <input value={groupMembers} onChange={(e) => setGroupMembers(e.target.value)} placeholder="researcher, reviewer" className={inputCls} aria-label="Group members" />
-                <Btn onClick={() => { if (groupName.trim()) void act(() => createGroup(groupName.trim(), groupMembers.split(",").map((m) => m.trim()).filter(Boolean)).then(() => { setGroupName(""); setGroupMembers(""); }), "Room created."); }} disabled={!groupName.trim()}>
-                  <Plus className="size-3.5" /> Create
-                </Btn>
-              </div>
-            </Field>
+    <div role="tabpanel" aria-label="Group chats" className="space-y-3 focus-visible:outline-none">
+      <div className="rounded-2xl border border-border/60 bg-card p-4">
+        <Field
+          label="New group room"
+          hint="Comma-separated member bot names, e.g. researcher, reviewer."
+        >
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              value={groupName}
+              onChange={(e) => setGroupName(e.target.value)}
+              placeholder="Room name…"
+              className={inputCls}
+              aria-label="Group room name"
+            />
+            <input
+              value={groupMembers}
+              onChange={(e) => setGroupMembers(e.target.value)}
+              placeholder="researcher, reviewer"
+              className={inputCls}
+              aria-label="Group members"
+            />
+            <Btn
+              onClick={() => {
+                if (groupName.trim())
+                  void act(
+                    () =>
+                      createGroup(
+                        groupName.trim(),
+                        groupMembers
+                          .split(",")
+                          .map((m) => m.trim())
+                          .filter(Boolean),
+                      ).then(() => {
+                        setGroupName("");
+                        setGroupMembers("");
+                      }),
+                    "Room created.",
+                  );
+              }}
+              disabled={!groupName.trim()}
+            >
+              <Plus className="size-3.5" /> Create
+            </Btn>
           </div>
-          <OpsCard id="teamops-group-rooms" title="Group rooms" description="Open a room to read its messages, mention bots, or start an autonomous run." icon={<MessagesSquare className="size-4" />}>
-          {loading ? (
-            <SkeletonList rows={4} />
-          ) : readErrors.groups ? (
-            <ErrorBox message={`Group rooms could not be read — this is a fetch failure, not an empty room list. (${readErrors.groups})`} onRetry={() => void load()} />
-          ) : groups.length === 0 ? (
-            <EmptyState title="No group rooms" hint="Create one above to let several bots discuss with turn-taking." />
-          ) : (
-            groups.map((g) => {
-              // Read once per render so the message list's three states
-              // (undefined / null / []) are distinguishable below.
-              const loaded = groupMsgs[g.name];
-              return (
+        </Field>
+      </div>
+      <OpsCard
+        id="teamops-group-rooms"
+        title="Group rooms"
+        description="Open a room to read its messages, mention bots, or start an autonomous run."
+        icon={<MessagesSquare className="size-4" />}
+      >
+        {loading ? (
+          <SkeletonList rows={4} />
+        ) : readErrors.groups ? (
+          <ErrorBox
+            message={`Group rooms could not be read — this is a fetch failure, not an empty room list. (${readErrors.groups})`}
+            onRetry={() => void load()}
+          />
+        ) : groups.length === 0 ? (
+          <EmptyState
+            title="No group rooms"
+            hint="Create one above to let several bots discuss with turn-taking."
+          />
+        ) : (
+          groups.map((g) => {
+            // Read once per render so the message list's three states
+            // (undefined / null / []) are distinguishable below.
+            const loaded = groupMsgs[g.name];
+            return (
               <div key={g.name} className="rounded-xl border border-border/60 bg-card">
-                <button type="button" className="flex items-center gap-2 px-4 py-3 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus" onClick={() => void openMessages(g.name)}>
-                  <span className="block text-sm font-semibold flex-1">{g.name || "unnamed room — the server sent no name"}</span>
+                <button
+                  type="button"
+                  className="flex items-center gap-2 px-4 py-3 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
+                  onClick={() => void openMessages(g.name)}
+                >
+                  <span className="block text-sm font-semibold flex-1">
+                    {g.name || "unnamed room — the server sent no name"}
+                  </span>
                   {/* "0 members" claims a measured empty roster. A room whose
                       member list the server did not send has an unknown one. */}
                   <span className="text-xs text-muted-foreground">
-                    {g.members.length === 0 ? "member list not reported" : `${g.members.length} members`}
+                    {g.members.length === 0
+                      ? "member list not reported"
+                      : `${g.members.length} members`}
                   </span>
                   {g.status ? (
                     <Badge tone="gray">{g.status}</Badge>
@@ -148,13 +203,31 @@ export function GroupsPanel(props: {
                           )}
                         </div>
                       ) : loaded.length === 0 ? (
-                        <p className="text-xs text-muted-foreground">No messages yet — say hello below.</p>
+                        <p className="text-xs text-muted-foreground">
+                          No messages yet — say hello below.
+                        </p>
                       ) : (
                         loaded.slice(-20).map((m) => (
-                          <div key={`${textOf(m["author"]) ?? textOf(m["bot"]) ?? textOf(m["role"]) ?? "bot"}-${textOf(m["created_at"]) ?? textOf(m["timestamp"]) ?? textOf(m["at"]) ?? ""}-${(textOf(m["content"]) ?? textOf(m["text"]) ?? "").slice(0, 40)}`} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
-                            <span className="font-semibold">{textOf(m["author"]) ?? textOf(m["bot"]) ?? textOf(m["role"]) ?? "bot"}: </span>
-                            {(textOf(m["content"]) ?? textOf(m["text"]) ?? JSON.stringify(m) ?? "").slice(0, 500)}
-                            {rowStamp((m["created_at"] ?? m["timestamp"] ?? m["at"] ?? null) as TimeInput)}
+                          <div
+                            key={`${textOf(m["author"]) ?? textOf(m["bot"]) ?? textOf(m["role"]) ?? "bot"}-${textOf(m["created_at"]) ?? textOf(m["timestamp"]) ?? textOf(m["at"]) ?? ""}-${(textOf(m["content"]) ?? textOf(m["text"]) ?? "").slice(0, 40)}`}
+                            className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5"
+                          >
+                            <span className="font-semibold">
+                              {textOf(m["author"]) ??
+                                textOf(m["bot"]) ??
+                                textOf(m["role"]) ??
+                                "bot"}
+                              :{" "}
+                            </span>
+                            {(
+                              textOf(m["content"]) ??
+                              textOf(m["text"]) ??
+                              JSON.stringify(m) ??
+                              ""
+                            ).slice(0, 500)}
+                            {rowStamp(
+                              (m["created_at"] ?? m["timestamp"] ?? m["at"] ?? null) as TimeInput,
+                            )}
                           </div>
                         ))
                       )}
@@ -171,7 +244,13 @@ export function GroupsPanel(props: {
                       }}
                     />
                     <div className="flex gap-2">
-                      <input value={groupObjective} onChange={(e) => setGroupObjective(e.target.value)} placeholder="Autonomous goal, e.g. Draft the launch plan…" className={inputCls} aria-label="Autonomous run objective" />
+                      <input
+                        value={groupObjective}
+                        onChange={(e) => setGroupObjective(e.target.value)}
+                        placeholder="Autonomous goal, e.g. Draft the launch plan…"
+                        className={inputCls}
+                        aria-label="Autonomous run objective"
+                      />
                       {/* Shape 5: POST /groups/{name}/runs mints a NEW run id per
                           request (backend/app/gateway/routers/groups.py:227) and
                           each run fans out to a subagent per member plus a
@@ -182,19 +261,22 @@ export function GroupsPanel(props: {
                           an EMPTY input. */}
                       <Btn
                         variant="ghost"
-                        onClick={() => { if (groupObjective.trim()) void autoRun(g.name); }}
+                        onClick={() => {
+                          if (groupObjective.trim()) void autoRun(g.name);
+                        }}
                         disabled={!groupObjective.trim() || runningGroup === g.name}
                       >
-                        <Play className="size-3.5" /> {runningGroup === g.name ? "Starting…" : "Auto-run"}
+                        <Play className="size-3.5" />{" "}
+                        {runningGroup === g.name ? "Starting…" : "Auto-run"}
                       </Btn>
                     </div>
                   </div>
                 )}
               </div>
-              );
-            })
-          )}
-          </OpsCard>
-        </div>
+            );
+          })
+        )}
+      </OpsCard>
+    </div>
   );
 }

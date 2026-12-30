@@ -242,12 +242,12 @@ test("the panel states that a verdict never touches a run", () => {
 });
 
 test("the panel states that digests are all that crosses the API", () => {
-  assert.match(section, /arguments and results never cross it/);
+  assert.match(section, /arguments\s+and results never cross it/);
   assert.match(section, /digests only/i);
 });
 
 test("scope and identity come from the server, not from this screen", () => {
-  assert.match(section, /Nothing on this screen decides who you are/);
+  assert.match(section, /Nothing on this\s+screen\s+decides who you are/);
 });
 
 test("the section is wired through the shared client, not through fetch", () => {

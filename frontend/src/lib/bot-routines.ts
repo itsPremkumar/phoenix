@@ -1,5 +1,5 @@
-import { get, send } from "./http";
 import { asRecord, optBool, optNum, optStr } from "./api-envelope";
+import { get, send } from "./http";
 
 /**
  * Bot routines: `GET`/`POST /api/bots/{name}/routines` and
@@ -126,7 +126,9 @@ export function normalizeBotRoutine(raw: unknown): BotRoutine | null {
   const scheduleType =
     optStr(row["schedule_type"]) ??
     optStr(trigger["schedule_type"]) ??
-    (trigger["cron"] !== undefined || spec?.["cron"] !== undefined ? "cron" : optStr(trigger["kind"]));
+    (trigger["cron"] !== undefined || spec?.["cron"] !== undefined
+      ? "cron"
+      : optStr(trigger["kind"]));
   return {
     // A nameless row is kept rather than dropped so a malformed entry cannot
     // silently shrink the list; the page renders the blank verbatim.
@@ -135,7 +137,8 @@ export function normalizeBotRoutine(raw: unknown): BotRoutine | null {
     // routineScheduleLine's job. Deriving here broke its cron: fallback.
     schedule: optStr(row["schedule"]),
     action: action ?? null,
-    enabled: row["enabled"] !== undefined ? optBool(row["enabled"]) : optStr(row["state"]) === "active",
+    enabled:
+      row["enabled"] !== undefined ? optBool(row["enabled"]) : optStr(row["state"]) === "active",
     task_id: optStr(row["task_id"]),
     owner_user_id: optStr(row["owner_user_id"]),
     schedule_type: scheduleType,
@@ -159,7 +162,9 @@ export function normalizeBotRoutines(raw: unknown): BotRoutines {
     routines:
       list === null
         ? null
-        : list.map(normalizeBotRoutine).filter((routine): routine is BotRoutine => routine !== null),
+        : list
+            .map(normalizeBotRoutine)
+            .filter((routine): routine is BotRoutine => routine !== null),
   };
 }
 
@@ -172,18 +177,27 @@ export async function listBotRoutines(name: string): Promise<BotRoutines> {
  * Create one routine: a duplicate name is REFUSED by the server (409) rather
  * than silently replaced, so the error surfaces here unchanged.
  */
-export async function createBotRoutine(name: string, draft: BotRoutineDraft): Promise<BotRoutineCreated> {
+export async function createBotRoutine(
+  name: string,
+  draft: BotRoutineDraft,
+): Promise<BotRoutineCreated> {
   // Rust CreateRoutine expects {name, steps:[String], trigger:Value}. The old
   // action/schedule_type/schedule_spec keys were silently dropped by serde,
   // so every new routine was stored with empty steps and never ran.
   const schedule_spec =
-    draft.schedule_type === "cron" ? { cron: draft.cron } : { every_seconds: draft.interval_seconds };
+    draft.schedule_type === "cron"
+      ? { cron: draft.cron }
+      : { every_seconds: draft.interval_seconds };
   const body: Record<string, unknown> = {
     name: draft.name,
     steps: [draft.action],
     trigger: { schedule_type: draft.schedule_type, spec: schedule_spec, timezone: draft.timezone },
   };
-  const raw = await send<Record<string, unknown>>(`/bots/${encodeURIComponent(name)}/routines`, "POST", body);
+  const raw = await send<Record<string, unknown>>(
+    `/bots/${encodeURIComponent(name)}/routines`,
+    "POST",
+    body,
+  );
   const row = asRecord(raw);
   // create_bot_routine returns the flat routine_json (not {routine, task}).
   return {
@@ -194,7 +208,10 @@ export async function createBotRoutine(name: string, draft: BotRoutineDraft): Pr
 
 /** Remove a routine and retire its scheduled task (in that order of proof). */
 export async function deleteBotRoutine(name: string, routine: string): Promise<BotRoutineDeleted> {
-  const raw = await send<Record<string, unknown>>(`/bots/${encodeURIComponent(name)}/routines/${encodeURIComponent(routine)}`, "DELETE");
+  const raw = await send<Record<string, unknown>>(
+    `/bots/${encodeURIComponent(name)}/routines/${encodeURIComponent(routine)}`,
+    "DELETE",
+  );
   const row = asRecord(raw);
   return {
     routine: row === null ? null : optStr(row["routine"]),
@@ -279,7 +296,8 @@ export async function updateBotRoutine(
 export function routineScheduleLine(routine: BotRoutine): string | null {
   if (routine.schedule) return routine.schedule;
   const spec = routine.schedule_spec;
-  if (routine.schedule_type === "cron" && typeof spec?.["cron"] === "string") return `cron: ${spec["cron"]}`;
+  if (routine.schedule_type === "cron" && typeof spec?.["cron"] === "string")
+    return `cron: ${spec["cron"]}`;
   if (typeof spec?.["every_seconds"] === "number") return `every ${spec["every_seconds"]}s`;
   if (typeof spec?.["run_at"] === "string") return `once at ${spec["run_at"]}`;
   return routine.schedule_type;

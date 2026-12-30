@@ -11,8 +11,8 @@
  * result says "no matches", never a bare zero.
  */
 
-import { useEffect, useRef } from "react";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { useEffect, useRef } from "react";
 import type { TranscriptMatch } from "@/lib/transcript-search";
 import { matchFieldLabel } from "@/lib/transcript-search";
 
@@ -56,10 +56,7 @@ export function TranscriptSearch({
       data-transcript-search
     >
       <div className="flex items-center gap-1.5 rounded-xl border border-border/70 bg-card px-2.5 py-1.5 shadow-lg elev-2">
-        <Search
-          className="size-3.5 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
+        <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <input
           ref={inputRef}
           value={query}
@@ -80,9 +77,7 @@ export function TranscriptSearch({
             {total === 0 ? "no matches" : `${current + 1} of ${total}`}
           </span>
         ) : (
-          <span className="shrink-0 text-[11px] text-muted-foreground/70">
-            type to search
-          </span>
+          <span className="shrink-0 text-[11px] text-muted-foreground/70">type to search</span>
         )}
         <button
           type="button"

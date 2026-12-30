@@ -12,10 +12,10 @@
  * agent-UI card follows.
  */
 
-import { CircleDashed, CheckCircle2, XCircle, Terminal } from "lucide-react";
-import type { ToolCall } from "@/types/chat";
+import { CheckCircle2, CircleDashed, Terminal, XCircle } from "lucide-react";
 import { extractCommand, parseExitCode, stripExitMarker } from "@/lib/agent-ui";
 import { keyedList } from "@/lib/stable-keys";
+import type { ToolCall } from "@/types/chat";
 import { CopyButton } from "./shared";
 
 interface TerminalBlockProps {
@@ -26,11 +26,7 @@ interface TerminalBlockProps {
   duration?: string;
 }
 
-export function TerminalBlock({
-  toolCall,
-  inFlight = false,
-  duration,
-}: TerminalBlockProps) {
+export function TerminalBlock({ toolCall, inFlight = false, duration }: TerminalBlockProps) {
   const command = extractCommand(toolCall.args);
   const rawOutput = typeof toolCall.output === "string" ? toolCall.output : "";
   const exitCode = parseExitCode(rawOutput);
@@ -49,18 +45,13 @@ export function TerminalBlock({
     >
       {/* Command row */}
       <div className="flex items-center gap-2 border-b border-sky-500/20 bg-slate-900/80 px-3 py-1.5">
-        <Terminal
-          className="size-3.5 shrink-0 text-sky-400"
-          aria-hidden="true"
-        />
+        <Terminal className="size-3.5 shrink-0 text-sky-400" aria-hidden="true" />
         <span className="font-mono text-[11px] text-sky-300">$</span>
         <code
           className="min-w-0 flex-1 truncate font-mono text-[11px] text-slate-100"
           title={command || "No command reported"}
         >
-          {command || (
-            <span className="text-slate-500">no command reported</span>
-          )}
+          {command || <span className="text-slate-500">no command reported</span>}
         </code>
         {duration && (
           <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-500">
@@ -80,10 +71,7 @@ export function TerminalBlock({
           />
         )}
         {settled && exitCode === 0 && (
-          <CheckCircle2
-            className="size-3.5 shrink-0 text-emerald-400"
-            aria-label="Exit code 0"
-          />
+          <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" aria-label="Exit code 0" />
         )}
         {settled && exitCode !== null && exitCode !== 0 && (
           <XCircle
@@ -121,10 +109,7 @@ export function TerminalBlock({
             </div>
           ))}
           {running && (
-            <div
-              className="mt-0.5 flex items-center gap-1.5 text-sky-400"
-              aria-hidden="true"
-            >
+            <div className="mt-0.5 flex items-center gap-1.5 text-sky-400" aria-hidden="true">
               <span className="inline-block size-1.5 animate-pulse rounded-full bg-sky-400" />
               <span className="text-[11px]">running…</span>
             </div>

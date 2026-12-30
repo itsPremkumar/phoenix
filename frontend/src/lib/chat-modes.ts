@@ -398,7 +398,12 @@ interface ExecutionChoiceDefinition {
  * they still report their effective value and limits.
  */
 const EXECUTION_CHOICES: readonly ExecutionChoiceDefinition[] = Object.freeze([
-  { id: "bot_mode", label: "Bot mode", groups: ["answer"], limits: ["max_turns", "max_wall_seconds"] },
+  {
+    id: "bot_mode",
+    label: "Bot mode",
+    groups: ["answer"],
+    limits: ["max_turns", "max_wall_seconds"],
+  },
   { id: "plan_tool_policy", label: "Plan and tool policy", groups: [], limits: ["max_turns"] },
   {
     id: "delegation_engine",
@@ -412,7 +417,12 @@ const EXECUTION_CHOICES: readonly ExecutionChoiceDefinition[] = Object.freeze([
     groups: ["swarm"],
     limits: ["max_subagents", "swarm_concurrency"],
   },
-  { id: "project_collaboration", label: "Project collaboration", groups: [], limits: ["max_concurrent_speakers"] },
+  {
+    id: "project_collaboration",
+    label: "Project collaboration",
+    groups: [],
+    limits: ["max_concurrent_speakers"],
+  },
   { id: "automation_tier", label: "Automation tier", groups: [], limits: ["max_runs_per_day"] },
 ]);
 
@@ -436,9 +446,7 @@ export function executionChoiceAvailability(
  * authority available). With one, only a group whose owning choice is
  * explicitly `null` disappears.
  */
-export function availableChatModes(
-  settings: ExecutionModeSettings | null | undefined,
-): ChatMode[] {
+export function availableChatModes(settings: ExecutionModeSettings | null | undefined): ChatMode[] {
   if (!settings) return [...CHAT_MODES];
   const hidden = new Set<ChatModeGroup>();
   for (const choice of EXECUTION_CHOICES) {
@@ -487,10 +495,7 @@ const LIMIT_LABELS: Record<string, string> = {
   max_runs_per_day: "runs per day",
 };
 
-function limitRows(
-  settings: ExecutionModeSettings,
-  keys: readonly string[],
-): ModeLimitRow[] {
+function limitRows(settings: ExecutionModeSettings, keys: readonly string[]): ModeLimitRow[] {
   const limits = settings.limits ?? {};
   const rows: ModeLimitRow[] = [];
   for (const key of keys) {
@@ -513,19 +518,13 @@ export function executionChoiceRows(
 ): ExecutionChoiceRow[] {
   return EXECUTION_CHOICES.map((choice) => {
     const availability = executionChoiceAvailability(settings, choice.id);
-    const value =
-      availability === "effective" && settings
-        ? (settings[choice.id] ?? null)
-        : null;
+    const value = availability === "effective" && settings ? (settings[choice.id] ?? null) : null;
     return {
       id: choice.id,
       label: choice.label,
       availability,
       value,
-      limits:
-        availability === "effective" && settings
-          ? limitRows(settings, choice.limits)
-          : [],
+      limits: availability === "effective" && settings ? limitRows(settings, choice.limits) : [],
     };
   });
 }

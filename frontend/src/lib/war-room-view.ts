@@ -23,7 +23,8 @@
  *    telemetry renders no badge rather than a zero.
  */
 
-export type WarRoomTabId = "coordination" | "org_chart" | "rfcs" | "treasury" | "missions" | "council";
+export type WarRoomTabId =
+  "coordination" | "org_chart" | "rfcs" | "treasury" | "missions" | "council";
 
 /**
  * `measured` = the tab reads live execution state.
@@ -55,21 +56,24 @@ export const WAR_ROOM_TABS: readonly WarRoomTab[] = [
     label: "Live Coordination",
     provenance: "measured",
     provenanceLabel: "measured",
-    provenanceHint: "Read from the run store and the activity ledger for one room, and re-read on an interval.",
+    provenanceHint:
+      "Read from the run store and the activity ledger for one room, and re-read on an interval.",
   },
   {
     id: "org_chart",
     label: "C-Suite & Org Tree",
     provenance: "preview",
     provenanceLabel: "preview",
-    provenanceHint: "Synthetic enterprise preview — an illustrative hierarchy, not a live headcount.",
+    provenanceHint:
+      "Synthetic enterprise preview — an illustrative hierarchy, not a live headcount.",
   },
   {
     id: "rfcs",
     label: "Blackboard & RFCs",
     provenance: "preview",
     provenanceLabel: "preview",
-    provenanceHint: "Preview debate and consensus records — not a security verification or an approval.",
+    provenanceHint:
+      "Preview debate and consensus records — not a security verification or an approval.",
   },
   {
     id: "treasury",
@@ -90,7 +94,8 @@ export const WAR_ROOM_TABS: readonly WarRoomTab[] = [
     label: "Quality Council & Releases",
     provenance: "preview",
     provenanceLabel: "preview",
-    provenanceHint: "Preview signature records — not cryptographic proof and not release authorization.",
+    provenanceHint:
+      "Preview signature records — not cryptographic proof and not release authorization.",
   },
 ] as const;
 
@@ -125,7 +130,8 @@ export function telemetryStripProvenance(present: boolean): string {
 }
 
 /** Which independent read a tab renders from. `null` means "none of them". */
-export type WarRoomSectionKey = "telemetry" | "hierarchy" | "rfcs" | "treasury" | "missions" | "council";
+export type WarRoomSectionKey =
+  "telemetry" | "hierarchy" | "rfcs" | "treasury" | "missions" | "council";
 
 export const WAR_ROOM_SECTION_KEYS: readonly WarRoomSectionKey[] = [
   "telemetry",
@@ -233,7 +239,11 @@ export function sectionHasData(section: WarRoomSectionKey, data: SectionData): b
     case "hierarchy": {
       const h = data.hierarchy;
       if (h == null) return false;
-      return (h.csuite?.length ?? 0) > 0 || (h.departments?.length ?? 0) > 0 || (h.chiefs?.length ?? 0) > 0;
+      return (
+        (h.csuite?.length ?? 0) > 0 ||
+        (h.departments?.length ?? 0) > 0 ||
+        (h.chiefs?.length ?? 0) > 0
+      );
     }
     case "rfcs":
       return (data.rfcs?.length ?? 0) > 0;

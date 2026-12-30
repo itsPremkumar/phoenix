@@ -23,8 +23,8 @@
  * see `MessageItem`.
  */
 
-import React, { useState } from "react";
 import { Check, Copy } from "lucide-react";
+import React, { useState } from "react";
 import type { Components, ExtraProps } from "react-markdown";
 import { COPIED_FEEDBACK_MS } from "@/lib/timings";
 
@@ -47,15 +47,13 @@ function CodeBlock({ children }: PreProps) {
   const [copied, setCopied] = useState(false);
 
   // The fence's `<code>` element is the block's only child.
-  const codeElement = React.Children.toArray(children).find((child) =>
-    React.isValidElement(child),
-  );
-  const codeProps = (
-    React.isValidElement(codeElement) ? codeElement.props : {}
-  ) as { className?: string; children?: React.ReactNode };
+  const codeElement = React.Children.toArray(children).find((child) => React.isValidElement(child));
+  const codeProps = (React.isValidElement(codeElement) ? codeElement.props : {}) as {
+    className?: string;
+    children?: React.ReactNode;
+  };
 
-  const language =
-    /language-(\w+)/.exec(codeProps.className || "")?.[1] || "text";
+  const language = /language-(\w+)/.exec(codeProps.className || "")?.[1] || "text";
   const raw = typeof codeProps.children === "string" ? codeProps.children : "";
   // A trailing newline is fence markup, not content.
   const text = raw.replace(/\n$/, "");

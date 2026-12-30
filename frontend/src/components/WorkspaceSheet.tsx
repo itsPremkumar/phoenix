@@ -17,20 +17,13 @@
  * answer.
  */
 
-import { useState, type ReactNode } from "react";
-import {
-  Files,
-  Terminal,
-  Globe,
-  Package,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { Files, Globe, type LucideIcon, Package, Terminal, X } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import type { WorkspaceCall, WorkspaceContent } from "@/lib/workspace-sheet";
+import { ArtifactStrip } from "./agent-ui/ArtifactStrip";
+import { BrowserBlock } from "./agent-ui/BrowserBlock";
 import { FileWriteBlock } from "./agent-ui/FileWriteBlock";
 import { TerminalBlock } from "./agent-ui/TerminalBlock";
-import { BrowserBlock } from "./agent-ui/BrowserBlock";
-import { ArtifactStrip } from "./agent-ui/ArtifactStrip";
 
 type WorkspaceTab = "changes" | "terminal" | "browser" | "artifacts";
 
@@ -68,11 +61,7 @@ const EMPTY_SENTENCES: Record<WorkspaceTab, string> = {
   artifacts: "No artifacts delivered in this conversation yet.",
 };
 
-export function WorkspaceSheet({
-  content,
-  live = false,
-  onClose,
-}: WorkspaceSheetProps) {
+export function WorkspaceSheet({ content, live = false, onClose }: WorkspaceSheetProps) {
   const [tab, setTab] = useState<WorkspaceTab>(() =>
     content.files.length > 0
       ? "changes"
@@ -90,9 +79,7 @@ export function WorkspaceSheet({
     >
       {/* Header */}
       <div className="flex items-center gap-2 border-b border-border/50 px-3 py-2">
-        <span className="text-xs font-semibold text-foreground">
-          Agent workspace
-        </span>
+        <span className="text-xs font-semibold text-foreground">Agent workspace</span>
         <span
           className="rounded-full bg-primary/10 px-1.5 py-px font-mono text-[11px] tabular-nums text-primary"
           title="Files, commands, pages and artifacts reported in this conversation"
@@ -101,10 +88,7 @@ export function WorkspaceSheet({
         </span>
         {live && (
           <span className="inline-flex items-center gap-1 text-[11px] text-sky-500">
-            <span
-              className="size-1.5 animate-pulse rounded-full bg-sky-500"
-              aria-hidden="true"
-            />
+            <span className="size-1.5 animate-pulse rounded-full bg-sky-500" aria-hidden="true" />
             live
           </span>
         )}
@@ -155,11 +139,7 @@ export function WorkspaceSheet({
       </div>
 
       {/* Panels */}
-      <div
-        className="min-h-0 flex-1 overflow-y-auto p-2"
-        data-workspace-tab={tab}
-        role="tabpanel"
-      >
+      <div className="min-h-0 flex-1 overflow-y-auto p-2" data-workspace-tab={tab} role="tabpanel">
         {tab === "changes" && (
           <EntryList empty={content.files.length === 0} emptyText={EMPTY_SENTENCES.changes}>
             {content.files.map((entry) => (
@@ -197,9 +177,7 @@ export function WorkspaceSheet({
 
         {tab === "artifacts" &&
           (content.artifacts.length > 0 ? (
-            <ArtifactStrip
-              artifacts={content.artifacts.map((a) => a.artifact)}
-            />
+            <ArtifactStrip artifacts={content.artifacts.map((a) => a.artifact)} />
           ) : (
             <EmptyNote text={EMPTY_SENTENCES.artifacts} />
           ))}
@@ -233,9 +211,5 @@ function WorkspaceCallList(props: {
 }
 
 function EmptyNote({ text }: { text: string }) {
-  return (
-    <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">
-      {text}
-    </div>
-  );
+  return <div className="px-2 py-6 text-center text-[11px] text-muted-foreground">{text}</div>;
 }

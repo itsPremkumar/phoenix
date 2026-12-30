@@ -6,8 +6,7 @@
  * its helpers, so this module carries no runtime code and no state.
  */
 import type { Dispatch, SetStateAction } from "react";
-import type { BotProfile } from "@/types/bots";
-import type { ChatMessage, Thread, ToolCall } from "@/types/chat";
+import type { LionPetState } from "@/components/lion-pet";
 import type { StreamReconnectStatus } from "@/lib/chat-stream";
 import type { FrameBatcher } from "@/lib/frame-batch";
 import type { ThreadMeta } from "@/lib/history-store";
@@ -15,7 +14,8 @@ import type { EffortChoice } from "@/lib/reasoning-effort";
 import type { PreparedReplay } from "@/lib/runs";
 import type { SubagentTask, TodoPlan } from "@/lib/sse-reducer";
 import type { TokenUsage } from "@/lib/threads-ext";
-import type { LionPetState } from "@/components/lion-pet";
+import type { BotProfile } from "@/types/bots";
+import type { ChatMessage, Thread, ToolCall } from "@/types/chat";
 
 /** The visible request failure card's data; the shell owns the state. */
 export interface RequestFailureState {
@@ -104,11 +104,7 @@ export interface SendMessageOptions {
   swarmConcurrency: number;
   suggestionsOn: boolean;
   /** Drive the companion's state from the send path. */
-  updateLion: (
-    nextState: LionPetState,
-    nextMessage?: string,
-    resetAfterMs?: number,
-  ) => void;
+  updateLion: (nextState: LionPetState, nextMessage?: string, resetAfterMs?: number) => void;
   /** Best-effort read of a failed run's own reason from the durable record. */
   readRunFailure: (threadId: string, runId: string) => Promise<string | null>;
 }
@@ -119,8 +115,5 @@ export interface SendMessageWiring {
    * Send a turn, optionally as a server-prepared replay (regenerate / edit).
    * Resolves true when the answer was committed.
    */
-  sendMessage: (
-    text: string,
-    options?: SendMessageCallOptions,
-  ) => Promise<boolean>;
+  sendMessage: (text: string, options?: SendMessageCallOptions) => Promise<boolean>;
 }

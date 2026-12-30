@@ -11,7 +11,6 @@
 // hide: in an A2A room you are not a participant of, watching must not look
 // like speaking.
 
-import { useEffect, useRef, useState } from "react";
 import {
   AtSign,
   Building2,
@@ -27,20 +26,21 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useDismissMenu } from "@/components/floatingMenuShared";
+import { Btn, inputCls } from "@/components/ui";
+import { countMentionTokens } from "@/lib/agent-mentions";
 import {
   DM_MESSAGE_KINDS,
+  escalateRoom,
   MESSAGE_KINDS,
   OPERATOR,
-  escalateRoom,
   senderColor,
   setRoomMode,
 } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
-import { countMentionTokens } from "@/lib/agent-mentions";
-import { Btn, inputCls } from "@/components/ui";
 import { composerState, insertAtCaret } from "./composer";
 import { FOCUS_RING, initials } from "./shared";
-import { useDismissMenu } from "@/components/floatingMenuShared";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 /** One icon control in the composer's core row: 44px on touch, visible focus. */
@@ -162,9 +162,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
               Forward to another group — from {forwarding.sender}
             </p>
             <p className="text-xs text-muted-foreground line-clamp-2">
-              {forwarding.deleted
-                ? "This message was deleted."
-                : forwarding.content}
+              {forwarding.deleted ? "This message was deleted." : forwarding.content}
             </p>
             <div className="flex items-center gap-2">
               <input
@@ -187,17 +185,10 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
               </Btn>
             </div>
             {rooms.length > 0 && (
-              <div
-                className="flex flex-wrap items-center gap-1"
-                data-forward-destinations
-              >
-                <span className="text-xs text-muted-foreground">
-                  Existing groups:
-                </span>
+              <div className="flex flex-wrap items-center gap-1" data-forward-destinations>
+                <span className="text-xs text-muted-foreground">Existing groups:</span>
                 {forwardDestinations.length === 0 ? (
-                  <span className="text-xs text-muted-foreground">
-                    none yet
-                  </span>
+                  <span className="text-xs text-muted-foreground">none yet</span>
                 ) : (
                   forwardDestinations.map((r) => (
                     <button
@@ -224,17 +215,10 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
           the next send is not silently attached to it. */}
         {replyTo && (
           <div className="flex items-start gap-2 rounded-xl border border-primary/40 bg-primary/5 px-2.5 py-2">
-            <Reply
-              className="size-3.5 text-primary mt-0.5 shrink-0"
-              aria-hidden="true"
-            />
+            <Reply className="size-3.5 text-primary mt-0.5 shrink-0" aria-hidden="true" />
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-semibold text-primary">
-                Replying to {replyTo.sender}
-              </p>
-              <p className="text-xs text-muted-foreground line-clamp-2">
-                {replyTo.content}
-              </p>
+              <p className="text-xs font-semibold text-primary">Replying to {replyTo.sender}</p>
+              <p className="text-xs text-muted-foreground line-clamp-2">{replyTo.content}</p>
             </div>
             <button
               type="button"
@@ -295,9 +279,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
               </span>
             )}
             {tagStripFromRoom && (
-              <span className="ml-auto text-xs text-muted-foreground/80">
-                room roster
-              </span>
+              <span className="ml-auto text-xs text-muted-foreground/80">room roster</span>
             )}
             {tagStripFromMirror && (
               <span
@@ -357,9 +339,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                         }}
                         onMouseEnter={() => setMentionIndex(index)}
                         className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-left motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 ${
-                          index === activeMention
-                            ? "bg-primary/10"
-                            : "hover:bg-muted/60"
+                          index === activeMention ? "bg-primary/10" : "hover:bg-muted/60"
                         } ${row.refusal ? "opacity-50 cursor-not-allowed" : ""}`}
                       >
                         <span
@@ -379,9 +359,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="flex items-baseline gap-1.5 min-w-0">
-                            <span className="text-xs font-semibold truncate">
-                              {row.title}
-                            </span>
+                            <span className="text-xs font-semibold truncate">{row.title}</span>
                             {row.subtitle && (
                               <span className="text-xs text-muted-foreground truncate">
                                 {row.subtitle}
@@ -419,9 +397,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
             <button
               type="button"
               data-composer-action="overflow"
-              onClick={() =>
-                setMenu(menu === "overflow" ? null : "overflow")
-              }
+              onClick={() => setMenu(menu === "overflow" ? null : "overflow")}
               className={`p-1 rounded-lg hover:bg-muted text-muted-foreground motion-safe:transition-colors motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
               title="More composer tools"
               aria-label="More composer tools"
@@ -614,19 +590,15 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                     onClick={() => {
                       if (!sel) return;
                       const rows = roomMsgs[sel.name] ?? [];
-                      const blob = new Blob(
-                        [JSON.stringify(rows, null, 2)],
-                        { type: "application/json" },
-                      );
+                      const blob = new Blob([JSON.stringify(rows, null, 2)], {
+                        type: "application/json",
+                      });
                       const url = URL.createObjectURL(blob);
                       const anchor = document.createElement("a");
                       anchor.href = url;
                       anchor.download = `${sel.name}-transcript.json`;
                       anchor.click();
-                      window.setTimeout(
-                        () => URL.revokeObjectURL(url),
-                        5000,
-                      );
+                      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
                     }}
                     className="w-full rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted/60 cursor-pointer"
                     title="Download the room's transcript as JSON"
@@ -651,12 +623,8 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
                 // keeps it closed for the current token.
                 setMentionDismissed(false);
               }}
-              onSelect={(e) =>
-                setCaret((e.target as HTMLInputElement).selectionStart ?? 0)
-              }
-              onClick={(e) =>
-                setCaret((e.target as HTMLInputElement).selectionStart ?? 0)
-              }
+              onSelect={(e) => setCaret((e.target as HTMLInputElement).selectionStart ?? 0)}
+              onClick={(e) => setCaret((e.target as HTMLInputElement).selectionStart ?? 0)}
               onKeyDown={onComposerKeyDown}
               placeholder={composer.placeholder}
               aria-label="Write a message"
@@ -700,9 +668,7 @@ export function MessageComposer({ model }: { model: MessagesModel }) {
               }}
               disabled={!draft.trim() || sending}
               className={`size-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0 disabled:opacity-40 hover:opacity-90 motion-safe:transition-opacity motion-reduce:transition-none dur-fast [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${FOCUS_RING}`}
-              title={
-                composer.observeOnly ? "Send - joins the room" : "Send"
-              }
+              title={composer.observeOnly ? "Send - joins the room" : "Send"}
               aria-label="Send message"
             >
               <Send className="size-4" />

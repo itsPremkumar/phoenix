@@ -14,13 +14,29 @@
 //   node scripts/precompress.mjs
 // honors PHOENIX_FRONTEND_VERIFY_DIST like vite.config.ts, resolved against
 // this frontend directory.
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
-import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
 const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const COMPRESSIBLE = new Set([".js", ".css", ".html", ".json", ".svg", ".txt", ".xml", ".webmanifest"]);
+const COMPRESSIBLE = new Set([
+  ".js",
+  ".css",
+  ".html",
+  ".json",
+  ".svg",
+  ".txt",
+  ".xml",
+  ".webmanifest",
+]);
 const MINIMUM_BYTES = 1024;
 const BROTLI_OPTIONS = { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } };
 const GZIP_OPTIONS = { level: 9 };
@@ -31,8 +47,9 @@ const VARIANTS = [
 
 /** Yield every regular file below `directory` (symlinks are not followed). */
 function* filesUnder(directory) {
-  const entries = readdirSync(directory, { withFileTypes: true })
-    .sort((a, b) => a.name.localeCompare(b.name, "en"));
+  const entries = readdirSync(directory, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name, "en"),
+  );
   for (const entry of entries) {
     const target = path.join(directory, entry.name);
     if (entry.isDirectory()) yield* filesUnder(target);
@@ -101,16 +118,17 @@ export function precompressDirectory(directory) {
 function report(directory, summary) {
   const kib = (bytes) => `${(bytes / 1024).toFixed(1)} KiB`;
   const wrote = summary.written.br + summary.written.gz;
-  const transfer = wrote === 0
-    ? "nothing to rewrite"
-    : `${kib(summary.bytes.before)} source -> br ${kib(summary.bytes.br)}, gzip ${kib(summary.bytes.gz)}`;
+  const transfer =
+    wrote === 0
+      ? "nothing to rewrite"
+      : `${kib(summary.bytes.before)} source -> br ${kib(summary.bytes.br)}, gzip ${kib(summary.bytes.gz)}`;
   console.log(
-    `precompress - ${directory}\n`
-    + `  ${summary.sources} text asset(s): wrote ${summary.written.br} .br + ${summary.written.gz} .gz, `
-    + `${summary.current.br + summary.current.gz} already current, `
-    + `${summary.incompressible.br + summary.incompressible.gz} incompressible, `
-    + `${summary.small} below ${MINIMUM_BYTES} B, ${summary.removed} stale removed\n`
-    + `  ${transfer}`,
+    `precompress - ${directory}\n` +
+      `  ${summary.sources} text asset(s): wrote ${summary.written.br} .br + ${summary.written.gz} .gz, ` +
+      `${summary.current.br + summary.current.gz} already current, ` +
+      `${summary.incompressible.br + summary.incompressible.gz} incompressible, ` +
+      `${summary.small} below ${MINIMUM_BYTES} B, ${summary.removed} stale removed\n` +
+      `  ${transfer}`,
   );
 }
 

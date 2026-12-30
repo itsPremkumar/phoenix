@@ -13,14 +13,14 @@
 // node --test tests/unit/messages-room-header-composer.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
+import { installMessagesHouseRuleTests } from "./messages-house-rules.mjs";
 import {
+  compile,
   MESSAGES_MODULES,
   MESSAGES_SECTION,
   MESSAGES_VIEW,
-  compile,
   moduleSource,
 } from "./messages-test-helpers.mjs";
-import { installMessagesHouseRuleTests } from "./messages-house-rules.mjs";
 
 const SECTION = MESSAGES_SECTION;
 const MODULES = MESSAGES_MODULES;

@@ -1,20 +1,10 @@
 "use client";
 
+import { ChevronDown, Coins, FileOutput, Wrench } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import {
-  ChevronDown,
-  Coins,
-  FileOutput,
-  Wrench,
-} from "lucide-react";
-import { type RunUsage, fetchRunUsage } from "@/lib/runs";
+import { Badge, LoadingRows, MeasuredNumber, UnavailableNotice } from "@/components/ui";
+import { fetchRunUsage, type RunUsage } from "@/lib/runs";
 import { keyedList } from "@/lib/stable-keys";
-import {
-  Badge,
-  LoadingRows,
-  MeasuredNumber,
-  UnavailableNotice,
-} from "@/components/ui";
 import { UsageCallRow, UsageModelRow, UsageStatTiles } from "./shared";
 
 /** Rows of the per-call table rendered before it is capped. */
@@ -78,8 +68,7 @@ export function TurnCostStrip(props: {
   // is a fact about the thread, not a failure — it is disclosed rather than
   // presenting as an error.
   const runnable =
-    Boolean(props.threadId && props.runId) &&
-    !String(props.threadId).startsWith("local-");
+    Boolean(props.threadId && props.runId) && !String(props.threadId).startsWith("local-");
 
   const load = useCallback(async () => {
     const threadId = props.threadId;
@@ -167,9 +156,9 @@ export function TurnCostStrip(props: {
         <div className="space-y-2 border-t border-border/50 p-2.5">
           {!runnable ? (
             <p className="text-[11px] text-muted-foreground">
-              This conversation has not been saved to the Gateway yet, so no run
-              record — and therefore no measured usage — exists for it. Send a
-              message and the accounting attaches to that run.
+              This conversation has not been saved to the Gateway yet, so no run record — and
+              therefore no measured usage — exists for it. Send a message and the accounting
+              attaches to that run.
             </p>
           ) : loading && !usage ? (
             <LoadingRows what="this run's usage" rows={2} />
@@ -180,13 +169,17 @@ export function TurnCostStrip(props: {
             // Rendering both as an error would claim the first is a fault.
             statusOf(error) === 404 ? (
               <p className="text-[11px] text-muted-foreground">
-                No usage record exists for this run. That is not zero tokens —
-                this run never persisted one, which is the case for seeded
-                runs and for runs that produced no model calls. The rest of the
-                turn above is still measured.
+                No usage record exists for this run. That is not zero tokens — this run never
+                persisted one, which is the case for seeded runs and for runs that produced no model
+                calls. The rest of the turn above is still measured.
               </p>
             ) : (
-              <UnavailableNotice what="this run's usage" reason={rawMessage(error)} onRetry={() => void load()} retrying={loading} />
+              <UnavailableNotice
+                what="this run's usage"
+                reason={rawMessage(error)}
+                onRetry={() => void load()}
+                retrying={loading}
+              />
             )
           ) : usage ? (
             <>
@@ -217,20 +210,19 @@ export function TurnCostStrip(props: {
 
               {usage.by_model_source === "run_totals" && (
                 <p className="text-[11px] text-muted-foreground">
-                  No per-model split was reported for this run; the row below is
-                  the run total priced at its single model.
+                  No per-model split was reported for this run; the row below is the run total
+                  priced at its single model.
                 </p>
               )}
               {usage.by_model_source === "unavailable" && (
                 <p className="text-[11px] text-muted-foreground">
-                  This run reported no token usage, so there is no per-model row
-                  to show.
+                  This run reported no token usage, so there is no per-model row to show.
                 </p>
               )}
 
               {usage.by_model.length > 0 && (
                 <div className="space-y-1">
-                                    {usage.by_model.map((row) => (
+                  {usage.by_model.map((row) => (
                     <UsageModelRow
                       key={row.model ?? "unknown"}
                       row={row}
@@ -245,16 +237,23 @@ export function TurnCostStrip(props: {
                 <p className="text-[11px] font-semibold">Per LLM call</p>
                 {usage.calls.length === 0 ? (
                   <p className="text-[11px] text-muted-foreground">
-                    No per-call usage events are persisted for this run; older
-                    runs kept run-level totals only.
+                    No per-call usage events are persisted for this run; older runs kept run-level
+                    totals only.
                   </p>
                 ) : (
                   <>
                     <div className="space-y-1 max-h-60 overflow-y-auto">
-                      {keyedList(usage.calls.slice(0, MAX_CALL_ROWS), (row) =>
-                        `${row.seq ?? "?"}:${row.source}:${row.caller ?? ""}:${row.model ?? ""}`,
+                      {keyedList(
+                        usage.calls.slice(0, MAX_CALL_ROWS),
+                        (row) =>
+                          `${row.seq ?? "?"}:${row.source}:${row.caller ?? ""}:${row.model ?? ""}`,
                       ).map(({ item: row, key }) => (
-                        <UsageCallRow key={key} row={row} currency={usage.currency} showCost={false} />
+                        <UsageCallRow
+                          key={key}
+                          row={row}
+                          currency={usage.currency}
+                          showCost={false}
+                        />
                       ))}
                     </div>
                     {usage.calls.length > MAX_CALL_ROWS && (

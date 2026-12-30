@@ -1,65 +1,60 @@
 "use client";
 
+import { Eye, RotateCcw, Search, UserPlus, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Notice } from "@/components/ui";
 import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { type BotProfile, collidingBotLabels, botRosterLabel } from "@/types/bots";
-import {
-  uniqueDepartments,
-  computeFleetHealth,
-  summarizeUnread,
-  unreadSummaryLine,
-} from "@/lib/bots";
-import { isRecent, PRESENCE_WINDOW_SECONDS } from "@/lib/time";
-import {
-  fetchBotHealthOverview,
-  fetchBotWork,
-  fetchPauseState,
-  healthRowFor,
-  healthRowIndex,
-  needsAttention,
-  WORKING_FACETS,
-  workRunsFor,
-  workingStatusFor,
-  type BotWorkReport,
-  type FleetHealthOverview,
-  type PauseState,
-  type WorkingStatus,
-} from "@/lib/bot-working-status";
-import { fetchBotRoster, type BotRosterRow } from "@/lib/bots";
-import { errMsg } from "@/lib/http";
-import { readServerPreference, writeServerPreference } from "@/lib/preferences";
-import {
+  type ActivityFacet,
   activeFilterCount,
   activeFilterLabels,
+  type BotFilterCriteria,
   DEFAULT_BOT_FILTERS,
   filterBots,
   hasUnreportedModel,
   hasUnreportedStatus,
   isDefaultFilters,
   MODEL_NOT_REPORTED,
-  sortBots,
-  STATUS_NOT_REPORTED,
-  uniqueModels,
-  uniqueStatuses,
-  type ActivityFacet,
-  type BotFilterCriteria,
   type RunsFacet,
   type SortKey,
+  STATUS_NOT_REPORTED,
+  sortBots,
+  uniqueModels,
+  uniqueStatuses,
   type WorkingFacet,
 } from "@/lib/bot-roster-filters";
-import { BotProfileCard } from "./BotProfileCard";
+import {
+  type BotWorkReport,
+  type FleetHealthOverview,
+  fetchBotHealthOverview,
+  fetchBotWork,
+  fetchPauseState,
+  healthRowFor,
+  healthRowIndex,
+  needsAttention,
+  type PauseState,
+  WORKING_FACETS,
+  type WorkingStatus,
+  workingStatusFor,
+  workRunsFor,
+} from "@/lib/bot-working-status";
+import {
+  type BotRosterRow,
+  computeFleetHealth,
+  fetchBotRoster,
+  summarizeUnread,
+  uniqueDepartments,
+  unreadSummaryLine,
+} from "@/lib/bots";
+import { errMsg } from "@/lib/http";
+import { readServerPreference, writeServerPreference } from "@/lib/preferences";
+import { isRecent, PRESENCE_WINDOW_SECONDS } from "@/lib/time";
+import { type BotProfile, botRosterLabel, collidingBotLabels } from "@/types/bots";
 import { BotCreateDialog } from "./BotCreateDialog";
-import { FleetHealthBar } from "./FleetHealthBar";
 import { BotLivenessStrip } from "./BotLivenessStrip";
-import { Notice } from "@/components/ui";
-import { Search, RotateCcw, UserPlus, X, Eye } from "lucide-react";
+import { BotProfileCard } from "./BotProfileCard";
+import { FleetHealthBar } from "./FleetHealthBar";
 import { hiddenOnlyMessage } from "./gallery-hidden";
-import { filedSections, namedSection, NEW_SECTION_OPTION } from "./gallery-sections";
+import { filedSections, NEW_SECTION_OPTION, namedSection } from "./gallery-sections";
 
 interface BotGalleryProps {
   bots: BotProfile[];
@@ -81,9 +76,7 @@ interface BotGalleryProps {
 
 /** One server read, kept apart from "the answer is empty" and "the answer is old". */
 type Read<T> =
-  | { state: "loading" }
-  | { state: "ok"; value: T }
-  | { state: "error"; reason: string };
+  { state: "loading" } | { state: "ok"; value: T } | { state: "error"; reason: string };
 
 /** The `ReadResult` the status client returns, so `settle` stays generic. */
 type ReadResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -150,8 +143,7 @@ export function BotGallery({
   onChat,
   onRefresh,
 }: BotGalleryProps) {
-  const [filters, setFilters] =
-    useState<BotFilterCriteria>(DEFAULT_BOT_FILTERS);
+  const [filters, setFilters] = useState<BotFilterCriteria>(DEFAULT_BOT_FILTERS);
   const patch = useCallback(
     (p: Partial<BotFilterCriteria>) => setFilters((f) => ({ ...f, ...p })),
     [],
@@ -204,15 +196,10 @@ export function BotGallery({
   const readWorkingSources = useCallback(() => {
     const generation = readGeneration.current + 1;
     readGeneration.current = generation;
-    const settle = <T,>(
-      result: ReadResult<T>,
-      apply: (value: Read<T>) => void,
-    ) => {
+    const settle = <T,>(result: ReadResult<T>, apply: (value: Read<T>) => void) => {
       if (readGeneration.current !== generation) return;
       apply(
-        result.ok
-          ? { state: "ok", value: result.value }
-          : { state: "error", reason: result.error },
+        result.ok ? { state: "ok", value: result.value } : { state: "error", reason: result.error },
       );
     };
     void fetchBotHealthOverview().then((r) => settle(r, setLiveness));
@@ -241,8 +228,7 @@ export function BotGallery({
    * badge cannot answer the same question differently.
    */
   const workingByBot = useMemo(() => {
-    const index =
-      liveness.state === "ok" ? healthRowIndex(liveness.value.bots) : null;
+    const index = liveness.state === "ok" ? healthRowIndex(liveness.value.bots) : null;
     const paused = pauses.state === "ok" ? pauses.value.paused : null;
     const workReport = work.state === "ok" ? work.value : null;
     // An engaged switch with no reported reason still stops every bot: the
@@ -277,10 +263,7 @@ export function BotGallery({
   const health = useMemo(() => computeFleetHealth(bots), [bots]);
   const statuses = useMemo(() => uniqueStatuses(bots), [bots]);
   const models = useMemo(() => uniqueModels(bots), [bots]);
-  const filterSummary = useMemo(
-    () => activeFilterLabels(filters).join(" · "),
-    [filters],
-  );
+  const filterSummary = useMemo(() => activeFilterLabels(filters).join(" · "), [filters]);
 
   /**
    * "Working right now" is a display reading off `last_active`, not a liveness
@@ -344,14 +327,17 @@ export function BotGallery({
   }, []);
 
   useEffect(() => {
-    void readServerPreference<{ hidden?: string[]; sections?: Record<string, string> }>("bots.gallery").then((result) => {
+    void readServerPreference<{ hidden?: string[]; sections?: Record<string, string> }>(
+      "bots.gallery",
+    ).then((result) => {
       if (!result.ok) {
         // Keep the current view; a failed read is not an empty preference.
         setPrefsError(`Gallery preferences could not be read: ${result.reason}`);
         return;
       }
       if (Array.isArray(result.value?.hidden)) setHiddenBots(result.value.hidden);
-      if (result.value?.sections && typeof result.value.sections === "object") setSections(result.value.sections);
+      if (result.value?.sections && typeof result.value.sections === "object")
+        setSections(result.value.sections);
       setPrefsError(null);
       setGalleryPrefsLoaded(true);
     });
@@ -363,7 +349,9 @@ export function BotGallery({
     if (!galleryPrefsLoaded) return;
     const payload = { hidden: hiddenBots, sections };
     void writeServerPreference("bots.gallery", payload).catch((error) => {
-      setPrefsError(`Gallery preferences could not be saved: ${error instanceof Error ? error.message : String(error)}`);
+      setPrefsError(
+        `Gallery preferences could not be saved: ${error instanceof Error ? error.message : String(error)}`,
+      );
     });
   }, [galleryPrefsLoaded, hiddenBots, sections]);
 
@@ -382,10 +370,7 @@ export function BotGallery({
   /** Everything narrowing the view, for the lines that must explain it. */
   const viewSummary = useMemo(
     () =>
-      [
-        filterSummary,
-        sectionFilter !== "all" ? `section: ${sectionFilter}` : "",
-      ]
+      [filterSummary, sectionFilter !== "all" ? `section: ${sectionFilter}` : ""]
         .filter(Boolean)
         .join(" · "),
     [filterSummary, sectionFilter],
@@ -437,15 +422,15 @@ export function BotGallery({
       )}
       {previewError && (
         <p role="alert" className={GALLERY_ALERT_CLS}>
-          Roster previews could not be read: {previewError}. Cards show no message preview rather than an empty one.
+          Roster previews could not be read: {previewError}. Cards show no message preview rather
+          than an empty one.
         </p>
       )}
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h2 className="text-base font-semibold tracking-tight">Bot Team</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Browse every specialist profile, compare capabilities, and pick who
-            answers in chat.
+            Browse every specialist profile, compare capabilities, and pick who answers in chat.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -472,7 +457,9 @@ export function BotGallery({
               title={showHidden ? "Hide the hidden bots again" : "Show bots you have hidden"}
             >
               <Eye className="size-3.5" aria-hidden="true" />
-              {showHidden ? `Showing hidden (${hiddenBots.length})` : `Show hidden (${hiddenBots.length})`}
+              {showHidden
+                ? `Showing hidden (${hiddenBots.length})`
+                : `Show hidden (${hiddenBots.length})`}
             </button>
           )}
         </div>
@@ -714,8 +701,7 @@ export function BotGallery({
               onClick={clearView}
               className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-2 rounded-xl border border-border hover:bg-muted"
             >
-              <X className="size-3.5" /> Clear {filterCount}{" "}
-              filter{filterCount === 1 ? "" : "s"}
+              <X className="size-3.5" /> Clear {filterCount} filter{filterCount === 1 ? "" : "s"}
             </button>
           )}
         </div>
@@ -823,12 +809,20 @@ export function BotGallery({
                               )
                             }
                             className="min-h-6 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-                            title={hidden ? "Show this bot in the roster" : "Hide this bot from the roster"}
+                            title={
+                              hidden
+                                ? "Show this bot in the roster"
+                                : "Hide this bot from the roster"
+                            }
                           >
                             👁 {hidden ? "hidden" : "hide"}
                           </button>
                           <select
-                            value={newSectionFor === bot.name ? NEW_SECTION_OPTION : (sections[bot.name] ?? "")}
+                            value={
+                              newSectionFor === bot.name
+                                ? NEW_SECTION_OPTION
+                                : (sections[bot.name] ?? "")
+                            }
                             onChange={(e) => {
                               // The sentinel opens the naming input; it is
                               // never stored as a section name itself.
@@ -860,7 +854,9 @@ export function BotGallery({
                                   if (e.key === "Enter") {
                                     e.preventDefault();
                                     if (namedSection(newSectionName) !== null) {
-                                      setSections((prev) => filedSections(prev, bot.name, newSectionName));
+                                      setSections((prev) =>
+                                        filedSections(prev, bot.name, newSectionName),
+                                      );
                                     }
                                     setNewSectionFor(null);
                                     setNewSectionName("");
@@ -878,7 +874,9 @@ export function BotGallery({
                                 type="button"
                                 disabled={namedSection(newSectionName) === null}
                                 onClick={() => {
-                                  setSections((prev) => filedSections(prev, bot.name, newSectionName));
+                                  setSections((prev) =>
+                                    filedSections(prev, bot.name, newSectionName),
+                                  );
                                   setNewSectionFor(null);
                                   setNewSectionName("");
                                 }}
@@ -906,12 +904,7 @@ export function BotGallery({
         </>
       )}
 
-      {createOpen && (
-        <BotCreateDialog
-          onClose={() => setCreateOpen(false)}
-          onCreated={reload}
-        />
-      )}
+      {createOpen && <BotCreateDialog onClose={() => setCreateOpen(false)} onCreated={reload} />}
     </div>
   );
 }

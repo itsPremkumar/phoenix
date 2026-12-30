@@ -1,7 +1,5 @@
 "use client";
 
-import type React from "react";
-import { useRef, useState } from "react";
 import {
   Bot,
   ChevronDown,
@@ -12,13 +10,15 @@ import {
   Plus,
   Settings,
 } from "lucide-react";
-import { type BotProfile, botDisplayName} from "@/types/bots";
-import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+import type React from "react";
+import { useRef, useState } from "react";
 import { botPresence, type PresenceView } from "@/lib/chat-shell";
-import { PresenceDot } from "./Honest";
+import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
-import { FloatingMenuDialog } from "./FloatingMenuDialog";
 import type { WorkspaceView } from "@/lib/workspace-view";
+import { type BotProfile, botDisplayName } from "@/types/bots";
+import { FloatingMenuDialog } from "./FloatingMenuDialog";
+import { PresenceDot } from "./Honest";
 
 const BOT_MENU_WIDTH = 288;
 
@@ -115,7 +115,12 @@ export function BotDropdownMenu({
       )}
 
       {open && (
-        <FloatingMenuDialog panel={panel} panelRef={panelRef} width={BOT_MENU_WIDTH} label={`Options for ${botTitle}`}>
+        <FloatingMenuDialog
+          panel={panel}
+          panelRef={panelRef}
+          width={BOT_MENU_WIDTH}
+          label={`Options for ${botTitle}`}
+        >
           {/* Active Bot Summary Header */}
           <div className="px-2.5 py-2 flex items-center gap-2.5">
             <div className="size-9 rounded-xl bg-primary/10 text-primary border border-primary/30 flex items-center justify-center font-bold text-sm shrink-0">
@@ -124,7 +129,11 @@ export function BotDropdownMenu({
               ) : activeBot ? (
                 <Bot className="size-4 text-primary" />
               ) : (
-                <img src={DEFAULT_AGENT_AVATAR} alt="" className="size-9 rounded-md object-cover ring-1 ring-white/15" />
+                <img
+                  src={DEFAULT_AGENT_AVATAR}
+                  alt=""
+                  className="size-9 rounded-md object-cover ring-1 ring-white/15"
+                />
               )}
             </div>
             <div className="min-w-0 flex-1">
@@ -168,7 +177,11 @@ export function BotDropdownMenu({
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <img src={DEFAULT_AGENT_AVATAR} alt="" className="size-3.5 shrink-0 rounded-md object-cover" />
+                  <img
+                    src={DEFAULT_AGENT_AVATAR}
+                    alt=""
+                    className="size-3.5 shrink-0 rounded-md object-cover"
+                  />
                   <span className="truncate">{DEFAULT_AGENT_NAME}</span>
                 </div>
                 <span className="text-[9px] opacity-75">Auto-routes</span>
@@ -308,7 +321,6 @@ export function BotDropdownMenu({
               </div>
             </button>
           </div>
-
         </FloatingMenuDialog>
       )}
     </div>

@@ -42,21 +42,21 @@
  * a cosmetic preference.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Rocket } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import {
   APEX_COMPOSER_DISCLOSURE,
   APEX_RUNGS,
+  type ApexMode,
+  type ApexProfile,
   apexChipView,
   fetchApexMode,
   liveRung,
   setApexMode,
-  type ApexMode,
-  type ApexProfile,
 } from "@/lib/apex";
 import { errMsg } from "@/lib/http";
 import { APEX_DOT_TONE as DOT_TONE, APEX_STATE_TONE as STATE_TONE } from "@/lib/ui-catalog";
-import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
 
 /** `w-72`. Pinned so the width and the geometry cap agree, as `PANEL_WIDTH` is. */
@@ -166,7 +166,10 @@ export function ApexModePicker() {
           {view.state}
         </span>
         {view.profile && <span className={STATE_TONE[view.tone]}>{view.profile}</span>}
-        <ChevronDown className={`size-3 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
+        <ChevronDown
+          className={`size-3 transition-transform ${open ? "rotate-180" : ""}`}
+          aria-hidden
+        />
       </button>
 
       <FloatingPortalPanel
@@ -181,15 +184,16 @@ export function ApexModePicker() {
         <div className="px-2.5 pb-1.5 pt-2">
           <p className="text-xs font-semibold">APEX autopilot</p>
           <p className="text-[11px] text-muted-foreground">
-            scope {mode ? mode.scope_key : readError ? "not read" : "…"} — the same switch as the APEX panel
+            scope {mode ? mode.scope_key : readError ? "not read" : "…"} — the same switch as the
+            APEX panel
           </p>
         </div>
 
         {readError ? (
           <div className="border-t border-border/60 px-2.5 py-2">
             <p className="text-[11px] leading-snug text-muted-foreground">
-              The mode could not be read, so whether APEX is on is <strong>not known</strong> — not the same as off.
-              No rung is offered until it can be read again.
+              The mode could not be read, so whether APEX is on is <strong>not known</strong> — not
+              the same as off. No rung is offered until it can be read again.
             </p>
             <p className="mt-1 break-words font-mono text-[11px] text-amber-600">{readError}</p>
             <button
@@ -231,7 +235,9 @@ export function ApexModePicker() {
                         </span>
                       )}
                     </span>
-                    <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{rung.hint}</span>
+                    <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+                      {rung.hint}
+                    </span>
                   </span>
                 </button>
               );

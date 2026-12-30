@@ -6,12 +6,7 @@
  * only pinned in JSX.
  */
 
-export type ContextTabId =
-  | "members"
-  | "activity"
-  | "polls"
-  | "files"
-  | "details";
+export type ContextTabId = "members" | "activity" | "polls" | "files" | "details";
 
 export interface ContextRailTab {
   id: ContextTabId;
@@ -44,13 +39,9 @@ export function contextPanelId(id: ContextTabId): string {
  * arrows are deliberately not handled - the strip is horizontal, and taking
  * them would steal scrolling from the panel below.
  */
-export function nextTabIndex(
-  index: number,
-  key: string,
-  count: number,
-): number | null {
+export function nextTabIndex(index: number, key: string, count: number): number | null {
   if (count <= 0) return null;
-  const here = Math.max(index , 0);
+  const here = Math.max(index, 0);
   switch (key) {
     case "ArrowRight":
       return (here + 1) % count;

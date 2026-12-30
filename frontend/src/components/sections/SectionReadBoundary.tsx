@@ -1,6 +1,6 @@
 import type React from "react";
-import { SkeletonList } from "@/components/ui";
 import { StateBoundary } from "@/components/patterns";
+import { SkeletonList } from "@/components/ui";
 
 /** Shared read-state boundary for section panels: loading/error/empty/data. */
 export function SectionReadBoundary(props: {

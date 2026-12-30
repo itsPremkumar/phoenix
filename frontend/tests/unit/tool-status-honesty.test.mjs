@@ -19,12 +19,17 @@
 // the result as a data: URL — no dev server, no browser, no DOM shim needed
 // because the component is rendered with the server renderer.
 import assert from "node:assert/strict";
-import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { lucideReactUrl } from "../support/lucide-entry.mjs";
 import { createInlineTestModuleTools, moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
 
-const { resolveUrl, read, transpile, importCode: load } = createInlineTestModuleTools(import.meta.url);
+const {
+  resolveUrl,
+  read,
+  transpile,
+  importCode: load,
+} = createInlineTestModuleTools(import.meta.url);
 
 /* ── ToolPill, rendered for real ─────────────────────────────────────────── */
 
@@ -46,32 +51,64 @@ const { createElement } = await import(resolveUrl("react"));
 const { renderToStaticMarkup } = await import(resolveUrl("react-dom/server"));
 
 const render = (toolCall) => renderToStaticMarkup(createElement(ToolPill, { toolCall }));
-const renderOpen = (toolCall) => renderToStaticMarkup(createElement(ToolPill, { toolCall, defaultOpen: true }));
+const renderOpen = (toolCall) =>
+  renderToStaticMarkup(createElement(ToolPill, { toolCall, defaultOpen: true }));
 
 //: Icon class lucide emits, e.g. `lucide lucide-circle-check`.
 const icon = (markup, name) => new RegExp(`lucide-${name}\\b`).test(markup);
 
 /* ── reduceSse, fed real LangGraph frames ─────────────────────────────────── */
 
-const reducerCode = transpile(read("../../src/lib/sse-reducer.ts"))
-  .replace(/from\s+"\.\/sse-lines"/, `from "${moduleUrl("sse-lines")}"`);
-const { createSseState, reduceSse, streamMessages, honestToolStatus, sseErrorDetail, SSE_CHANNEL_EVENTS }
-  = await load(reducerCode);
+const reducerCode = transpile(read("../../src/lib/sse-reducer.ts")).replace(
+  /from\s+"\.\/sse-lines"/,
+  `from "${moduleUrl("sse-lines")}"`,
+);
+const {
+  createSseState,
+  reduceSse,
+  streamMessages,
+  honestToolStatus,
+  sseErrorDetail,
+  SSE_CHANNEL_EVENTS,
+} = await load(reducerCode);
 
 const reduce = (frames, state = createSseState("run-1")) => frames.reduce(reduceSse, state);
 
 /** AI message that issues one tool call. */
-const aiWithCall = (id, eventId, { content = "", name = "search", args = { query: "x" } } = {}) => ({
+const aiWithCall = (
+  id,
+  eventId,
+  { content = "", name = "search", args = { query: "x" } } = {},
+) => ({
   event: "messages",
   id: eventId,
-  data: [{ type: "AIMessageChunk", id, content, tool_call_chunks: [{ id: "call-1", index: 0, name, args }] }, {}],
+  data: [
+    {
+      type: "AIMessageChunk",
+      id,
+      content,
+      tool_call_chunks: [{ id: "call-1", index: 0, name, args }],
+    },
+    {},
+  ],
 });
 
 /** Tool result, as LangChain serialises it onto the wire. */
 const toolResult = (eventId, extra = {}) => ({
   event: "messages",
   id: eventId,
-  data: [{ type: "tool", id: "toolmsg-1", tool_call_id: "call-1", name: "search", content: "3 results", status: "success", ...extra }, {}],
+  data: [
+    {
+      type: "tool",
+      id: "toolmsg-1",
+      tool_call_id: "call-1",
+      name: "search",
+      content: "3 results",
+      status: "success",
+      ...extra,
+    },
+    {},
+  ],
 });
 
 const onlyToolCall = (state) => streamMessages(state)[0].toolCalls[0];
@@ -79,7 +116,13 @@ const onlyToolCall = (state) => streamMessages(state)[0].toolCalls[0];
 /* ══ 1. A failed tool call must never render as success ════════════════════ */
 
 test("an errored tool renders as an error, not a green check", () => {
-  const markup = render({ id: "call-1", name: "search", args: {}, status: "error", output: "boom" });
+  const markup = render({
+    id: "call-1",
+    name: "search",
+    args: {},
+    status: "error",
+    output: "boom",
+  });
   // The old markup: a green CheckCircle2 plus the word "executed".
   assert.doesNotMatch(markup, /lucide-circle-check/, "errored tool still draws a success check");
   assert.doesNotMatch(markup, /text-emerald-500/, "errored tool still draws success colour");
@@ -92,7 +135,13 @@ test("an errored tool renders as an error, not a green check", () => {
 });
 
 test("a failed tool surfaces the error text the run actually reported", () => {
-  const markup = renderOpen({ id: "call-1", name: "search", args: {}, status: "failed", output: "Error: 401 unauthorized" });
+  const markup = renderOpen({
+    id: "call-1",
+    name: "search",
+    args: {},
+    status: "failed",
+    output: "Error: 401 unauthorized",
+  });
   assert.doesNotMatch(markup, /lucide-circle-check/);
   assert.ok(icon(markup, "circle-x"), "expected the failure icon");
   assert.match(markup, /Error output/);
@@ -113,7 +162,11 @@ test("failed and error are textually distinct, not the same red word", () => {
 
 test("a tool call with no status at all is not drawn as success", () => {
   const markup = render({ id: "call-1", name: "search", args: {} });
-  assert.doesNotMatch(markup, /lucide-circle-check/, "unreported status still draws a success check");
+  assert.doesNotMatch(
+    markup,
+    /lucide-circle-check/,
+    "unreported status still draws a success check",
+  );
   assert.doesNotMatch(markup, /text-emerald-500/);
   assert.doesNotMatch(markup, />executed</);
   assert.match(markup, /data-tool-status="not-reported"/);
@@ -135,7 +188,13 @@ test("an explicit unknown status is distinct from success AND from missing", () 
 });
 
 test("a partial result is neither success nor failure", () => {
-  const markup = render({ id: "c", name: "t", args: {}, status: "partial", output: "truncated at 10 rows" });
+  const markup = render({
+    id: "c",
+    name: "t",
+    args: {},
+    status: "partial",
+    output: "truncated at 10 rows",
+  });
   assert.doesNotMatch(markup, /lucide-circle-check/);
   assert.doesNotMatch(markup, /text-emerald-500/);
   assert.match(markup, /text-amber-500/);
@@ -163,8 +222,9 @@ test("running is not success either", () => {
 
 test("toolStatusView maps every declared status and never invents success", () => {
   assert.deepEqual(
-    ["running", "completed", "failed", "partial", "error", "unknown", undefined]
-      .map((status) => toolStatusView(status).state),
+    ["running", "completed", "failed", "partial", "error", "unknown", undefined].map(
+      (status) => toolStatusView(status).state,
+    ),
     ["running", "success", "failed", "partial", "error", "unknown", "not-reported"],
   );
   assert.equal(toolStatusView(undefined).isSuccess, false);
@@ -184,7 +244,12 @@ test("every state has its own glyph and its own wording, and none but success we
     { status: "partial", state: "partial", label: "partial", glyph: "triangle-alert" },
     { status: "error", state: "error", label: "error", glyph: "octagon-alert" },
     { status: "unknown", state: "unknown", label: "unknown", glyph: "circle-help" },
-    { status: undefined, state: "not-reported", label: "no result reported", glyph: "circle-slash" },
+    {
+      status: undefined,
+      state: "not-reported",
+      label: "no result reported",
+      glyph: "circle-slash",
+    },
   ];
   const rendered = table.map(({ status, state, label, glyph }) => {
     const view = toolStatusView(status);
@@ -195,9 +260,17 @@ test("every state has its own glyph and its own wording, and none but success we
     assert.match(markup, new RegExp(`data-tool-status="${state}"`));
     assert.ok(icon(markup, glyph), `${state} must draw ${glyph}`);
     if (state !== "success") {
-      assert.doesNotMatch(markup, /lucide-circle-check/, `${state} must not draw the success check`);
+      assert.doesNotMatch(
+        markup,
+        /lucide-circle-check/,
+        `${state} must not draw the success check`,
+      );
       assert.doesNotMatch(markup, /text-emerald-500/, `${state} must not wear the success colour`);
-      assert.doesNotMatch(view.label, /complet|success|executed|\bok\b/i, `${state} wording claims success`);
+      assert.doesNotMatch(
+        view.label,
+        /complet|success|executed|\bok\b/i,
+        `${state} wording claims success`,
+      );
     }
     return markup;
   });
@@ -211,7 +284,13 @@ test("every state has its own glyph and its own wording, and none but success we
 test("a tool result reaches its tool call instead of being dropped", () => {
   const state = reduce([aiWithCall("answer", "100-1"), toolResult("100-2")]);
   assert.deepEqual(streamMessages(state)[0].toolCalls, [
-    { id: "call-1", name: "search", args: { query: "x" }, output: "3 results", status: "completed" },
+    {
+      id: "call-1",
+      name: "search",
+      args: { query: "x" },
+      output: "3 results",
+      status: "completed",
+    },
   ]);
 });
 
@@ -231,10 +310,12 @@ test("a tool call with no result yet carries no status at all", () => {
 });
 
 test("an errored result reaches the pill as an error", () => {
-  const call = onlyToolCall(reduce([
-    aiWithCall("answer", "100-1"),
-    toolResult("100-2", { content: "Error: tool blew up", status: "error" }),
-  ]));
+  const call = onlyToolCall(
+    reduce([
+      aiWithCall("answer", "100-1"),
+      toolResult("100-2", { content: "Error: tool blew up", status: "error" }),
+    ]),
+  );
   assert.equal(call.status, "error");
   const markup = renderOpen(call);
   assert.doesNotMatch(markup, /lucide-circle-check/);
@@ -242,20 +323,25 @@ test("an errored result reaches the pill as an error", () => {
   assert.match(markup, /Error: tool blew up/, "the Result branch is no longer dead code");
 });
 
-test("the backend's success-default trap: status:\"success\" + error meta = error", () => {
+test('the backend\'s success-default trap: status:"success" + error meta = error', () => {
   // LangChain defaults ToolMessage.status to "success"; the authoritative
   // verdict lives in the alpha_tool_meta stamp.
-  const call = onlyToolCall(reduce([
-    aiWithCall("answer", "100-1"),
-    toolResult("100-2", {
-      content: "Error: TimeoutError: took too long",
-      additional_kwargs: {
-        alpha_tool_meta: {
-          status: "error", error_type: "transient", source: "exception", recoverable_by_model: false,
+  const call = onlyToolCall(
+    reduce([
+      aiWithCall("answer", "100-1"),
+      toolResult("100-2", {
+        content: "Error: TimeoutError: took too long",
+        additional_kwargs: {
+          alpha_tool_meta: {
+            status: "error",
+            error_type: "transient",
+            source: "exception",
+            recoverable_by_model: false,
+          },
         },
-      },
-    }),
-  ]));
+      }),
+    ]),
+  );
   assert.equal(call.status, "error", "a default 'success' must lose to the tool-meta stamp");
   assert.doesNotMatch(renderOpen(call), /lucide-circle-check/);
 });
@@ -265,11 +351,23 @@ test("verdict precedence matches the backend's _honest_tool_status", () => {
   // 1. LangChain's own failure marker wins.
   assert.equal(resolve({ status: "error" }), "error");
   // 2. tool meta beats the bare field.
-  assert.equal(resolve({ status: "success", additional_kwargs: { alpha_tool_meta: { status: "partial_success" } } }), "partial");
+  assert.equal(
+    resolve({
+      status: "success",
+      additional_kwargs: { alpha_tool_meta: { status: "partial_success" } },
+    }),
+    "partial",
+  );
   // 3. the receipt stamp is consulted next.
-  assert.equal(resolve({ additional_kwargs: { alpha_tool_receipt: { status: "error" } } }), "error");
+  assert.equal(
+    resolve({ additional_kwargs: { alpha_tool_receipt: { status: "error" } } }),
+    "error",
+  );
   // 4. a structured subagent failure is honoured over a default "success".
-  assert.equal(resolve({ status: "success", additional_kwargs: { subagent_status: "timed_out" } }), "error");
+  assert.equal(
+    resolve({ status: "success", additional_kwargs: { subagent_status: "timed_out" } }),
+    "error",
+  );
   // 5. a bare recognised field is used only when nothing stronger exists.
   assert.equal(resolve({ status: "success" }), "completed");
   assert.equal(resolve({ status: "partial_success" }), "partial");
@@ -282,10 +380,12 @@ test("verdict precedence matches the backend's _honest_tool_status", () => {
 });
 
 test("a result with no resolvable status is unknown, never success", () => {
-  const call = onlyToolCall(reduce([
-    aiWithCall("answer", "100-1"),
-    toolResult("100-2", { status: undefined, content: "some output" }),
-  ]));
+  const call = onlyToolCall(
+    reduce([
+      aiWithCall("answer", "100-1"),
+      toolResult("100-2", { status: undefined, content: "some output" }),
+    ]),
+  );
   assert.equal(call.status, "unknown");
   assert.doesNotMatch(renderOpen(call), /lucide-circle-check/);
   assert.match(renderOpen(call), /data-tool-status="unknown"/);
@@ -293,7 +393,11 @@ test("a result with no resolvable status is unknown, never success", () => {
 });
 
 test("a tool result with no tool_call_id is never guessed onto a call", () => {
-  const orphan = { event: "messages", id: "100-2", data: [{ type: "tool", id: "t", content: "secret", status: "success" }, {}] };
+  const orphan = {
+    event: "messages",
+    id: "100-2",
+    data: [{ type: "tool", id: "t", content: "secret", status: "success" }, {}],
+  };
   const state = reduce([aiWithCall("answer", "100-1"), orphan]);
   assert.deepEqual(onlyToolCall(state), { id: "call-1", name: "search", args: { query: "x" } });
   assert.equal(streamMessages(state).length, 1, "an unattributable tool result is not an answer");
@@ -305,11 +409,18 @@ test("result delivery converges under replay and reordering — no flicker", () 
   const frames = [
     aiWithCall("answer", "100-1"),
     toolResult("100-2", { content: "second", status: "error" }),
-    { event: "messages", id: "100-3", data: [{ type: "AIMessageChunk", id: "answer", content: "done" }, {}] },
+    {
+      event: "messages",
+      id: "100-3",
+      data: [{ type: "AIMessageChunk", id: "answer", content: "done" }, {}],
+    },
   ];
-  const permutations = (items) => items.length
-    ? items.flatMap((item, i) => permutations(items.filter((_, j) => i !== j)).map((rest) => [item, ...rest]))
-    : [[]];
+  const permutations = (items) =>
+    items.length
+      ? items.flatMap((item, i) =>
+          permutations(items.filter((_, j) => i !== j)).map((rest) => [item, ...rest]),
+        )
+      : [[]];
   const expected = JSON.stringify(streamMessages(reduce([...frames, ...frames])));
   for (const order of permutations(frames)) {
     // Duplicated delivery (reconnect replay) must not change the outcome.
@@ -330,8 +441,20 @@ test("the highest event id wins when a call is re-reported", () => {
 
 test("a tool call's status never changes once the message is built", () => {
   // Late text must not drop the result: re-merging re-projects from toolResults.
-  const first = reduce([aiWithCall("answer", "100-1"), toolResult("100-2", { content: "r", status: "error" })]);
-  const later = reduce([{ event: "messages", id: "100-9", data: [{ type: "AIMessageChunk", id: "answer", content: " more" }, {}] }], first);
+  const first = reduce([
+    aiWithCall("answer", "100-1"),
+    toolResult("100-2", { content: "r", status: "error" }),
+  ]);
+  const later = reduce(
+    [
+      {
+        event: "messages",
+        id: "100-9",
+        data: [{ type: "AIMessageChunk", id: "answer", content: " more" }, {}],
+      },
+    ],
+    first,
+  );
   assert.equal(onlyToolCall(later).status, "error");
   assert.equal(onlyToolCall(later).output, "r");
 });
@@ -354,15 +477,32 @@ test("tool output and the result map are bounded, and truncation is disclosed", 
 /* ══ 6. The `event: error` payload reaches the reducer output ══════════════ */
 
 test("an error frame's code, message and correlation id reach the reducer output", () => {
-  const state = reduce([{ event: "error", id: "100-7", data: { code: "run_failed", message: "model unavailable", correlation_id: "req-abc-123" } }]);
+  const state = reduce([
+    {
+      event: "error",
+      id: "100-7",
+      data: { code: "run_failed", message: "model unavailable", correlation_id: "req-abc-123" },
+    },
+  ]);
   assert.equal(state.failure, "server");
-  assert.deepEqual(state.error, { code: "run_failed", message: "model unavailable", correlationId: "req-abc-123", eventId: "100-7" });
+  assert.deepEqual(state.error, {
+    code: "run_failed",
+    message: "model unavailable",
+    correlationId: "req-abc-123",
+    eventId: "100-7",
+  });
 });
 
 test("the error payload is parsed across the shapes the Gateway sends", () => {
-  assert.deepEqual(sseErrorDetail({ detail: "boom" }, "100-1"), { message: "boom", eventId: "100-1" });
+  assert.deepEqual(sseErrorDetail({ detail: "boom" }, "100-1"), {
+    message: "boom",
+    eventId: "100-1",
+  });
   assert.deepEqual(sseErrorDetail({ error: "boom" }), { message: "boom" });
-  assert.deepEqual(sseErrorDetail({ error_code: "E42", reason: "nope" }), { code: "E42", message: "nope" });
+  assert.deepEqual(sseErrorDetail({ error_code: "E42", reason: "nope" }), {
+    code: "E42",
+    message: "nope",
+  });
   assert.deepEqual(sseErrorDetail({ request_id: "r-9" }), { correlationId: "r-9" });
   // No payload, no invented detail.
   assert.deepEqual(sseErrorDetail({}), {});
@@ -394,7 +534,10 @@ test("custom, updates, debug, tasks and checkpoints are no longer discarded", ()
     assert.equal(state.channels[event].truncated, false);
   }
   // …and they never leak into the rendered conversation.
-  assert.deepEqual(streamMessages(reduce([{ event: "custom", id: "100-1", data: { note: "hi" } }])), []);
+  assert.deepEqual(
+    streamMessages(reduce([{ event: "custom", id: "100-1", data: { note: "hi" } }])),
+    [],
+  );
 });
 
 test("subgraph channels stay excluded and channel payloads stay bounded", () => {
@@ -404,7 +547,10 @@ test("subgraph channels stay excluded and channel payloads stay bounded", () => 
   assert.equal(big.channels.debug.truncated, true);
   assert.equal(big.channels.debug.data.truncated, true);
   // Only the latest frame per channel is kept, so the key set stays fixed.
-  const latest = reduce([{ event: "custom", id: "100-4", data: { n: 4 } }], reduce([{ event: "custom", id: "100-3", data: { n: 3 } }]));
+  const latest = reduce(
+    [{ event: "custom", id: "100-4", data: { n: 4 } }],
+    reduce([{ event: "custom", id: "100-3", data: { n: 3 } }]),
+  );
   assert.equal(latest.channels.custom.eventId, "100-4");
   assert.deepEqual(Object.keys(latest.channels), ["custom"]);
 });
@@ -427,38 +573,70 @@ const { indexToolResultStatuses } = await import(moduleUrl("api"));
 const callRow = (id, name) => ({
   event_type: "llm.ai.response",
   seq: 1,
-  content: { type: "ai", id: "ai-1", content: "", tool_calls: [{ id, name, args: {}, type: "tool_call" }] },
+  content: {
+    type: "ai",
+    id: "ai-1",
+    content: "",
+    tool_calls: [{ id, name, args: {}, type: "tool_call" }],
+  },
 });
 const resultRow = (callId, name, status) => ({
   event_type: "llm.tool.result",
   seq: 2,
-  content: { type: "tool", id: "t-1", name, tool_call_id: callId, content: "OK", ...(status ? { status } : {}) },
+  content: {
+    type: "tool",
+    id: "t-1",
+    name,
+    tool_call_id: callId,
+    content: "OK",
+    ...(status ? { status } : {}),
+  },
 });
 
 test("a tool result in the feed settles the call it answers", () => {
-  const statuses = indexToolResultStatuses([callRow("call-1", "write_file"), resultRow("call-1", "write_file", "success")]);
+  const statuses = indexToolResultStatuses([
+    callRow("call-1", "write_file"),
+    resultRow("call-1", "write_file", "success"),
+  ]);
   assert.equal(statuses.get("call-1"), "completed");
 });
 
 test("an errored tool result is recorded as failed, not completed", () => {
-  const statuses = indexToolResultStatuses([callRow("call-1", "read_file"), resultRow("call-1", "read_file", "error")]);
+  const statuses = indexToolResultStatuses([
+    callRow("call-1", "read_file"),
+    resultRow("call-1", "read_file", "error"),
+  ]);
   assert.equal(statuses.get("call-1"), "error", "an error result must not settle as a success");
 });
 
 test("a result with no status settles the call as unknown, never completed", () => {
   // An older journal wrote no status. The row is still a result, so leaving the
   // call open would keep showing running work that is demonstrably finished.
-  const statuses = indexToolResultStatuses([callRow("call-1", "bash"), resultRow("call-1", "bash")]);
+  const statuses = indexToolResultStatuses([
+    callRow("call-1", "bash"),
+    resultRow("call-1", "bash"),
+  ]);
   assert.equal(statuses.get("call-1"), "unknown");
 });
 
 test("a call with no result anywhere stays unset rather than being invented", () => {
   const statuses = indexToolResultStatuses([callRow("call-1", "bash")]);
-  assert.equal(statuses.has("call-1"), false, "no result must mean unknown, not a fabricated outcome");
+  assert.equal(
+    statuses.has("call-1"),
+    false,
+    "no result must mean unknown, not a fabricated outcome",
+  );
 });
 
 test("non-tool rows and malformed input are ignored without throwing", () => {
-  for (const rows of [[], [null], [undefined], [{ content: null }], [{ content: { type: "tool" } }], ["nope"]]) {
+  for (const rows of [
+    [],
+    [null],
+    [undefined],
+    [{ content: null }],
+    [{ content: { type: "tool" } }],
+    ["nope"],
+  ]) {
     const statuses = indexToolResultStatuses(rows);
     assert.equal(statuses.size, 0);
   }
@@ -480,5 +658,9 @@ test("the history path threads the index into every call it renders", () => {
   const callSites = (source.match(/messageFromRow\(message, index\)/g) || []).length;
   const threaded = (source.match(/messageFromRow\(message, index, toolResults\)/g) || []).length;
   assert.equal(callSites, 0, `found ${callSites} call site(s) still without the index`);
-  assert.equal(threaded, 2, "both the complete and the partial-page history path must pass the index");
+  assert.equal(
+    threaded,
+    2,
+    "both the complete and the partial-page history path must pass the index",
+  );
 });

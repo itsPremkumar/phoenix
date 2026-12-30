@@ -16,8 +16,8 @@
 // already named.
 "use client";
 
-import { Bug, ChevronRight, Code2, Lightbulb } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { Bug, ChevronRight, Code2, Lightbulb } from "lucide-react";
 import { DEFAULT_AGENT_AVATAR, DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { landingGreeting, operatorIdentity } from "@/lib/operator";
 
@@ -109,13 +109,7 @@ export interface ChatShellLandingProps {
 }
 
 export function ChatShellLanding(props: ChatShellLandingProps) {
-  const {
-    botAvatar,
-    userName = null,
-    returning = false,
-    onPickStarter,
-    compact = false,
-  } = props;
+  const { botAvatar, userName = null, returning = false, onPickStarter, compact = false } = props;
 
   return (
     /* `justify-center` was the clipping cause, not `my-*`. A flex container
@@ -192,7 +186,9 @@ export function ChatShellLanding(props: ChatShellLandingProps) {
                 <starter.Icon className="size-4" aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1 pt-0.5">
-                <span className="block min-h-8 text-xs font-semibold leading-4 text-foreground">{starter.label}</span>
+                <span className="block min-h-8 text-xs font-semibold leading-4 text-foreground">
+                  {starter.label}
+                </span>
                 <span className="block min-h-8 text-[11px] leading-4 text-muted-foreground">
                   {starter.description}
                 </span>

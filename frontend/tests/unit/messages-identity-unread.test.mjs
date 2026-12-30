@@ -12,6 +12,7 @@
 // node --test tests/unit/messages-identity-unread.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
+import { installMessagesHouseRuleTests } from "./messages-house-rules.mjs";
 import {
   compile as compileTsx,
   moduleSource,
@@ -19,7 +20,6 @@ import {
   stripComments,
   ts,
 } from "./messages-test-helpers.mjs";
-import { installMessagesHouseRuleTests } from "./messages-house-rules.mjs";
 
 // The workspace hook and the hooks it composes: a source pin follows the code
 // it pins when a block moves into one of the extracted hooks.

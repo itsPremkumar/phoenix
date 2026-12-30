@@ -19,8 +19,14 @@ test("the workflow ErrorBoxes retry the failed action instead of clearing the me
   // The old wiring: onRetry only dismissed the error.
   assert.doesNotMatch(section, /onRetry=\{\(\) => setDetailError\(null\)\}/);
   assert.doesNotMatch(section, /onRetry=\{\(\) => setActionError\(null\)\}/);
-  assert.match(section, /const \[detailRetry, setDetailRetry\] = useState<\(\(\) => void\) \| null>\(null\)/);
-  assert.match(section, /<ErrorBox message=\{detailError\} onRetry=\{detailRetry \?\? undefined\} \/>/);
+  assert.match(
+    section,
+    /const \[detailRetry, setDetailRetry\] = useState<\(\(\) => void\) \| null>\(null\)/,
+  );
+  assert.match(
+    section,
+    /<ErrorBox message=\{detailError\} onRetry=\{detailRetry \?\? undefined\} \/>/,
+  );
   assert.equal(
     (section.match(/onRetry=\{actionRetry \?\? undefined\}/g) ?? []).length,
     2,
@@ -39,7 +45,10 @@ test("the failure helpers store the action that can be retried", () => {
   // thunk and invokes that same thunk when the shared error boundary retries.
   assert.match(retryHelper, /setError\(null\);\s*setRetry\(null\);/);
   assert.match(retryHelper, /catch \(cause\) \{\s*setError\(errMsg\(cause\)\);/);
-  assert.match(retryHelper, /setRetry\(\(\) => \(\) => void runRetryableAction\(action, setError, setRetry\)\)/);
+  assert.match(
+    retryHelper,
+    /setRetry\(\(\) => \(\) => void runRetryableAction\(action, setError, setRetry\)\)/,
+  );
   assert.equal(
     (section.match(/runRetryableAction\(fn, setActionError, setActionRetry\)/g) ?? []).length,
     2,

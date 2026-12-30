@@ -16,13 +16,10 @@
  * editor.
  */
 
-import { useState } from "react";
 import type { ReactNode } from "react";
+import { useState } from "react";
 
-import {
-  type BotSettingSection,
-  fetchBotSettings,
-} from "@/lib/bot-settings";
+import { type BotSettingSection, fetchBotSettings } from "@/lib/bot-settings";
 import { useAsyncRead } from "@/lib/use-async-read";
 import type { BotProfile } from "@/types/bots";
 
@@ -95,9 +92,15 @@ function NavButton(props: {
       type="button"
       onClick={props.onClick}
       aria-current={props.active ? "page" : undefined}
-      title={props.unreported ? "Nothing is stored for this section yet. Open it to set values." : undefined}
+      title={
+        props.unreported
+          ? "Nothing is stored for this section yet. Open it to set values."
+          : undefined
+      }
       className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs ${
-        props.active ? "bg-primary/10 font-semibold text-primary" : "text-muted-foreground hover:bg-muted/40"
+        props.active
+          ? "bg-primary/10 font-semibold text-primary"
+          : "text-muted-foreground hover:bg-muted/40"
       }`}
     >
       <span>{props.label}</span>
@@ -135,7 +138,13 @@ function NavGroup(props: {
   );
 }
 
-export function BotSettingsPanel({ name, registered, children, profile, profileKnown }: BotSettingsPanelProps) {
+export function BotSettingsPanel({
+  name,
+  registered,
+  children,
+  profile,
+  profileKnown,
+}: BotSettingsPanelProps) {
   const [requested, setRequested] = useState<SettingsSectionId>("general");
 
   const overview = useAsyncRead({
@@ -143,7 +152,9 @@ export function BotSettingsPanel({ name, registered, children, profile, profileK
     deps: [name],
   });
   const reported =
-    overview.read.state === "ok" ? new Set<BotSettingSection>(overview.read.value.reportedSections) : null;
+    overview.read.state === "ok"
+      ? new Set<BotSettingSection>(overview.read.value.reportedSections)
+      : null;
 
   const extraEntries: Array<{ id: SettingsSectionId; label: string }> = [
     ...SLOT_SECTIONS.filter((slot) => registered?.[slot.id] !== undefined),
@@ -189,9 +200,14 @@ export function BotSettingsPanel({ name, registered, children, profile, profileK
             {/* A route this runtime does not implement is a state, not a
                 failure: say so once, neutrally, instead of echoing it as an
                 error from every panel that reads the index. */}
-            {/not implemented|does not serve this route/i.test(overview.read.reason)
-              ? "This runtime does not implement per-bot settings yet."
-              : <>The settings list could not be read: <span className="font-mono">{overview.read.reason}</span>.</>}{" "}
+            {/not implemented|does not serve this route/i.test(overview.read.reason) ? (
+              "This runtime does not implement per-bot settings yet."
+            ) : (
+              <>
+                The settings list could not be read:{" "}
+                <span className="font-mono">{overview.read.reason}</span>.
+              </>
+            )}{" "}
             Each panel below still loads its own settings.
           </output>
         )}

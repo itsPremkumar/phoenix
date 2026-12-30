@@ -1,29 +1,44 @@
 "use client";
 
+import { RefreshCw, ScrollText } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { useReconciliationDraft } from "@/components/hooks/use-reconciliation-draft";
 import { PageSizeRow } from "@/components/common/PageSizeRow";
+import { useReconciliationDraft } from "@/components/hooks/use-reconciliation-draft";
 import {
-  RECONCILE_VERDICTS,
-  SIDE_EFFECT_LEVELS,
-  SIDE_EFFECT_STATUSES,
-  type ReconcileResult,
-  SIDE_EFFECT_LIMIT_DEFAULT,
-  type SideEffectEntry,
-  type SideEffectList,
-  type SideEffectSummary,
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
+import {
+  Badge,
+  Btn,
+  EmptyState,
+  ErrorBox,
+  inputCls,
+  Notice,
+  SkeletonList,
+  StatCard,
+} from "@/components/ui";
+import {
+  failureText,
   fetchSideEffect,
   fetchSideEffectList,
   fetchSideEffectSummary,
-  failureText,
+  RECONCILE_VERDICTS,
+  type ReconcileResult,
   reconcileSideEffect,
+  SIDE_EFFECT_LEVELS,
+  SIDE_EFFECT_LIMIT_DEFAULT,
+  SIDE_EFFECT_STATUSES,
+  type SideEffectEntry,
+  type SideEffectList,
+  type SideEffectSummary,
 } from "@/lib/side-effects";
-import { Badge, Btn, EmptyState, ErrorBox, Notice, SkeletonList, StatCard, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
+import { relTime } from "@/lib/time";
 import { SectionTabPanel } from "./SectionTabPanel";
 import { buildSectionTabItems, sectionTabLabel, selectSectionTab } from "./section-helpers";
-import { relTime } from "@/lib/time";
-import { RefreshCw, ScrollText } from "lucide-react";
 
 /**
  * The effect journal and reconciliation console — the `effects` workspace view.
@@ -124,7 +139,8 @@ function countText(count: number | null): string {
  * "no unknown entry waiting" in the first case.
  */
 function ageText(summary: SideEffectSummary): string {
-  if (summary.oldest_unknown_age_seconds !== null) return `${Math.round(summary.oldest_unknown_age_seconds)}s waiting`;
+  if (summary.oldest_unknown_age_seconds !== null)
+    return `${Math.round(summary.oldest_unknown_age_seconds)}s waiting`;
   return summary.reported ? "no unknown entry waiting" : "not reported";
 }
 
@@ -183,29 +199,58 @@ function EntryRow(props: {
     <div className="px-3 py-2 space-y-1.5" data-effects-entry={entry.tool_call_id}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-xs font-medium font-mono">{entry.tool_call_id || "id not reported"}</span>
+          <span className="text-xs font-medium font-mono">
+            {entry.tool_call_id || "id not reported"}
+          </span>
           <Badge tone="gray">{entry.tool_name || "tool not reported"}</Badge>
           <Badge tone={statusTone(entry.status)} title="The ledger's own status string">
             {entry.status === "" ? "status not reported" : entry.status}
           </Badge>
-          <Badge tone={levelTone(entry.level)} title="Risk level recorded when the effect was declared">
+          <Badge
+            tone={levelTone(entry.level)}
+            title="Risk level recorded when the effect was declared"
+          >
             {entry.level === "" ? "level not reported" : entry.level}
           </Badge>
-          {entry.verdict !== null && entry.verdict !== "" && <Badge tone="purple">verdict: {entry.verdict}</Badge>}
+          {entry.verdict !== null && entry.verdict !== "" && (
+            <Badge tone="purple">verdict: {entry.verdict}</Badge>
+          )}
         </span>
-        <Btn variant={props.selected ? "primary" : "ghost"} onClick={() => props.onOpen(entry.tool_call_id)}>
+        <Btn
+          variant={props.selected ? "primary" : "ghost"}
+          onClick={() => props.onOpen(entry.tool_call_id)}
+        >
           Inspect
         </Btn>
       </div>
       <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
-        <span>{entry.created_at === null ? "created not reported" : relTime(entry.created_at)}</span>
-        <span>{entry.thread_id === null || entry.thread_id === "" ? "no thread reported" : `thread ${entry.thread_id}`}</span>
-        <span>{entry.run_id === null || entry.run_id === "" ? "no run reported" : `run ${entry.run_id}`}</span>
-        <span>{entry.user_id === null || entry.user_id === "" ? "no owner reported" : `owner ${entry.user_id}`}</span>
-        <span>{entry.needs_reconciliation === true ? "needs reconciliation" : entry.needs_reconciliation === false ? "no reconciliation flagged" : "reconciliation need not reported"}</span>
+        <span>
+          {entry.created_at === null ? "created not reported" : relTime(entry.created_at)}
+        </span>
+        <span>
+          {entry.thread_id === null || entry.thread_id === ""
+            ? "no thread reported"
+            : `thread ${entry.thread_id}`}
+        </span>
+        <span>
+          {entry.run_id === null || entry.run_id === "" ? "no run reported" : `run ${entry.run_id}`}
+        </span>
+        <span>
+          {entry.user_id === null || entry.user_id === ""
+            ? "no owner reported"
+            : `owner ${entry.user_id}`}
+        </span>
+        <span>
+          {entry.needs_reconciliation === true
+            ? "needs reconciliation"
+            : entry.needs_reconciliation === false
+              ? "no reconciliation flagged"
+              : "reconciliation need not reported"}
+        </span>
       </div>
       <div className="text-xs text-muted-foreground font-mono break-all">
-        args {entry.arguments_digest ?? "digest not reported"} · result {entry.result_digest ?? "digest not reported"}
+        args {entry.arguments_digest ?? "digest not reported"} · result{" "}
+        {entry.result_digest ?? "digest not reported"}
       </div>
     </div>
   );
@@ -263,10 +308,12 @@ function ReconcilePanel(props: {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs">
         <p>
-          <span className="text-muted-foreground">status:</span> {entry.status === "" ? "not reported" : entry.status}
+          <span className="text-muted-foreground">status:</span>{" "}
+          {entry.status === "" ? "not reported" : entry.status}
         </p>
         <p>
-          <span className="text-muted-foreground">level:</span> {entry.level === "" ? "not reported" : entry.level}
+          <span className="text-muted-foreground">level:</span>{" "}
+          {entry.level === "" ? "not reported" : entry.level}
         </p>
         <p>
           <span className="text-muted-foreground">tool:</span> {entry.tool_name || "not reported"}
@@ -275,22 +322,30 @@ function ReconcilePanel(props: {
           <span className="text-muted-foreground">attempt:</span> {countText(entry.attempt)}
         </p>
         <p>
-          <span className="text-muted-foreground">owner:</span> {entry.user_id === null || entry.user_id === "" ? "not reported" : entry.user_id}
+          <span className="text-muted-foreground">owner:</span>{" "}
+          {entry.user_id === null || entry.user_id === "" ? "not reported" : entry.user_id}
         </p>
         <p>
           <span className="text-muted-foreground">verdict:</span> {entry.verdict ?? "not reported"}
         </p>
         <p>
-          <span className="text-muted-foreground">lease expires:</span> {entry.lease_expires_at ?? "not reported"}
+          <span className="text-muted-foreground">lease expires:</span>{" "}
+          {entry.lease_expires_at ?? "not reported"}
         </p>
         <p>
-          <span className="text-muted-foreground">updated:</span> {entry.updated_at === null ? "not reported" : relTime(entry.updated_at)}
+          <span className="text-muted-foreground">updated:</span>{" "}
+          {entry.updated_at === null ? "not reported" : relTime(entry.updated_at)}
         </p>
       </div>
-      <p className="text-xs">{entry.detail === null || entry.detail === "" ? "no reason recorded on this entry" : entry.detail}</p>
+      <p className="text-xs">
+        {entry.detail === null || entry.detail === ""
+          ? "no reason recorded on this entry"
+          : entry.detail}
+      </p>
       <p className="text-xs text-muted-foreground font-mono break-all">
-        args {entry.arguments_digest ?? "digest not reported"} · result {entry.result_digest ?? "digest not reported"} — this API carries digests
-        only; arguments and results never cross it.
+        args {entry.arguments_digest ?? "digest not reported"} · result{" "}
+        {entry.result_digest ?? "digest not reported"} — this API carries digests only; arguments
+        and results never cross it.
       </p>
 
       {props.result !== null && (
@@ -312,16 +367,24 @@ function ReconcilePanel(props: {
           message={`The server reports this entry cannot take a verdict (status: ${entry.status === "" ? "not reported" : entry.status}). A settled or in-flight entry is refused with 409; this panel does not offer a form the ledger would reject.`}
         />
       ) : !canReconcile ? (
-        <p className="text-xs text-muted-foreground">reconcilability not reported — the Gateway sent no `reconcilable` claim for this entry, so no verdict is offered.</p>
+        <p className="text-xs text-muted-foreground">
+          reconcilability not reported — the Gateway sent no `reconcilable` claim for this entry, so
+          no verdict is offered.
+        </p>
       ) : (
         <div className="space-y-2 border-t border-border/50 pt-3">
           <p className="text-xs text-muted-foreground">
-            Record what the external system actually did. This writes a verdict to the ledger; it never cancels, resumes or replays a run.
-            The server decides whether you may — a refusal is shown as it was written.
+            Record what the external system actually did. This writes a verdict to the ledger; it
+            never cancels, resumes or replays a run. The server decides whether you may — a refusal
+            is shown as it was written.
           </p>
           <label className="block space-y-1">
             <span className="text-xs font-semibold">Verdict</span>
-            <select className={inputCls} value={props.verdict} onChange={(e) => props.onVerdictChange(e.target.value)}>
+            <select
+              className={inputCls}
+              value={props.verdict}
+              onChange={(e) => props.onVerdictChange(e.target.value)}
+            >
               {RECONCILE_VERDICTS.map((value) => (
                 <option key={value} value={value}>
                   {value}
@@ -330,17 +393,32 @@ function ReconcilePanel(props: {
             </select>
           </label>
           <label className="block space-y-1">
-            <span className="text-xs font-semibold">Why this verdict — what was checked to establish it</span>
-            <textarea className={`${inputCls} min-h-20`} value={props.reason} onChange={(e) => props.onReasonChange(e.target.value)} rows={3} />
-            <span className={`block text-xs font-normal ${reasonTooLong || reasonEmpty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
-              {props.reason.length}/2000 characters — the server requires 1–2000 and stores this as the entry's reason.
+            <span className="text-xs font-semibold">
+              Why this verdict — what was checked to establish it
+            </span>
+            <textarea
+              className={`${inputCls} min-h-20`}
+              value={props.reason}
+              onChange={(e) => props.onReasonChange(e.target.value)}
+              rows={3}
+            />
+            <span
+              className={`block text-xs font-normal ${reasonTooLong || reasonEmpty ? "text-agent-status-attention" : "text-muted-foreground"}`}
+            >
+              {props.reason.length}/2000 characters — the server requires 1–2000 and stores this as
+              the entry's reason.
             </span>
           </label>
           <label className="flex items-start gap-2 text-xs">
-            <input type="checkbox" className="mt-0.5" checked={props.acknowledged} onChange={(e) => props.onAcknowledgeChange(e.target.checked)} />
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={props.acknowledged}
+              onChange={(e) => props.onAcknowledgeChange(e.target.checked)}
+            />
             <span>
-              I understand this records a permanent verdict on a ledger row. An <code>undetermined</code> verdict reopens the entry rather than
-              settling it.
+              I understand this records a permanent verdict on a ledger row. An{" "}
+              <code>undetermined</code> verdict reopens the entry rather than settling it.
             </span>
           </label>
           <Btn onClick={props.onSubmit} disabled={submitDisabled}>
@@ -422,38 +500,41 @@ export function EffectsSection() {
     })();
   }, [load]);
 
-  const openEntry = useCallback(async (toolCallId: string) => {
-    setSelectedId(toolCallId);
-    // Inspect is a request for the verdict workflow: show the panel it fills.
-    setTab("reconcile");
-    setFreshEntry(null);
-    setFreshError(null);
-    setResult(null);
-    setSubmitError(null);
-    setReason("");
-    setAcknowledged(false);
-    setFreshLoading(true);
-    try {
-      // A *fresh* read: the table row may be seconds old, and offering a
-      // verdict on an entry somebody already settled is how a 409 gets
-      // blamed on the operator.
-      setFreshEntry(await fetchSideEffect(toolCallId));
-    } catch (err) {
-      setFreshError(failureText(err));
-    } finally {
-      setFreshLoading(false);
-    }
-  }, [
-    setAcknowledged,
-    setFreshEntry,
-    setFreshError,
-    setFreshLoading,
-    setReason,
-    setResult,
-    setSelectedId,
-    setSubmitError,
-    setTab,
-  ]);
+  const openEntry = useCallback(
+    async (toolCallId: string) => {
+      setSelectedId(toolCallId);
+      // Inspect is a request for the verdict workflow: show the panel it fills.
+      setTab("reconcile");
+      setFreshEntry(null);
+      setFreshError(null);
+      setResult(null);
+      setSubmitError(null);
+      setReason("");
+      setAcknowledged(false);
+      setFreshLoading(true);
+      try {
+        // A *fresh* read: the table row may be seconds old, and offering a
+        // verdict on an entry somebody already settled is how a 409 gets
+        // blamed on the operator.
+        setFreshEntry(await fetchSideEffect(toolCallId));
+      } catch (err) {
+        setFreshError(failureText(err));
+      } finally {
+        setFreshLoading(false);
+      }
+    },
+    [
+      setAcknowledged,
+      setFreshEntry,
+      setFreshError,
+      setFreshLoading,
+      setReason,
+      setResult,
+      setSelectedId,
+      setSubmitError,
+      setTab,
+    ],
+  );
 
   const closeEntry = useCallback(() => {
     setSelectedId(null);
@@ -511,22 +592,48 @@ export function EffectsSection() {
           title="Effects"
           description="Every external effect Phoenix recorded, and the verdict an operator gave the ones it could not account for."
           actions={
-            <Btn onClick={() => void load()} disabled={loading} ariaLabel="Refresh: re-read the summary and the list">
+            <Btn
+              onClick={() => void load()}
+              disabled={loading}
+              ariaLabel="Refresh: re-read the summary and the list"
+            >
               <RefreshCw className="size-3.5" />
               {loading ? "Refreshing…" : "Refresh"}
             </Btn>
           }
-          tabs={<PageTabs aria-label="Effects domains" items={tabItems} value={tab} onChange={selectTab} variant="underline" />}
+          tabs={
+            <PageTabs
+              aria-label="Effects domains"
+              items={tabItems}
+              value={tab}
+              onChange={selectTab}
+              variant="underline"
+            />
+          }
         />
 
         {/* Two reads, two failures: each notice names its own read and says the
             other one is unaffected. They stay page-level because both reads
             feed every domain below. */}
-        {summaryError !== null && <Notice tone="warn" message={`The summary read failed: ${summaryError}. The list below is unaffected.`} />}
-        {listError !== null && <Notice tone="warn" message={`The entry list read failed: ${listError}. The summary above is unaffected.`} />}
+        {summaryError !== null && (
+          <Notice
+            tone="warn"
+            message={`The summary read failed: ${summaryError}. The list below is unaffected.`}
+          />
+        )}
+        {listError !== null && (
+          <Notice
+            tone="warn"
+            message={`The entry list read failed: ${listError}. The summary above is unaffected.`}
+          />
+        )}
 
         {/* ── Summary ─────────────────────────────────────────────────── */}
-        <SectionTabPanel label={effectsTabLabel("summary")} active={tab === "summary"} className="space-y-4">
+        <SectionTabPanel
+          label={effectsTabLabel("summary")}
+          active={tab === "summary"}
+          className="space-y-4"
+        >
           <SettingsCard
             title="Headline counts"
             description="GET /side-effects/summary, exactly as the Gateway reported it. An absent count reads 'not reported', never 0."
@@ -541,13 +648,26 @@ export function EffectsSection() {
                 {summary !== null && (
                   <div className="space-y-3">
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                      <StatCard label={`recorded effects · scope ${summary.scope ?? "not reported"}`} value={countText(summary.total)} />
+                      <StatCard
+                        label={`recorded effects · scope ${summary.scope ?? "not reported"}`}
+                        value={countText(summary.total)}
+                      />
                       <StatCard label="awaiting a verdict" value={countText(summary.unknown)} />
                       <StatCard label="oldest unknown" value={ageText(summary)} />
-                      <StatCard label="counts by level" value={summary.by_level === null ? "not reported" : `${Object.keys(summary.by_level).length} levels`} />
+                      <StatCard
+                        label="counts by level"
+                        value={
+                          summary.by_level === null
+                            ? "not reported"
+                            : `${Object.keys(summary.by_level).length} levels`
+                        }
+                      />
                     </div>
                     {!summary.reported && (
-                      <Notice tone="warn" message="The Gateway did not confirm this summary was reported, so every count above reads 'not reported' rather than 0." />
+                      <Notice
+                        tone="warn"
+                        message="The Gateway did not confirm this summary was reported, so every count above reads 'not reported' rather than 0."
+                      />
                     )}
                   </div>
                 )}
@@ -557,7 +677,11 @@ export function EffectsSection() {
         </SectionTabPanel>
 
         {/* ── Journal ─────────────────────────────────────────────────── */}
-        <SectionTabPanel label={effectsTabLabel("journal")} active={tab === "journal"} className="space-y-4">
+        <SectionTabPanel
+          label={effectsTabLabel("journal")}
+          active={tab === "journal"}
+          className="space-y-4"
+        >
           <SettingsCard
             title="List filters"
             description="Narrow which rows the list read returns. The default is the reconciliation queue: status unknown."
@@ -595,9 +719,14 @@ export function EffectsSection() {
                 : `${countText(list.count)} shown · ${list.order ?? "order not reported"} · up to ${limit} per page`
             }
             footer={
-              entries !== null && entries.length > 0 && list !== null && list.count !== null && list.count > entries.length ? (
+              entries !== null &&
+              entries.length > 0 &&
+              list !== null &&
+              list.count !== null &&
+              list.count > entries.length ? (
                 <p className="text-xs text-muted-foreground">
-                  Showing {entries.length} of {list.count} — the page is bounded by the limit above, not by the ledger's total.
+                  Showing {entries.length} of {list.count} — the page is bounded by the limit above,
+                  not by the ledger's total.
                 </p>
               ) : null
             }
@@ -613,7 +742,10 @@ export function EffectsSection() {
                       hint="This is a failed read, not an empty ledger. The reason is in the notice above."
                     />
                   ) : entries === null ? (
-                    <EmptyState title="The Gateway sent no entry list" hint="This is not a claim that no effects were recorded — no list arrived at all." />
+                    <EmptyState
+                      title="The Gateway sent no entry list"
+                      hint="This is not a claim that no effects were recorded — no list arrived at all."
+                    />
                   ) : (
                     <EmptyState
                       title="No entries match this filter"
@@ -641,7 +773,11 @@ export function EffectsSection() {
         </SectionTabPanel>
 
         {/* ── Reconcile ───────────────────────────────────────────────── */}
-        <SectionTabPanel label={effectsTabLabel("reconcile")} active={tab === "reconcile"} className="space-y-4">
+        <SectionTabPanel
+          label={effectsTabLabel("reconcile")}
+          active={tab === "reconcile"}
+          className="space-y-4"
+        >
           <SettingsCard
             title="Entry detail and verdict"
             description="Recording a verdict never cancels, resumes or replays a run. A fresh read of the entry decides whether a form is offered."
@@ -675,11 +811,16 @@ export function EffectsSection() {
         </SectionTabPanel>
 
         {/* ── Routes ──────────────────────────────────────────────────── */}
-        <SettingsCard title="Routes and scope" description="The API this screen reads and writes, and who decides what you see.">
+        <SettingsCard
+          title="Routes and scope"
+          description="The API this screen reads and writes, and who decides what you see."
+        >
           <div className="space-y-2 py-3 text-xs text-muted-foreground">
             <p>
-              read-only routes GET /side-effects/summary and GET /side-effects · POST /side-effects/&#123;tool_call_id&#125;/reconcile · scope shown
-              above comes from the server: a member sees their own entries, an admin sees every scope. Nothing on this screen decides who you are.
+              read-only routes GET /side-effects/summary and GET /side-effects · POST
+              /side-effects/&#123;tool_call_id&#125;/reconcile · scope shown above comes from the
+              server: a member sees their own entries, an admin sees every scope. Nothing on this
+              screen decides who you are.
             </p>
             <p>Digests only — arguments and results never cross this API.</p>
           </div>

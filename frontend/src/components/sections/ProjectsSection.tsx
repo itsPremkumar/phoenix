@@ -1,109 +1,116 @@
 "use client";
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useNoticeTimer } from "@/lib/use-notice";
-import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
-
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { PendingActionDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Brain,
+  Building2,
+  CheckCheck,
+  Folder,
+  Hash,
+  LayoutGrid,
+  MessageSquarePlus,
+  MessageSquareText,
+  MessagesSquare,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Sparkles,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { BotOptionItems } from "@/components/common/EntityOptionItems";
 import { FolderPicker } from "@/components/common/FolderPicker";
-import { createWorkspaceDir, listWorkspaceDir, validateWorkspacePath } from "@/lib/workspace-fs";
-import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
+import { PageHeader, PageTabs, SettingsCard } from "@/components/patterns";
+import { PendingActionDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { ProjectDetailHeader } from "@/components/projects/ProjectDetailHeader";
+import { type ProjectRelation, ProjectRelationRow } from "@/components/projects/ProjectRelationRow";
 import {
-  listProjects,
-  createProject,
-  updateProject,
-  ensureProjectFolder,
-  deleteProject,
-  projectThreads,
-  listProjectAgents,
-  confirmProjectAgents,
+  type ProjectSummary,
+  ProjectSummaryStrip,
+} from "@/components/projects/ProjectSummaryStrip";
+import {
+  DETAIL_TABS,
+  type DetailTab,
+  ProjectDetailPanel,
+} from "@/components/projects/project-detail-panel";
+import { partialCount, projectStatusDotClass } from "@/components/projects/project-presentation";
+import type { ProjectBot, ProjectConversationListRow } from "@/components/projects/project-types";
+import { ProjectInspectorSection } from "@/components/sections/ProjectInspectorSection";
+import {
+  Badge,
+  Btn,
+  EmptyState,
+  ErrorBox,
+  Field,
+  inputCls,
+  LoadingRows,
+  Notice,
+  UnavailableNotice,
+} from "@/components/ui";
+import { createThread } from "@/lib/api";
+import { projectStatusText } from "@/lib/chat-shell";
+import { postToRoom } from "@/lib/comm";
+import { type CompanySummary, listCompanies } from "@/lib/company";
+import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+import { errMsg } from "@/lib/http";
+import {
+  ensureProjectRoom,
+  type InspectorTab,
+  PROJECT_PANELS_COLLAPSED,
+  type ProjectCompanyRef,
+  type ProjectPanelsState,
+  type ProjectRoomsView,
+  projectCompanyIndex,
+  projectPanelsFromUrl,
+  projectPanelUrl,
+  projectRooms,
+  selectProjectPanel,
+  toggleProjectPanels,
+} from "@/lib/project-hub";
+import {
   attachProjectAgents,
+  confirmProjectAgents,
+  createProject,
+  deleteProject,
   detachProjectAgent,
-  updateCollaboration,
+  ensureProjectFolder,
   getProjectTemplate,
+  listProjectAgents,
+  listProjects,
   PROJECT_TEMPLATES,
   type Project,
   type ProjectAgentInput,
   type ProjectMember,
   type ProjectThread,
+  projectThreads,
   projectWorkspaceFolder,
+  updateCollaboration,
+  updateProject,
 } from "@/lib/projects";
-import { createThread } from "@/lib/api";
-import { postToRoom } from "@/lib/comm";
-import { listCompanies, type CompanySummary } from "@/lib/company";
-import type { Thread } from "@/types/chat";
-import {
-  EmptyState,
-  ErrorBox,
-  Notice,
-  Btn,
-  Badge,
-  Field,
-  LoadingRows,
-  UnavailableNotice,
-  inputCls,
-} from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard } from "@/components/patterns";
-import { followVisibility } from "@/lib/visibility";
-import { errMsg } from "@/lib/http";
 import { absoluteStamp } from "@/lib/time";
+import { useNoticeTimer } from "@/lib/use-notice";
+import { followVisibility } from "@/lib/visibility";
+import { createWorkspaceDir, listWorkspaceDir, validateWorkspacePath } from "@/lib/workspace-fs";
 import {
-  Plus,
-  Trash2,
-  RefreshCw,
-  Users,
-  X,
-  Sparkles,
-  MessagesSquare,
-  MessageSquareText,
-  Hash,
-  Settings2,
-  CheckCheck,
-  Building2,
-  LayoutGrid,
-  Brain,
-  Folder,
-  ArrowLeft,
-  ArrowRight,
-  MessageSquarePlus,
-} from "lucide-react";
-import { ProjectInspectorSection } from "@/components/sections/ProjectInspectorSection";
-import {
-  ensureProjectRoom,
-  projectCompanyIndex,
-  projectRooms,
-  PROJECT_PANELS_COLLAPSED,
-  projectPanelsFromUrl,
-  projectPanelUrl,
-  selectProjectPanel,
-  toggleProjectPanels,
-  type ProjectCompanyRef,
-  type InspectorTab,
-  type ProjectPanelsState,
-  type ProjectRoomsView,
-} from "@/lib/project-hub";
-import { projectStatusText } from "@/lib/chat-shell";
-import {
-  botDetailUrl,
   boardViewUrl,
+  botDetailUrl,
   companyViewUrl,
   projectViewUrl,
   roomViewUrl,
 } from "@/lib/workspace-view";
-import { ProjectDetailHeader } from "@/components/projects/ProjectDetailHeader";
-import { ProjectRelationRow, type ProjectRelation } from "@/components/projects/ProjectRelationRow";
-import {
-  ProjectSummaryStrip,
-  type ProjectSummary,
-} from "@/components/projects/ProjectSummaryStrip";
-import { partialCount, projectStatusDotClass } from "@/components/projects/project-presentation";
-import {
-  DETAIL_TABS,
-  ProjectDetailPanel,
-  type DetailTab,
-} from "@/components/projects/project-detail-panel";
-import type { ProjectBot, ProjectConversationListRow } from "@/components/projects/project-types";
+import type { Thread } from "@/types/chat";
 
 export type { ProjectBot } from "@/components/projects/project-types";
 
@@ -729,13 +736,25 @@ export function ProjectsSection(props: {
 
   const refreshThreads = useCallback(
     (projectId: string) =>
-      refreshProjectRead(projectId, projectThreads, setThreads, setThreadsErrors, setThreadsLoading),
+      refreshProjectRead(
+        projectId,
+        projectThreads,
+        setThreads,
+        setThreadsErrors,
+        setThreadsLoading,
+      ),
     [],
   );
 
   const refreshRooms = useCallback(
     (projectId: string) =>
-      refreshProjectRead(projectId, projectRooms, setRoomsByProject, setRoomsErrors, setRoomsLoading),
+      refreshProjectRead(
+        projectId,
+        projectRooms,
+        setRoomsByProject,
+        setRoomsErrors,
+        setRoomsLoading,
+      ),
     [],
   );
 
@@ -1220,26 +1239,26 @@ export function ProjectsSection(props: {
         {/* The list page owns the create surface and the fleet summary; the
             project page has its own header and must not show them above it. */}
         {!open && (
-        <PageHeader
-          title="Projects"
-          description="Every project on this installation, with its crew, work and messages in one place."
-          actions={
-            <>
-              <button
-                type="button"
-                aria-expanded={createOpen}
-                aria-controls="project-create"
-                onClick={() => setCreateOpen((previous) => !previous)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-agent-line-subtle px-3 py-2 text-xs font-semibold text-agent-ink-primary transition-colors hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
-              >
-                <Plus aria-hidden="true" className="size-3.5" /> New project
-              </button>
-              <Btn variant="ghost" onClick={() => void load()} disabled={loading || refreshing}>
-                <RefreshCw className="size-3.5" /> Refresh
-              </Btn>
-            </>
-          }
-        />
+          <PageHeader
+            title="Projects"
+            description="Every project on this installation, with its crew, work and messages in one place."
+            actions={
+              <>
+                <button
+                  type="button"
+                  aria-expanded={createOpen}
+                  aria-controls="project-create"
+                  onClick={() => setCreateOpen((previous) => !previous)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-agent-line-subtle px-3 py-2 text-xs font-semibold text-agent-ink-primary transition-colors hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
+                >
+                  <Plus aria-hidden="true" className="size-3.5" /> New project
+                </button>
+                <Btn variant="ghost" onClick={() => void load()} disabled={loading || refreshing}>
+                  <RefreshCw className="size-3.5" /> Refresh
+                </Btn>
+              </>
+            }
+          />
         )}
 
         {notice && <Notice message={notice} />}
@@ -2229,10 +2248,7 @@ export function ProjectsSection(props: {
         )}
       </div>
 
-      <PendingActionDialog
-        pending={confirm}
-        onClose={() => setConfirm(null)}
-      />
+      <PendingActionDialog pending={confirm} onClose={() => setConfirm(null)} />
     </div>
   );
 }

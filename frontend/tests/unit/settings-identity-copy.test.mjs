@@ -9,8 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 const settings = read("../../src/components/sections/SettingsSection.tsx");
 const operator = read("../../src/lib/operator.ts");
 
@@ -53,6 +52,9 @@ test("one failed settings read cannot blank the seven that answered", () => {
   // A failed model read is disclosed beside the grid, never swallowed, and its
   // count is dropped rather than printed as a confident zero.
   assert.match(settings, /modelsUnavailable && \(/);
-  assert.match(settings, /The model catalog could not be read from the Gateway, so the models it offers are unknown rather than none\./);
+  assert.match(
+    settings,
+    /The model catalog could not be read from the Gateway, so the models it offers are unknown rather than none\./,
+  );
   assert.match(settings, /!modelsLoading && !modelsUnavailable && models\.length === 0/);
 });

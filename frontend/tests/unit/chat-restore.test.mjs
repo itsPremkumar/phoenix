@@ -12,10 +12,7 @@ import { moduleUrl } from "../support/test-modules.mjs";
 
 const { initialSelectedModel } = await import(moduleUrl("model-menu"));
 
-const source = readFileSync(
-  new URL("../../src/components/ChatView.tsx", import.meta.url),
-  "utf8",
-);
+const source = readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile(
   "ChatView.tsx",
   source,
@@ -24,11 +21,7 @@ const ast = ts.createSourceFile(
   ts.ScriptKind.TSX,
 );
 
-const WANTED = new Set([
-  "restoredModelChoice",
-  "inFlightRun",
-  "IN_FLIGHT_RUN_STATES",
-]);
+const WANTED = new Set(["restoredModelChoice", "inFlightRun", "IN_FLIGHT_RUN_STATES"]);
 const declarations = new Map();
 for (const statement of ast.statements) {
   if (ts.isFunctionDeclaration(statement) && statement.name) {
@@ -40,10 +33,7 @@ for (const statement of ast.statements) {
   for (const declaration of statement.declarationList.declarations) {
     const name = declaration.name.getText(ast);
     if (!WANTED.has(name) || !declaration.initializer) continue;
-    declarations.set(
-      name,
-      `const ${name} = ${declaration.initializer.getText(ast)};`,
-    );
+    declarations.set(name, `const ${name} = ${declaration.initializer.getText(ast)};`);
   }
 }
 assert.deepEqual(
@@ -62,10 +52,9 @@ const compiled = ts.transpileModule(
     },
   },
 ).outputText;
-const { restoredModelChoice, inFlightRun } = new Function(
-  "initialSelectedModel",
-  compiled,
-)(initialSelectedModel);
+const { restoredModelChoice, inFlightRun } = new Function("initialSelectedModel", compiled)(
+  initialSelectedModel,
+);
 
 test("a saved model that is not in this catalog read is kept, not silently replaced by the default", () => {
   const restored = restoredModelChoice("vireonix/auto", [
@@ -123,10 +112,7 @@ test("only a run that can still move on its own counts as in flight", () => {
 });
 
 test("ChatView restores the saved model through the keep-or-report decision", () => {
-  assert.match(
-    source,
-    /const restored = restoredModelChoice\(savedModel, mList\);/,
-  );
+  assert.match(source, /const restored = restoredModelChoice\(savedModel, mList\);/);
   assert.match(source, /if \(restored\.missingFromCatalog && savedModel\)/);
   assert.match(source, /it stays selected until you choose another/);
 });

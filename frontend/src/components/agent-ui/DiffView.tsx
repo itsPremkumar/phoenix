@@ -33,7 +33,9 @@ export function DiffView({ diff, maxHeightClass = "max-h-64" }: DiffViewProps) {
       data-diff-view
     >
       {keyedList(diff.lines, (line) =>
-        line.type === "hunk" ? `hunk:${line.text}` : `${line.type}:${line.oldNo ?? ""}:${line.newNo ?? ""}`,
+        line.type === "hunk"
+          ? `hunk:${line.text}`
+          : `${line.type}:${line.oldNo ?? ""}:${line.newNo ?? ""}`,
       ).map(({ item: line, key }) => {
         if (line.type === "hunk") {
           return (

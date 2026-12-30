@@ -11,10 +11,10 @@
  * is answered without a click. An explicit click always wins.
  */
 
-import { useEffect, useRef, useState } from "react";
 import { Brain, ChevronDown, Loader2 } from "lucide-react";
-import { LazyMarkdownMessage } from "./LazyMarkdownMessage";
+import { useEffect, useRef, useState } from "react";
 import { estimateTokens } from "@/lib/agent-ui";
+import { LazyMarkdownMessage } from "./LazyMarkdownMessage";
 
 interface ThinkingBlockProps {
   thinking: string;
@@ -22,10 +22,7 @@ interface ThinkingBlockProps {
   streaming?: boolean;
 }
 
-export function ThinkingBlock({
-  thinking,
-  streaming = false,
-}: ThinkingBlockProps) {
+export function ThinkingBlock({ thinking, streaming = false }: ThinkingBlockProps) {
   const [open, setOpen] = useState(false);
   const userChose = useRef(false);
   const tokens = estimateTokens(thinking);
@@ -53,10 +50,7 @@ export function ThinkingBlock({
         aria-expanded={open}
         className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-amber-500/[0.06] transition-colors"
       >
-        <Brain
-          className="size-3.5 shrink-0 text-amber-500"
-          aria-hidden="true"
-        />
+        <Brain className="size-3.5 shrink-0 text-amber-500" aria-hidden="true" />
         <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
           Thinking
         </span>

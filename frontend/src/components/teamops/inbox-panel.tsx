@@ -1,13 +1,20 @@
 "use client";
 
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useCallback, useEffect, useState } from "react";
-import { fetchRoster, registerRosterAgent, sendAgentMessage, fetchInbox, type RosterAgent, type InboxMessage } from "@/lib/inbox";
-import { EmptyState, Btn, inputCls } from "@/components/ui";
-import { StateBoundary } from "@/components/patterns";
-import { rowStamp, type ReadState } from "@/components/teamops/shared";
-import { errMsg } from "@/lib/http";
 import { Plus, RefreshCw, Send } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { StateBoundary } from "@/components/patterns";
+import { type ReadState, rowStamp } from "@/components/teamops/shared";
+import { Btn, EmptyState, inputCls } from "@/components/ui";
+import { errMsg } from "@/lib/http";
+import {
+  fetchInbox,
+  fetchRoster,
+  type InboxMessage,
+  type RosterAgent,
+  registerRosterAgent,
+  sendAgentMessage,
+} from "@/lib/inbox";
 
 /**
  * The count a read can honestly display.
@@ -88,9 +95,19 @@ export function InboxPanel(props: { threadId: string | null; onError: (m: string
         }
       }
     })();
-    return () => { live = false; };
+    return () => {
+      live = false;
+    };
   }, [who, threadId, onError]);
 
+  if (!props.threadId) {
+    return (
+      <EmptyState title="Pick a chat first" hint="The agent inbox lives inside a conversation." />
+    );
+  }
+
+  // The roster is a read: only a ready one has names to offer.
+  const agents = roster.status === "ready" ? roster.value : [];
   const registerAgent = () => {
     const name = regName.trim();
     if (!name || !threadId) return;
@@ -112,13 +129,6 @@ export function InboxPanel(props: { threadId: string | null; onError: (m: string
       })
       .catch((error) => onError(errMsg(error)));
   };
-
-  if (!props.threadId) {
-    return <EmptyState title="Pick a chat first" hint="The agent inbox lives inside a conversation." />;
-  }
-
-  // The roster is a read: only a ready one has names to offer.
-  const agents = roster.status === "ready" ? roster.value : [];
 
   return (
     <div className="space-y-2">
@@ -149,14 +159,25 @@ export function InboxPanel(props: { threadId: string | null; onError: (m: string
         )}
         <StateBoundary
           loading={roster.status === "loading"}
-          error={roster.status === "error" ? `The bot roster could not be read: ${roster.reason}` : null}
+          error={
+            roster.status === "error" ? `The bot roster could not be read: ${roster.reason}` : null
+          }
           onRetry={() => void loadRoster()}
           empty={roster.status === "ready" && roster.value.length === 0}
-          emptyState={<p className="text-xs text-muted-foreground">Nobody registered yet — add the agents working here.</p>}
+          emptyState={
+            <p className="text-xs text-muted-foreground">
+              Nobody registered yet — add the agents working here.
+            </p>
+          }
         >
           <div className="flex gap-1.5 flex-wrap">
             {agents.map((a) => (
-              <button key={a.name} type="button" onClick={() => setWho(a.name)} className={`text-xs px-2.5 py-1.5 rounded-lg border font-medium ${who === a.name ? "border-primary bg-primary/10 text-primary" : "border-border/70 text-muted-foreground hover:text-foreground"}`}>
+              <button
+                key={a.name}
+                type="button"
+                onClick={() => setWho(a.name)}
+                className={`text-xs px-2.5 py-1.5 rounded-lg border font-medium ${who === a.name ? "border-primary bg-primary/10 text-primary" : "border-border/70 text-muted-foreground hover:text-foreground"}`}
+              >
                 {a.name} — {a.status}
               </button>
             ))}
@@ -166,30 +187,46 @@ export function InboxPanel(props: { threadId: string | null; onError: (m: string
 
       {who && (
         <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
-          <p className="text-xs font-semibold">Inbox: {who} ({readCount(msgs)})</p>
+          <p className="text-xs font-semibold">
+            Inbox: {who} ({readCount(msgs)})
+          </p>
           <div className="space-y-1.5 max-h-56 overflow-y-auto">
             <StateBoundary
               loading={msgs.status === "loading"}
               error={msgs.status === "error" ? `The inbox could not be read: ${msgs.reason}` : null}
               onRetry={() => void loadInbox(who)}
               empty={msgs.status === "ready" && msgs.value.length === 0}
-              emptyState={<p className="text-xs text-muted-foreground">No messages — write one below.</p>}
+              emptyState={
+                <p className="text-xs text-muted-foreground">No messages — write one below.</p>
+              }
             >
-              {msgs.status === "ready" && msgs.value.slice(-20).map((m) => (
-                <div key={m.id} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
-                  <span className="font-semibold">{m.from || "?"} → {m.to || "all"}: </span>
-                  {m.content.slice(0, 500)}
-                  {rowStamp(m.createdAt)}
-                </div>
-              ))}
+              {msgs.status === "ready" &&
+                msgs.value.slice(-20).map((m) => (
+                  <div key={m.id} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5">
+                    <span className="font-semibold">
+                      {m.from || "?"} → {m.to || "all"}:{" "}
+                    </span>
+                    {m.content.slice(0, 500)}
+                    {rowStamp(m.createdAt)}
+                  </div>
+                ))}
             </StateBoundary>
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
-            <select value={sendTo} onChange={(e) => setSendTo(e.target.value)} className={`${inputCls} sm:max-w-40`} aria-label="Send to">
+            <select
+              value={sendTo}
+              onChange={(e) => setSendTo(e.target.value)}
+              className={`${inputCls} sm:max-w-40`}
+              aria-label="Send to"
+            >
               <option value="">Everyone</option>
-              {agents.filter((a) => a.name !== who).map((a) => (
-                <option key={a.name} value={a.name}>{a.name}</option>
-              ))}
+              {agents
+                .filter((a) => a.name !== who)
+                .map((a) => (
+                  <option key={a.name} value={a.name}>
+                    {a.name}
+                  </option>
+                ))}
             </select>
             <input
               value={sendText}

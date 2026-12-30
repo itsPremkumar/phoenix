@@ -1,15 +1,32 @@
 "use client";
-import { useNoticeTimer } from "@/lib/use-notice";
+import { OctagonAlert, Pause, Play, RefreshCw } from "lucide-react";
 
 import { useCallback, useEffect, useState } from "react";
-import { orgChart, fleetHealth, killSwitchState, setKillSwitch, pauseBot, resumeBot, handoffTask, matchBots, orgEvents, type KillSwitchState } from "@/lib/teamops";
-import type { BotProfile } from "@/types/bots";
-import { EmptyState, ErrorBox, Notice, Btn, Badge, SkeletonList, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
-import { followVisibility } from "@/lib/visibility";
+import {
+  PageHeader,
+  PageTabs,
+  SettingsCard,
+  SettingsRow,
+  StateBoundary,
+} from "@/components/patterns";
 import { PendingActionDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { Badge, Btn, EmptyState, ErrorBox, inputCls, Notice, SkeletonList } from "@/components/ui";
 import { errMsg } from "@/lib/http";
-import { OctagonAlert, Play, Pause, RefreshCw } from "lucide-react";
+import {
+  fleetHealth,
+  handoffTask,
+  type KillSwitchState,
+  killSwitchState,
+  matchBots,
+  orgChart,
+  orgEvents,
+  pauseBot,
+  resumeBot,
+  setKillSwitch,
+} from "@/lib/teamops";
+import { useNoticeTimer } from "@/lib/use-notice";
+import { followVisibility } from "@/lib/visibility";
+import type { BotProfile } from "@/types/bots";
 import { SectionTabPanel } from "./SectionTabPanel";
 
 /**
@@ -82,8 +99,6 @@ const INITIAL_READS: Record<ReadId, ReadStatus> = {
   events: { loading: true, error: null },
 };
 
-
-
 function BotSelectRow(props: {
   label: string;
   value: string;
@@ -99,7 +114,9 @@ function BotSelectRow(props: {
       >
         <option value="">Pick…</option>
         {props.bots.map((b) => (
-          <option key={b.name} value={b.name}>{b.display_name || b.name}</option>
+          <option key={b.name} value={b.name}>
+            {b.display_name || b.name}
+          </option>
         ))}
       </select>
     </SettingsRow>
@@ -122,11 +139,17 @@ function GatewayJsonCard(props: {
         error={props.read.error === null ? null : `${props.errorPrefix}: ${props.read.error}`}
         empty={props.value === null}
         emptyState={<p className="py-3 text-xs text-muted-foreground">{props.emptyMessage}</p>}
-        skeleton={<div className="py-3"><SkeletonList rows={2} /></div>}
+        skeleton={
+          <div className="py-3">
+            <SkeletonList rows={2} />
+          </div>
+        }
         onRetry={props.onRetry}
       >
         <div className="py-3">
-          <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">{JSON.stringify(props.value, null, 2).slice(0, 4000)}</pre>
+          <pre className="text-xs font-mono whitespace-pre-wrap max-h-56 overflow-y-auto rounded-xl bg-muted/40 p-3">
+            {JSON.stringify(props.value, null, 2).slice(0, 4000)}
+          </pre>
         </div>
       </StateBoundary>
     </SettingsCard>
@@ -142,7 +165,12 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
   // claim from `false` ("off"). The seed used to be `{active:false}`, so a
   // green "running" badge was on screen before the first read resolved — and
   // the read could only ever produce `false` anyway.
-  const [kill, setKill] = useState<KillSwitchState>({ active: null, detail: "", reason: null, paused_count: null });
+  const [kill, setKill] = useState<KillSwitchState>({
+    active: null,
+    detail: "",
+    reason: null,
+    paused_count: null,
+  });
   const [events, setEvents] = useState<Array<Record<string, unknown>>>([]);
   const [reads, setReads] = useState<Record<ReadId, ReadStatus>>(INITIAL_READS);
   const [notice, setNotice] = useState<string | null>(null);
@@ -180,7 +208,12 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
    * and match forms and drop keyboard focus mid-typing.
    */
   const loadRead = useCallback(
-    async <T,>(id: ReadId, read: () => Promise<T>, apply: (value: T) => void, opts?: { refresh?: boolean }) => {
+    async <T,>(
+      id: ReadId,
+      read: () => Promise<T>,
+      apply: (value: T) => void,
+      opts?: { refresh?: boolean },
+    ) => {
       if (!opts?.refresh) setRead(id, { loading: true, error: null });
       try {
         apply(await read());
@@ -191,13 +224,28 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
     },
     [setRead],
   );
-  const loadChart = useCallback((opts?: { refresh?: boolean }) => loadRead("chart", orgChart, setChart, opts), [loadRead]);
-  const loadHealth = useCallback((opts?: { refresh?: boolean }) => loadRead("health", fleetHealth, setHealth, opts), [loadRead]);
-  const loadKill = useCallback((opts?: { refresh?: boolean }) => loadRead("kill", killSwitchState, setKill, opts), [loadRead]);
-  const loadEvents = useCallback((opts?: { refresh?: boolean }) => loadRead("events", () => orgEvents(20), setEvents, opts), [loadRead]);
-  const loadAll = useCallback(async (opts?: { refresh?: boolean }) => {
-    await Promise.all([loadChart(opts), loadHealth(opts), loadKill(opts), loadEvents(opts)]);
-  }, [loadChart, loadHealth, loadKill, loadEvents]);
+  const loadChart = useCallback(
+    (opts?: { refresh?: boolean }) => loadRead("chart", orgChart, setChart, opts),
+    [loadRead],
+  );
+  const loadHealth = useCallback(
+    (opts?: { refresh?: boolean }) => loadRead("health", fleetHealth, setHealth, opts),
+    [loadRead],
+  );
+  const loadKill = useCallback(
+    (opts?: { refresh?: boolean }) => loadRead("kill", killSwitchState, setKill, opts),
+    [loadRead],
+  );
+  const loadEvents = useCallback(
+    (opts?: { refresh?: boolean }) => loadRead("events", () => orgEvents(20), setEvents, opts),
+    [loadRead],
+  );
+  const loadAll = useCallback(
+    async (opts?: { refresh?: boolean }) => {
+      await Promise.all([loadChart(opts), loadHealth(opts), loadKill(opts), loadEvents(opts)]);
+    },
+    [loadChart, loadHealth, loadKill, loadEvents],
+  );
 
   useEffect(() => {
     // External reads: the loaders update state only after the API answers.
@@ -212,8 +260,13 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
     // The fleet cards are only useful while they are on screen: the poll is
     // cleared in a hidden window and catches up as soon as it is shown again.
     const stopPoll = followVisibility(
-      () => window.setInterval(() => { void loadAll({ refresh: true }); }, 15_000),
-      () => { void loadAll({ refresh: true }); },
+      () =>
+        window.setInterval(() => {
+          void loadAll({ refresh: true });
+        }, 15_000),
+      () => {
+        void loadAll({ refresh: true });
+      },
     );
     return () => {
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
@@ -298,18 +351,24 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
           className={`rounded-2xl border p-4 ${killView.engaged ? "border-destructive bg-destructive/5" : "border-border/60 bg-card"}`}
         >
           <div className="flex items-center gap-2 flex-wrap">
-            <OctagonAlert className={`size-4 ${killView.engaged ? "text-destructive" : "text-muted-foreground"}`} />
-            <p className="text-xs font-semibold flex-1 min-w-40">
-              {killView.heading}
-            </p>
+            <OctagonAlert
+              className={`size-4 ${killView.engaged ? "text-destructive" : "text-muted-foreground"}`}
+            />
+            <p className="text-xs font-semibold flex-1 min-w-40">{killView.heading}</p>
             <Badge tone={killView.tone}>{killView.badge}</Badge>
             {killView.note && (
-              <p className={`text-xs w-full ${killView.engaged ? "text-destructive" : "text-muted-foreground"}`}>
+              <p
+                className={`text-xs w-full ${killView.engaged ? "text-destructive" : "text-muted-foreground"}`}
+              >
                 {killView.note}
               </p>
             )}
             {killView.engaged ? (
-              <Btn onClick={() => void act(() => setKillSwitch(false, "Released from UI"), "Team resumed.")}>
+              <Btn
+                onClick={() =>
+                  void act(() => setKillSwitch(false, "Released from UI"), "Team resumed.")
+                }
+              >
                 <Play className="size-3.5" /> Release stop
               </Btn>
             ) : (
@@ -321,7 +380,8 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
                     description: "Every bot stops taking work until the stop is released.",
                     confirmLabel: "Halt everything",
                     destructive: true,
-                    run: () => act(() => setKillSwitch(true, "Emergency stop from UI"), "Team halted."),
+                    run: () =>
+                      act(() => setKillSwitch(true, "Emergency stop from UI"), "Team halted."),
                   })
                 }
               >
@@ -336,12 +396,19 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
           )}
           {reads.kill.error && (
             <div className="mt-2">
-              <ErrorBox message={`The emergency-stop state could not be read: ${reads.kill.error}`} onRetry={() => void loadKill()} />
+              <ErrorBox
+                message={`The emergency-stop state could not be read: ${reads.kill.error}`}
+                onRetry={() => void loadKill()}
+              />
             </div>
           )}
         </section>
 
-        <SectionTabPanel label={TAB_LABELS.roster} active={tab === "roster"} className="space-y-3 focus-visible:outline-none">
+        <SectionTabPanel
+          label={TAB_LABELS.roster}
+          active={tab === "roster"}
+          className="space-y-3 focus-visible:outline-none"
+        >
           <SettingsCard
             title={`Pause / resume (${props.bots.length})`}
             description="Stop one bot without halting the whole team, and resume it when it should take work again."
@@ -354,8 +421,14 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
               props.bots.map((b) => (
                 <SettingsRow key={b.name} label={b.display_name || b.name}>
                   <div className="flex items-center gap-2">
-                    <span className="text-base" aria-hidden="true">{b.avatar || "🤖"}</span>
-                    <Badge tone={b.status === "active" ? "green" : b.status === "paused" ? "amber" : "gray"}>
+                    <span className="text-base" aria-hidden="true">
+                      {b.avatar || "🤖"}
+                    </span>
+                    <Badge
+                      tone={
+                        b.status === "active" ? "green" : b.status === "paused" ? "amber" : "gray"
+                      }
+                    >
                       {b.status ?? "status not reported"}
                     </Badge>
                     {b.status === "paused" ? (
@@ -375,7 +448,8 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
                           setConfirm({
                             title: `Pause ${b.name}?`,
                             confirmLabel: "Pause",
-                            run: () => act(() => pauseBot(b.name, "Paused from UI"), `${b.name} paused.`),
+                            run: () =>
+                              act(() => pauseBot(b.name, "Paused from UI"), `${b.name} paused.`),
                           })
                         }
                         className="p-1.5 rounded-lg hover:bg-muted"
@@ -392,7 +466,11 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
           </SettingsCard>
         </SectionTabPanel>
 
-        <SectionTabPanel label={TAB_LABELS.routing} active={tab === "routing"} className="space-y-3 focus-visible:outline-none">
+        <SectionTabPanel
+          label={TAB_LABELS.routing}
+          active={tab === "routing"}
+          className="space-y-3 focus-visible:outline-none"
+        >
           <SettingsCard
             title="Move work between bots"
             description="Hand an open task from one bot to another, with the objective attached."
@@ -427,8 +505,24 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
             </SettingsRow>
             <div className="py-3">
               <Btn
-                onClick={() => void act(() => handoffTask({ task_id: handoff.task_id.trim(), from_bot: handoff.from_bot, to_bot: handoff.to_bot, objective: handoff.objective.trim() }), "Work handed over.")}
-                disabled={!handoff.task_id.trim() || !handoff.from_bot || !handoff.to_bot || !handoff.objective.trim()}
+                onClick={() =>
+                  void act(
+                    () =>
+                      handoffTask({
+                        task_id: handoff.task_id.trim(),
+                        from_bot: handoff.from_bot,
+                        to_bot: handoff.to_bot,
+                        objective: handoff.objective.trim(),
+                      }),
+                    "Work handed over.",
+                  )
+                }
+                disabled={
+                  !handoff.task_id.trim() ||
+                  !handoff.from_bot ||
+                  !handoff.to_bot ||
+                  !handoff.objective.trim()
+                }
               >
                 Hand over
               </Btn>
@@ -444,11 +538,15 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
                 <input
                   value={matchQuery}
                   onChange={(e) => setMatchQuery(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") void onMatch(); }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void onMatch();
+                  }}
                   placeholder="Review a pull request for security issues…"
                   className={`${inputCls} min-w-0 flex-1`}
                 />
-                <Btn onClick={() => void onMatch()} disabled={!matchQuery.trim() || matchLoading}>Find</Btn>
+                <Btn onClick={() => void onMatch()} disabled={!matchQuery.trim() || matchLoading}>
+                  Find
+                </Btn>
               </div>
             </SettingsRow>
             {matchLoading && (
@@ -463,16 +561,31 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
             )}
             {!matchLoading && !matchError && matchSearched && matches.length === 0 && (
               <div className="py-3">
-                <EmptyState title="No matching bots" hint="The server ranked none for this description. Try describing the job more broadly." />
+                <EmptyState
+                  title="No matching bots"
+                  hint="The server ranked none for this description. Try describing the job more broadly."
+                />
               </div>
             )}
             {matches.length > 0 && (
               <div className="py-3 space-y-1.5">
                 {matches.slice(0, 5).map((m, i) => (
-                  <div key={str(m["bot"]) || str(m["name"]) || JSON.stringify(m)} className="rounded-xl bg-muted/40 px-3 py-2 text-xs">
-                    <span className="font-semibold">#{i + 1} {str(m["bot"]) || str(m["name"]) || "candidate"}</span>
-                    {typeof m["score"] === "number" && <span className="font-mono text-muted-foreground"> — score {m["score"].toFixed(2)}</span>}
-                    {str(m["reason"]) && <p className="text-muted-foreground mt-0.5">{str(m["reason"])}</p>}
+                  <div
+                    key={str(m["bot"]) || str(m["name"]) || JSON.stringify(m)}
+                    className="rounded-xl bg-muted/40 px-3 py-2 text-xs"
+                  >
+                    <span className="font-semibold">
+                      #{i + 1} {str(m["bot"]) || str(m["name"]) || "candidate"}
+                    </span>
+                    {typeof m["score"] === "number" && (
+                      <span className="font-mono text-muted-foreground">
+                        {" "}
+                        — score {m["score"].toFixed(2)}
+                      </span>
+                    )}
+                    {str(m["reason"]) && (
+                      <p className="text-muted-foreground mt-0.5">{str(m["reason"])}</p>
+                    )}
                   </div>
                 ))}
               </div>
@@ -480,7 +593,11 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
           </SettingsCard>
         </SectionTabPanel>
 
-        <SectionTabPanel label={TAB_LABELS.health} active={tab === "health"} className="space-y-3 focus-visible:outline-none">
+        <SectionTabPanel
+          label={TAB_LABELS.health}
+          active={tab === "health"}
+          className="space-y-3 focus-visible:outline-none"
+        >
           <GatewayJsonCard
             title="Fleet health (server)"
             description="The Gateway's own fleet-health report, shown as it was sent."
@@ -501,25 +618,52 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
           />
         </SectionTabPanel>
 
-        <SectionTabPanel label={TAB_LABELS.activity} active={tab === "activity"} className="space-y-3 focus-visible:outline-none">
+        <SectionTabPanel
+          label={TAB_LABELS.activity}
+          active={tab === "activity"}
+          className="space-y-3 focus-visible:outline-none"
+        >
           <SettingsCard
-            title={eventsCount === null ? "Recent team events" : `Recent team events (${eventsCount})`}
+            title={
+              eventsCount === null ? "Recent team events" : `Recent team events (${eventsCount})`
+            }
             description="The audit trail of team actions in the latest window."
           >
             <StateBoundary
               loading={reads.events.loading}
-              error={reads.events.error === null ? null : `Team events could not be read: ${reads.events.error}`}
+              error={
+                reads.events.error === null
+                  ? null
+                  : `Team events could not be read: ${reads.events.error}`
+              }
               empty={events.length === 0}
-              emptyState={<p className="py-3 text-xs text-muted-foreground">No events recorded yet.</p>}
-              skeleton={<div className="py-3"><SkeletonList rows={3} /></div>}
+              emptyState={
+                <p className="py-3 text-xs text-muted-foreground">No events recorded yet.</p>
+              }
+              skeleton={
+                <div className="py-3">
+                  <SkeletonList rows={3} />
+                </div>
+              }
               onRetry={() => void loadEvents()}
             >
               <div className="py-3 space-y-1.5 max-h-72 overflow-y-auto">
                 {events.map((e) => (
-                  <div key={`${str(e["event_type"]) || str(e["type"])}-${str(e["created_at"])}-${str(e["summary"]) || str(e["description"])}`} className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex gap-2 flex-wrap">
+                  <div
+                    key={`${str(e["event_type"]) || str(e["type"])}-${str(e["created_at"])}-${str(e["summary"]) || str(e["description"])}`}
+                    className="text-xs rounded-lg bg-muted/40 px-2.5 py-1.5 flex gap-2 flex-wrap"
+                  >
                     <Badge tone="blue">{str(e["event_type"]) || str(e["type"]) || "event"}</Badge>
-                    <span className="flex-1 min-w-40">{str(e["summary"]) || str(e["description"]) || JSON.stringify(e).slice(0, 160)}</span>
-                    {str(e["created_at"]) && <span className="text-muted-foreground">{new Date(str(e["created_at"])).toLocaleString()}</span>}
+                    <span className="flex-1 min-w-40">
+                      {str(e["summary"]) ||
+                        str(e["description"]) ||
+                        JSON.stringify(e).slice(0, 160)}
+                    </span>
+                    {str(e["created_at"]) && (
+                      <span className="text-muted-foreground">
+                        {new Date(str(e["created_at"])).toLocaleString()}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -528,10 +672,7 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
         </SectionTabPanel>
       </div>
 
-      <PendingActionDialog
-        pending={confirm}
-        onClose={() => setConfirm(null)}
-      />
+      <PendingActionDialog pending={confirm} onClose={() => setConfirm(null)} />
     </div>
   );
 }

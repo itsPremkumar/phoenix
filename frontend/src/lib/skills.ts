@@ -1,4 +1,4 @@
-import { get, send, asList, pick } from "./http";
+import { asList, get, pick, send } from "./http";
 
 export interface Skill {
   name: string;
@@ -21,11 +21,9 @@ export async function listSkills(): Promise<Skill[]> {
 }
 
 export async function setSkillEnabled(name: string, enabled: boolean): Promise<Skill> {
-  const d = await send<Record<string, unknown>>(
-    `/skills/${encodeURIComponent(name)}`,
-    "PUT",
-    { enabled }
-  );
+  const d = await send<Record<string, unknown>>(`/skills/${encodeURIComponent(name)}`, "PUT", {
+    enabled,
+  });
   return d as unknown as Skill;
 }
 
@@ -64,7 +62,12 @@ export async function listProposals(): Promise<SkillProposal[]> {
     // every review row blank and permanently "pending".
     description: String(pick(p, ["description", "reason", "title", "rationale", "body"], "")),
     status: String(pick(p, ["status", "state"], "proposed")),
-    reason: typeof p["reason"] === "string" ? p["reason"] : typeof p["rationale"] === "string" ? p["rationale"] : undefined,
+    reason:
+      typeof p["reason"] === "string"
+        ? p["reason"]
+        : typeof p["rationale"] === "string"
+          ? p["rationale"]
+          : undefined,
   }));
 }
 

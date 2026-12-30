@@ -70,7 +70,14 @@ const liveCatalogue = {
 
 test("the families the operator asked about are all listed", () => {
   const ids = buildModeFamilies({ config: null, catalogue: null }).map((f) => f.id);
-  for (const id of ["arena", "council", "deliberation", "workflow-tier", "orchestration", "delegation"]) {
+  for (const id of [
+    "arena",
+    "council",
+    "deliberation",
+    "workflow-tier",
+    "orchestration",
+    "delegation",
+  ]) {
     assert.ok(ids.includes(id), `missing family: ${id}`);
   }
 });
@@ -102,7 +109,10 @@ test("an unreadable family says so instead of showing a number", () => {
     // contains a particular word.
     assert.ok(f.readinessNote.trim().length > 0, `${f.id} gives no reason for being unreadable`);
     // It must not smuggle a measured-looking figure into the explanation.
-    assert.ok(!/\b\d/.test(f.readinessNote), `${f.id} states a number it cannot read: ${f.readinessNote}`);
+    assert.ok(
+      !/\b\d/.test(f.readinessNote),
+      `${f.id} states a number it cannot read: ${f.readinessNote}`,
+    );
   }
 });
 
@@ -182,7 +192,10 @@ test("a mode the Gateway does not implement is reported, not snapped to a known 
 });
 
 test("an absent implementation list is not the same as none implemented", () => {
-  const catalogue = { profiles: [], modes: [{ mode: "decide", description: null, implemented: null }] };
+  const catalogue = {
+    profiles: [],
+    modes: [{ mode: "decide", description: null, implemented: null }],
+  };
   const arena = byId(buildModeFamilies({ config: liveConfig, catalogue }), "arena");
   assert.equal(fact(arena, "Mode · decide").value, "implementation not reported");
 });

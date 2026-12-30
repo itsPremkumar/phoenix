@@ -1,47 +1,8 @@
 "use client";
 
+import { ClipboardCheck, RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { PageSizeRow } from "@/components/common/PageSizeRow";
-import {
-  type ContractView,
-  type FinalReport,
-  type GateView,
-  type ReconciliationView,
-  SCOPE_STATUSES,
-  type ScopeDetail,
-  type ScopeList,
-  type ScopeSummary,
-  type TaskView,
-  approveGate,
-  blockTask,
-  cancelScope,
-  dispatchTask,
-  failureText,
-  fetchChecks,
-  fetchFinalizationPreview,
-  fetchHealth,
-  fetchReconciliation,
-  fetchScope,
-  fetchScopes,
-  finalizeScope,
-  freshnessText,
-  gatesPassedText,
-  recoverScope,
-  reviewGate,
-  runGate,
-  scheduleScope,
-  startScope,
-  verifyTask,
-} from "@/lib/completion";
-import {
-  Badge,
-  Btn,
-  EmptyState,
-  ErrorBox,
-  Notice,
-  SkeletonList,
-  inputCls,
-} from "@/components/ui";
 import {
   PageHeader,
   PageTabs,
@@ -51,9 +12,40 @@ import {
 } from "@/components/patterns";
 import { SectionBlock as Block } from "@/components/sections/SectionBlock";
 import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
-import { relTime } from "@/lib/time";
+import { Badge, Btn, EmptyState, ErrorBox, inputCls, Notice, SkeletonList } from "@/components/ui";
 import { objectOr } from "@/lib/api-envelope";
-import { RefreshCw, ShieldCheck, ClipboardCheck } from "lucide-react";
+import {
+  approveGate,
+  blockTask,
+  type ContractView,
+  cancelScope,
+  dispatchTask,
+  type FinalReport,
+  failureText,
+  fetchChecks,
+  fetchFinalizationPreview,
+  fetchHealth,
+  fetchReconciliation,
+  fetchScope,
+  fetchScopes,
+  finalizeScope,
+  freshnessText,
+  type GateView,
+  gatesPassedText,
+  type ReconciliationView,
+  recoverScope,
+  reviewGate,
+  runGate,
+  SCOPE_STATUSES,
+  type ScopeDetail,
+  type ScopeList,
+  type ScopeSummary,
+  scheduleScope,
+  startScope,
+  type TaskView,
+  verifyTask,
+} from "@/lib/completion";
+import { relTime } from "@/lib/time";
 
 /**
  * The acceptance-contract ledger — the `completion` workspace view.
@@ -156,9 +148,7 @@ function scopeTone(
 }
 
 /** Badge tone for a gate status. Only `passed` is green — a waiver is a decision, not a pass. */
-function gateTone(
-  status: string,
-): "green" | "amber" | "red" | "blue" | "purple" | "gray" {
+function gateTone(status: string): "green" | "amber" | "red" | "blue" | "purple" | "gray" {
   switch (status) {
     case "passed":
       return "green";
@@ -179,9 +169,7 @@ function gateTone(
 }
 
 /** Badge tone for a task state. `verified` is the only green. */
-function taskTone(
-  state: string,
-): "green" | "amber" | "red" | "blue" | "purple" | "cyan" | "gray" {
+function taskTone(state: string): "green" | "amber" | "red" | "blue" | "purple" | "cyan" | "gray" {
   switch (state) {
     case "verified":
       return "green";
@@ -223,19 +211,13 @@ function ScopeRow(props: {
 }) {
   const scope = props.scope;
   return (
-    <div
-      className="px-3 py-2 space-y-1.5"
-      data-completion-scope={scope.scope_id}
-    >
+    <div className="px-3 py-2 space-y-1.5" data-completion-scope={scope.scope_id}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 flex-wrap">
           <span className="text-xs font-medium font-mono">
             {scope.scope_id || "id not reported"}
           </span>
-          <Badge
-            tone={scopeTone(scope.status)}
-            title="The engine's own scope status, verbatim"
-          >
+          <Badge tone={scopeTone(scope.status)} title="The engine's own scope status, verbatim">
             {scope.status === "" ? "status not reported" : scope.status}
           </Badge>
           {scope.mode !== null && scope.mode !== "" && (
@@ -249,9 +231,7 @@ function ScopeRow(props: {
               contract invalid
             </Badge>
           )}
-          {scope.budget_exhausted === true && (
-            <Badge tone="red">budget exhausted</Badge>
-          )}
+          {scope.budget_exhausted === true && <Badge tone="red">budget exhausted</Badge>}
         </span>
         <Btn
           variant={props.selected ? "primary" : "ghost"}
@@ -266,10 +246,8 @@ function ScopeRow(props: {
           : scope.request_snapshot}
       </p>
       <p className="text-xs text-muted-foreground">
-        requirements{" "}
-        {ratioText(scope.requirements_met, scope.requirements_total)} · tasks{" "}
-        {ratioText(scope.tasks_verified, scope.tasks_total)} · gates{" "}
-        {gatesPassedText(scope)}
+        requirements {ratioText(scope.requirements_met, scope.requirements_total)} · tasks{" "}
+        {ratioText(scope.tasks_verified, scope.tasks_total)} · gates {gatesPassedText(scope)}
         {scope.gates_total !== null ? `/${scope.gates_total}` : ""} · evidence{" "}
         {countText(scope.evidence_total)} · updated{" "}
         {scope.updated_at === null ? "not reported" : relTime(scope.updated_at)}
@@ -296,13 +274,8 @@ function GateRow(props: {
     <div className="px-3 py-2 space-y-1.5" data-completion-gate={gate.gate_id}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-xs font-medium font-mono">
-            {gate.gate_id}
-          </span>
-          <Badge
-            tone={gateTone(gate.status)}
-            title="The engine's own gate status, verbatim"
-          >
+          <span className="text-xs font-medium font-mono">{gate.gate_id}</span>
+          <Badge tone={gateTone(gate.status)} title="The engine's own gate status, verbatim">
             {gate.status === "" ? "status not reported" : gate.status}
           </Badge>
           {gate.required === true && <Badge tone="gray">required</Badge>}
@@ -315,12 +288,8 @@ function GateRow(props: {
               {gate.check_ref}
             </Badge>
           )}
-          {gate.approval_live === false && (
-            <Badge tone="amber">approval stale</Badge>
-          )}
-          {gate.approval_live === null && (
-            <Badge tone="gray">approval liveness not reported</Badge>
-          )}
+          {gate.approval_live === false && <Badge tone="amber">approval stale</Badge>}
+          {gate.approval_live === null && <Badge tone="gray">approval liveness not reported</Badge>}
         </span>
         <span className="flex items-center gap-1.5">
           {gate.kind === "manual_review" && props.onReview && (
@@ -334,10 +303,7 @@ function GateRow(props: {
             </Btn>
           )}
           {gate.kind !== "manual_review" && props.onRun && (
-            <Btn
-              onClick={props.onRun}
-              ariaLabel="Run: execute this gate and record its evidence"
-            >
+            <Btn onClick={props.onRun} ariaLabel="Run: execute this gate and record its evidence">
               Run
             </Btn>
           )}
@@ -353,28 +319,22 @@ function GateRow(props: {
           )}
         </span>
       </div>
-      <p className="text-xs">
-        {gate.title === null ? "title not reported" : gate.title}
-      </p>
+      <p className="text-xs">{gate.title === null ? "title not reported" : gate.title}</p>
       <p
         className={`text-xs ${ev !== null && ev.freshness === "current" ? "text-muted-foreground" : "text-agent-status-attention"}`}
       >
         {freshnessText(gate)}
         {ev !== null && ev.outcome !== "" && <> · last outcome: {ev.outcome}</>}
-        {ev !== null && ev.worker !== null && ev.worker !== "" && (
-          <> · by {ev.worker}</>
-        )}
+        {ev !== null && ev.worker !== null && ev.worker !== "" && <> · by {ev.worker}</>}
       </p>
       {gate.waiver_reason !== null && gate.waiver_reason !== "" && (
         <p className="text-xs text-muted-foreground">
-          Waived by an owner decision: {gate.waiver_reason} — a waived gate is a
-          visible decision and finalization still treats it as a blocker.
+          Waived by an owner decision: {gate.waiver_reason} — a waived gate is a visible decision
+          and finalization still treats it as a blocker.
         </p>
       )}
       {gate.last_failure !== null && gate.last_failure !== "" && (
-        <p className="text-xs text-agent-status-error">
-          last failure: {gate.last_failure}
-        </p>
+        <p className="text-xs text-agent-status-error">last failure: {gate.last_failure}</p>
       )}
     </div>
   );
@@ -392,23 +352,13 @@ function TaskRow(props: {
     <div className="px-3 py-2 space-y-1.5" data-completion-task={task.task_id}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-xs font-medium font-mono">
-            {task.task_id}
-          </span>
-          <Badge
-            tone={taskTone(task.state)}
-            title="The engine's own task state, verbatim"
-          >
+          <span className="text-xs font-medium font-mono">{task.task_id}</span>
+          <Badge tone={taskTone(task.state)} title="The engine's own task state, verbatim">
             {task.state === "" ? "state not reported" : task.state}
           </Badge>
-          {task.depth !== null && task.depth > 0 && (
-            <Badge tone="gray">depth {task.depth}</Badge>
-          )}
+          {task.depth !== null && task.depth > 0 && <Badge tone="gray">depth {task.depth}</Badge>}
           {task.dispatchable === true && (
-            <Badge
-              tone="cyan"
-              title="Every dependency is verified and capacity remains"
-            >
+            <Badge tone="cyan" title="Every dependency is verified and capacity remains">
               dispatchable
             </Badge>
           )}
@@ -445,23 +395,16 @@ function TaskRow(props: {
           )}
         </span>
       </div>
-      <p className="text-xs">
-        {task.title === null ? "title not reported" : task.title}
-      </p>
+      <p className="text-xs">{task.title === null ? "title not reported" : task.title}</p>
       {task.blocked_reason !== null && task.blocked_reason !== "" && (
-        <p className="text-xs text-agent-status-attention">
-          blocked: {task.blocked_reason}
-        </p>
+        <p className="text-xs text-agent-status-attention">blocked: {task.blocked_reason}</p>
       )}
       {task.readiness_reason !== null && task.readiness_reason !== "" && (
-        <p className="text-xs text-muted-foreground">
-          {task.readiness_reason}
-        </p>
+        <p className="text-xs text-muted-foreground">{task.readiness_reason}</p>
       )}
       {task.owns !== null && task.owns.length > 0 && (
         <p className="text-xs text-muted-foreground font-mono break-all">
-          owns: {task.owns.join(", ")} — claimed before launch so two workers
-          cannot share a path.
+          owns: {task.owns.join(", ")} — claimed before launch so two workers cannot share a path.
         </p>
       )}
     </div>
@@ -505,18 +448,16 @@ function FinalReportPanel(props: { report: FinalReport; label: string }) {
         <p className="text-xs">{report.summary}</p>
       )}
       <p className="text-xs text-muted-foreground">
-        checks ran {countText(report.checks_ran)} · passed{" "}
-        {countText(report.checks_passed)} · failed{" "}
-        {countText(report.checks_failed)} · stale{" "}
-        {countText(report.checks_stale)} · not run{" "}
+        checks ran {countText(report.checks_ran)} · passed {countText(report.checks_passed)} ·
+        failed {countText(report.checks_failed)} · stale {countText(report.checks_stale)} · not run{" "}
         {countText(report.checks_not_run)} · requirements{" "}
-        {ratioText(report.requirements_met, report.requirements_total)} ·
-        attempt {countText(report.attempt)}
+        {ratioText(report.requirements_met, report.requirements_total)} · attempt{" "}
+        {countText(report.attempt)}
       </p>
       {report.not_rerun !== null && report.not_rerun.length > 0 && (
         <p className="text-xs text-agent-status-attention">
-          Not re-executed at this boundary: {report.not_rerun.join(", ")} — a
-          required gate that was not re-run cannot prove the world is unchanged.
+          Not re-executed at this boundary: {report.not_rerun.join(", ")} — a required gate that was
+          not re-run cannot prove the world is unchanged.
         </p>
       )}
       {report.blockers === null ? (
@@ -524,9 +465,7 @@ function FinalReportPanel(props: { report: FinalReport; label: string }) {
           blockers not reported — the Gateway sent no blocker list.
         </p>
       ) : blockers.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          no blockers recorded.
-        </p>
+        <p className="text-xs text-muted-foreground">no blockers recorded.</p>
       ) : (
         <ul className="space-y-1">
           {blockers.map((blocker) => (
@@ -535,9 +474,7 @@ function FinalReportPanel(props: { report: FinalReport; label: string }) {
               className="text-xs text-agent-status-attention"
             >
               <span className="font-mono">{blocker.code}</span>
-              {blocker.kind !== null && blocker.kind !== "" && (
-                <> ({blocker.kind})</>
-              )}
+              {blocker.kind !== null && blocker.kind !== "" && <> ({blocker.kind})</>}
               {blocker.subject_id !== null && blocker.subject_id !== "" && (
                 <> on {blocker.subject_id}</>
               )}
@@ -572,8 +509,8 @@ function ReconciliationPanel(props: { report: ReconciliationView }) {
         )}
       </div>
       <p className="text-xs text-muted-foreground">
-        basis: {report.basis ?? "not reported"} — this matching is a heuristic,
-        and it says so. clauses seen {countText(report.clauses_seen)}.
+        basis: {report.basis ?? "not reported"} — this matching is a heuristic, and it says so.
+        clauses seen {countText(report.clauses_seen)}.
       </p>
       {unrepresented.length > 0 && (
         <p className="text-xs text-agent-status-attention">
@@ -617,11 +554,8 @@ export function CompletionSection() {
 
   const [preview, setPreview] = useState<FinalReport | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [reconciliation, setReconciliation] =
-    useState<ReconciliationView | null>(null);
-  const [reconciliationError, setReconciliationError] = useState<string | null>(
-    null,
-  );
+  const [reconciliation, setReconciliation] = useState<ReconciliationView | null>(null);
+  const [reconciliationError, setReconciliationError] = useState<string | null>(null);
 
   const [acknowledged, setAcknowledged] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -783,8 +717,7 @@ export function CompletionSection() {
   const tabItems = COMPLETION_TABS.map((item) => ({
     id: item.id,
     label: item.label,
-    count:
-      item.id === "scopes" ? (scopes === null ? null : scopes.length) : null,
+    count: item.id === "scopes" ? (scopes === null ? null : scopes.length) : null,
   }));
 
   /** Narrow a PageTabs selection back to the section's own tab union. */
@@ -795,10 +728,7 @@ export function CompletionSection() {
 
   return (
     <div className="workspace-section flex-1 min-h-0 overflow-y-auto px-4 py-5 w-full sm:px-6">
-      <div
-        className="mx-auto max-w-6xl space-y-4"
-        data-completion-section="ledger"
-      >
+      <div className="mx-auto max-w-6xl space-y-4" data-completion-section="ledger">
         <PageHeader
           title="Completion"
           description="Whether the work actually succeeded: the acceptance contract fixed before work started, the gates that prove it, and the guard that is the only route to 'complete' — because 'Returned' is not 'verified', 'not run' is not 'passed', and observe mode never claims a completion it did not apply, and nothing here starts a run."
@@ -824,7 +754,11 @@ export function CompletionSection() {
         />
 
         {/* ── Posture ─────────────────────────────────────────────────── */}
-        <SectionTabPanel label={tabLabel("posture")} active={tab === "posture"} className="space-y-4">
+        <SectionTabPanel
+          label={tabLabel("posture")}
+          active={tab === "posture"}
+          className="space-y-4"
+        >
           {healthError !== null && (
             <Notice
               tone="warn"
@@ -863,10 +797,7 @@ export function CompletionSection() {
             title="List filters"
             description="Narrow which scopes the ledger returns; the counts in the list header come from the filtered read."
           >
-            <SettingsRow
-              label="Status"
-              description="Only scopes the engine reports in this state."
-            >
+            <SettingsRow label="Status" description="Only scopes the engine reports in this state.">
               <select
                 className={`${inputCls} w-44`}
                 value={statusFilter}
@@ -937,8 +868,8 @@ export function CompletionSection() {
               list.count !== null &&
               list.count > scopes.length && (
                 <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border/40">
-                  Showing {scopes.length} of {list.count} — the page is bounded by
-                  the limit above, not by the ledger's total.
+                  Showing {scopes.length} of {list.count} — the page is bounded by the limit above,
+                  not by the ledger's total.
                 </p>
               )}
           </div>
@@ -985,13 +916,11 @@ export function CompletionSection() {
             description="What this panel calls, what it decides, and what the ledger guarantees."
           >
             <p className="text-xs text-muted-foreground">
-              routes GET /completion/health, /checks, /scopes,
-              /scopes/&#123;id&#125; (+ /contract, /events, /reconciliation,
-              /finalization/preview) · the lifecycle verbs are POST and every one
-              is admin-gated server-side. This panel decides nothing about who you are;
-              a refusal is rendered as it was written. The ledger is an
-              advisory single-process JSON file — restart-recoverable, never
-              cross-process exactly-once.
+              routes GET /completion/health, /checks, /scopes, /scopes/&#123;id&#125; (+ /contract,
+              /events, /reconciliation, /finalization/preview) · the lifecycle verbs are POST and
+              every one is admin-gated server-side. This panel decides nothing about who you are; a
+              refusal is rendered as it was written. The ledger is an advisory single-process JSON
+              file — restart-recoverable, never cross-process exactly-once.
             </p>
           </Block>
         </SectionTabPanel>
@@ -1032,10 +961,7 @@ function PostureCard(props: { health: unknown; checks: unknown }) {
       : null;
 
   return (
-    <div
-      className="rounded-xl border border-border/60 p-3 space-y-2"
-      data-completion-posture="1"
-    >
+    <div className="rounded-xl border border-border/60 p-3 space-y-2" data-completion-posture="1">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="flex items-center gap-1.5 flex-wrap">
           <ShieldCheck className="size-4" />
@@ -1047,11 +973,7 @@ function PostureCard(props: { health: unknown; checks: unknown }) {
           ) : (
             <Badge tone="gray">enabled not reported</Badge>
           )}
-          {mode !== null && (
-            <Badge tone={mode === "enforce" ? "blue" : "cyan"}>
-              mode: {mode}
-            </Badge>
-          )}
+          {mode !== null && <Badge tone={mode === "enforce" ? "blue" : "cyan"}>mode: {mode}</Badge>}
           {enforcing ? (
             <Badge
               tone="blue"
@@ -1060,10 +982,7 @@ function PostureCard(props: { health: unknown; checks: unknown }) {
               enforcing
             </Badge>
           ) : (
-            <Badge
-              tone="gray"
-              title="The engine is not currently gating completion"
-            >
+            <Badge tone="gray" title="The engine is not currently gating completion">
               not enforcing
             </Badge>
           )}
@@ -1075,34 +994,31 @@ function PostureCard(props: { health: unknown; checks: unknown }) {
           <span className="font-mono break-all">
             {typeof h.path === "string" ? h.path : "path not reported"}
           </span>{" "}
-          · scopes {countText(typeof h.count === "number" ? h.count : null)} ·
-          events {countText(typeof h.events === "number" ? h.events : null)} ·
-          policy{" "}
+          · scopes {countText(typeof h.count === "number" ? h.count : null)} · events{" "}
+          {countText(typeof h.events === "number" ? h.events : null)} · policy{" "}
           {typeof h.policy_id === "string" ? h.policy_id : "not reported"}
         </p>
       ) : (
         <p className="text-xs text-agent-status-attention">
           The ledger could not be read:{" "}
-          {typeof h.error === "string" ? h.error : "no reason reported"} — every
-          count reads *not reported* rather than 0, because "nothing recorded"
-          and "could not look" are opposite claims.
+          {typeof h.error === "string" ? h.error : "no reason reported"} — every count reads *not
+          reported* rather than 0, because "nothing recorded" and "could not look" are opposite
+          claims.
         </p>
       )}
       {checkList === null ? (
         <p className="text-xs text-muted-foreground">
-          check catalog not reported — the Gateway sent no allowlist, so no gate
-          name can be verified here.
+          check catalog not reported — the Gateway sent no allowlist, so no gate name can be
+          verified here.
         </p>
       ) : checkList.length === 0 ? (
         <p className="text-xs text-agent-status-attention">
-          the Gateway reported an empty check allowlist — no gate could be
-          satisfied at all.
+          the Gateway reported an empty check allowlist — no gate could be satisfied at all.
         </p>
       ) : (
         <p className="text-xs text-muted-foreground">
-          {checkList.length} registered checks — every gate names one of these
-          rather than free-form shell text from a model:{" "}
-          <span className="font-mono">{checkList.join(", ")}</span>
+          {checkList.length} registered checks — every gate names one of these rather than free-form
+          shell text from a model: <span className="font-mono">{checkList.join(", ")}</span>
         </p>
       )}
     </div>
@@ -1158,20 +1074,14 @@ function DetailPane(props: {
           <ClipboardCheck className="size-4" />
           <span className="text-xs font-semibold font-mono">{p.scopeId}</span>
           {summary !== null && (
-            <Badge
-              tone={scopeTone(summary.status)}
-              title="The engine's own scope status, verbatim"
-            >
+            <Badge tone={scopeTone(summary.status)} title="The engine's own scope status, verbatim">
               {summary.status}
             </Badge>
           )}
-          {p.detail !== null && p.detail.enforcing === true && (
-            <Badge tone="blue">enforcing</Badge>
-          )}
+          {p.detail !== null && p.detail.enforcing === true && <Badge tone="blue">enforcing</Badge>}
           {p.detail !== null && p.detail.enforcing === false && (
             <Badge tone="gray">
-              observe / disabled — decisions are recorded, statuses are left
-              alone
+              observe / disabled — decisions are recorded, statuses are left alone
             </Badge>
           )}
         </span>
@@ -1182,12 +1092,10 @@ function DetailPane(props: {
 
       {summary !== null && (
         <p className="text-xs text-muted-foreground">
-          owner {summary.owner_id ?? "not reported"} · thread{" "}
-          {summary.thread_id ?? "not reported"} · requirements{" "}
-          {ratioText(summary.requirements_met, summary.requirements_total)} ·
-          tasks verified {countText(summary.tasks_verified)} of{" "}
-          {countText(summary.tasks_total)} · gates passed{" "}
-          {gatesPassedText(summary)} · finalize attempts{" "}
+          owner {summary.owner_id ?? "not reported"} · thread {summary.thread_id ?? "not reported"}{" "}
+          · requirements {ratioText(summary.requirements_met, summary.requirements_total)} · tasks
+          verified {countText(summary.tasks_verified)} of {countText(summary.tasks_total)} · gates
+          passed {gatesPassedText(summary)} · finalize attempts{" "}
           {countText(summary.finalize_attempts)} · budget{" "}
           {summary.budget_exhausted === true
             ? "exhausted"
@@ -1220,18 +1128,14 @@ function DetailPane(props: {
         <div className="flex items-end gap-2 flex-wrap">
           <Btn
             disabled={p.acting}
-            onClick={() =>
-              p.onAct("Started the scope.", () => startScope(p.scopeId))
-            }
+            onClick={() => p.onAct("Started the scope.", () => startScope(p.scopeId))}
             ariaLabel="Start: start the work, or resume a parked scope with its reason recorded"
           >
             {p.acting ? "Working…" : "Start"}
           </Btn>
           <Btn
             disabled={p.acting}
-            onClick={() =>
-              p.onAct("Recomputed readiness.", () => scheduleScope(p.scopeId))
-            }
+            onClick={() => p.onAct("Recomputed readiness.", () => scheduleScope(p.scopeId))}
             ariaLabel="Schedule: recompute readiness and report what may start under the ceiling"
           >
             Schedule
@@ -1311,39 +1215,32 @@ function DetailPane(props: {
                   key={`${finding.code}-${finding.subject_id}-${finding.severity}`}
                   className={`text-xs ${finding.severity === "error" ? "text-agent-status-attention" : "text-muted-foreground"}`}
                 >
-                  <span className="font-mono">{finding.code}</span> (
-                  {finding.severity})
-                  {finding.subject_id !== "" && <> on {finding.subject_id}</>}:{" "}
-                  {finding.message}
+                  <span className="font-mono">{finding.code}</span> ({finding.severity})
+                  {finding.subject_id !== "" && <> on {finding.subject_id}</>}: {finding.message}
                 </li>
               ))}
             </ul>
           )}
-          {p.contract.requirements !== null &&
-            p.contract.requirements.length > 0 && (
-              <ul className="space-y-1">
-                {p.contract.requirements.map((req) => (
-                  <li key={req.requirement_id} className="text-xs">
-                    <Badge
-                      tone={
-                        req.status === "met"
-                          ? "green"
-                          : req.status === "not_met"
-                            ? "red"
-                            : "gray"
-                      }
-                      title="An unreviewed requirement is unverified, never met"
-                    >
-                      {req.status ?? "not reported"}
-                    </Badge>{" "}
-                    {req.intent ?? "intent not reported"}
-                    {req.observable === "" && req.observable !== null && (
-                      <> — bound to no observable yet</>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
+          {p.contract.requirements !== null && p.contract.requirements.length > 0 && (
+            <ul className="space-y-1">
+              {p.contract.requirements.map((req) => (
+                <li key={req.requirement_id} className="text-xs">
+                  <Badge
+                    tone={
+                      req.status === "met" ? "green" : req.status === "not_met" ? "red" : "gray"
+                    }
+                    title="An unreviewed requirement is unverified, never met"
+                  >
+                    {req.status ?? "not reported"}
+                  </Badge>{" "}
+                  {req.intent ?? "intent not reported"}
+                  {req.observable === "" && req.observable !== null && (
+                    <> — bound to no observable yet</>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -1440,35 +1337,24 @@ function DetailPane(props: {
                 reviewDisabled={reviewerMissing}
                 reviewDisabledReason="Enter a reviewer name in Review inputs first"
                 onRun={() =>
-                  p.onAct(`Executed ${gate.gate_id}.`, () =>
-                    runGate(p.scopeId, gate.gate_id),
-                  )
+                  p.onAct(`Executed ${gate.gate_id}.`, () => runGate(p.scopeId, gate.gate_id))
                 }
                 onApprove={() =>
-                  p.onAct(
-                    `Approved ${gate.gate_id}'s current definition.`,
-                    () =>
-                      approveGate(
-                        p.scopeId,
-                        gate.gate_id,
-                        reviewer.trim(),
-                        reviewReason,
-                      ),
+                  p.onAct(`Approved ${gate.gate_id}'s current definition.`, () =>
+                    approveGate(p.scopeId, gate.gate_id, reviewer.trim(), reviewReason),
                   )
                 }
                 onReview={
                   gate.kind === "manual_review"
                     ? () =>
-                        p.onAct(
-                          `Recorded a ${verdict} review on ${gate.gate_id}.`,
-                          () =>
-                            reviewGate(
-                              p.scopeId,
-                              gate.gate_id,
-                              verdict,
-                              reviewer.trim(),
-                              reviewReason,
-                            ),
+                        p.onAct(`Recorded a ${verdict} review on ${gate.gate_id}.`, () =>
+                          reviewGate(
+                            p.scopeId,
+                            gate.gate_id,
+                            verdict,
+                            reviewer.trim(),
+                            reviewReason,
+                          ),
                         )
                     : undefined
                 }
@@ -1514,9 +1400,7 @@ function DetailPane(props: {
             <select
               className={`${inputCls} w-28`}
               value={verdict}
-              onChange={(e) =>
-                setVerdict(e.target.value === "fail" ? "fail" : "pass")
-              }
+              onChange={(e) => setVerdict(e.target.value === "fail" ? "fail" : "pass")}
             >
               <option value="pass">pass</option>
               <option value="fail">fail</option>
@@ -1534,15 +1418,11 @@ function DetailPane(props: {
       ) : p.reconciliation !== null ? (
         <ReconciliationPanel report={p.reconciliation} />
       ) : p.detailLoading ? null : (
-        <p className="text-xs text-muted-foreground">
-          request audit not reported.
-        </p>
+        <p className="text-xs text-muted-foreground">request audit not reported.</p>
       )}
 
       {/* ── The guard ───────────────────────────────────────────────── */}
-      {p.report !== null && (
-        <FinalReportPanel report={p.report} label="Last finalization" />
-      )}
+      {p.report !== null && <FinalReportPanel report={p.report} label="Last finalization" />}
 
       {p.previewError !== null ? (
         <Notice
@@ -1551,14 +1431,11 @@ function DetailPane(props: {
         />
       ) : p.preview !== null ? (
         <div className="space-y-2">
-          <FinalReportPanel
-            report={p.preview}
-            label="What finalize would decide right now"
-          />
+          <FinalReportPanel report={p.preview} label="What finalize would decide right now" />
           <p className="text-xs text-muted-foreground">
-            This preview is a read. It never moves a scope, and its report is
-            labelled <span className="font-mono">enforced: false</span> — the
-            decision is computed from the evidence recorded now, not applied.
+            This preview is a read. It never moves a scope, and its report is labelled{" "}
+            <span className="font-mono">enforced: false</span> — the decision is computed from the
+            evidence recorded now, not applied.
           </p>
         </div>
       ) : null}
@@ -1576,21 +1453,17 @@ function DetailPane(props: {
               onChange={(e) => p.onAcknowledgeChange(e.target.checked)}
             />
             <span>
-              I understand this is the <strong>only</strong> route to{" "}
-              <code>complete</code>. In enforce mode it moves the scope for good;
-              in observe mode it records the same decision with{" "}
-              <code>enforced: false</code> and leaves the status alone. It re-runs
-              required gates first, so a stale pass cannot answer for work done
-              since.
+              I understand this is the <strong>only</strong> route to <code>complete</code>. In
+              enforce mode it moves the scope for good; in observe mode it records the same decision
+              with <code>enforced: false</code> and leaves the status alone. It re-runs required
+              gates first, so a stale pass cannot answer for work done since.
             </span>
           </label>
           <div className="flex items-center gap-2 flex-wrap">
             <Btn
               disabled={!p.acknowledged || p.acting}
               onClick={() =>
-                p.onAct("Ran the finalization guard.", () =>
-                  finalizeScope(p.scopeId, true),
-                )
+                p.onAct("Ran the finalization guard.", () => finalizeScope(p.scopeId, true))
               }
               ariaLabel="Finalize: the completion guard - the only route to complete"
             >

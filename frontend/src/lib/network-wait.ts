@@ -1,5 +1,5 @@
+import { bool, boolOrNull, numOrNull, rec, str, strOrNull } from "./coerce";
 import { get } from "./http";
-import { rec, str, strOrNull, bool, boolOrNull, numOrNull } from "./coerce";
 
 /**
  * One thread's internet-outage timeline.
@@ -99,8 +99,6 @@ export interface ThreadNetworkWaits {
   returned_waits: number | null;
 }
 
-
-
 function toWait(value: unknown): ThreadNetworkWait {
   const r = rec(value);
   return {
@@ -129,7 +127,8 @@ export function toThreadNetworkWaits(body: unknown): ThreadNetworkWaits {
     bounded: boolOrNull(d["bounded"]),
     max_attempts: numOrNull(d["max_attempts"]),
     waits,
-    open_wait: d["open_wait"] === null || d["open_wait"] === undefined ? null : toWait(d["open_wait"]),
+    open_wait:
+      d["open_wait"] === null || d["open_wait"] === undefined ? null : toWait(d["open_wait"]),
     wait_seconds: numOrNull(d["wait_seconds"]),
     total_waits: numOrNull(d["total_waits"]),
     returned_waits: numOrNull(d["returned_waits"]),
@@ -144,5 +143,7 @@ export function toThreadNetworkWaits(body: unknown): ThreadNetworkWaits {
  * it did" are opposite answers to the question the bubble exists to answer.
  */
 export async function fetchThreadNetworkWaits(threadId: string): Promise<ThreadNetworkWaits> {
-  return toThreadNetworkWaits(await get<unknown>(`/threads/${encodeURIComponent(threadId)}/network-waits`));
+  return toThreadNetworkWaits(
+    await get<unknown>(`/threads/${encodeURIComponent(threadId)}/network-waits`),
+  );
 }

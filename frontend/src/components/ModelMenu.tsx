@@ -36,10 +36,10 @@
  *   alone and shows the server's own reason.
  */
 
-import { useCallback, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, Filter, Key, RefreshCw, Settings } from "lucide-react";
+import { useCallback, useState } from "react";
+import { freeOnlyModels, hiddenSelectedModel } from "@/components/chat/composer/model-menu-filter";
 import { FloatingPortalPanel } from "@/components/FloatingPortalPanel";
-import { MenuActionButton } from "@/components/MenuActionButton";
 import {
   MENU_EMPTY_CLASS,
   MENU_PANEL_BASE_CLASS,
@@ -48,25 +48,25 @@ import {
   menuWrapperClassName,
   useFloatingMenuShell,
 } from "@/components/floatingMenuShared";
-import { formatContextWindow, modelCapabilities } from "@/lib/model-capabilities";
-import type { AIModel } from "@/types/chat";
+import { MenuActionButton } from "@/components/MenuActionButton";
 import type { FreeProviderHealth } from "@/lib/freeModels";
-import { freeOnlyModels, hiddenSelectedModel } from "@/components/chat/composer/model-menu-filter";
+import { formatContextWindow, modelCapabilities } from "@/lib/model-capabilities";
 import {
-  GROUP_LABELS,
-  HEALTH_SCOPE_DISCLOSURE,
-  KEY_PROVIDER_TIER_LABELS,
-  MODEL_GROUP_ORDER,
   filterModelMenuModels,
+  GROUP_LABELS,
   groupModels,
+  HEALTH_SCOPE_DISCLOSURE,
   healthyChip,
+  KEY_PROVIDER_TIER_LABELS,
+  type KeyProviderOption,
   keyProviderTiers,
+  MODEL_GROUP_ORDER,
   modelMenuLabel,
   modelMenuTitle,
   probeSummaryText,
   selectedModelLabel,
-  type KeyProviderOption,
 } from "@/lib/model-menu";
+import type { AIModel } from "@/types/chat";
 
 const MENU_ID = "composer-model-menu";
 const PANEL_WIDTH = 400;
@@ -108,7 +108,19 @@ export interface ModelMenuProps {
 }
 
 export function ModelMenu(props: ModelMenuProps) {
-  const { models, selectedModel, onSelectModel, providers, refreshing, onRefresh, note, onOpenSettings, keyProviders, onSaveKey, onModelsUpdated } = props;
+  const {
+    models,
+    selectedModel,
+    onSelectModel,
+    providers,
+    refreshing,
+    onRefresh,
+    note,
+    onOpenSettings,
+    keyProviders,
+    onSaveKey,
+    onModelsUpdated,
+  } = props;
 
   const [modelQuery, setModelQuery] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
@@ -165,10 +177,17 @@ export function ModelMenu(props: ModelMenuProps) {
         <button
           type="button"
           onClick={() => pick(m.id)}
-          title={modelMenuTitle(m, { ...caps, contextWindow: caps.contextWindow }, formatContextWindow(caps.contextWindow))}
+          title={modelMenuTitle(
+            m,
+            { ...caps, contextWindow: caps.contextWindow },
+            formatContextWindow(caps.contextWindow),
+          )}
           className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${isSelected ? "bg-primary/10 text-primary" : "hover:bg-muted/50 text-foreground"}`}
         >
-          <Check className={`size-3 shrink-0 ${isSelected ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
+          <Check
+            className={`size-3 shrink-0 ${isSelected ? "opacity-100" : "opacity-0"}`}
+            aria-hidden="true"
+          />
           <span className="text-[11px] truncate flex-1 min-w-0">{modelMenuLabel(m, caps)}</span>
           {isGatewayDefault(m) && (
             <span
@@ -179,7 +198,10 @@ export function ModelMenu(props: ModelMenuProps) {
             </span>
           )}
           {chip ? (
-            <span className="inline-flex items-center gap-1 text-[9px] text-muted-foreground shrink-0" title={`${chip.label} — a provider probe, not a test of this model`}>
+            <span
+              className="inline-flex items-center gap-1 text-[9px] text-muted-foreground shrink-0"
+              title={`${chip.label} — a provider probe, not a test of this model`}
+            >
               <span className={`size-1.5 rounded-full ${chip.dotClass}`} aria-hidden="true" />
               {chip.label}
             </span>
@@ -211,186 +233,201 @@ export function ModelMenu(props: ModelMenuProps) {
         width={PANEL_WIDTH}
         className={`${MENU_PANEL_BASE_CLASS} p-2.5`}
       >
-              <button
-                type="button"
-                onClick={() => pick("default")}
-                className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${selectedModel === "default" ? "bg-primary/10 text-primary" : "hover:bg-muted/50"}`}
-              >
-                <Check className={`size-3 shrink-0 ${selectedModel === "default" ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
-                <span className="text-[11px] font-medium">Default (auto-routed)</span>
-              </button>
+        <button
+          type="button"
+          onClick={() => pick("default")}
+          className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${selectedModel === "default" ? "bg-primary/10 text-primary" : "hover:bg-muted/50"}`}
+        >
+          <Check
+            className={`size-3 shrink-0 ${selectedModel === "default" ? "opacity-100" : "opacity-0"}`}
+            aria-hidden="true"
+          />
+          <span className="text-[11px] font-medium">Default (auto-routed)</span>
+        </button>
 
-              <input
-                value={modelQuery}
-                onChange={(e) => setModelQuery(e.target.value)}
-                placeholder="Search models by name, id or provider…"
-                aria-label="Search models"
-                className="w-full text-xs bg-muted/60 border border-border rounded-lg px-2 py-1.5 text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-              />
+        <input
+          value={modelQuery}
+          onChange={(e) => setModelQuery(e.target.value)}
+          placeholder="Search models by name, id or provider…"
+          aria-label="Search models"
+          className="w-full text-xs bg-muted/60 border border-border rounded-lg px-2 py-1.5 text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+        />
 
-              {/* The free view is a catalog classification, not a probe. The
+        {/* The free view is a catalog classification, not a probe. The
                   toggle narrows the list to entries the catalog marks free or
                   that a free-catalog provider lists; the per-provider chips
                   below stay the only health claim, so nothing here can read as
                   "available". */}
-              <div className="flex items-center gap-1.5 flex-wrap px-1">
-                <button
-                  type="button"
-                  aria-pressed={freeOnly}
-                  onClick={() => setFreeOnly((value) => !value)}
-                  title="Show only catalog entries marked free/keyless or served by a free provider. Not an availability test."
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${freeOnly ? "border-primary/50 bg-primary/10 text-primary" : "border-border/70 bg-muted/40 text-muted-foreground hover:text-foreground"}`}
-                >
-                  <Filter className="size-2.5" aria-hidden="true" />
-                  Free / keyless only
-                </button>
-                {freeOnly ? (
-                  <span className="text-[11px] text-muted-foreground">
-                    {filtered.total} catalog {filtered.total === 1 ? "entry" : "entries"}
-                  </span>
-                ) : null}
-              </div>
-              {freeOnly ? (
-                <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
-                  Free is the catalog's own classification; a model's provider chip is the only health claim shown.
-                </p>
-              ) : null}
+        <div className="flex items-center gap-1.5 flex-wrap px-1">
+          <button
+            type="button"
+            aria-pressed={freeOnly}
+            onClick={() => setFreeOnly((value) => !value)}
+            title="Show only catalog entries marked free/keyless or served by a free provider. Not an availability test."
+            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${freeOnly ? "border-primary/50 bg-primary/10 text-primary" : "border-border/70 bg-muted/40 text-muted-foreground hover:text-foreground"}`}
+          >
+            <Filter className="size-2.5" aria-hidden="true" />
+            Free / keyless only
+          </button>
+          {freeOnly ? (
+            <span className="text-[11px] text-muted-foreground">
+              {filtered.total} catalog {filtered.total === 1 ? "entry" : "entries"}
+            </span>
+          ) : null}
+        </div>
+        {freeOnly ? (
+          <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
+            Free is the catalog's own classification; a model's provider chip is the only health
+            claim shown.
+          </p>
+        ) : null}
 
-              {filtered.truncated ? (
-                <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
-                  Showing {filtered.models.length} of {filtered.total} models — search to narrow.
-                </p>
-              ) : null}
-              {modelQuery.trim() && filtered.total === 0 ? (
-                <div className={MENU_EMPTY_CLASS}>
-                  No models match “{modelQuery.trim()}”.
-                </div>
-              ) : null}
-              {!modelQuery.trim() && freeOnly && filtered.total === 0 ? (
-                <div className={MENU_EMPTY_CLASS}>
-                  The catalog reports no free or keyless models.
-                </div>
-              ) : null}
+        {filtered.truncated ? (
+          <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
+            Showing {filtered.models.length} of {filtered.total} models — search to narrow.
+          </p>
+        ) : null}
+        {modelQuery.trim() && filtered.total === 0 ? (
+          <div className={MENU_EMPTY_CLASS}>No models match “{modelQuery.trim()}”.</div>
+        ) : null}
+        {!modelQuery.trim() && freeOnly && filtered.total === 0 ? (
+          <div className={MENU_EMPTY_CLASS}>The catalog reports no free or keyless models.</div>
+        ) : null}
 
-              {pinnedSelection ? (
-                <div className="space-y-0.5">
-                  <div className="px-2 pt-1.5 pb-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">Current selection</div>
-                  <ul className="space-y-0.5">{renderModelRow(pinnedSelection)}</ul>
-                </div>
-              ) : null}
+        {pinnedSelection ? (
+          <div className="space-y-0.5">
+            <div className="px-2 pt-1.5 pb-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Current selection
+            </div>
+            <ul className="space-y-0.5">{renderModelRow(pinnedSelection)}</ul>
+          </div>
+        ) : null}
 
-              {MODEL_GROUP_ORDER.filter((key) => groups[key].length > 0).map((key) => (
-                <div key={key} className="space-y-0.5">
-                  <div className="px-2 pt-1.5 pb-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">{GROUP_LABELS[key]}</div>
-                  <ul className="space-y-0.5">{groups[key].map(renderModelRow)}</ul>
-                </div>
-              ))}
+        {MODEL_GROUP_ORDER.filter((key) => groups[key].length > 0).map((key) => (
+          <div key={key} className="space-y-0.5">
+            <div className="px-2 pt-1.5 pb-0.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {GROUP_LABELS[key]}
+            </div>
+            <ul className="space-y-0.5">{groups[key].map(renderModelRow)}</ul>
+          </div>
+        ))}
 
-              {models.length === 0 ? <div className={MENU_EMPTY_CLASS}>The Gateway reported no models.</div> : null}
+        {models.length === 0 ? (
+          <div className={MENU_EMPTY_CLASS}>The Gateway reported no models.</div>
+        ) : null}
 
-              {/* The action block is sticky. This menu was built to consolidate
+        {/* The action block is sticky. This menu was built to consolidate
                   three controls into one, and with fifty models in the list they
                   were all below the fold — you had to scroll past the entire
                   catalog to reach the probe that would shorten it. Pinned to the
                   panel's floor they are reachable at any scroll position, and the
                   disclosure travels with them because a scope note you have to
                   hunt for is not a disclosure. */}
-              {onRefresh || onOpenSettings || providers.length > 0 || props.readFailed ? (
-                <div className="sticky bottom-0 z-10 -mx-2.5 -mb-2.5 -mt-2 px-2.5 pb-2.5 pt-2 bg-card border-t border-border/50 space-y-1">
-                  {onRefresh ? (
-                    <>
-                      {/* The probe that used to be an unlabelled amber icon beside
+        {onRefresh || onOpenSettings || providers.length > 0 || props.readFailed ? (
+          <div className="sticky bottom-0 z-10 -mx-2.5 -mb-2.5 -mt-2 px-2.5 pb-2.5 pt-2 bg-card border-t border-border/50 space-y-1">
+            {onRefresh ? (
+              <>
+                {/* The probe that used to be an unlabelled amber icon beside
                           the control. Its result is the sentence below — the list
                           rows themselves carry the per-provider chips. */}
-                      <MenuActionButton
-                        icon={RefreshCw}
-                        busy={refreshing}
-                        busyLabel={"Probing free providers…"}
-                        label={"Find & probe today's free models"}
-                        onClick={onRefresh}
-                      />
-                      <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">{note ?? summary}</p>
-                    </>
-                  ) : null}
+                <MenuActionButton
+                  icon={RefreshCw}
+                  busy={refreshing}
+                  busyLabel={"Probing free providers…"}
+                  label={"Find & probe today's free models"}
+                  onClick={onRefresh}
+                />
+                <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
+                  {note ?? summary}
+                </p>
+              </>
+            ) : null}
 
-                <button
-                  type="button"
-                  onClick={() => setShowKeyForm((v) => !v)}
-                  aria-expanded={showKeyForm}
-                  className="w-full inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+            <button
+              type="button"
+              onClick={() => setShowKeyForm((v) => !v)}
+              aria-expanded={showKeyForm}
+              className="w-full inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+            >
+              <Key className="size-3" aria-hidden="true" />
+              Configure a provider API key
+              <ChevronDown
+                className={`size-3 ml-auto transition-transform dur-fast ${showKeyForm ? "rotate-180" : ""}`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {showKeyForm ? (
+              <div className="space-y-1.5 rounded-lg border border-border/60 bg-muted/20 p-2">
+                <select
+                  value={quickProvider}
+                  onChange={(e) => setQuickProvider(e.target.value)}
+                  aria-label="Provider"
+                  className="w-full text-xs bg-muted/60 border border-border rounded-lg px-2 py-1 text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                 >
-                  <Key className="size-3" aria-hidden="true" />
-                  Configure a provider API key
-                  <ChevronDown className={`size-3 ml-auto transition-transform dur-fast ${showKeyForm ? "rotate-180" : ""}`} aria-hidden="true" />
-                </button>
-
-                {showKeyForm ? (
-                  <div className="space-y-1.5 rounded-lg border border-border/60 bg-muted/20 p-2">
-                    <select
-                      value={quickProvider}
-                      onChange={(e) => setQuickProvider(e.target.value)}
-                      aria-label="Provider"
-                      className="w-full text-xs bg-muted/60 border border-border rounded-lg px-2 py-1 text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                    >
-                      {keyProviderTiers(keyProviders).map((tier) => (
-                        <optgroup key={tier} label={KEY_PROVIDER_TIER_LABELS[tier]}>
-                          {keyProviders
-                            .filter((p) => p.tier === tier)
-                            .map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.label}
-                              </option>
-                            ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="password"
-                        value={quickApiKey}
-                        onChange={(e) => setQuickApiKey(e.target.value)}
-                        placeholder="Paste API key…"
-                        aria-label="API key"
-                        className="flex-1 min-w-0 text-xs bg-muted/60 border border-border rounded-lg px-2 py-1 text-foreground font-mono focus:outline-none focus:ring-1 focus:ring-primary"
-                      />
-                      <button
-                        type="button"
-                        disabled={!quickApiKey.trim() || savingKey}
-                        onClick={() => {
-                          void submitKey();
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95 disabled:opacity-40 shrink-0"
-                      >
-                        {savingKey ? "Saving…" : "Save"}
-                      </button>
-                    </div>
-                    {keyStatusMsg ? (
-                      <p className={`text-[11px] leading-relaxed ${keyStatusMsg.startsWith("Saved") ? "text-primary" : "text-red-400"}`}>{keyStatusMsg}</p>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                  {onOpenSettings ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        close();
-                        onOpenSettings();
-                      }}
-                      className="w-full inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
-                    >
-                      <Settings className="size-3" aria-hidden="true" />
-                      Model & API key settings
-                    </button>
-                  ) : null}
-                  {providers.length > 0 || props.readFailed ? (
-                    <p className="px-1 text-[9px] leading-relaxed text-muted-foreground/80 border-t border-border/50 pt-1.5">
-                      <AlertTriangle className="size-2.5 inline mr-1 -mt-px" aria-hidden="true" />
-                      {providers.length === 0 && props.readFailed ? summary : HEALTH_SCOPE_DISCLOSURE}
-                    </p>
-                  ) : null}
+                  {keyProviderTiers(keyProviders).map((tier) => (
+                    <optgroup key={tier} label={KEY_PROVIDER_TIER_LABELS[tier]}>
+                      {keyProviders
+                        .filter((p) => p.tier === tier)
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label}
+                          </option>
+                        ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="password"
+                    value={quickApiKey}
+                    onChange={(e) => setQuickApiKey(e.target.value)}
+                    placeholder="Paste API key…"
+                    aria-label="API key"
+                    className="flex-1 min-w-0 text-xs bg-muted/60 border border-border rounded-lg px-2 py-1 text-foreground font-mono focus:outline-none focus:ring-1 focus:ring-primary"
+                  />
+                  <button
+                    type="button"
+                    disabled={!quickApiKey.trim() || savingKey}
+                    onClick={() => {
+                      void submitKey();
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-95 disabled:opacity-40 shrink-0"
+                  >
+                    {savingKey ? "Saving…" : "Save"}
+                  </button>
                 </div>
-              ) : null}
+                {keyStatusMsg ? (
+                  <p
+                    className={`text-[11px] leading-relaxed ${keyStatusMsg.startsWith("Saved") ? "text-primary" : "text-red-400"}`}
+                  >
+                    {keyStatusMsg}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {onOpenSettings ? (
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  onOpenSettings();
+                }}
+                className="w-full inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+              >
+                <Settings className="size-3" aria-hidden="true" />
+                Model & API key settings
+              </button>
+            ) : null}
+            {providers.length > 0 || props.readFailed ? (
+              <p className="px-1 text-[9px] leading-relaxed text-muted-foreground/80 border-t border-border/50 pt-1.5">
+                <AlertTriangle className="size-2.5 inline mr-1 -mt-px" aria-hidden="true" />
+                {providers.length === 0 && props.readFailed ? summary : HEALTH_SCOPE_DISCLOSURE}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </FloatingPortalPanel>
     </div>
   );

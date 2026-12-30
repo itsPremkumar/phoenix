@@ -1,19 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Loader2, RefreshCw, Save, Search } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Btn, inputCls } from "@/components/ui";
+import { mergeNames, reportedState } from "@/lib/bot-tools-settings";
 import { errMsg } from "@/lib/http";
 import { type AsyncRead, settleRead } from "@/lib/use-async-read";
-import { mergeNames, reportedState } from "@/lib/bot-tools-settings";
 
 export type Phase = { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ready" };
 
 export type SettingsResourcePhase<T> =
-  | { kind: "loading" }
-  | { kind: "error"; reason: string }
-  | { kind: "ready"; settings: T };
+  { kind: "loading" } | { kind: "error"; reason: string } | { kind: "ready"; settings: T };
 
 /**
  * Shared async load/reload state for per-bot settings panels that keep local
@@ -49,12 +47,20 @@ export function useSettingsPanelResource<T>({
     setActionError(null);
     setNotice(null);
     resetRef.current();
-    await settleRead(() => loadRef.current(name), () => false, land);
+    await settleRead(
+      () => loadRef.current(name),
+      () => false,
+      land,
+    );
   }, [name, land]);
 
   useEffect(() => {
     let live = true;
-    void settleRead(() => loadRef.current(name), () => !live, land);
+    void settleRead(
+      () => loadRef.current(name),
+      () => !live,
+      land,
+    );
     return () => {
       live = false;
     };
@@ -121,7 +127,8 @@ export function renderSettingsLoadState(
   onRetry: () => void,
 ): React.ReactNode | null {
   if (phase.kind === "loading") return <SettingsLoading label={loadingLabel} />;
-  if (phase.kind === "error") return <SettingsLoadError title={errorTitle} reason={phase.reason} onRetry={onRetry} />;
+  if (phase.kind === "error")
+    return <SettingsLoadError title={errorTitle} reason={phase.reason} onRetry={onRetry} />;
   return null;
 }
 
@@ -143,7 +150,9 @@ export function renderSettingsPanelLoadState(
         title={props.title}
         message={props.loadingMessage}
         {...(props.panel !== undefined ? { panel: props.panel } : {})}
-        {...(props.headingClassName !== undefined ? { headingClassName: props.headingClassName } : {})}
+        {...(props.headingClassName !== undefined
+          ? { headingClassName: props.headingClassName }
+          : {})}
       />
     );
   }
@@ -155,7 +164,9 @@ export function renderSettingsPanelLoadState(
         reason={phase.reason ?? ""}
         {...(props.panel !== undefined ? { panel: props.panel } : {})}
         onRetry={props.onRetry}
-        {...(props.headingClassName !== undefined ? { headingClassName: props.headingClassName } : {})}
+        {...(props.headingClassName !== undefined
+          ? { headingClassName: props.headingClassName }
+          : {})}
       />
     );
   }
@@ -360,7 +371,10 @@ export function SettingsLoadError({
   onRetry: () => void;
 }) {
   return (
-    <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs" role="alert">
+    <div
+      className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs"
+      role="alert"
+    >
       <p className="flex items-center gap-1.5 font-medium text-destructive">
         <AlertTriangle className="size-3.5" /> {title}
       </p>
@@ -392,17 +406,26 @@ export function SettingsActionFooter({
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <Btn onClick={onSave} disabled={!dirty || saving} title={dirty ? undefined : "No changes to save."}>
+        <Btn
+          onClick={onSave}
+          disabled={!dirty || saving}
+          title={dirty ? undefined : "No changes to save."}
+        >
           {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
           {saving ? savingLabel : saveLabel}
         </Btn>
-        <span className={`text-xs ${dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}>
+        <span
+          className={`text-xs ${dirty ? "text-agent-status-attention" : "text-muted-foreground"}`}
+        >
           {dirty ? "Unsaved changes" : "In sync with the Gateway"}
         </span>
       </div>
 
       {actionError ? (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+        <p
+          className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          role="alert"
+        >
           {actionError}
         </p>
       ) : null}
@@ -428,7 +451,11 @@ export function SettingsPanelLoading({
 }) {
   return (
     <output className="block rounded-xl border border-border/60 bg-card/40 p-4" data-panel={panel}>
-      <h2 className={`${headingClassName} text-xs font-semibold uppercase tracking-wide text-muted-foreground`}>{title}</h2>
+      <h2
+        className={`${headingClassName} text-xs font-semibold uppercase tracking-wide text-muted-foreground`}
+      >
+        {title}
+      </h2>
       <p className="text-sm text-muted-foreground">{message}</p>
     </output>
   );
@@ -450,8 +477,16 @@ export function SettingsPanelError({
   headingClassName?: string;
 }) {
   return (
-    <section className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert" data-panel={panel}>
-      <h2 className={`${headingClassName} text-xs font-semibold uppercase tracking-wide text-muted-foreground`}>{title}</h2>
+    <section
+      className="rounded-xl border border-destructive/40 bg-destructive/5 p-4"
+      role="alert"
+      data-panel={panel}
+    >
+      <h2
+        className={`${headingClassName} text-xs font-semibold uppercase tracking-wide text-muted-foreground`}
+      >
+        {title}
+      </h2>
       <p className="flex items-start gap-2 text-sm text-destructive">
         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
         <span>
@@ -583,7 +618,9 @@ export function SettingsPanelHeader({
   return (
     <header className="flex flex-wrap items-start justify-between gap-2">
       <div>
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {title}
+        </h2>
         <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
       </div>
       <Btn variant="ghost" onClick={onRefresh} disabled={refreshDisabled}>

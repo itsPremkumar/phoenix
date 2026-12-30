@@ -2,10 +2,10 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   CHUNK,
-  INITIAL,
   clampStart,
   earlierLabel,
   ensureIndexVisible,
+  INITIAL,
   initialStart,
   nextWindowState,
   revealEarlier,
@@ -75,12 +75,17 @@ describe("transcript-window", () => {
 
   it("ensureIndexVisible renders the requested hit and stays clamped", async () => {
     await fc.assert(
-      fc.property(startArbitrary, fc.option(fc.nat({ max: 2000 }), { nil: null }), totalArbitrary, (start, index, total) => {
-        const visible = ensureIndexVisible(start, index, total);
-        expect(visible).toBeGreaterThanOrEqual(0);
-        expect(visible).toBeLessThanOrEqual(total);
-        if (index !== null) expect(visible).toBeLessThanOrEqual(index);
-      }),
+      fc.property(
+        startArbitrary,
+        fc.option(fc.nat({ max: 2000 }), { nil: null }),
+        totalArbitrary,
+        (start, index, total) => {
+          const visible = ensureIndexVisible(start, index, total);
+          expect(visible).toBeGreaterThanOrEqual(0);
+          expect(visible).toBeLessThanOrEqual(total);
+          if (index !== null) expect(visible).toBeLessThanOrEqual(index);
+        },
+      ),
     );
   });
 

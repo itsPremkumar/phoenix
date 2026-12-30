@@ -1,5 +1,5 @@
-import { get, send, asList, pick } from "./http";
-import { subscribeSseChannel, type SseChannelStatus } from "./sse-channel";
+import { asList, get, pick, send } from "./http";
+import { type SseChannelStatus, subscribeSseChannel } from "./sse-channel";
 
 /**
  * The same-origin API prefix the SSE stream opens against. A literal, so the
@@ -173,8 +173,7 @@ function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): Kanba
     }
     return null;
   };
-  const text = (v: unknown): string | null =>
-    typeof v === "string" && v.trim() ? v.trim() : null;
+  const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
   return {
     id: String(pick(raw, ["id", "card_id", "task_id"], "")),
     // A canonical row is addressed by its durable card id already.
@@ -191,17 +190,17 @@ function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): Kanba
     description: String(pick(raw, ["description", "body", "notes"], "")),
     createdAt: parseStamp(createdRaw),
     updatedAt: parseStamp(updatedRaw),
-    priority: typeof raw["priority"] === "string" && raw["priority"] !== "" ? raw["priority"] : null,
+    priority:
+      typeof raw["priority"] === "string" && raw["priority"] !== "" ? raw["priority"] : null,
     result: typeof raw["result"] === "string" && raw["result"] !== "" ? raw["result"] : null,
     companyId: (() => {
-      const stored = typeof raw["company_id"] === "string" && raw["company_id"].trim()
-        ? raw["company_id"].trim()
-        : null;
+      const stored =
+        typeof raw["company_id"] === "string" && raw["company_id"].trim()
+          ? raw["company_id"].trim()
+          : null;
       // Board scope is a fallback for older cards that predate the stored
       // field; the card's own value wins when present.
-      return stored ?? (boardId?.startsWith("company:")
-        ? boardId.slice("company:".length)
-        : null);
+      return stored ?? (boardId?.startsWith("company:") ? boardId.slice("company:".length) : null);
     })(),
     projectId:
       typeof raw["project_id"] === "string" && raw["project_id"].trim()
@@ -224,7 +223,9 @@ function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): Kanba
       ? (raw["dependencies"] as unknown[]).map((id) => String(id)).filter((id) => id !== "")
       : [],
     history: Array.isArray(raw["history"])
-      ? (raw["history"] as Array<{ at?: unknown; text?: unknown }>).map((entry) => historyEntry(entry))
+      ? (raw["history"] as Array<{ at?: unknown; text?: unknown }>).map((entry) =>
+          historyEntry(entry),
+        )
       : [],
     deadline: text(raw["deadline"]),
     acceptance: text(raw["acceptance"]),
@@ -366,8 +367,7 @@ export function oneRowPerCard(rows: KanbanTask[]): KanbanTask[] {
 function mergeCardRows(a: KanbanTask, b: KanbanTask): KanbanTask {
   // The canonical card-store row wins the fields both rows claim; the other
   // row only fills what it leaves empty.
-  const [primary, secondary] =
-    a.source === "kanban" || b.source !== "kanban" ? [a, b] : [b, a];
+  const [primary, secondary] = a.source === "kanban" || b.source !== "kanban" ? [a, b] : [b, a];
   return {
     ...secondary,
     ...primary,
@@ -385,9 +385,7 @@ function mergeCardRows(a: KanbanTask, b: KanbanTask): KanbanTask {
     estimateHours: primary.estimateHours ?? secondary.estimateHours,
     timeSpentSeconds: primary.timeSpentSeconds || secondary.timeSpentSeconds,
     openSessionFor: primary.openSessionFor ?? secondary.openSessionFor,
-    dependencies: primary.dependencies.length
-      ? primary.dependencies
-      : secondary.dependencies,
+    dependencies: primary.dependencies.length ? primary.dependencies : secondary.dependencies,
     history: primary.history.length ? primary.history : secondary.history,
     deadline: primary.deadline ?? secondary.deadline ?? null,
     acceptance: primary.acceptance ?? secondary.acceptance ?? null,
@@ -431,42 +429,51 @@ export async function listLegacyKanbanTasks(): Promise<KanbanTask[]> {
   const { listCompanies, getCompanyWork } = await import("./company");
   const companies = (await listCompanies()).filter((company) => company.state === "active");
   if (companies.length) {
-    const boards = await Promise.all(companies.map(async (company) => ({
-      companyId: company.company_id,
-      items: await getCompanyWork(company.company_id),
-    })));
-    const companyTasks: KanbanTask[] = boards.flatMap(({ companyId, items }) => items.map((item) => ({
-      id: `${companyId}::${item.task_id}`,
-      cardId: item.task_id,
-      boardId: item.board_id || `company:${companyId}`,
-      version: null,
-      source: "legacy" as const,
-      title: item.title,
-      status: item.column === "in_review" ? "review" : item.column,
-      assignee: item.assignee_agent_handle ?? "",
-      description: item.definition_of_done.join("\n"),
-      createdAt: null,
-      updatedAt: null,
-      priority: item.priority ?? null,
-      result: null,
-      companyId,
-      estimateHours: null,
-      timeSpentSeconds: 0,
-      openSessionFor: null,
-      dependencies: [],
-      history: [],
-      blockedReason: null,
-    })));
+    const boards = await Promise.all(
+      companies.map(async (company) => ({
+        companyId: company.company_id,
+        items: await getCompanyWork(company.company_id),
+      })),
+    );
+    const companyTasks: KanbanTask[] = boards.flatMap(({ companyId, items }) =>
+      items.map((item) => ({
+        id: `${companyId}::${item.task_id}`,
+        cardId: item.task_id,
+        boardId: item.board_id || `company:${companyId}`,
+        version: null,
+        source: "legacy" as const,
+        title: item.title,
+        status: item.column === "in_review" ? "review" : item.column,
+        assignee: item.assignee_agent_handle ?? "",
+        description: item.definition_of_done.join("\n"),
+        createdAt: null,
+        updatedAt: null,
+        priority: item.priority ?? null,
+        result: null,
+        companyId,
+        estimateHours: null,
+        timeSpentSeconds: 0,
+        openSessionFor: null,
+        dependencies: [],
+        history: [],
+        blockedReason: null,
+      })),
+    );
     try {
       return oneRowPerCard([
         ...companyTasks,
         ...legacyTaskRows(await get<unknown>("/company/kanban/tasks?limit=100")),
       ]);
     } catch (error) {
-      const status = error && typeof error === "object" && "status" in error
-        ? (error as { status?: unknown }).status
-        : null;
-      if (status === 404 && error instanceof Error && /No active organizations found/i.test(error.message)) {
+      const status =
+        error && typeof error === "object" && "status" in error
+          ? (error as { status?: unknown }).status
+          : null;
+      if (
+        status === 404 &&
+        error instanceof Error &&
+        /No active organizations found/i.test(error.message)
+      ) {
         return companyTasks;
       }
       throw error;
@@ -737,7 +744,11 @@ export async function listRecurringCards(boardId = "default"): Promise<Recurring
   const data = await get<unknown>(
     `${KANBAN_PLUGIN_BASE}/recurring?board_id=${encodeURIComponent(boardId)}`,
   );
-  if (data && typeof data === "object" && Array.isArray((data as { recurring?: unknown }).recurring)) {
+  if (
+    data &&
+    typeof data === "object" &&
+    Array.isArray((data as { recurring?: unknown }).recurring)
+  ) {
     return (data as { recurring: RecurringCardDef[] }).recurring;
   }
   return [];
@@ -799,7 +810,9 @@ export async function instantiateRecurringCard(defId: string, boardId = "default
  * visible and named rather than silently absent.
  */
 export function unmappedKanbanTasks(tasks: KanbanTask[]): KanbanTask[] {
-  return tasks.filter((t) => !(KANBAN_COLUMNS as Array<{ id: string }>).some((c) => c.id === t.status));
+  return tasks.filter(
+    (t) => !(KANBAN_COLUMNS as Array<{ id: string }>).some((c) => c.id === t.status),
+  );
 }
 
 /**
@@ -896,13 +909,7 @@ export async function moveKanbanTask(
   const cardId = options.cardId?.trim() || taskId;
   const boardId = options.boardId?.trim();
   if (boardId) {
-    return movePluginKanbanCard(
-      cardId,
-      status,
-      note,
-      boardId,
-      options.expectedVersion ?? null,
-    );
+    return movePluginKanbanCard(cardId, status, note, boardId, options.expectedVersion ?? null);
   }
   await send(`/company/kanban/tasks/${encodeURIComponent(cardId)}/update`, "POST", {
     new_status: serverStatusFor(status),
@@ -922,7 +929,6 @@ export async function kanbanEvents(): Promise<Array<Record<string, unknown>>> {
   const d = await get<unknown>("/company/kanban/events");
   return asList(d, ["events", "data"]);
 }
-
 
 // ---------------------------------------------------------------------------
 // Advanced board surface: work sessions, WIP limits, dependencies, estimates,
@@ -948,10 +954,16 @@ export interface KanbanMetricsSnapshot {
 }
 
 const boardQuery = (boardId: string) =>
-  boardId && boardId !== "default" ? `?board_id=${encodeURIComponent(boardId)}` : "?board_id=default";
+  boardId && boardId !== "default"
+    ? `?board_id=${encodeURIComponent(boardId)}`
+    : "?board_id=default";
 
 /** Open a work timer on a card. A second start closes the first timer. */
-export async function startCardWork(cardId: string, who = "human", boardId = "default"): Promise<Record<string, unknown>> {
+export async function startCardWork(
+  cardId: string,
+  who = "human",
+  boardId = "default",
+): Promise<Record<string, unknown>> {
   return send(
     `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}/work/start${boardQuery(boardId)}`,
     "POST",
@@ -960,7 +972,10 @@ export async function startCardWork(cardId: string, who = "human", boardId = "de
 }
 
 /** Stop the running timer and bank its measured duration. */
-export async function stopCardWork(cardId: string, boardId = "default"): Promise<Record<string, unknown>> {
+export async function stopCardWork(
+  cardId: string,
+  boardId = "default",
+): Promise<Record<string, unknown>> {
   return send(
     `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}/work/stop${boardQuery(boardId)}`,
     "POST",

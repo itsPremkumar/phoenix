@@ -55,5 +55,8 @@ test("nothing unread renders no line", () => {
 test("the gallery renders the disclosed line, not an ad-hoc sum", () => {
   const gallery = read("../../src/components/bots/BotGallery.tsx");
   assert.match(gallery, /unreadSummaryLine\(summarizeUnread\(bots\)\)/);
-  assert.doesNotMatch(gallery, /sum \+ \(typeof b\.unread_count === "number" \? b\.unread_count : 0\)/);
+  assert.doesNotMatch(
+    gallery,
+    /sum \+ \(typeof b\.unread_count === "number" \? b\.unread_count : 0\)/,
+  );
 });

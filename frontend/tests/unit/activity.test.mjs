@@ -26,7 +26,12 @@ const {
   SILENCE_NOTICE_MS,
 } = activity;
 
-const call = (name, status) => ({ id: `c-${name}-${status ?? "none"}`, name, args: {}, ...(status ? { status } : {}) });
+const call = (name, status) => ({
+  id: `c-${name}-${status ?? "none"}`,
+  name,
+  args: {},
+  ...(status ? { status } : {}),
+});
 
 test("an empty turn reports `waiting`, not a fabricated phase", () => {
   const state = deriveActivity([]);
@@ -55,15 +60,15 @@ test("`unknown` is a reported outcome, so it settles the call without being a su
 });
 
 test("a failed call also settles — settled means over, not passed", () => {
-  const state = deriveActivity([{ toolCalls: [call("shell", "failed"), call("search", "completed")] }]);
+  const state = deriveActivity([
+    { toolCalls: [call("shell", "failed"), call("search", "completed")] },
+  ]);
   assert.equal(state.toolSettled, 2);
   assert.equal(state.toolRunning, 0);
 });
 
 test("a running tool outranks text already on screen", () => {
-  const state = deriveActivity([
-    { content: "Earlier text", toolCalls: [call("shell")] },
-  ]);
+  const state = deriveActivity([{ content: "Earlier text", toolCalls: [call("shell")] }]);
   assert.equal(state.phase, "tools");
   assert.equal(state.hasContent, true);
 });
@@ -100,7 +105,10 @@ test("currentTurn returns only messages after the last user prompt", () => {
     { role: "assistant" },
   ];
   assert.equal(currentTurn(messages), 3, "indexes 3 and 4 are this run's work");
-  assert.deepEqual(messages.slice(currentTurn(messages)).map((m) => m.role), ["assistant", "assistant"]);
+  assert.deepEqual(
+    messages.slice(currentTurn(messages)).map((m) => m.role),
+    ["assistant", "assistant"],
+  );
 });
 
 test("currentTurn is empty when nothing has been asked yet", () => {
@@ -112,14 +120,22 @@ test("currentTurn is empty when nothing has been asked yet", () => {
 test("a call first seen already-settled has no honest duration and renders none", () => {
   const timing = openTiming(1000, true);
   assert.equal(timing.observedRunning, false);
-  assert.equal(formatDuration(timing, 999_999), "", "history must never read as a live 0s or a huge elapsed");
+  assert.equal(
+    formatDuration(timing, 999_999),
+    "",
+    "history must never read as a live 0s or a huge elapsed",
+  );
   assert.equal(formatDuration(timing, 1000), "");
 });
 
 test("a call observed running measures from first sighting to its result", () => {
   const timing = settleTiming(openTiming(1000, false), 4500);
   assert.equal(timing.end, 4500);
-  assert.equal(formatDuration(timing, 10_000), "3s", "a later clock must not move a settled duration");
+  assert.equal(
+    formatDuration(timing, 10_000),
+    "3s",
+    "a later clock must not move a settled duration",
+  );
   assert.equal(formatDuration(timing, 1000), "3s");
 });
 
@@ -198,7 +214,10 @@ test("two missed heartbeats produce a factual notice, not a diagnosis", () => {
   const notice = silenceNotice(lastByte, lastByte + SILENCE_NOTICE_MS);
   assert.equal(notice, "No update received for 30s");
   for (const forbidden of ["stalled", "stuck", "failed", "disconnected", "hung", "error"]) {
-    assert.ok(!notice.toLowerCase().includes(forbidden), `"${forbidden}" would be an unmeasured claim`);
+    assert.ok(
+      !notice.toLowerCase().includes(forbidden),
+      `"${forbidden}" would be an unmeasured claim`,
+    );
   }
 });
 

@@ -37,7 +37,11 @@ globalThis.fetch = async () => ({ ok: true, json: async () => quotaClaims });
 // Both imports are `import type`, so the transpile elides them. The stubs stay
 // as guards: if either ever becomes a value import, this fails loudly instead
 // of resolving against a path that does not exist from here.
-assert.doesNotMatch(code, /from\s+"@\//, "model-menu.ts must import types only, or the module cannot load here");
+assert.doesNotMatch(
+  code,
+  /from\s+"@\//,
+  "model-menu.ts must import types only, or the module cannot load here",
+);
 const {
   MODEL_GROUP_ORDER,
   GROUP_LABELS,
@@ -91,9 +95,18 @@ test("groupModels buckets free-keyless, quota and standard apart", () => {
     model({ id: "kilo:nemotron", name: "Nemotron", is_free: true, free_status: "quota" }),
     model({ id: "openai:gpt", name: "GPT", is_free: false }),
   ]);
-  assert.deepEqual(groups.keyless.map((m) => m.id), ["free:pollinations"]);
-  assert.deepEqual(groups.quota.map((m) => m.id), ["kilo:nemotron"]);
-  assert.deepEqual(groups.standard.map((m) => m.id), ["openai:gpt"]);
+  assert.deepEqual(
+    groups.keyless.map((m) => m.id),
+    ["free:pollinations"],
+  );
+  assert.deepEqual(
+    groups.quota.map((m) => m.id),
+    ["kilo:nemotron"],
+  );
+  assert.deepEqual(
+    groups.standard.map((m) => m.id),
+    ["openai:gpt"],
+  );
 });
 
 test("groupModels treats the explicit free:<provider> prefixes as keyless without any status field", () => {
@@ -101,25 +114,49 @@ test("groupModels treats the explicit free:<provider> prefixes as keyless withou
   // `quota_type` — so the prefix list is the only thing that can sort them.
   for (const id of ["free:ovhcloud", "free:llm7", "free:aihorde"]) {
     const groups = groupModels([model({ id, is_free: true })]);
-    assert.deepEqual(groups.keyless.map((m) => m.id), [id], `${id} must be keyless`);
+    assert.deepEqual(
+      groups.keyless.map((m) => m.id),
+      [id],
+      `${id} must be keyless`,
+    );
     assert.equal(groups.quota.length, 0);
   }
 });
 
 test("groupModels sends alpha-free to keyless and leaves the groups in render order", () => {
-  assert.deepEqual(groupModels([model({ id: "alpha-free", name: "Alpha Free" })]).keyless.map((m) => m.id), ["alpha-free"]);
+  assert.deepEqual(
+    groupModels([model({ id: "alpha-free", name: "Alpha Free" })]).keyless.map((m) => m.id),
+    ["alpha-free"],
+  );
   assert.deepEqual(MODEL_GROUP_ORDER, ["keyless", "quota", "standard"]);
   for (const key of MODEL_GROUP_ORDER) assert.ok(GROUP_LABELS[key], `${key} needs a label`);
 });
 
 test("filterModelMenuModels searches name, id and provider case-insensitively", () => {
   const models = [
-    model({ id: "ovhcloud-anonymous/gpt-oss-120b", name: "GPT-OSS 120B", provider: "ovhcloud-anonymous" }),
-    model({ id: "openrouter/nvidia/nemotron-3.5-lightning:free", name: "Nemotron 3.5 Lightning (free)", provider: "openrouter" }),
+    model({
+      id: "ovhcloud-anonymous/gpt-oss-120b",
+      name: "GPT-OSS 120B",
+      provider: "ovhcloud-anonymous",
+    }),
+    model({
+      id: "openrouter/nvidia/nemotron-3.5-lightning:free",
+      name: "Nemotron 3.5 Lightning (free)",
+      provider: "openrouter",
+    }),
   ];
-  assert.deepEqual(filterModelMenuModels(models, "GPT-OSS").models.map((m) => m.id), ["ovhcloud-anonymous/gpt-oss-120b"]);
-  assert.deepEqual(filterModelMenuModels(models, "nemotron-3.5-lightning:free").models.map((m) => m.id), ["openrouter/nvidia/nemotron-3.5-lightning:free"]);
-  assert.deepEqual(filterModelMenuModels(models, "OVHCLOUD-ANONYMOUS").models.map((m) => m.id), ["ovhcloud-anonymous/gpt-oss-120b"]);
+  assert.deepEqual(
+    filterModelMenuModels(models, "GPT-OSS").models.map((m) => m.id),
+    ["ovhcloud-anonymous/gpt-oss-120b"],
+  );
+  assert.deepEqual(
+    filterModelMenuModels(models, "nemotron-3.5-lightning:free").models.map((m) => m.id),
+    ["openrouter/nvidia/nemotron-3.5-lightning:free"],
+  );
+  assert.deepEqual(
+    filterModelMenuModels(models, "OVHCLOUD-ANONYMOUS").models.map((m) => m.id),
+    ["ovhcloud-anonymous/gpt-oss-120b"],
+  );
   assert.equal(filterModelMenuModels(models, "no-such-model").total, 0);
 });
 
@@ -142,7 +179,11 @@ const filterCode = ts
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
   })
   .outputText.replace(/from\s+"@\/lib\/model-menu"/, `from "${toDataUrl(code)}"`);
-assert.doesNotMatch(filterCode, /from\s+"@\//, "the filter module must only import model-menu at runtime");
+assert.doesNotMatch(
+  filterCode,
+  /from\s+"@\//,
+  "the filter module must only import model-menu at runtime",
+);
 const { isFreeModel, freeOnlyModels, hiddenSelectedModel } = await import(toDataUrl(filterCode));
 
 test("freeOnlyModels keeps catalog-free entries and models a free provider lists", () => {
@@ -153,11 +194,10 @@ test("freeOnlyModels keeps catalog-free entries and models a free provider lists
     model({ id: "openai/gpt", name: "GPT", is_free: false }),
   ];
   const providers = [provider({ name: "openrouter", modelIds: ["openrouter/served"] })];
-  assert.deepEqual(freeOnlyModels(models, providers).map((m) => m.id), [
-    "free:pollinations",
-    "kilo/nemotron",
-    "openrouter/served",
-  ]);
+  assert.deepEqual(
+    freeOnlyModels(models, providers).map((m) => m.id),
+    ["free:pollinations", "kilo/nemotron", "openrouter/served"],
+  );
 });
 
 test("the free view is a catalog classification, never a health verdict", () => {
@@ -173,8 +213,16 @@ test("the free view is a catalog classification, never a health verdict", () => 
 
 test("hiddenSelectedModel pins a selection the visible list lost", () => {
   const catalog = [model({ id: "a" }), model({ id: "b" })];
-  assert.equal(hiddenSelectedModel(catalog, catalog, "b"), null, "a visible selection is not duplicated");
-  assert.equal(hiddenSelectedModel(catalog, [catalog[0]], "b")?.id, "b", "a filtered-out selection is pinned");
+  assert.equal(
+    hiddenSelectedModel(catalog, catalog, "b"),
+    null,
+    "a visible selection is not duplicated",
+  );
+  assert.equal(
+    hiddenSelectedModel(catalog, [catalog[0]], "b")?.id,
+    "b",
+    "a filtered-out selection is pinned",
+  );
   // Auto-routing is the default row, always rendered, so it is never pinned.
   assert.equal(hiddenSelectedModel(catalog, [], "default"), null);
   // An id the catalog does not hold is not invented as a row.
@@ -183,7 +231,13 @@ test("hiddenSelectedModel pins a selection the visible list lost", () => {
 
 /* ══ Capability marks: not reported is not "no" ═══════════════════════════ */
 
-const CAPS = (over = {}) => ({ vision: null, tools: null, reasoningEffort: null, contextWindow: null, ...over });
+const CAPS = (over = {}) => ({
+  vision: null,
+  tools: null,
+  reasoningEffort: null,
+  contextWindow: null,
+  ...over,
+});
 
 test("an unmeasured capability renders nothing rather than a struck-out no", () => {
   // The wrong reading this exists to stop: `null` is *not reported*, and a
@@ -213,9 +267,21 @@ test("the tooltip omits the context clause entirely when none was declared", () 
 
 test("a model resolves to its provider by exact id, free: suffix, then declared field", () => {
   const p = provider({ name: "Kilo", modelIds: ["kilo/nemotron-3"] });
-  assert.equal(findProviderForModel([p], model({ id: "kilo/nemotron-3", provider: "" })), p, "exact id");
-  assert.equal(findProviderForModel([p], model({ id: "free:Kilo", provider: "ignored" })), p, "free: suffix, case-insensitive");
-  assert.equal(findProviderForModel([p], model({ id: "other", provider: "kilo" })), p, "declared provider, case-insensitive");
+  assert.equal(
+    findProviderForModel([p], model({ id: "kilo/nemotron-3", provider: "" })),
+    p,
+    "exact id",
+  );
+  assert.equal(
+    findProviderForModel([p], model({ id: "free:Kilo", provider: "ignored" })),
+    p,
+    "free: suffix, case-insensitive",
+  );
+  assert.equal(
+    findProviderForModel([p], model({ id: "other", provider: "kilo" })),
+    p,
+    "declared provider, case-insensitive",
+  );
 });
 
 test("a model with no identifiable provider gets no chip, not a borrowed verdict", () => {
@@ -238,15 +304,27 @@ test("healthyChip carries three states and always names the provider", () => {
   assert.equal(listed(null).key, "not_probed");
   assert.doesNotMatch(listed(null).dotClass, /emerald/, "unprobed must not wear the healthy dot");
   for (const healthy of [true, false, null]) {
-    assert.match(listed(healthy).label, /^provider /, "the chip must name the provider, never the model");
-    assert.doesNotMatch(listed(healthy).label, /^healthy$/, "a bare 'healthy' would be a model claim");
+    assert.match(
+      listed(healthy).label,
+      /^provider /,
+      "the chip must name the provider, never the model",
+    );
+    assert.doesNotMatch(
+      listed(healthy).label,
+      /^healthy$/,
+      "a bare 'healthy' would be a model claim",
+    );
   }
 });
 
 /* ══ Probe summary: every state spelled out ═══════════════════════════════ */
 
 test("probeCounts buckets each state separately and counts eligibility", () => {
-  const counts = probeCounts([provider({ healthy: true, eligible: true }), provider({ healthy: false }), provider({ healthy: null })]);
+  const counts = probeCounts([
+    provider({ healthy: true, eligible: true }),
+    provider({ healthy: false }),
+    provider({ healthy: null }),
+  ]);
   assert.deepEqual(counts, { healthy: 1, failing: 1, notProbed: 1, total: 3, eligible: 1 });
 });
 
@@ -259,14 +337,25 @@ test("an empty provider list is two different claims and reads as each", () => {
 });
 
 test("the summary names failing and unprobed providers separately, and omits zero buckets", () => {
-  const text = probeSummaryText([provider({ healthy: true }), provider({ healthy: false }), provider({ healthy: null }), provider({ healthy: true, eligible: true })], false);
+  const text = probeSummaryText(
+    [
+      provider({ healthy: true }),
+      provider({ healthy: false }),
+      provider({ healthy: null }),
+      provider({ healthy: true, eligible: true }),
+    ],
+    false,
+  );
   assert.match(text, /2 of 4 providers healthy/);
   assert.match(text, /1 failing/);
   assert.match(text, /1 not probed/);
   assert.match(text, /1 eligible provider/);
   // A zero bucket adds no clause — "0 failing" is noise, and the number is
   // already implied by "2 of 4".
-  assert.doesNotMatch(probeSummaryText([provider({ healthy: true }), provider({ healthy: true })], false), /failing|not probed/);
+  assert.doesNotMatch(
+    probeSummaryText([provider({ healthy: true }), provider({ healthy: true })], false),
+    /failing|not probed/,
+  );
 });
 
 /* ══ Key-provider tiers ═══════════════════════════════════════════════════ */
@@ -284,7 +373,9 @@ test("the shipped provider list marks every commercial entry as billable", async
   // The tier is the difference between a key you add to never pay and one that
   // starts billing. A paid provider labelled as free is the expensive mistake.
   await withLoadedClaims();
-  const commercial = QUICK_KEY_PROVIDERS.filter((p) => ["openai", "anthropic", "deepseek"].includes(p.id));
+  const commercial = QUICK_KEY_PROVIDERS.filter((p) =>
+    ["openai", "anthropic", "deepseek"].includes(p.id),
+  );
   assert.equal(commercial.length, 3);
   for (const p of commercial) assert.equal(p.tier, "paid", `${p.id} must be marked billable`);
   assert.match(HEALTH_SCOPE_DISCLOSURE, /per provider, not per model/);
@@ -302,7 +393,10 @@ test("selectedModelLabel resolves the id to a name and reports an unknown id hon
 });
 
 test("first composer selection stays auto-routed instead of choosing the first catalog model", () => {
-  assert.equal(initialSelectedModel(null, [model({ id: "union-alpha" }), model({ id: "alpha-free" })]), "default");
+  assert.equal(
+    initialSelectedModel(null, [model({ id: "union-alpha" }), model({ id: "alpha-free" })]),
+    "default",
+  );
 });
 
 test("first composer selection preserves a saved model only while it remains available", () => {
@@ -333,8 +427,15 @@ test("ModelMenu renders the shared disclosure once, never per row", () => {
 });
 
 test("ModelMenu disables the probe while one is in flight", () => {
-  assert.match(menu, /<MenuActionButton[\s\S]{0,300}?busy=\{refreshing\}[\s\S]{0,300}?onClick=\{onRefresh\}/);
-  assert.match(sharedActionButton, /disabled=\{disabled \?\? busy\}/, "the shared action control disables itself while busy");
+  assert.match(
+    menu,
+    /<MenuActionButton[\s\S]{0,300}?busy=\{refreshing\}[\s\S]{0,300}?onClick=\{onRefresh\}/,
+  );
+  assert.match(
+    sharedActionButton,
+    /disabled=\{disabled \?\? busy\}/,
+    "the shared action control disables itself while busy",
+  );
 });
 
 test("ModelMenu never paints a result from a click", () => {
@@ -348,7 +449,10 @@ test("ModelMenu closes before leaving for settings, and hides rows it cannot ser
   // A surface with no probe or no settings route gets no dead control — and
   // the whole action block now also gates on having a disclosure to show,
   // because the disclosure moved inside it.
-  assert.match(menu, /\{onRefresh \|\| onOpenSettings \|\| providers\.length > 0 \|\| props\.readFailed \? \(/);
+  assert.match(
+    menu,
+    /\{onRefresh \|\| onOpenSettings \|\| providers\.length > 0 \|\| props\.readFailed \? \(/,
+  );
   assert.match(menu, /\{onRefresh \? \(/);
   assert.match(menu, /\{onOpenSettings \? \(/);
 });
@@ -366,7 +470,10 @@ test("ModelMenu pins its action block to the panel floor so the controls stay re
   // a disclosure, so it renders inside the pinned block, not after it.
   const stickyIdx = menu.indexOf("sticky bottom-0");
   const disclosureIdx = menu.indexOf("HEALTH_SCOPE_DISCLOSURE", menu.indexOf("return ("));
-  assert.ok(stickyIdx > 0 && disclosureIdx > stickyIdx, "the disclosure must render inside the pinned block");
+  assert.ok(
+    stickyIdx > 0 && disclosureIdx > stickyIdx,
+    "the disclosure must render inside the pinned block",
+  );
 });
 
 test("ModelMenu offers the free view as a filter, never as an availability claim", () => {
@@ -376,12 +483,17 @@ test("ModelMenu offers the free view as a filter, never as an availability claim
   // The row's title and the note both say what the view is not: free is the
   // catalog's classification, and only a provider chip carries health.
   assert.match(menu, /Not an availability test/);
-  assert.match(menu, /provider chip is the only health claim/);
+  assert.match(source, /HEALTH_SCOPE_DISCLOSURE/);
+  assert.match(source, /Health is measured per provider, not per model/);
+  assert.match(menu, /HEALTH_SCOPE_DISCLOSURE/);
   // The view narrows before the render cap, so a free model past the cap is
   // still reachable rather than cut by the unfiltered prefix.
   const freeIdx = menu.indexOf("freeOnlyModels(models, providers)");
   const filterIdx = menu.indexOf("filterModelMenuModels(freeScoped, modelQuery)");
-  assert.ok(freeIdx > 0 && filterIdx > freeIdx, "the free view must narrow the catalog before the search/cap");
+  assert.ok(
+    freeIdx > 0 && filterIdx > freeIdx,
+    "the free view must narrow the catalog before the search/cap",
+  );
 });
 
 test("ModelMenu keeps the current selection visible when a filter hides it", () => {
@@ -391,4 +503,3 @@ test("ModelMenu keeps the current selection visible when a filter hides it", () 
   // provider chip (or none) as any other row.
   assert.match(menu, /renderModelRow\(pinnedSelection\)/);
 });
-

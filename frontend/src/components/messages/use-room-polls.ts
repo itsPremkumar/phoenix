@@ -10,12 +10,12 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  listRoomPolls,
-  createRoomPoll as createRoomPollRequest,
-  voteRoomPoll as voteRoomPollRequest,
   closeRoomPoll as closeRoomPollRequest,
+  createRoomPoll as createRoomPollRequest,
+  listRoomPolls,
   OPERATOR,
   type RoomPoll,
+  voteRoomPoll as voteRoomPollRequest,
 } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
 import { createPollActions } from "./poll-actions";
@@ -56,18 +56,21 @@ export function useRoomPolls({ sel }: RoomPollsInput) {
    * Retry, so a failure is recorded with its reason in every case. The
    * `pollsRoom` guard makes a superseded answer a no-op.
    */
-  const loadPolls = useCallback(async (name: string) => {
-    if (pollsRoom.current !== name) return;
-    setPollsLoading(true);
-    try {
-      const rows = await listRoomPolls(name);
-      applyPolls(name, rows);
-    } catch (cause) {
-      failPolls(name, cause);
-    } finally {
-      if (pollsRoom.current === name) setPollsLoading(false);
-    }
-  }, [applyPolls, failPolls]);
+  const loadPolls = useCallback(
+    async (name: string) => {
+      if (pollsRoom.current !== name) return;
+      setPollsLoading(true);
+      try {
+        const rows = await listRoomPolls(name);
+        applyPolls(name, rows);
+      } catch (cause) {
+        failPolls(name, cause);
+      } finally {
+        if (pollsRoom.current === name) setPollsLoading(false);
+      }
+    },
+    [applyPolls, failPolls],
+  );
 
   /**
    * The one path a poll mutation takes.
@@ -87,16 +90,11 @@ export function useRoomPolls({ sel }: RoomPollsInput) {
   /** One creation at a time: the button disables, and this guard is the race. */
   const pollCreateInFlight = useRef(false);
   const applyPollUpdate = (updated: RoomPoll) => {
-    setPolls((prev) =>
-      prev.map((row) => (row.id === updated.id ? updated : row)),
-    );
+    setPolls((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
   };
 
   /** Create in the open room; rejects with the validation or server reason. */
-  const createRoomPoll = async (
-    question: string,
-    options: string[],
-  ): Promise<RoomPoll> => {
+  const createRoomPoll = async (question: string, options: string[]): Promise<RoomPoll> => {
     if (sel?.kind !== "group") {
       throw new Error("Polls live in group rooms.");
     }
@@ -108,16 +106,8 @@ export function useRoomPolls({ sel }: RoomPollsInput) {
     const room = sel.name;
     pollCreateInFlight.current = true;
     try {
-      const created = await createRoomPollRequest(
-        room,
-        draft.question,
-        draft.options,
-        OPERATOR,
-      );
-      setPolls((prev) => [
-        created,
-        ...prev.filter((row) => row.id !== created.id),
-      ]);
+      const created = await createRoomPollRequest(room, draft.question, draft.options, OPERATOR);
+      setPolls((prev) => [created, ...prev.filter((row) => row.id !== created.id)]);
       return created;
     } finally {
       pollCreateInFlight.current = false;
@@ -132,8 +122,7 @@ export function useRoomPolls({ sel }: RoomPollsInput) {
    * reject with this reason and the card (vote) or confirm dialog (close)
    * renders it inline.
    */
-  const POLL_BUSY_REASON =
-    "This poll is still updating. Try again in a moment.";
+  const POLL_BUSY_REASON = "This poll is still updating. Try again in a moment.";
 
   const voteRoomPoll = async (pollId: string, choice: number): Promise<void> => {
     if (sel?.kind !== "group") return;

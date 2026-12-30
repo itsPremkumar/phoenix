@@ -57,11 +57,11 @@
  *    carries the `run_id` that made it.
  */
 
-import { get, send } from "./http";
-import { fetchRunEventsPage, type RunEvent, type RunEventSeverity, runEventSeverity } from "./runs";
-import { runUsageFields, type RunUsageFields } from "./run-usage";
-import { honestToolStatus } from "./sse-reducer";
 import type { ToolCallStatus } from "../types/chat";
+import { get, send } from "./http";
+import { type RunUsageFields, runUsageFields } from "./run-usage";
+import { fetchRunEventsPage, type RunEvent, type RunEventSeverity, runEventSeverity } from "./runs";
+import { honestToolStatus } from "./sse-reducer";
 
 /* ── strict readers ────────────────────────────────────────────────────────── */
 
@@ -86,7 +86,9 @@ function flag(value: unknown): boolean | null {
 }
 
 function rec(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 /* ── the run record ───────────────────────────────────────────────────────── */
@@ -120,7 +122,12 @@ export interface RunVerification {
   reason: string | null;
   evaluator: string | null;
   criteria: RunVerificationCriterion[] | null;
-  history: { attemptId: string | null; measuredAt: string | null; status: string | null; reason: string | null }[];
+  history: {
+    attemptId: string | null;
+    measuredAt: string | null;
+    status: string | null;
+    reason: string | null;
+  }[];
   historyComplete: boolean | null;
   historyCount: number | null;
 }
@@ -128,18 +135,19 @@ export interface RunVerification {
 function toRunVerification(raw: unknown): RunVerification {
   const body = rec(raw) ?? {};
   const report = rec(body["report"]);
-  const criteria = report && Array.isArray(report["criteria"])
-    ? report["criteria"].map((item) => {
-        const criterion = rec(item) ?? {};
-        return {
-          criterion: str(criterion["criterion"]),
-          verdict: str(criterion["verdict"]),
-          evidence: text(criterion["evidence"]),
-          evaluated: flag(criterion["evaluated"]),
-          holds: flag(criterion["holds"]),
-        };
-      })
-    : null;
+  const criteria =
+    report && Array.isArray(report["criteria"])
+      ? report["criteria"].map((item) => {
+          const criterion = rec(item) ?? {};
+          return {
+            criterion: str(criterion["criterion"]),
+            verdict: str(criterion["verdict"]),
+            evidence: text(criterion["evidence"]),
+            evaluated: flag(criterion["evaluated"]),
+            holds: flag(criterion["holds"]),
+          };
+        })
+      : null;
   // `GET .../verification` answers `{run_id, evidence, verified, reason}`
   // (threads.rs `run_verification`): the verdict is a boolean, not a status
   // word, and there is no `report` object. It is mapped to the same
@@ -147,14 +155,24 @@ function toRunVerification(raw: unknown): RunVerification {
   // boolean stays unknown rather than becoming "verified".
   const verified = flag(body["verified"]);
   return {
-    status: str(body["status"]) ?? (verified === null ? null : verified ? "verified" : "unverified"),
+    status:
+      str(body["status"]) ?? (verified === null ? null : verified ? "verified" : "unverified"),
     reason: text(body["reason"]),
     evaluator: str(report?.["evaluator"]),
     criteria,
     history: Array.isArray(body["history"])
       ? body["history"].flatMap((item) => {
           const entry = rec(item);
-          return entry ? [{ attemptId: str(entry["attempt_id"]), measuredAt: str(entry["measured_at"]), status: str(entry["status"]), reason: text(entry["reason"]) }] : [];
+          return entry
+            ? [
+                {
+                  attemptId: str(entry["attempt_id"]),
+                  measuredAt: str(entry["measured_at"]),
+                  status: str(entry["status"]),
+                  reason: text(entry["reason"]),
+                },
+              ]
+            : [];
         })
       : [],
     historyComplete: flag(body["history_complete"]),
@@ -163,14 +181,26 @@ function toRunVerification(raw: unknown): RunVerification {
 }
 
 /** `GET /threads/{id}/runs/{rid}/verification` — measured acceptance only. */
-export async function fetchRunVerification(threadId: string, runId: string): Promise<RunVerification> {
-  const d = await get<unknown>(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/verification`);
+export async function fetchRunVerification(
+  threadId: string,
+  runId: string,
+): Promise<RunVerification> {
+  const d = await get<unknown>(
+    `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/verification`,
+  );
   return toRunVerification(d);
 }
 
 /** Explicitly measures the run evidence again; each deliberate call is appended to history. */
-export async function recheckRunVerification(threadId: string, runId: string): Promise<RunVerification> {
-  const d = await send<unknown>(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/verification/recheck`, "POST", {});
+export async function recheckRunVerification(
+  threadId: string,
+  runId: string,
+): Promise<RunVerification> {
+  const d = await send<unknown>(
+    `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/verification/recheck`,
+    "POST",
+    {},
+  );
   return toRunVerification(d);
 }
 
@@ -217,7 +247,10 @@ function messageBody(value: unknown): { text: string | null; readable: boolean }
   return { text: null, readable: false };
 }
 
-function toInputMessages(input: unknown): { messages: RunInputMessage[] | null; readable: boolean } {
+function toInputMessages(input: unknown): {
+  messages: RunInputMessage[] | null;
+  readable: boolean;
+} {
   const container = rec(input);
   if (!container) return { messages: null, readable: false };
   const raw = container["messages"] ?? container["input"] ?? container;
@@ -274,7 +307,9 @@ export function toRunRecord(raw: unknown): RunRecord {
 
 /** `GET /threads/{id}/runs/{rid}` — the run's own record and terminal state. */
 export async function fetchRunRecord(threadId: string, runId: string): Promise<RunRecord> {
-  const d = await get<unknown>(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}`);
+  const d = await get<unknown>(
+    `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}`,
+  );
   return toRunRecord(d);
 }
 
@@ -317,12 +352,15 @@ const RUN_PAGE_MAX_LIMIT = 500;
  * route uses.
  */
 export async function fetchRunPage(threadId: string, query: RunPageQuery = {}): Promise<RunPage> {
-  const limit = Math.min(Math.max(Math.trunc(count(query.limit) ?? RUN_PAGE_LIMIT), 1), RUN_PAGE_MAX_LIMIT);
+  const limit = Math.min(
+    Math.max(Math.trunc(count(query.limit) ?? RUN_PAGE_LIMIT), 1),
+    RUN_PAGE_MAX_LIMIT,
+  );
   const requestedOffset = Math.max(Math.trunc(count(query.offset) ?? 0), 0);
   const body = rec(
     await get<unknown>(
-      `/threads/${encodeURIComponent(threadId)}/runs/page?limit=${limit}&offset=${requestedOffset}`
-    )
+      `/threads/${encodeURIComponent(threadId)}/runs/page?limit=${limit}&offset=${requestedOffset}`,
+    ),
   );
   const data = body && Array.isArray(body["data"]) ? body["data"] : null;
   if (!data) throw new Error("The server returned an unreadable run page.");
@@ -371,7 +409,7 @@ export async function fetchOlderRuns(
   threadId: string,
   beforeCreatedAt: string | null,
   beforeRunId: string | null,
-  limit: number = RUN_PAGE_LIMIT
+  limit: number = RUN_PAGE_LIMIT,
 ): Promise<OlderRunsPage> {
   const created = str(beforeCreatedAt);
   const runId = str(beforeRunId);
@@ -394,7 +432,7 @@ export async function fetchOlderRuns(
   }
   if (nextOffset === null) {
     throw new Error(
-      `Run ${runId} is no longer in the Gateway's run list, so there is no cursor to read older runs from.`
+      `Run ${runId} is no longer in the Gateway's run list, so there is no cursor to read older runs from.`,
     );
   }
   const page = await fetchRunPage(threadId, { limit, offset: nextOffset });
@@ -617,14 +655,20 @@ export interface ServingModelReport {
  * Rows are counted rather than deduplicated silently: a run that fell back
  * across two providers names both, and "one model" must never be printed for it.
  */
-export function servingModelsFrom(transcript: Transcript | null, recordModel: string | null): ServingModelReport {
+export function servingModelsFrom(
+  transcript: Transcript | null,
+  recordModel: string | null,
+): ServingModelReport {
   const byModel = new Map<string, number>();
   for (const entry of transcript?.entries ?? []) {
     if (entry.kind !== "answer") continue;
     if (entry.model === null) continue;
     byModel.set(entry.model, (byModel.get(entry.model) ?? 0) + 1);
   }
-  const models = byModel.size === 0 ? null : [...byModel.entries()].map(([model, responses]) => ({ model, responses }));
+  const models =
+    byModel.size === 0
+      ? null
+      : [...byModel.entries()].map(([model, responses]) => ({ model, responses }));
   const differs =
     models !== null && recordModel !== null && models.some((entry) => entry.model !== recordModel);
   return { models, differsFromRecord: differs };
@@ -671,7 +715,10 @@ async function fetchRunMessagePage(
  * `partial: true` is a real answer about the read, not about the run: the
  * caller must then present the count as a floor ("N+"), never as the total.
  */
-export async function fetchRunMessageCount(threadId: string, runId: string): Promise<RunMessageCount> {
+export async function fetchRunMessageCount(
+  threadId: string,
+  runId: string,
+): Promise<RunMessageCount> {
   const base = `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/messages`;
   // Named `seen`, not `count`: a local `count` would shadow the `count()` reader
   // this module uses everywhere else, and the shadowed call is a tsc error.
@@ -994,7 +1041,9 @@ export interface RunFailureReport {
  * the same "first code wins" rule the worker applies to its own publication.
  */
 export function runFailureFrom(timeline: Timeline | null): RunFailureReport | null {
-  const event = timeline?.events.find((item) => item.eventType === "run.error" || item.eventType === "llm.error");
+  const event = timeline?.events.find(
+    (item) => item.eventType === "run.error" || item.eventType === "llm.error",
+  );
   if (!event) return null;
   const meta = event.metadata;
   return {
@@ -1103,12 +1152,21 @@ function toSummary(raw: unknown): WorkspaceChangeSummary | null {
  * files}`; both are read, and a payload with no `summary` object is reported
  * as `summary: null` (unknown), never as a set of zeros.
  */
-export async function fetchWorkspaceChangesForRun(threadId: string, runId: string): Promise<WorkspaceChanges> {
+export async function fetchWorkspaceChangesForRun(
+  threadId: string,
+  runId: string,
+): Promise<WorkspaceChanges> {
   const body = rec(
-    await get<unknown>(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/workspace-changes`)
+    await get<unknown>(
+      `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/workspace-changes`,
+    ),
   );
   if (!body) throw new Error("The server returned an unreadable workspace-change report.");
-  const rawFiles = Array.isArray(body["files"]) ? body["files"] : Array.isArray(body["changes"]) ? body["changes"] : null;
+  const rawFiles = Array.isArray(body["files"])
+    ? body["files"]
+    : Array.isArray(body["changes"])
+      ? body["changes"]
+      : null;
   return {
     available: flag(body["available"]),
     version: count(body["version"]),
@@ -1204,9 +1262,14 @@ export interface ArtifactArchiveManifest {
 }
 
 /** `GET .../artifacts/archive` — the manifest for the run's downloadable zip. */
-export async function fetchArtifactArchiveManifest(threadId: string, runId: string): Promise<ArtifactArchiveManifest> {
+export async function fetchArtifactArchiveManifest(
+  threadId: string,
+  runId: string,
+): Promise<ArtifactArchiveManifest> {
   const body = rec(
-    await get<unknown>(`/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/artifacts/archive`)
+    await get<unknown>(
+      `/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/artifacts/archive`,
+    ),
   );
   if (!body) throw new Error("The server returned an unreadable artifact-archive manifest.");
   return { fileCount: count(body["file_count"]) };
@@ -1305,7 +1368,9 @@ export async function fetchThreadTokenUsage(threadId: string): Promise<ThreadTok
     threadId: str(body["thread_id"]),
     // A total is only reported as the sum of the two counts the server did
     // send, and only when both are known.
-    totalTokens: count(body["total_tokens"]) ?? (tokensIn !== null && tokensOut !== null ? tokensIn + tokensOut : null),
+    totalTokens:
+      count(body["total_tokens"]) ??
+      (tokensIn !== null && tokensOut !== null ? tokensIn + tokensOut : null),
     totalInputTokens: tokensIn,
     totalOutputTokens: tokensOut,
     totalRuns: count(body["total_runs"]) ?? count(body["runs"]),
@@ -1407,7 +1472,8 @@ export async function fetchThreadDelegations(threadId: string): Promise<RunDeleg
   if (!values) throw new Error("The server returned a thread state with no channel values.");
   const raw = values["delegations"];
   if (raw === undefined || raw === null) return null;
-  if (!Array.isArray(raw)) throw new Error("The server returned a delegation ledger that is not a list.");
+  if (!Array.isArray(raw))
+    throw new Error("The server returned a delegation ledger that is not a list.");
   return raw.map(toDelegation);
 }
 
@@ -1425,9 +1491,10 @@ export async function fetchThreadDelegations(threadId: string): Promise<RunDeleg
  */
 export function delegationsForRun(
   ledger: RunDelegation[] | null | undefined,
-  runId: string | null | undefined
+  runId: string | null | undefined,
 ): { delegations: RunDelegation[]; unattributed: number } {
-  if (!Array.isArray(ledger) || typeof runId !== "string") return { delegations: [], unattributed: 0 };
+  if (!Array.isArray(ledger) || typeof runId !== "string")
+    return { delegations: [], unattributed: 0 };
   const delegations: RunDelegation[] = [];
   let unattributed = 0;
   for (const entry of ledger) {

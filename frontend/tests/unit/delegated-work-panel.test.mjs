@@ -34,6 +34,9 @@ test("absent history and unreadable history are not presented as empty success",
 });
 
 test("live thread ledger refreshes only while it reports in-progress work", () => {
-  assert.match(panel, /const isActiveDelegation = \(status: string \| null\) => status === "in_progress"/);
+  assert.match(
+    panel,
+    /const isActiveDelegation = \(status: string \| null\) => status === "in_progress"/,
+  );
   assert.match(panel, /window\.setInterval\(\(\) => void load\(true\), 5000\)/);
 });

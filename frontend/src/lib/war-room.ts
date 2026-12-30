@@ -16,9 +16,9 @@
 
 import { get, send } from "@/lib/http";
 import {
-  lifecycleFromState,
   type Analytics,
   type ContributionDraft,
+  lifecycleFromState,
   type MemberReceipt,
   type RunListItem,
   type RunStatus,
@@ -216,12 +216,18 @@ export async function fetchWarRoom(runId: string, room?: string): Promise<WarRoo
   throw new Error(`War room ${runId} returned an empty response.`);
 }
 
-export async function fetchWarRoomTranscript(runId: string, room?: string, limit?: number): Promise<Transcript> {
+export async function fetchWarRoomTranscript(
+  runId: string,
+  room?: string,
+  limit?: number,
+): Promise<Transcript> {
   const params = new URLSearchParams();
   if (room) params.set("room", room);
   if (limit) params.set("limit", String(limit));
   const query = params.toString();
-  return get<Transcript>(`/api/war-rooms/${encodeURIComponent(runId)}/transcript${query ? `?${query}` : ""}`);
+  return get<Transcript>(
+    `/api/war-rooms/${encodeURIComponent(runId)}/transcript${query ? `?${query}` : ""}`,
+  );
 }
 
 /**
@@ -238,11 +244,18 @@ export async function fetchTriggerPolicy(): Promise<TriggerPolicy> {
   return data.policy;
 }
 
-export async function evaluateWarRoom(topic: string, simulateEnabled = true): Promise<TriggerDecision> {
-  const data = await send<{ ok: boolean; decision: TriggerDecision }>("/api/war-rooms/evaluate", "POST", {
-    topic,
-    simulate_enabled: simulateEnabled,
-  });
+export async function evaluateWarRoom(
+  topic: string,
+  simulateEnabled = true,
+): Promise<TriggerDecision> {
+  const data = await send<{ ok: boolean; decision: TriggerDecision }>(
+    "/api/war-rooms/evaluate",
+    "POST",
+    {
+      topic,
+      simulate_enabled: simulateEnabled,
+    },
+  );
   return data.decision;
 }
 
@@ -255,7 +268,10 @@ export async function evaluateWarRoom(topic: string, simulateEnabled = true): Pr
  * view can select it immediately instead of waiting for a list refresh to
  * agree with the POST.
  */
-export async function createWarRoom(question: string, policy: WarRoomPolicy = "any"): Promise<WarRoomRun> {
+export async function createWarRoom(
+  question: string,
+  policy: WarRoomPolicy = "any",
+): Promise<WarRoomRun> {
   const data = await send<{ data?: BackendWarRoomRecord }>("/api/war-rooms", "POST", {
     question,
     policy,

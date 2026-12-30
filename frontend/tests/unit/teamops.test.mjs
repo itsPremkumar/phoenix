@@ -7,16 +7,23 @@ import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs"
 
 const stubUrl = controllableHttpStubUrl();
 const source = readFileSync(new URL("../../src/lib/teamops.ts", import.meta.url), "utf8");
-const teamops = await import(moduleUrl("teamops", { stubs: {
-  "./http": stubUrl,
-  "./api-envelope": moduleUrl("api-envelope"),
-  "./group-rooms": moduleUrl("group-rooms", { stubs: { "./http": stubUrl } }),
-} }));
+const teamops = await import(
+  moduleUrl("teamops", {
+    stubs: {
+      "./http": stubUrl,
+      "./api-envelope": moduleUrl("api-envelope"),
+      "./group-rooms": moduleUrl("group-rooms", { stubs: { "./http": stubUrl } }),
+    },
+  })
+);
 const { setHttpHandler } = await import(stubUrl);
 
 test("only non-terminal, non-paused swarms need live refresh", () => {
   assert.equal(teamops.hasRefreshableSwarms([]), false);
-  assert.equal(teamops.hasRefreshableSwarms([{ status: "completed" }, { status: "failed" }]), false);
+  assert.equal(
+    teamops.hasRefreshableSwarms([{ status: "completed" }, { status: "failed" }]),
+    false,
+  );
   assert.equal(teamops.hasRefreshableSwarms([{ status: "paused" }]), false);
   assert.equal(teamops.hasRefreshableSwarms([{ status: "running" }]), true);
   assert.equal(teamops.hasRefreshableSwarms([{ status: "partial_success" }]), true);
@@ -24,7 +31,9 @@ test("only non-terminal, non-paused swarms need live refresh", () => {
 });
 
 test("listSwarms surfaces request failures instead of fabricating an empty list", async () => {
-  setHttpHandler(() => { throw new Error("gateway unavailable"); });
+  setHttpHandler(() => {
+    throw new Error("gateway unavailable");
+  });
   await assert.rejects(() => teamops.listSwarms(), /gateway unavailable/);
 });
 
@@ -79,18 +88,38 @@ test("createSwarm sends the selected topology and worker concurrency", async () 
 });
 
 test("Team Ops presents every Gateway swarm topology and a safe selectable capacity", () => {
-  const component = readFileSync(new URL("../../src/components/teamops/swarms-panel.tsx", import.meta.url), "utf8");
-  for (const mode of ["auto", "parallel", "map_reduce", "scatter_gather", "hierarchical", "debate", "ensemble", "coding_worktree", "read_fanout", "critical_path_split"]) {
+  const component = readFileSync(
+    new URL("../../src/components/teamops/swarms-panel.tsx", import.meta.url),
+    "utf8",
+  );
+  for (const mode of [
+    "auto",
+    "parallel",
+    "map_reduce",
+    "scatter_gather",
+    "hierarchical",
+    "debate",
+    "ensemble",
+    "coding_worktree",
+    "read_fanout",
+    "critical_path_split",
+  ]) {
     assert.match(component, new RegExp(`\\["${mode}",`));
   }
   assert.match(component, /value=\{swarmConcurrency\}/);
   assert.match(component, /maxConcurrency: swarmConcurrency/);
-  assert.match(component, /type="number" min=\{1\} max=\{16\}/);
+  assert.match(component, /type="number"\s+min=\{1\}\s+max=\{16\}/);
   assert.match(component, /up to 1,000/);
-  assert.match(component, /task graph width, runtime\/provider limits and budget/);
+  assert.match(component, /task graph width,\s+runtime\/provider limits and budget/);
+  assert.match(
+    component,
+    /model evidenced\s*\{\s*" "\s*\}\s*\{t\.usedModels\.length > 0 \? t\.usedModels\.join/,
+  );
   assert.match(component, /Pre-run estimate/);
-  assert.match(component, /Tokens \{lastSwarmProjection\.projection\.projected_tokens \?\? "not estimated"\}/);
-  assert.match(component, /model evidenced \{t\.usedModels\.length > 0 \? t\.usedModels\.join/);
+  assert.match(
+    component,
+    /Tokens \{lastSwarmProjection\.projection\.projected_tokens \?\? "not estimated"\}/,
+  );
 });
 
 test("swarm actions and message helpers use encoded swarm ids and bounded routes", async () => {
@@ -106,14 +135,26 @@ test("swarm actions and message helpers use encoded swarm ids and bounded routes
   // `limit`, so topic/task_id/since_sequence were silently ignored and the
   // unfiltered window was rendered as if it had been filtered.
   await teamops.swarmMessages("swm/a", "results");
-  await teamops.swarmMessages("swm/a", { topic: "status", taskId: "task-1", sinceSequence: 7, limit: 256 });
-  const posted = await teamops.publishSwarmMessage("swm/a", { from: "b1", content: "note", topic: "results" });
-  assert.deepEqual(calls.map((call) => [call.method, call.path]), [
-    ["POST", "/swarms/swm%2Fa/run-async"],
-    ["GET", "/swarms/swm%2Fa/messages"],
-    ["GET", "/swarms/swm%2Fa/messages"],
-    ["POST", "/swarms/swm%2Fa/messages"],
-  ]);
+  await teamops.swarmMessages("swm/a", {
+    topic: "status",
+    taskId: "task-1",
+    sinceSequence: 7,
+    limit: 256,
+  });
+  const posted = await teamops.publishSwarmMessage("swm/a", {
+    from: "b1",
+    content: "note",
+    topic: "results",
+  });
+  assert.deepEqual(
+    calls.map((call) => [call.method, call.path]),
+    [
+      ["POST", "/swarms/swm%2Fa/run-async"],
+      ["GET", "/swarms/swm%2Fa/messages"],
+      ["GET", "/swarms/swm%2Fa/messages"],
+      ["POST", "/swarms/swm%2Fa/messages"],
+    ],
+  );
   // `SwarmMessageRequest` reads `from` + `message` and denies unknown fields;
   // the old {topic, sender, kind, content, task_id} body never deserialized.
   assert.deepEqual(calls[3].payload, { from: "b1", message: "note", topic: "results" });
@@ -124,21 +165,47 @@ test("swarm actions and message helpers use encoded swarm ids and bounded routes
 test("the blackboard client carries no filter the server does not implement", () => {
   // The route parses only `limit`; a filter the server ignores makes the
   // returned window look filtered when it is not.
-  for (const token of ["SwarmMessageQuery", "swarmMessageQuery", 'params.set("topic"', 'params.set("task_id"', 'params.set("since_sequence"']) {
+  for (const token of [
+    "SwarmMessageQuery",
+    "swarmMessageQuery",
+    'params.set("topic"',
+    'params.set("task_id"',
+    'params.set("since_sequence"',
+  ]) {
     assert.ok(!source.includes(token), `${token} must be gone from teamops.ts`);
   }
 });
 
 test("the blackboard window copy states the server's real default and ceiling", () => {
-  const workforce = readFileSync(new URL("../../../crates/hosts/phoenix-api-company-workforce/src/workforce.rs", import.meta.url), "utf8");
+  const workforce = readFileSync(
+    new URL(
+      "../../../crates/hosts/phoenix-api-company-workforce/src/workforce.rs",
+      import.meta.url,
+    ),
+    "utf8",
+  );
   const serverDefault = workforce.match(/SWARM_MESSAGES_DEFAULT_LIMIT: usize = (\d+)/);
   const serverMax = workforce.match(/MAX_QUERY_LIMIT: usize = (\d+)/);
   assert.ok(serverDefault, "workforce.rs must name the blackboard default window");
   assert.ok(serverMax, "workforce.rs must name the query ceiling");
-  assert.equal(teamops.SWARM_MESSAGE_WINDOW, Number(serverDefault[1]), "the client copy must state the server's default window");
-  assert.ok(teamops.SWARM_MESSAGE_WINDOW <= Number(serverMax[1]), "the default window can never exceed the server's clamp");
-  assert.match(workforce, /resolved_limit\(query\.limit, SWARM_MESSAGES_DEFAULT_LIMIT\)/, "the route must read the named default, not a second literal");
-  const component = readFileSync(new URL("../../src/components/teamops/swarms-panel.tsx", import.meta.url), "utf8");
+  assert.equal(
+    teamops.SWARM_MESSAGE_WINDOW,
+    Number(serverDefault[1]),
+    "the client copy must state the server's default window",
+  );
+  assert.ok(
+    teamops.SWARM_MESSAGE_WINDOW <= Number(serverMax[1]),
+    "the default window can never exceed the server's clamp",
+  );
+  assert.match(
+    workforce,
+    /resolved_limit\(query\.limit, SWARM_MESSAGES_DEFAULT_LIMIT\)/,
+    "the route must read the named default, not a second literal",
+  );
+  const component = readFileSync(
+    new URL("../../src/components/teamops/swarms-panel.tsx", import.meta.url),
+    "utf8",
+  );
   assert.match(component, /newest \{SWARM_MESSAGE_WINDOW\} messages/);
   assert.doesNotMatch(component, /newest 50/);
 });
@@ -158,11 +225,16 @@ test("effect dependencies are stable inputs, never an unmemoized loader", () => 
     "../../src/components/teamops/inbox-panel.tsx",
     "../../src/components/teamops/swarms-panel.tsx",
     "../../src/components/teamops/groups-panel.tsx",
-  ].map((path) => readFileSync(new URL(path, import.meta.url), "utf8")).join("\n");
+  ]
+    .map((path) => readFileSync(new URL(path, import.meta.url), "utf8"))
+    .join("\n");
   const unmemoized = new Set([...component.matchAll(/const (\w+) = async \(/g)].map((m) => m[1]));
   for (const [, deps] of component.matchAll(/\}, \[([^\]]+)\]\);/g)) {
     for (const dep of deps.split(",").map((d) => d.trim())) {
-      assert.ok(!unmemoized.has(dep), `${dep} is recreated on every render and cannot be an effect dependency`);
+      assert.ok(
+        !unmemoized.has(dep),
+        `${dep} is recreated on every render and cannot be an effect dependency`,
+      );
     }
   }
   assert.doesNotMatch(
@@ -239,7 +311,11 @@ test("listJobs reads metadata.title and tones every terminal state", async () =>
   ]);
   const [job] = await teamops.listJobs();
   assert.equal(job.id, "job-1");
-  assert.equal(job.title, "Reindex the store", "the server has no kind; its display name is metadata.title");
+  assert.equal(
+    job.title,
+    "Reindex the store",
+    "the server has no kind; its display name is metadata.title",
+  );
   assert.equal(job.status, "failed");
   assert.equal(job.error, "executable not found");
   assert.equal(teamops.jobStatusTone("failed"), "red");
@@ -268,13 +344,16 @@ test("every swarm lifecycle verb addresses a mounted /swarms/{id}/<verb> route",
   for (const action of teamops.SWARM_ACTIONS) {
     await teamops.swarmAction("swm-1", action);
   }
-  assert.deepEqual(calls.map((c) => [c.method, c.path]), [
-    ["POST", "/swarms/swm-1/pause"],
-    ["POST", "/swarms/swm-1/resume"],
-    ["POST", "/swarms/swm-1/cancel"],
-    ["POST", "/swarms/swm-1/step"],
-    ["POST", "/swarms/swm-1/run-async"],
-  ]);
+  assert.deepEqual(
+    calls.map((c) => [c.method, c.path]),
+    [
+      ["POST", "/swarms/swm-1/pause"],
+      ["POST", "/swarms/swm-1/resume"],
+      ["POST", "/swarms/swm-1/cancel"],
+      ["POST", "/swarms/swm-1/step"],
+      ["POST", "/swarms/swm-1/run-async"],
+    ],
+  );
 });
 
 // Guard the specific regression: the client must not reintroduce an underscore
@@ -290,7 +369,10 @@ test("the swarm client does not reintroduce the unmounted run_async spelling", (
     !/run_async/.test(codeOnly),
     "lib/teamops.ts code must not use run_async; the router mounts run-async",
   );
-  assert.ok(codeOnly.includes("run-async"), "lib/teamops.ts must use the mounted run-async route segment");
+  assert.ok(
+    codeOnly.includes("run-async"),
+    "lib/teamops.ts must use the mounted run-async route segment",
+  );
 });
 
 // ── Group rooms (2.6 mention composer) ─────────────────────────────────────
@@ -306,7 +388,11 @@ test("postGroupMessage names the operator as the sender the route requires", asy
   });
   await teamops.postGroupMessage("alpha", "@coder status?");
   assert.deepEqual(calls, [
-    { path: "/groups/alpha/messages", method: "POST", payload: { message: "@coder status?", sender: "user" } },
+    {
+      path: "/groups/alpha/messages",
+      method: "POST",
+      payload: { message: "@coder status?", sender: "user" },
+    },
   ]);
 });
 
@@ -343,7 +429,9 @@ test("fetchGroupRoster keeps an absent list null rather than an empty one", asyn
 });
 
 test("listGroups reports the routing mode and moderator when the Gateway sends them", async () => {
-  setHttpHandler(() => ({ rooms: [{ name: "alpha", members: [], status: "active", mode: "mention", moderator: "coder" }] }));
+  setHttpHandler(() => ({
+    rooms: [{ name: "alpha", members: [], status: "active", mode: "mention", moderator: "coder" }],
+  }));
   const [room] = await teamops.listGroups();
   assert.equal(room.mode, "mention");
   assert.equal(room.moderator, "coder");
@@ -363,22 +451,50 @@ test("listGroups leaves mode and moderator undefined when the Gateway omits them
 
 test("only the Gateway's restart terminal_reason marks a plan restart-recovered", () => {
   assert.equal(teamops.SWARM_RESTART_RECOVERED_REASON, "process_restart_requires_resume");
-  assert.equal(teamops.isRestartRecoverable({ status: "paused", terminalReason: "process_restart_requires_resume" }), true);
+  assert.equal(
+    teamops.isRestartRecoverable({
+      status: "paused",
+      terminalReason: "process_restart_requires_resume",
+    }),
+    true,
+  );
   // A pause without a reason, an operator's reason, or a non-paused status
   // must never render as "recovered" — the banner is keyed on the exact string.
-  assert.equal(teamops.isRestartRecoverable({ status: "paused", terminalReason: undefined }), false);
-  assert.equal(teamops.isRestartRecoverable({ status: "paused", terminalReason: "operator_paused" }), false);
-  assert.equal(teamops.isRestartRecoverable({ status: "running", terminalReason: "process_restart_requires_resume" }), false);
-  assert.equal(teamops.isRestartRecoverable({ status: "completed", terminalReason: undefined }), false);
+  assert.equal(
+    teamops.isRestartRecoverable({ status: "paused", terminalReason: undefined }),
+    false,
+  );
+  assert.equal(
+    teamops.isRestartRecoverable({ status: "paused", terminalReason: "operator_paused" }),
+    false,
+  );
+  assert.equal(
+    teamops.isRestartRecoverable({
+      status: "running",
+      terminalReason: "process_restart_requires_resume",
+    }),
+    false,
+  );
+  assert.equal(
+    teamops.isRestartRecoverable({ status: "completed", terminalReason: undefined }),
+    false,
+  );
 });
 
 test("swarmAction forwards an explicit body (the abandon reason) and posts to the one route", async () => {
   const calls = [];
-  setHttpHandler(async (path, method, payload) => { calls.push({ path, method, payload }); return {}; });
+  setHttpHandler(async (path, method, payload) => {
+    calls.push({ path, method, payload });
+    return {};
+  });
   await teamops.swarmAction("swm-1", "cancel", { reason: "abandoned_after_restart" });
   await teamops.swarmAction("swm-1", "resume");
   assert.deepEqual(calls, [
-    { path: "/swarms/swm-1/cancel", method: "POST", payload: { reason: "abandoned_after_restart" } },
+    {
+      path: "/swarms/swm-1/cancel",
+      method: "POST",
+      payload: { reason: "abandoned_after_restart" },
+    },
     { path: "/swarms/swm-1/resume", method: "POST", payload: {} },
   ]);
 });
@@ -469,7 +585,7 @@ test("the agent inbox never renders a failed or loading read as a zero or an emp
 
   // A failed roster read keeps its reason on screen and can be retried.
   assert.match(inbox, /loading=\{roster\.status === "loading"\}/);
-  assert.match(inbox, /error=\{roster\.status === "error"/);
+  assert.match(inbox, /error=\{\s*roster\.status === "error"/);
   assert.match(inbox, /onRetry=\{\(\) => void loadRoster\(\)\}/);
 
   // Same for the mailbox: failure stays failure, with a retry for that agent.
@@ -516,4 +632,3 @@ test("the work board locks every card's arrows while one move is saving, and say
   // The lock is explained, not just applied.
   assert.match(board, /Another card's move is still saving/);
 });
-

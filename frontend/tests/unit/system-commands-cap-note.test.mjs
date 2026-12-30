@@ -12,7 +12,13 @@ const section = readFileSync(
 test("the rendered cap is disclosed beside the full count", () => {
   assert.match(section, /commands\.slice\(0, 40\)/);
   assert.match(section, /commands\.length > 40 && \(/);
-  assert.match(section, /Showing the first 40 of \{commands\.length\} shortcuts\. Search above to narrow the list\./);
+  assert.match(
+    section,
+    /Showing the first 40 of \{commands\.length\} shortcuts\. Search above to narrow the\s+list\./,
+  );
   // The heading still reports the real total, not the capped page.
-  assert.match(section, /Shortcut commands \(\$\{commandsLoading \|\| commandsError \? NOT_REPORTED : commands\.length\}\)/);
+  assert.match(
+    section,
+    /Shortcut commands \(\$\{commandsLoading \|\| commandsError \? NOT_REPORTED : commands\.length\}\)/,
+  );
 });

@@ -12,8 +12,8 @@
 // exist, so the real uploads client is used and every row comes from its
 // answer. The caption states that the read is thread-wide, not per-agent.
 
-import type { ReactNode } from "react";
 import { FolderOpen } from "lucide-react";
+import type { ReactNode } from "react";
 import { EmptyState, ErrorBox, SkeletonList } from "@/components/ui";
 import { listUploads, type UploadedFile } from "@/lib/files";
 import { useAsyncRead } from "@/lib/use-async-read";
@@ -58,10 +58,7 @@ function ThreadUploads(props: { threadId: string; filesView: ReactNode }) {
   if (read.state === "error") {
     return (
       <div className="space-y-2">
-        <ErrorBox
-          message={`Uploads could not be read: ${read.reason}`}
-          onRetry={reload}
-        />
+        <ErrorBox message={`Uploads could not be read: ${read.reason}`} onRetry={reload} />
         {props.filesView}
       </div>
     );
@@ -81,8 +78,8 @@ function ThreadUploads(props: { threadId: string; filesView: ReactNode }) {
   return (
     <div className="space-y-2">
       <p className="text-xs text-muted-foreground">
-        Uploads are thread-scoped: these belong to the whole thread this
-        conversation lives in, not to one agent.
+        Uploads are thread-scoped: these belong to the whole thread this conversation lives in, not
+        to one agent.
       </p>
       <ul className="space-y-1">
         {read.value.map((file) => (
@@ -90,27 +87,20 @@ function ThreadUploads(props: { threadId: string; filesView: ReactNode }) {
             key={`${file.name}-${file.size}`}
             className="flex items-center gap-2 rounded-lg border border-border/50 bg-card/40 px-2 py-1.5"
           >
-            <FolderOpen
-              className="size-3.5 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
+            <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span
               className="min-w-0 flex-1 truncate text-xs font-medium"
               title={file.name || "name not reported"}
             >
               {file.name || "name not reported"}
             </span>
-            <span className="shrink-0 text-xs text-muted-foreground">
-              {formatBytes(file.size)}
-            </span>
+            <span className="shrink-0 text-xs text-muted-foreground">{formatBytes(file.size)}</span>
           </li>
         ))}
       </ul>
       <p className="text-xs text-muted-foreground">
         {read.value.length} file{read.value.length === 1 ? "" : "s"}
-        {read.value.some((file) => !file.type)
-          ? " · some rows did not report a type"
-          : ""}
+        {read.value.some((file) => !file.type) ? " · some rows did not report a type" : ""}
       </p>
       {props.filesView}
     </div>

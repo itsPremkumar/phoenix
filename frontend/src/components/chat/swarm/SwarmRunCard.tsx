@@ -15,8 +15,8 @@
  * action is how their copies drift.
  */
 
-import type React from "react";
 import { ChevronDown, ChevronUp, Layers3 } from "lucide-react";
+import type React from "react";
 
 export interface SwarmRunCardProps {
   /** The swarm this chat dispatched, or null when nothing was dispatched. */
@@ -49,17 +49,9 @@ export function SwarmRunCard({
       data-swarm-run-card
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
-        <Layers3
-          className="size-3.5 shrink-0 text-agent-accent-1"
-          aria-hidden="true"
-        />
-        <span className="font-medium text-agent-ink-primary">
-          Swarm dispatched
-        </span>
-        <span
-          className="min-w-0 truncate font-mono text-agent-ink-tertiary"
-          title={swarmId}
-        >
+        <Layers3 className="size-3.5 shrink-0 text-agent-accent-1" aria-hidden="true" />
+        <span className="font-medium text-agent-ink-primary">Swarm dispatched</span>
+        <span className="min-w-0 truncate font-mono text-agent-ink-tertiary" title={swarmId}>
           {swarmId}
         </span>
         <span className="ml-auto flex items-center gap-2">

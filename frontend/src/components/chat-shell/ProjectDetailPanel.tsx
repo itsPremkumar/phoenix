@@ -1,50 +1,39 @@
 "use client";
 
-import type React from "react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
+  Code2,
   ExternalLink,
   FileText,
+  Folder,
+  FolderPlus,
   ListChecks,
   MessagesSquare,
+  Plus,
   RefreshCw,
   Settings2,
   ShieldCheck,
   X,
-  Plus,
-  FolderPlus,
-  Folder,
-  Code2,
 } from "lucide-react";
+import type React from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { nextInspectorTabIndex } from "@/components/chat/ChatInspector";
+import { ProjectCrewPanel } from "@/components/projects/ProjectCrewPanel";
+import { Btn, SkeletonList } from "@/components/ui";
 import {
-  projectThreads,
-  type Project,
-  type ProjectThread,
-} from "@/lib/projects";
-import {
-  projectStatusText,
-  projectConversationRows,
   conversationListClaim,
   type ProjectConversationRow,
+  projectConversationRows,
+  projectStatusText,
   UNAVAILABLE_SOURCES,
 } from "@/lib/chat-shell";
-
-import { ProjectCrewPanel } from "@/components/projects/ProjectCrewPanel";
-import type { WorkspaceView } from "@/lib/workspace-view";
+import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import { get } from "@/lib/http";
+import { type Project, type ProjectThread, projectThreads } from "@/lib/projects";
 import { type AsyncRead, settleRead } from "@/lib/use-async-read";
-import { Btn, SkeletonList } from "@/components/ui";
-import { nextInspectorTabIndex } from "@/components/chat/ChatInspector";
-import {
-  CountTile,
-  Failed,
-  Loading,
-  ServerSaidNothing,
-  SourceUnavailable,
-} from "./Honest";
+import type { WorkspaceView } from "@/lib/workspace-view";
 import type { BotProfile } from "@/types/bots";
 import { botDisplayName } from "@/types/bots";
-import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
+import { CountTile, Failed, Loading, ServerSaidNothing, SourceUnavailable } from "./Honest";
 
 /** One conversations read, kept with the project that started it. */
 interface ThreadsRead {
@@ -88,7 +77,9 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
     onOpenProjectDetails,
   } = props;
 
-  const [tab, setTab] = useState<"overview" | "conversations" | "files" | "tasks" | "settings">("overview");
+  const [tab, setTab] = useState<"overview" | "conversations" | "files" | "tasks" | "settings">(
+    "overview",
+  );
   // The tab row and its panel need ids that stay unique when the inspector
   // column and the legacy shell both mount this panel.
   const tabIdBase = useId();
@@ -192,7 +183,12 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
 
   const tabs: Array<[typeof tab, string, React.ReactNode, string | number | null]> = [
     ["overview", "Overview", <ShieldCheck className="size-3.5" key="i" />, null],
-    ["conversations", "Conversations", <MessagesSquare className="size-3.5" key="i" />, rows.length],
+    [
+      "conversations",
+      "Conversations",
+      <MessagesSquare className="size-3.5" key="i" />,
+      rows.length,
+    ],
     ["files", "Files", <FileText className="size-3.5" key="i" />, null],
     ["tasks", "Tasks", <ListChecks className="size-3.5" key="i" />, null],
     ["settings", "Settings", <Settings2 className="size-3.5" key="i" />, null],
@@ -200,7 +196,10 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
 
   if (!project) {
     return (
-      <div className="flex flex-col h-full bg-card/60 border-l border-border/60 select-none overflow-y-auto p-4 space-y-4" data-shell="project-detail">
+      <div
+        className="flex flex-col h-full bg-card/60 border-l border-border/60 select-none overflow-y-auto p-4 space-y-4"
+        data-shell="project-detail"
+      >
         <div className="flex items-center justify-between pb-3 border-b border-border/50">
           <div className="flex items-center gap-2">
             <Folder className="size-4 text-primary" />
@@ -234,7 +233,8 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                 density is identical and only the accessibility tree moves. */}
             <h3 className="text-xs font-semibold text-foreground">No Project Selected</h3>
             <p className="text-[11px] leading-4 text-muted-foreground max-w-xs mx-auto">
-              Choose a project beside the message box to set this conversation’s scope. Project details will appear here.
+              Choose a project beside the message box to set this conversation’s scope. Project
+              details will appear here.
             </p>
           </div>
           {onNewProject && (
@@ -248,7 +248,10 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
   }
 
   return (
-    <div className="flex flex-col h-full bg-card/60 border-l border-border/60 select-none overflow-y-auto" data-shell="project-detail">
+    <div
+      className="flex flex-col h-full bg-card/60 border-l border-border/60 select-none overflow-y-auto"
+      data-shell="project-detail"
+    >
       {/* ── 1. Inspector Header ───────────────────────────────────────── */}
       <div className="p-3.5 border-b border-border/50 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -292,7 +295,11 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
 
       {/* ── 2. Segmented Pill Tabs ───────────────────────────────────── */}
       <div className="p-2 border-b border-border/50 shrink-0">
-        <div className="flex items-center gap-1 overflow-x-auto pb-0.5" role="tablist" aria-label="Project inspector">
+        <div
+          className="flex items-center gap-1 overflow-x-auto pb-0.5"
+          role="tablist"
+          aria-label="Project inspector"
+        >
           {tabs.map(([id, label, icon, count], index) => {
             const isSelected = tab === id;
             return (
@@ -498,7 +505,6 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                 )}
               </div>
             </div>
-
           </div>
         )}
 
@@ -545,7 +551,8 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
                         {row.displayName || "Conversation"}
                       </span>
                       <span className="block text-[11px] text-muted-foreground mt-0.5">
-                        {row.relative || row.whenText} • <span className="font-mono">{row.threadId.slice(0, 6)}</span>
+                        {row.relative || row.whenText} •{" "}
+                        <span className="font-mono">{row.threadId.slice(0, 6)}</span>
                       </span>
                     </button>
                   </li>
@@ -677,9 +684,17 @@ function TasksSection(props: { projectId: string; onOpenView: (view: WorkspaceVi
         <Failed what="Task state" reason={error} onRetry={() => void reload()} />
       ) : (
         <div className="grid grid-cols-2 gap-2">
-          <CountTile label="Active Tasks" value={read("active_tasks")} source="state.active_tasks" />
+          <CountTile
+            label="Active Tasks"
+            value={read("active_tasks")}
+            source="state.active_tasks"
+          />
           <CountTile label="Blocked" value={read("blocked_tasks")} source="state.blocked_tasks" />
-          <CountTile label="Completed" value={read("completed_tasks")} source="state.completed_tasks" />
+          <CountTile
+            label="Completed"
+            value={read("completed_tasks")}
+            source="state.completed_tasks"
+          />
           <CountTile label="Failed" value={read("failed_tasks")} source="state.failed_tasks" />
         </div>
       )}
@@ -701,5 +716,3 @@ function TasksSection(props: { projectId: string; onOpenView: (view: WorkspaceVi
     </div>
   );
 }
-
-

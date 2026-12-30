@@ -8,9 +8,9 @@
 // leaves the mode, because the opened room is what the results were covering.
 
 import { Search } from "lucide-react";
-import { Btn, EmptyState, ErrorBox, SkeletonList, inputCls } from "@/components/ui";
-import { searchState } from "./search";
+import { Btn, EmptyState, ErrorBox, inputCls, SkeletonList } from "@/components/ui";
 import type { MessageHit, RoomHit } from "./search";
+import { searchState } from "./search";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
 /** One hit row's shared chrome: full-width button, hairline divider. */
@@ -86,9 +86,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
         <Search className="size-4 text-muted-foreground" aria-hidden="true" />
         <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold truncate leading-tight">Search</p>
-          <p className="text-xs text-muted-foreground truncate">
-            Results for “{search.trim()}”
-          </p>
+          <p className="text-xs text-muted-foreground truncate">Results for “{search.trim()}”</p>
         </div>
         <Btn variant="ghost" onClick={exitSearch}>
           Clear search
@@ -144,9 +142,8 @@ export function SearchResults({ model }: { model: MessagesModel }) {
             {searchUnreadRooms.length > 0 && (
               <p className="px-3 py-2 text-xs text-agent-status-attention">
                 {searchUnreadRooms.length} room
-                {searchUnreadRooms.length === 1 ? "" : "s"} excluded from
-                message search — history has not been read yet. Room names are
-                still searched. Not a clean result.
+                {searchUnreadRooms.length === 1 ? "" : "s"} excluded from message search — history
+                has not been read yet. Room names are still searched. Not a clean result.
               </p>
             )}
             {state === "empty" ? (
@@ -162,9 +159,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
                   <section aria-label="Message results">
                     <h3 className={GROUP_HEADING}>
                       Messages
-                      <span className="font-normal tabular-nums">
-                        {searchHits.messages.length}
-                      </span>
+                      <span className="font-normal tabular-nums">{searchHits.messages.length}</span>
                     </h3>
                     {searchHits.messages.map((hit) => (
                       <button
@@ -175,9 +170,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
                         data-search-hit="message"
                       >
                         <span className="flex items-center gap-2">
-                          <span className="text-xs font-semibold truncate">
-                            {hit.place}
-                          </span>
+                          <span className="text-xs font-semibold truncate">{hit.place}</span>
                           <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
                             {fmtTime(hit.at)}
                           </span>
@@ -185,9 +178,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
                         <span className="block mt-0.5 text-xs text-muted-foreground truncate">
                           {hit.sender}
                         </span>
-                        <span className="block mt-0.5 text-xs line-clamp-2">
-                          {hit.snippet}
-                        </span>
+                        <span className="block mt-0.5 text-xs line-clamp-2">{hit.snippet}</span>
                       </button>
                     ))}
                   </section>
@@ -196,9 +187,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
                   <section aria-label="Room results">
                     <h3 className={GROUP_HEADING}>
                       Rooms
-                      <span className="font-normal tabular-nums">
-                        {searchHits.rooms.length}
-                      </span>
+                      <span className="font-normal tabular-nums">{searchHits.rooms.length}</span>
                     </h3>
                     {searchHits.rooms.map((hit) => (
                       <button
@@ -209,9 +198,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
                         data-search-hit="room"
                       >
                         <span className="flex items-center gap-2">
-                          <span className="text-xs font-semibold truncate">
-                            # {hit.name}
-                          </span>
+                          <span className="text-xs font-semibold truncate"># {hit.name}</span>
                           <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
                             {hit.members.length} member
                             {hit.members.length === 1 ? "" : "s"}
@@ -220,9 +207,7 @@ export function SearchResults({ model }: { model: MessagesModel }) {
                         <span className="block mt-0.5 text-xs text-muted-foreground truncate">
                           {hit.members.length > 0
                             ? `${hit.members.slice(0, 6).join(", ")}${
-                                hit.members.length > 6
-                                  ? ` +${hit.members.length - 6} more`
-                                  : ""
+                                hit.members.length > 6 ? ` +${hit.members.length - 6} more` : ""
                               }`
                             : "No members reported"}
                         </span>

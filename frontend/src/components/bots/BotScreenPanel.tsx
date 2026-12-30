@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
 import { Hand, Monitor, Play, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Btn } from "@/components/ui";
 import { apiFetch } from "@/lib/api-client";
-import { normalizeBotScreenStatus, type BotScreenStatus } from "@/lib/bot-screen";
+import { type BotScreenStatus, normalizeBotScreenStatus } from "@/lib/bot-screen";
 import { errMsg } from "@/lib/http";
 import { Notice } from "./detail-primitives";
 
@@ -73,10 +73,9 @@ export function BotScreenPanel({ name }: { name: string }) {
     setError(null);
     try {
       const action = takeover ? "takeover" : "handback";
-      const res = await apiFetch(
-        `/api/bots/${encodeURIComponent(name)}/screen/${action}`,
-        { method: "POST" },
-      );
+      const res = await apiFetch(`/api/bots/${encodeURIComponent(name)}/screen/${action}`, {
+        method: "POST",
+      });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
@@ -98,7 +97,8 @@ export function BotScreenPanel({ name }: { name: string }) {
           <div>
             <h2 className="text-sm font-medium text-foreground">Bot Screen &amp; Takeover</h2>
             <p className="text-xs text-muted-foreground">
-              Live browser/workspace stream for this bot with pause-and-takeover for 2FA or login prompts.
+              Live browser/workspace stream for this bot with pause-and-takeover for 2FA or login
+              prompts.
             </p>
           </div>
         </div>
@@ -120,7 +120,11 @@ export function BotScreenPanel({ name }: { name: string }) {
             <div className="space-y-0.5">
               <div className="font-medium text-foreground">
                 Control:{" "}
-                <span className={takeover === true ? "text-agent-status-attention" : "text-muted-foreground"}>
+                <span
+                  className={
+                    takeover === true ? "text-agent-status-attention" : "text-muted-foreground"
+                  }
+                >
                   {takeover === true
                     ? "Human Takeover Active (Bot Paused)"
                     : takeover === false
@@ -156,20 +160,12 @@ export function BotScreenPanel({ name }: { name: string }) {
                   Takeover controls unavailable
                 </Btn>
               ) : takeover ? (
-                <Btn
-                  variant="primary"
-                  onClick={() => void toggleTakeover(false)}
-                  disabled={busy}
-                >
+                <Btn variant="primary" onClick={() => void toggleTakeover(false)} disabled={busy}>
                   <Play className="size-3.5" />
                   Hand Back to Bot
                 </Btn>
               ) : (
-                <Btn
-                  variant="ghost"
-                  onClick={() => void toggleTakeover(true)}
-                  disabled={busy}
-                >
+                <Btn variant="ghost" onClick={() => void toggleTakeover(true)} disabled={busy}>
                   <Hand className="size-3.5" />
                   Take Over Screen
                 </Btn>
@@ -180,7 +176,9 @@ export function BotScreenPanel({ name }: { name: string }) {
           {status.takeover_by !== null && (
             <p className="text-xs text-muted-foreground">
               Held by <span className="font-mono">{status.takeover_by}</span>
-              {status.takeover_at !== null ? ` since ${status.takeover_at}` : " (time not reported)"}
+              {status.takeover_at !== null
+                ? ` since ${status.takeover_at}`
+                : " (time not reported)"}
             </p>
           )}
 

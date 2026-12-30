@@ -1,5 +1,5 @@
-import { get, send, asList, pick } from "./http";
 import { text } from "./api-envelope";
+import { asList, get, pick, send } from "./http";
 
 // Evolution client: preserved Gateway wire contract, served through the Phoenix relay.
 // Rust routes: crates/hosts/phoenix-api/src/routes/parity/{evolution_ext,surfaces}.rs (/api/evolution).
@@ -207,12 +207,12 @@ export async function proposeEvolutionCandidate(input: {
 /** POST /api/evolution/candidates/{id}/benchmark — record a benchmark report on the candidate. */
 export async function recordEvolutionBenchmark(
   candidateId: string,
-  benchmark: Record<string, unknown>
+  benchmark: Record<string, unknown>,
 ): Promise<Record<string, unknown> | null> {
   const d = await send<Record<string, unknown> | null>(
     `/evolution/candidates/${encodeURIComponent(candidateId)}/benchmark`,
     "POST",
-    { benchmark }
+    { benchmark },
   );
   return d ?? null;
 }
@@ -220,7 +220,11 @@ export async function recordEvolutionBenchmark(
 /** POST /api/evolution/candidates/{id}/gate — {promoted, reason}; omission never grants autonomy. */
 export async function gateEvolutionCandidate(
   candidateId: string,
-  input: { baseline?: Record<string, unknown>; human_approved?: boolean; autonomous_mode?: boolean } = {}
+  input: {
+    baseline?: Record<string, unknown>;
+    human_approved?: boolean;
+    autonomous_mode?: boolean;
+  } = {},
 ): Promise<{ promoted: boolean; reason: string }> {
   const d = await send<Record<string, unknown>>(
     `/evolution/candidates/${encodeURIComponent(candidateId)}/gate`,
@@ -229,7 +233,7 @@ export async function gateEvolutionCandidate(
       baseline: input.baseline ?? {},
       human_approved: input.human_approved ?? false,
       autonomous_mode: input.autonomous_mode ?? false,
-    }
+    },
   );
   return {
     promoted: Boolean(pick(d, ["promoted"], false)),
@@ -240,13 +244,13 @@ export async function gateEvolutionCandidate(
 /** POST /api/evolution/candidates/{id}/rollback — {rolled_back}. */
 export async function rollbackEvolutionCandidate(
   candidateId: string,
-  reason = ""
+  reason = "",
 ): Promise<boolean> {
   const query = reason ? `?reason=${encodeURIComponent(reason)}` : "";
   const d = await send<Record<string, unknown>>(
     `/evolution/candidates/${encodeURIComponent(candidateId)}/rollback${query}`,
     "POST",
-    {}
+    {},
   );
   return Boolean(pick(d, ["rolled_back"], false));
 }

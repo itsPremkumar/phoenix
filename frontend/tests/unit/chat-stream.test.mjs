@@ -3,17 +3,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
-const { consumeChatStream, StreamRunFailure } = await import(
-  moduleUrl("chat-stream")
-);
+const { consumeChatStream, StreamRunFailure } = await import(moduleUrl("chat-stream"));
 const { ApiClientError } = await import(moduleUrl("api-client"));
-const frame = (event, id, data) =>
-  `event: ${event}\nid: ${id}\ndata: ${JSON.stringify(data)}\n\n`;
+const frame = (event, id, data) => `event: ${event}\nid: ${id}\ndata: ${JSON.stringify(data)}\n\n`;
 const chunk = (id, text) =>
-  frame("messages", id, [
-    { type: "AIMessageChunk", id: "answer", content: text },
-    {},
-  ]);
+  frame("messages", id, [{ type: "AIMessageChunk", id: "answer", content: text }, {}]);
 const response = (body) =>
   new Response(body, {
     headers: {
@@ -28,29 +22,23 @@ test("reconnect waits for retry, deduplicates replay, emits a gap and rejects la
   const updates = [];
   const events = [];
   const requests = [];
-  const pending = consumeChatStream(
-    response(`retry: 125\n\n${chunk("100-1", "Partial")}`),
-    {
-      threadId: "thread-1",
-      signal: new AbortController().signal,
-      onUpdate: (messages, runId) => updates.push({ messages, runId }),
-      onEvent: (event) => events.push(event),
-      reconnect: async (path, options) => {
-        requests.push({ path, options });
-        return response(
-          chunk("100-1", "Partial") +
-            chunk("100-2", " replayed") +
-            frame("gap", "100-3", { message: "secret" }) +
-            chunk("100-4", " must not appear") +
-            frame("end", "100-5", null),
-        );
-      },
+  const pending = consumeChatStream(response(`retry: 125\n\n${chunk("100-1", "Partial")}`), {
+    threadId: "thread-1",
+    signal: new AbortController().signal,
+    onUpdate: (messages, runId) => updates.push({ messages, runId }),
+    onEvent: (event) => events.push(event),
+    reconnect: async (path, options) => {
+      requests.push({ path, options });
+      return response(
+        chunk("100-1", "Partial") +
+          chunk("100-2", " replayed") +
+          frame("gap", "100-3", { message: "secret" }) +
+          chunk("100-4", " must not appear") +
+          frame("end", "100-5", null),
+      );
     },
-  );
-  const rejected = assert.rejects(
-    pending,
-    (error) => error.kind === "response",
-  );
+  });
+  const rejected = assert.rejects(pending, (error) => error.kind === "response");
   await flush();
   assert.equal(requests.length, 0);
   t.mock.timers.tick(124);
@@ -121,18 +109,15 @@ test("reconnects from the beginning when the initial stream drops before its fir
 test("a server retry hint followed by a clean close resumes from the last durable event", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const requests = [];
-  const pending = consumeChatStream(
-    response(`retry: 500\n\n${chunk("100-1", "Partial")}`),
-    {
-      threadId: "thread-1",
-      signal: new AbortController().signal,
-      onUpdate: () => {},
-      reconnect: async (path, options) => {
-        requests.push({ path, options });
-        return response(`${chunk("100-2", " recovered")}${frame("end", "100-3", null)}`);
-      },
+  const pending = consumeChatStream(response(`retry: 500\n\n${chunk("100-1", "Partial")}`), {
+    threadId: "thread-1",
+    signal: new AbortController().signal,
+    onUpdate: () => {},
+    reconnect: async (path, options) => {
+      requests.push({ path, options });
+      return response(`${chunk("100-2", " recovered")}${frame("end", "100-3", null)}`);
     },
-  );
+  });
 
   await flush();
   assert.equal(requests.length, 0, "the stream must honor the server retry hint");
@@ -156,9 +141,7 @@ test("retry delay is capped and retained across connections", async (t) => {
       onUpdate: () => {},
       reconnect: async () =>
         response(
-          ++requests === 1
-            ? `retry: invalid\n\n${chunk("2", "B")}`
-            : frame("end", "3", null),
+          ++requests === 1 ? `retry: invalid\n\n${chunk("2", "B")}` : frame("end", "3", null),
         ),
     },
   );
@@ -182,18 +165,15 @@ test("Stop during retry cancels the timer without reconnecting", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const controller = new AbortController();
   let requests = 0;
-  const pending = consumeChatStream(
-    response(`retry: 30000\n\n${chunk("1", "A")}`),
-    {
-      threadId: "thread-1",
-      signal: controller.signal,
-      onUpdate: () => {},
-      reconnect: async () => {
-        requests++;
-        return response(frame("end", "2", null));
-      },
+  const pending = consumeChatStream(response(`retry: 30000\n\n${chunk("1", "A")}`), {
+    threadId: "thread-1",
+    signal: controller.signal,
+    onUpdate: () => {},
+    reconnect: async () => {
+      requests++;
+      return response(frame("end", "2", null));
     },
-  );
+  });
   const rejected = assert.rejects(pending, (error) => error.kind === "stopped");
   await flush();
   controller.abort();
@@ -241,20 +221,11 @@ test("structured fields reach stream consumers without becoming answer text", as
 
 test("ChatView wires structured fields and a truthful replay-gap notice separately from errors", () => {
   const source = [
-    readFileSync(
-      new URL("../../src/components/ChatView.tsx", import.meta.url),
-      "utf8",
-    ),
-    readFileSync(
-      new URL("../../src/components/chat/use-send-message.ts", import.meta.url),
-      "utf8",
-    ),
+    readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
+    readFileSync(new URL("../../src/components/chat/use-send-message.ts", import.meta.url), "utf8"),
     // The structured-field folding moved into the run session module with the
     // send-path split; the pin keeps the same regexes at the new path.
-    readFileSync(
-      new URL("../../src/components/chat/send-run-session.ts", import.meta.url),
-      "utf8",
-    ),
+    readFileSync(new URL("../../src/components/chat/send-run-session.ts", import.meta.url), "utf8"),
   ].join("\n");
   assert.match(source, /thinking: message.thinking/);
   assert.match(source, /toolCalls: message.toolCalls/);
@@ -286,30 +257,20 @@ test("a heartbeat comment is liveness without ever becoming a frame", async () =
       },
     },
   );
-  assert.ok(
-    activity > 0,
-    "a comment line is still a byte on the wire and must count as liveness",
-  );
-  assert.deepEqual(
-    result.messages,
-    [],
-    "a comment must never become answer text",
-  );
+  assert.ok(activity > 0, "a comment line is still a byte on the wire and must count as liveness");
+  assert.deepEqual(result.messages, [], "a comment must never become answer text");
   assert.deepEqual(updates.at(-1), [], "nor an update");
 });
 
 test("onActivity is optional, so callers that do not measure silence are unaffected", async () => {
-  const result = await consumeChatStream(
-    response(chunk("1", "Answer") + frame("end", "2", null)),
-    {
-      threadId: "thread-1",
-      signal: new AbortController().signal,
-      onUpdate: () => {},
-      reconnect: async () => {
-        throw new Error("Unexpected reconnect");
-      },
+  const result = await consumeChatStream(response(chunk("1", "Answer") + frame("end", "2", null)), {
+    threadId: "thread-1",
+    signal: new AbortController().signal,
+    onUpdate: () => {},
+    reconnect: async () => {
+      throw new Error("Unexpected reconnect");
     },
-  );
+  });
   assert.equal(result.messages[0].content, "Answer");
 });
 
@@ -375,10 +336,7 @@ test("a dropped stream rejoins up to 5 times, so a brief blip does not lose the 
       return response(chunk("2", "B"));
     },
   });
-  const rejected = assert.rejects(
-    pending,
-    (error) => error.kind === "response",
-  );
+  const rejected = assert.rejects(pending, (error) => error.kind === "response");
   // Drive the ladder: no `retry:` frame, so each wait is a client backoff.
   for (let i = 0; i < 12; i++) {
     await flush();
@@ -386,11 +344,7 @@ test("a dropped stream rejoins up to 5 times, so a brief blip does not lose the 
     await flush();
   }
   await rejected;
-  assert.equal(
-    requests,
-    5,
-    "exactly the ladder budget, then an honest give-up",
-  );
+  assert.equal(requests, 5, "exactly the ladder budget, then an honest give-up");
 });
 
 test("a dropped stream with no server retry hint waits before its first rejoin", async (t) => {
@@ -414,18 +368,10 @@ test("a dropped stream with no server retry hint waits before its first rejoin",
   // jitter, whose range includes ~0 — the immediate re-dial this replaced.
   t.mock.timers.tick(200);
   await flush();
-  assert.equal(
-    requests.length,
-    0,
-    "the first backoff has a real floor, not a ~0ms one",
-  );
+  assert.equal(requests.length, 0, "the first backoff has a real floor, not a ~0ms one");
   t.mock.timers.tick(300);
   await flush();
-  assert.equal(
-    requests.length,
-    1,
-    "and fires once the wait has actually elapsed",
-  );
+  assert.equal(requests.length, 1, "and fires once the wait has actually elapsed");
   await pending;
 });
 
@@ -433,20 +379,17 @@ test("a transient join failure consumes another bounded retry and reports progre
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const statuses = [];
   let requests = 0;
-  const pending = consumeChatStream(
-    response(`retry: 1\n\n${chunk("1", "A")}`),
-    {
-      threadId: "thread-1",
-      signal: new AbortController().signal,
-      onUpdate: () => {},
-      onReconnect: (status) => statuses.push(status),
-      reconnect: async () => {
-        requests += 1;
-        if (requests === 1) throw new ApiClientError("network");
-        return response(frame("end", "2", null));
-      },
+  const pending = consumeChatStream(response(`retry: 1\n\n${chunk("1", "A")}`), {
+    threadId: "thread-1",
+    signal: new AbortController().signal,
+    onUpdate: () => {},
+    onReconnect: (status) => statuses.push(status),
+    reconnect: async () => {
+      requests += 1;
+      if (requests === 1) throw new ApiClientError("network");
+      return response(frame("end", "2", null));
     },
-  );
+  });
   await flush();
   t.mock.timers.tick(1);
   await flush();
@@ -467,10 +410,7 @@ test("reconnect status is rendered with honest online and waiting labels", () =>
     new URL("../../src/components/ActivityStatus.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(
-    source,
-    /Reconnecting \{reconnect\.attempt\}\/\{reconnect\.maxAttempts\}/,
-  );
+  assert.match(source, /Reconnecting \{reconnect\.attempt\}\/\{reconnect\.maxAttempts\}/);
   assert.match(source, /Waiting for network/);
   assert.match(source, /Trying to restore the stream/);
   assert.match(source, /data-stream-reconnect=/);
@@ -480,25 +420,13 @@ test("ChatView surfaces the support identity instead of discarding it", () => {
   // The wiring pin. Without it the parsed detail is parsed, tested and dropped
   // again — which is exactly the state this change set exists to end.
   const source = [
-    readFileSync(
-      new URL("../../src/components/ChatView.tsx", import.meta.url),
-      "utf8",
-    ),
-    readFileSync(
-      new URL("../../src/components/chat/use-send-message.ts", import.meta.url),
-      "utf8",
-    ),
+    readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
+    readFileSync(new URL("../../src/components/chat/use-send-message.ts", import.meta.url), "utf8"),
     // The failure classification (support id, server reason, failure kind)
     // moved into its own module with the send-path split.
-    readFileSync(
-      new URL("../../src/components/chat/send-failure.ts", import.meta.url),
-      "utf8",
-    ),
+    readFileSync(new URL("../../src/components/chat/send-failure.ts", import.meta.url), "utf8"),
   ].join("\n");
-  assert.match(
-    source,
-    /error instanceof StreamRunFailure\s+\?\s+chatSupportId\(error\.sseError\)/,
-  );
+  assert.match(source, /error instanceof StreamRunFailure\s+\?\s+chatSupportId\(error\.sseError\)/);
   assert.match(source, /supportId/);
   assert.match(
     source,

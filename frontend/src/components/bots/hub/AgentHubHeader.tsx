@@ -8,14 +8,14 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import Link from "@/components/Link";
 import { Button } from "@/components/primitives/Button";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { botFaceDataUrl } from "@/lib/bot-face";
 import { workspaceViewUrl } from "@/lib/workspace-view";
-import { botDisplayName, type BotProfile } from "@/types/bots";
+import { type BotProfile, botDisplayName } from "@/types/bots";
 
 import { BotStatusBadge } from "../detail-primitives";
 
@@ -191,7 +191,9 @@ export function AgentHubHeader({
 
         <div className="min-w-0 flex-1">
           <h1 className="text-3xl font-semibold tracking-tight">{displayName}</h1>
-          {handle ? <p className="mt-0.5 font-mono text-xs text-muted-foreground">{handle}</p> : null}
+          {handle ? (
+            <p className="mt-0.5 font-mono text-xs text-muted-foreground">{handle}</p>
+          ) : null}
           {/* Lifecycle and verification are state, so they share one row. */}
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <BotStatusBadge status={bot?.status ?? null} />
@@ -206,7 +208,8 @@ export function AgentHubHeader({
                 Role <span className="font-medium text-foreground">{bot.role || "not set"}</span>
               </span>
               <span>
-                Department <span className="font-medium text-foreground">{bot.department || "not set"}</span>
+                Department{" "}
+                <span className="font-medium text-foreground">{bot.department || "not set"}</span>
               </span>
             </p>
           ) : null}
@@ -221,7 +224,11 @@ export function AgentHubHeader({
             variant="secondary"
             onClick={onEdit}
             disabled={!bot}
-            title={bot ? "Edit this bot's profile" : "The profile could not be read, so there is nothing to edit"}
+            title={
+              bot
+                ? "Edit this bot's profile"
+                : "The profile could not be read, so there is nothing to edit"
+            }
           >
             <PencilLine className="size-3.5" aria-hidden="true" /> Edit
           </Button>

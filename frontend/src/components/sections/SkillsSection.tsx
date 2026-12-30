@@ -1,18 +1,27 @@
 "use client";
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
-import { useNoticeTimer } from "@/lib/use-notice";
-import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
-
+import { Download, RefreshCw, Search } from "lucide-react";
 import type React from "react";
 import { useCallback, useId, useState } from "react";
-import { listSkills, setSkillEnabled, reloadSkills, installSkill, listProposals, approveProposal, rejectProposal, type Skill, type SkillProposal } from "@/lib/skills";
-import { EmptyState, ErrorBox, Notice, Btn, Badge, Field, inputCls } from "@/components/ui";
-import { PageHeader, PageTabs, SettingsCard, SettingsRow, pageTabIds } from "@/components/patterns";
-import { SectionReadBoundary } from "./SectionReadBoundary";
-import { SectionTabPanel } from "./section-tabs";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { usePendingFeedback } from "@/components/hooks/use-pending-feedback";
+import { PageHeader, PageTabs, pageTabIds, SettingsCard, SettingsRow } from "@/components/patterns";
+import { Badge, Btn, EmptyState, ErrorBox, Field, inputCls, Notice } from "@/components/ui";
 import { errMsg } from "@/lib/http";
+import {
+  approveProposal,
+  installSkill,
+  listProposals,
+  listSkills,
+  rejectProposal,
+  reloadSkills,
+  type Skill,
+  type SkillProposal,
+  setSkillEnabled,
+} from "@/lib/skills";
+import { useNoticeTimer } from "@/lib/use-notice";
+import { SectionReadBoundary } from "./SectionReadBoundary";
 import { buildSectionTabItems, runLoad, selectSectionTab } from "./section-helpers";
-import { Search, RefreshCw, Download } from "lucide-react";
+import { SectionTabPanel } from "./section-tabs";
 
 /**
  * A skill row as the server sends it.
@@ -38,9 +47,6 @@ const SKILLS_TABS: ReadonlyArray<{ id: SkillsTab; label: string }> = [
   { id: "proposals", label: "Proposals" },
 ];
 
-
-
-
 export function SkillsSection() {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [proposals, setProposals] = useState<SkillProposal[]>([]);
@@ -55,10 +61,15 @@ export function SkillsSection() {
   const tabsBaseId = useId();
 
   const load = useCallback(async () => {
-    await runLoad(setLoading, setError, () => Promise.all([listSkills(), listProposals()]), ([s, p]) => {
-      setSkills(s);
-      setProposals(p);
-    });
+    await runLoad(
+      setLoading,
+      setError,
+      () => Promise.all([listSkills(), listProposals()]),
+      ([s, p]) => {
+        setSkills(s);
+        setProposals(p);
+      },
+    );
   }, [setError, setLoading]);
 
   useInitialLoad(load);
@@ -80,7 +91,7 @@ export function SkillsSection() {
   };
 
   const filtered = skills.filter((s) =>
-    `${s.name} ${s.description}`.toLowerCase().includes(search.toLowerCase())
+    `${s.name} ${s.description}`.toLowerCase().includes(search.toLowerCase()),
   );
   // A missing skill cannot be enabled: its files are gone, so counting the
   // server's `enabled: true` row as enabled would overstate the roster.
@@ -136,7 +147,14 @@ export function SkillsSection() {
           title="Skills"
           description="Skills are abilities the agent can use — web research, presentations, spreadsheets and more. Switch off anything you don't need."
           actions={
-            <Btn variant="ghost" onClick={() => void reloadSkills().then((m) => flash(m)).catch((e) => setError(errMsg(e)))}>
+            <Btn
+              variant="ghost"
+              onClick={() =>
+                void reloadSkills()
+                  .then((m) => flash(m))
+                  .catch((e) => setError(errMsg(e)))
+              }
+            >
               <RefreshCw className="size-3.5" /> Reload
             </Btn>
           }
@@ -165,7 +183,13 @@ export function SkillsSection() {
               <div className="flex flex-col sm:flex-row gap-2">
                 <div className="relative flex-1">
                   <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-agent-ink-secondary" />
-                  <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search skills…" className={`${inputCls} pl-8`} aria-label="Search skills" />
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search skills…"
+                    className={`${inputCls} pl-8`}
+                    aria-label="Search skills"
+                  />
                 </div>
                 <span className="text-xs text-agent-ink-secondary self-center">
                   {enabledCount} of {skills.length} enabled
@@ -179,7 +203,11 @@ export function SkillsSection() {
                 emptyState: (
                   <EmptyState
                     title="No skills found"
-                    hint={skills.length === 0 ? "The server reported no skills." : "Try a different search."}
+                    hint={
+                      skills.length === 0
+                        ? "The server reported no skills."
+                        : "Try a different search."
+                    }
                   />
                 ),
                 skeletonRows: 5,
@@ -221,7 +249,9 @@ export function SkillsSection() {
                                 onClick={() => void toggle(s)}
                                 className={`relative w-10 h-6 rounded-full transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus focus-visible:ring-offset-2 focus-visible:ring-offset-agent-surface-canvas ${s.enabled ? "bg-agent-accent-1" : "bg-agent-surface-raised"}`}
                               >
-                                <span className={`absolute top-0.5 size-5 rounded-full bg-agent-surface-card shadow transition-all ${s.enabled ? "left-[18px]" : "left-0.5"}`} />
+                                <span
+                                  className={`absolute top-0.5 size-5 rounded-full bg-agent-surface-card shadow transition-all ${s.enabled ? "left-[18px]" : "left-0.5"}`}
+                                />
                               </button>
                             )}
                           </div>
@@ -236,10 +266,30 @@ export function SkillsSection() {
 
           <SettingsCard title="Install">
             <div className="py-3">
-              <Field label="Install a skill by name" hint="The name of a skill pack, e.g. a team-shared skill.">
+              <Field
+                label="Install a skill by name"
+                hint="The name of a skill pack, e.g. a team-shared skill."
+              >
                 <div className="flex gap-2">
-                  <input value={installName} onChange={(e) => setInstallName(e.target.value)} placeholder="skill-name…" className={inputCls} aria-label="Skill name to install" />
-                  <Btn onClick={() => void installSkill(installName.trim()).then((m) => { flash(m); setInstallName(""); void load(); }).catch((e) => setError(errMsg(e)))} disabled={!installName.trim()}>
+                  <input
+                    value={installName}
+                    onChange={(e) => setInstallName(e.target.value)}
+                    placeholder="skill-name…"
+                    className={inputCls}
+                    aria-label="Skill name to install"
+                  />
+                  <Btn
+                    onClick={() =>
+                      void installSkill(installName.trim())
+                        .then((m) => {
+                          flash(m);
+                          setInstallName("");
+                          void load();
+                        })
+                        .catch((e) => setError(errMsg(e)))
+                    }
+                    disabled={!installName.trim()}
+                  >
                     <Download className="size-3.5" /> Install
                   </Btn>
                 </div>
@@ -253,21 +303,48 @@ export function SkillsSection() {
           <SettingsCard title="Proposals">
             <div className="py-3 space-y-2">
               <p className="text-xs font-semibold">
-                Review requested ({readAnswered ? proposals.length : "not read"}) — the agent proposes new skills, you approve them.
+                Review requested ({readAnswered ? proposals.length : "not read"}) — the agent
+                proposes new skills, you approve them.
               </p>
               {readBoundary({
                 hasData: proposals.length > 0,
                 empty: proposals.length === 0,
-                emptyState: <EmptyState title="No proposals waiting" hint="The agent has not proposed any new skills." />,
+                emptyState: (
+                  <EmptyState
+                    title="No proposals waiting"
+                    hint="The agent has not proposed any new skills."
+                  />
+                ),
                 skeletonRows: 2,
                 children: (
                   <div className="divide-y divide-agent-line-subtle">
                     {proposals.map((p) => (
-                      <SettingsRow key={p.id} label={p.name} {...(p.description ? { description: p.description } : {})}>
+                      <SettingsRow
+                        key={p.id}
+                        label={p.name}
+                        {...(p.description ? { description: p.description } : {})}
+                      >
                         <div className="flex items-center gap-2 flex-wrap justify-end">
                           <Badge tone="amber">{p.status}</Badge>
-                          <Btn onClick={() => void approveProposal(p.id).then(load).catch((e) => setError(errMsg(e)))}>Approve</Btn>
-                          <Btn variant="ghost" onClick={() => void rejectProposal(p.id).then(load).catch((e) => setError(errMsg(e)))}>Reject</Btn>
+                          <Btn
+                            onClick={() =>
+                              void approveProposal(p.id)
+                                .then(load)
+                                .catch((e) => setError(errMsg(e)))
+                            }
+                          >
+                            Approve
+                          </Btn>
+                          <Btn
+                            variant="ghost"
+                            onClick={() =>
+                              void rejectProposal(p.id)
+                                .then(load)
+                                .catch((e) => setError(errMsg(e)))
+                            }
+                          >
+                            Reject
+                          </Btn>
                         </div>
                       </SettingsRow>
                     ))}

@@ -1,6 +1,6 @@
-import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import test from "node:test";
 import ts from "@typescript/typescript6";
 
 const source = readFileSync(new URL("../../src/lib/qr-scan-loop.ts", import.meta.url), "utf8");

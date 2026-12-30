@@ -8,21 +8,20 @@
  * three different facts and are shown as three different facts.
  */
 
+import { LifeBuoy, Play, Scale } from "lucide-react";
 import { useState } from "react";
-import { Play, Scale, LifeBuoy } from "lucide-react";
-
+import { Btn } from "@/components/ui";
+import { errMsg } from "@/lib/http";
 import {
   abandonRestartRecovery,
   evaluateSwarmConsensus,
   fetchRestartRecovery,
-  resumeRestartRecovery,
-  stepSwarm,
-  type SwarmStepResult,
-  type SwarmConsensusResult,
   type RestartRecoveryScan,
+  resumeRestartRecovery,
+  type SwarmConsensusResult,
+  type SwarmStepResult,
+  stepSwarm,
 } from "@/lib/swarm-ops";
-import { Btn } from "@/components/ui";
-import { errMsg } from "@/lib/http";
 
 export function SwarmOpsStrip({ swarmId }: { swarmId: string }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -107,7 +106,9 @@ export function SwarmOpsStrip({ swarmId }: { swarmId: string }) {
     setError(null);
     try {
       const result = await resumeRestartRecovery(swarmId);
-      flash(`Resumed after restart: ${result.requeued_claims} expired claim(s) requeued lease-free`);
+      flash(
+        `Resumed after restart: ${result.requeued_claims} expired claim(s) requeued lease-free`,
+      );
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -143,7 +144,11 @@ export function SwarmOpsStrip({ swarmId }: { swarmId: string }) {
         >
           <Scale className="mr-1 inline size-3" aria-hidden="true" /> Step
         </Btn>
-        <Btn onClick={() => setShowConsensus((v) => !v)} disabled={busy !== null} className="text-[11px]">
+        <Btn
+          onClick={() => setShowConsensus((v) => !v)}
+          disabled={busy !== null}
+          className="text-[11px]"
+        >
           <Scale className="mr-1 inline size-3" aria-hidden="true" /> Consensus
         </Btn>
         <Btn
@@ -213,8 +218,9 @@ export function SwarmOpsStrip({ swarmId }: { swarmId: string }) {
             </Btn>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            One vote per submission; a voter who repeats themselves is neutralized, not counted twice. Approval needs the
-            policy quorum and weighted threshold (defaults 2 voters, 0.5, 0.75).
+            One vote per submission; a voter who repeats themselves is neutralized, not counted
+            twice. Approval needs the policy quorum and weighted threshold (defaults 2 voters, 0.5,
+            0.75).
           </p>
         </div>
       ) : null}

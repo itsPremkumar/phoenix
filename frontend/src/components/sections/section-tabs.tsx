@@ -63,7 +63,12 @@ export function SectionTabPanels<T extends string>(props: {
   items: ReadonlyArray<{ id: T; children: React.ReactNode }>;
 }) {
   return props.items.map((item) => (
-    <SectionTabPanel key={item.id} id={item.id} active={props.activeId === item.id} baseId={props.baseId}>
+    <SectionTabPanel
+      key={item.id}
+      id={item.id}
+      active={props.activeId === item.id}
+      baseId={props.baseId}
+    >
       {item.children}
     </SectionTabPanel>
   ));

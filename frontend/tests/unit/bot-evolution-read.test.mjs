@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createInlineTestModuleTools } from "../support/test-modules.mjs";
-import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { instantiateCommonJsFile, stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 /**
  * The evolution ledger settles two independent reads (soul proposals and soul

@@ -2,7 +2,13 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { TAB_DISABLED, TAB_FOCUS, TabTriggerList, type TabItem, useRovingTabList } from "../primitives/Tabs";
+import {
+  TAB_DISABLED,
+  TAB_FOCUS,
+  type TabItem,
+  TabTriggerList,
+  useRovingTabList,
+} from "../primitives/Tabs";
 
 /**
  * One entry in a `PageTabs` strip: the shared tab item. A count is a real
@@ -62,8 +68,7 @@ const TAB_SELECTED: Record<PageTabsVariant, string> = {
 const TAB_IDLE: Record<PageTabsVariant, string> = {
   underline:
     "border-transparent text-agent-ink-secondary hover:border-agent-line-default hover:text-agent-ink-primary",
-  segmented:
-    "text-agent-ink-secondary hover:bg-agent-surface-overlay hover:text-agent-ink-primary",
+  segmented: "text-agent-ink-secondary hover:bg-agent-surface-overlay hover:text-agent-ink-primary",
 };
 
 /**

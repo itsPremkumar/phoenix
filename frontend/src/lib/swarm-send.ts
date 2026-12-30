@@ -75,8 +75,7 @@ export function buildSwarmSendRequest(input: SwarmSendInput): SwarmSendRequest {
         mode: input.swarmMode,
         max_concurrency: input.swarmConcurrency,
       },
-      runAsyncPath: (swarmId: string) =>
-        `/swarms/${encodeURIComponent(swarmId)}/run-async`,
+      runAsyncPath: (swarmId: string) => `/swarms/${encodeURIComponent(swarmId)}/run-async`,
     };
   }
   return {

@@ -26,9 +26,8 @@ import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs"
 /* ── The transport stub ──────────────────────────────────────────────────── */
 
 const STUB_URL = controllableHttpStubUrl();
-const { toReliability, fetchReliability, verdictTone, matrixHeadline, formatSuccessRate } = await import(
-  moduleUrl("reliability", { stubs: { "./http": STUB_URL } })
-);
+const { toReliability, fetchReliability, verdictTone, matrixHeadline, formatSuccessRate } =
+  await import(moduleUrl("reliability", { stubs: { "./http": STUB_URL } }));
 const { setHttpHandler } = await import(STUB_URL);
 const { calls, serve } = createHttpAnswerHarness(setHttpHandler);
 
@@ -154,7 +153,9 @@ test("garbage counts are dropped rather than coerced to zero", () => {
 test("an unknown verdict word survives the client verbatim", () => {
   const matrix = toReliability({
     ...HEALTHY,
-    workloads: [{ workload: "Z", verdict: "DEGRADED_BUT_RUNNING", checked_at: "2026-10-04T07:00:00Z" }],
+    workloads: [
+      { workload: "Z", verdict: "DEGRADED_BUT_RUNNING", checked_at: "2026-10-04T07:00:00Z" },
+    ],
   });
   assert.equal(matrix.workloads[0].verdict, "DEGRADED_BUT_RUNNING");
 });
@@ -217,14 +218,28 @@ test("an unreadable ledger headlines as not reported, never as a pass", () => {
 });
 
 test("a readable but empty ledger says no workloads yet, not 0/0 passed", () => {
-  const headline = matrixHeadline(toReliability({ reported: true, reason: "reported", total: 0, passed: 0, broken: 0, counts: {}, returned: 0, truncated: false, workloads: [] }));
+  const headline = matrixHeadline(
+    toReliability({
+      reported: true,
+      reason: "reported",
+      total: 0,
+      passed: 0,
+      broken: 0,
+      counts: {},
+      returned: 0,
+      truncated: false,
+      workloads: [],
+    }),
+  );
   assert.equal(headline.value, "no workloads yet");
   assert.equal(headline.tone, "gray");
   assert.doesNotMatch(headline.value, /passed/);
 });
 
 test("an all-passing matrix is green and says so plainly", () => {
-  const headline = matrixHeadline(toReliability({ ...HEALTHY, total: 2, passed: 2, broken: 0, counts: { PASS: 2 } }));
+  const headline = matrixHeadline(
+    toReliability({ ...HEALTHY, total: 2, passed: 2, broken: 0, counts: { PASS: 2 } }),
+  );
   assert.equal(headline.value, "2/2 passed");
   assert.equal(headline.tone, "green");
 });
@@ -237,14 +252,19 @@ test("a partially passing matrix is amber and names the break count", () => {
 });
 
 test("a matrix where nothing passed is red, not amber", () => {
-  const headline = matrixHeadline(toReliability({ ...HEALTHY, total: 2, passed: 0, broken: 2, counts: { FAIL: 2 } }));
+  const headline = matrixHeadline(
+    toReliability({ ...HEALTHY, total: 2, passed: 0, broken: 2, counts: { FAIL: 2 } }),
+  );
   assert.equal(headline.tone, "red");
 });
 
 test("the headline attributes the verdict to the evidence check, not the status code", () => {
   // A run can end status=success and still have performed no work; the
   // headline must not let the status code stand in for the check.
-  assert.match(matrixHeadline(toReliability(HEALTHY)).detail, /evidence check's, not the run's status code/);
+  assert.match(
+    matrixHeadline(toReliability(HEALTHY)).detail,
+    /evidence check's, not the run's status code/,
+  );
 });
 
 /* ── The route's own run counts ─────────────────────────────────────────── */
@@ -273,7 +293,13 @@ test("the five run-count fields are read as real numbers", () => {
 test("a zero-run success rate of 1.0 is NOT a perfect score", () => {
   // The old route answered success_rate 1.0 for an empty ledger. A rate over
   // nothing is not measurable, and "100%" is the one reading it must not get.
-  const matrix = toReliability({ runs: 0, completed: 0, failed: 0, cancelled: 0, success_rate: 1.0 });
+  const matrix = toReliability({
+    runs: 0,
+    completed: 0,
+    failed: 0,
+    cancelled: 0,
+    success_rate: 1.0,
+  });
   assert.equal(matrix.successRate, null);
   assert.match(matrix.successRateReason, /not measurable/);
   const headline = matrixHeadline(matrix);
@@ -301,7 +327,14 @@ test("a body with no counts at all is not reported", () => {
 });
 
 test("the richer matrix payload keeps its own counts when both shapes arrive", () => {
-  const matrix = toReliability({ ...HEALTHY, runs: 3, completed: 2, failed: 1, cancelled: 0, success_rate: 2 / 3 });
+  const matrix = toReliability({
+    ...HEALTHY,
+    runs: 3,
+    completed: 2,
+    failed: 1,
+    cancelled: 0,
+    success_rate: 2 / 3,
+  });
   assert.equal(matrix.total, 3, "the explicit matrix total is the measured row count");
   assert.equal(matrix.passed, 2);
   assert.equal(matrix.broken, 1);

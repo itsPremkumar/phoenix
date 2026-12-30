@@ -7,30 +7,17 @@
 // catalog cannot drift from the stylesheet it documents. Keeping it in the app
 // (rather than adding Storybook) means the demos are the same components the
 // product ships, under the same Tailwind build.
-import * as React from "react";
-import { Plus } from "lucide-react";
 
-import {
-  Badge,
-  Button,
-  SearchField,
-  StatusBadge,
-  StatusDot,
-  Tabs,
-  Toolbar,
-} from "@/components/primitives";
-import type { TabItem } from "@/components/primitives";
-import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
-import { Dialog } from "@/components/primitives/overlays/Dialog";
-import { Sheet } from "@/components/primitives/overlays/Sheet";
+import { Plus } from "lucide-react";
+import * as React from "react";
 import {
   AgentAvatar,
   AgentCard,
+  StatusDot as AgentStatusDot,
   AttentionBadge,
   MachineGroup,
-  StatusDot as AgentStatusDot,
 } from "@/components/agents/shared";
-import type { AgentRosterItem, AgentStatus } from "@/types/agents";
+import type { AttentionItem, DataColumn, PageTabItem } from "@/components/patterns";
 import {
   AttentionList,
   DataTablePage,
@@ -41,7 +28,20 @@ import {
   SettingsRow,
   StateBoundary,
 } from "@/components/patterns";
-import type { AttentionItem, DataColumn, PageTabItem } from "@/components/patterns";
+import type { TabItem } from "@/components/primitives";
+import {
+  Badge,
+  Button,
+  SearchField,
+  StatusBadge,
+  StatusDot,
+  Tabs,
+  Toolbar,
+} from "@/components/primitives";
+import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { Dialog } from "@/components/primitives/overlays/Dialog";
+import { Sheet } from "@/components/primitives/overlays/Sheet";
+import type { AgentRosterItem, AgentStatus } from "@/types/agents";
 
 /* ══ Page structure ═══════════════════════════════════════════════════════════ */
 
@@ -232,7 +232,13 @@ function TokenSwatch({ token }: { token: TokenEntry }): React.ReactElement {
   );
 }
 
-function TokenGroup({ title, tokens }: { title: string; tokens: TokenEntry[] }): React.ReactElement {
+function TokenGroup({
+  title,
+  tokens,
+}: {
+  title: string;
+  tokens: TokenEntry[];
+}): React.ReactElement {
   return (
     <div className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold text-agent-ink-primary">{title}</h3>
@@ -257,7 +263,10 @@ function TokensSection(): React.ReactElement {
         <TokenGroup key={group.title} title={group.title} tokens={group.tokens} />
       ))}
 
-      <Demo title="Type scale" note="The six sizes the interface uses, each labelled with its utility.">
+      <Demo
+        title="Type scale"
+        note="The six sizes the interface uses, each labelled with its utility."
+      >
         <div className="flex flex-col gap-2">
           {TYPE_SCALE.map((item) => (
             <div key={item.className} className="flex flex-wrap items-baseline gap-3">
@@ -340,7 +349,10 @@ function PrimitivesSection(): React.ReactElement {
         </div>
       </Demo>
 
-      <Demo title="Badge" note="Every tone. The tone colours the border; the label stays readable ink.">
+      <Demo
+        title="Badge"
+        note="Every tone. The tone colours the border; the label stays readable ink."
+      >
         <div className="flex flex-wrap items-center gap-2">
           {BADGE_TONES.map((tone) => (
             <Badge key={tone} tone={tone}>
@@ -350,7 +362,10 @@ function PrimitivesSection(): React.ReactElement {
         </div>
       </Demo>
 
-      <Demo title="StatusDot" note="Every status. The name is exposed to assistive technology, never colour alone.">
+      <Demo
+        title="StatusDot"
+        note="Every status. The name is exposed to assistive technology, never colour alone."
+      >
         <div className="flex flex-wrap items-center gap-3">
           {STATUSES.map((status) => (
             <span
@@ -517,8 +532,7 @@ const ATTENTION_ITEMS: AttentionItem[] = [
 function PatternsSection(): React.ReactElement {
   const [pageTab, setPageTab] = React.useState("agents");
   const [selectedProject, setSelectedProject] = React.useState<string | null>(null);
-  const selected =
-    SAMPLE_PROJECTS.find((project) => project.id === selectedProject) ?? null;
+  const selected = SAMPLE_PROJECTS.find((project) => project.id === selectedProject) ?? null;
 
   return (
     <Section
@@ -554,7 +568,10 @@ function PatternsSection(): React.ReactElement {
         </div>
       </Demo>
 
-      <Demo title="MasterDetail" note="A list, a detail pane, and the empty state before a selection.">
+      <Demo
+        title="MasterDetail"
+        note="A list, a detail pane, and the empty state before a selection."
+      >
         <div className="w-full min-h-64 rounded-xl border border-agent-line-subtle bg-agent-surface-canvas p-3">
           <MasterDetail
             listLabel="Sample projects"
@@ -580,9 +597,7 @@ function PatternsSection(): React.ReactElement {
             detail={
               selected ? (
                 <div className="rounded-xl border border-agent-line-subtle bg-agent-surface-panel p-4">
-                  <h4 className="text-sm font-semibold text-agent-ink-primary">
-                    {selected.name}
-                  </h4>
+                  <h4 className="text-sm font-semibold text-agent-ink-primary">{selected.name}</h4>
                   <p className="mt-1 text-xs text-agent-ink-secondary">{selected.summary}</p>
                 </div>
               ) : null
@@ -690,14 +705,7 @@ function PatternsSection(): React.ReactElement {
 
 /* ══ Agent primitives ═════════════════════════════════════════════════════════ */
 
-const AGENT_STATUSES: AgentStatus[] = [
-  "online",
-  "busy",
-  "attention",
-  "error",
-  "offline",
-  "paused",
-];
+const AGENT_STATUSES: AgentStatus[] = ["online", "busy", "attention", "error", "offline", "paused"];
 
 const REPORTED_AGENT: AgentRosterItem = {
   name: "atlas",
@@ -849,10 +857,7 @@ export function DesignSystemView(): React.ReactElement {
         />
 
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-8">
-          <nav
-            aria-label="Catalog sections"
-            className="lg:sticky lg:top-6 lg:w-56 lg:shrink-0"
-          >
+          <nav aria-label="Catalog sections" className="lg:sticky lg:top-6 lg:w-56 lg:shrink-0">
             <div className="rounded-2xl border border-agent-line-subtle bg-agent-surface-panel p-3">
               <p className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-agent-ink-tertiary">
                 On this page

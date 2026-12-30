@@ -256,7 +256,11 @@ export function formatSuccessRate(rate: number | null): string {
  * quoted only when it is measurable: an empty ledger's `1.0` is dropped by
  * `toReliability` rather than shown as a perfect score.
  */
-export function matrixHeadline(matrix: ReliabilityMatrix): { value: string; tone: VerdictTone["tone"]; detail: string } {
+export function matrixHeadline(matrix: ReliabilityMatrix): {
+  value: string;
+  tone: VerdictTone["tone"];
+  detail: string;
+} {
   if (!matrix.reported) {
     return { value: "not reported", tone: "gray", detail: matrix.reasonText };
   }
@@ -267,7 +271,8 @@ export function matrixHeadline(matrix: ReliabilityMatrix): { value: string; tone
     return {
       value: "no workloads yet",
       tone: "gray",
-      detail: "The ledger is readable but holds no workload yet. Nothing has been validated, so nothing can be reported as passing.",
+      detail:
+        "The ledger is readable but holds no workload yet. Nothing has been validated, so nothing can be reported as passing.",
     };
   }
   const rate =

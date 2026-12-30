@@ -10,32 +10,27 @@
 // the section's original code moved verbatim, so behavior is unchanged.
 
 import { useEffect, useRef, useState } from "react";
-import {
-  listRoomTemplates,
-  createSubgroup,
-  mergeGroups,
-  type RoomTemplateInfo,
-} from "@/lib/comm";
+import { hasOpenOverlay } from "@/lib/a11y";
+import { createSubgroup, listRoomTemplates, mergeGroups, type RoomTemplateInfo } from "@/lib/comm";
 import { errMsg } from "@/lib/http";
-import { targetIsOpen, type SearchTarget } from "./search";
+import type { ContextTabId } from "./context-rail";
 import type { InboxScope } from "./inbox";
 import {
   fieldOwnsEscape,
   isEditableFocus,
   resolveShortcut,
-  stepConversation,
   type ShortcutAction,
   type ShortcutContext,
+  stepConversation,
 } from "./keymap";
-import { layoutFlags, messagesLayout, type MessagesLayout } from "./layout";
-import type { ContextTabId } from "./context-rail";
-import { hasOpenOverlay } from "@/lib/a11y";
+import { layoutFlags, type MessagesLayout, messagesLayout } from "./layout";
+import { type SearchTarget, targetIsOpen } from "./search";
 import type { Filter, GroupsTab, Selection } from "./types";
-import { useRoomSse } from "./use-room-sse";
 import { useRoomActivity } from "./use-room-activity";
+import { useRoomList } from "./use-room-list";
 import { useRoomPolls } from "./use-room-polls";
 import { useRoomPresence } from "./use-room-presence";
-import { useRoomList } from "./use-room-list";
+import { useRoomSse } from "./use-room-sse";
 
 /**
  * The public props the shell declares.
@@ -51,12 +46,10 @@ export interface MessagesWorkspaceInput {
   onOpenProjectDetails?: ((projectId: string) => void) | undefined;
 }
 
-
 export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   const [filter, setFilter] = useState<Filter>("all");
   const [scope, setScope] = useState<InboxScope>("all");
   const [search, setSearch] = useState("");
-
 
   const [error, setError] = useState<string | null>(null);
   const [sel, setSel] = useState<Selection | null>(null);
@@ -72,7 +65,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    * error box sat at the very bottom of the page, below the composer. This is
    * the same three-state model `TeamOpsSection.openMessages` already uses.
    */
-
 
   /** Transcript search inside the open room. */
   const [roomSearch, setRoomSearch] = useState("");
@@ -93,7 +85,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   /** The template the new-group dialog will provision from. */
   const [createTemplate, setCreateTemplate] = useState("none");
   const [templates, setTemplates] = useState<RoomTemplateInfo[]>([]);
-
 
   /**
    * Whether the context rail is open, remembered per room for this mount.
@@ -154,18 +145,9 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
   /** The `?` keyboard map. */
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   /** The room a rail toggle addresses; every conversation gets its own entry. */
-  const railRoomKey = sel
-    ? sel.kind === "group"
-      ? `group:${sel.name}`
-      : `dm:${sel.peer}`
-    : null;
-  const showDetails = railRoomKey
-    ? (railOpenByRoom[railRoomKey] ?? railWide)
-    : false;
-  const setShowDetails = (
-    next: boolean | ((open: boolean) => boolean),
-    tab?: ContextTabId,
-  ) => {
+  const railRoomKey = sel ? (sel.kind === "group" ? `group:${sel.name}` : `dm:${sel.peer}`) : null;
+  const showDetails = railRoomKey ? (railOpenByRoom[railRoomKey] ?? railWide) : false;
+  const setShowDetails = (next: boolean | ((open: boolean) => boolean), tab?: ContextTabId) => {
     if (!railRoomKey) return;
     // A named tab is the point of the request: it applies whether the rail was
     // closed or already open, so opening Details from the Members tab switches
@@ -202,13 +184,10 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    */
   const [groupsTab, setGroupsTab] = useState<GroupsTab>("all");
 
-
   /** The composer's message field, focused by the `/` chord. */
   const composerRef = useRef<HTMLInputElement>(null);
 
-
   const activity = useRoomActivity({ sel, live });
-
 
   const list = useRoomList({
     props,
@@ -260,13 +239,11 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       .catch(() => setTemplates([]));
   }, []);
 
-
   // Read receipts: while the room is open and its transcript is loaded, the
   // newest message is marked read by the operator - but only when the operator
   // can actually see it (the tab is visible and the transcript is at the
   // bottom). An SSE arrival in a hidden tab or while reading history still
   // lands in the transcript; it just does not claim to have been seen.
-
 
   /**
    * Presence for EVERY group row, not just the open one.
@@ -322,13 +299,11 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
         );
       }
       await load(true);
-      if (sel?.kind === "group" && sel.name === roomName)
-        await openRoom(roomName);
+      if (sel?.kind === "group" && sel.name === roomName) await openRoom(roomName);
     } catch (e) {
       setError(errMsg(e));
     }
   };
-
 
   /**
    * Keep the transcript at the newest message — but only when that is what the
@@ -350,7 +325,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
    *   read while scrolled up leaves the position alone; the row is there when
    *   they come back down.
    */
-
 
   /**
    * Ask the open conversation to reveal one message.
@@ -375,7 +349,6 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
     setJumpSelection(sel);
     if (jumpTarget && !targetIsOpen(jumpTarget.target, sel)) setJumpTarget(null);
   }
-
 
   /** Open the conversation `delta` steps from the open one, in list order. */
   const stepOpenConversation = (delta: 1 | -1) => {
@@ -455,16 +428,11 @@ export function useMessagesWorkspace(props: MessagesWorkspaceInput) {
       // it must not mount a second overlay.
       if (hasOpenOverlay()) return;
       const focus = document.activeElement;
-      const inEditable = isEditableFocus(
-        focus instanceof HTMLElement ? focus : null,
-      );
+      const inEditable = isEditableFocus(focus instanceof HTMLElement ? focus : null);
       // Escape belongs to the focused field unless that field is the composer:
       // the room search and the inline editor dismiss themselves and must not
       // also clear the draft through this map.
-      if (
-        event.key === "Escape" &&
-        fieldOwnsEscape(inEditable, focus === composerRef.current)
-      ) {
+      if (event.key === "Escape" && fieldOwnsEscape(inEditable, focus === composerRef.current)) {
         return;
       }
       const action = resolveShortcut(event, {

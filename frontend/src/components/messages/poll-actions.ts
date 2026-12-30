@@ -13,12 +13,7 @@
  */
 
 export interface PollActionTransport<P> {
-  vote: (
-    room: string,
-    pollId: string,
-    choice: number,
-    voter: string,
-  ) => Promise<P | null>;
+  vote: (room: string, pollId: string, choice: number, voter: string) => Promise<P | null>;
   close: (room: string, pollId: string, actor: string) => Promise<P | null>;
 }
 
@@ -34,18 +29,12 @@ export interface PollActions<P> {
     choice: number,
     voter: string,
   ) => Promise<PollActionResult<P>>;
-  close: (
-    room: string,
-    pollId: string,
-    actor: string,
-  ) => Promise<PollActionResult<P>>;
+  close: (room: string, pollId: string, actor: string) => Promise<PollActionResult<P>>;
   /** Whether one poll already has a call in flight. */
   isBusy: (pollId: string) => boolean;
 }
 
-export function createPollActions<P>(
-  transport: PollActionTransport<P>,
-): PollActions<P> {
+export function createPollActions<P>(transport: PollActionTransport<P>): PollActions<P> {
   const inFlight = new Set<string>();
 
   const run = async (
@@ -64,8 +53,7 @@ export function createPollActions<P>(
   return {
     vote: (room, pollId, choice, voter) =>
       run(pollId, () => transport.vote(room, pollId, choice, voter)),
-    close: (room, pollId, actor) =>
-      run(pollId, () => transport.close(room, pollId, actor)),
+    close: (room, pollId, actor) => run(pollId, () => transport.close(room, pollId, actor)),
     isBusy: (pollId) => inFlight.has(pollId),
   };
 }

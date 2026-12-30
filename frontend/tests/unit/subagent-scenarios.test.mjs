@@ -10,7 +10,20 @@ test("the catalogue reads the shadow policy instead of assuming it", async () =>
   setHandler((path, method) => {
     assert.equal(path, "/subagents/scenarios");
     assert.equal(method, "GET");
-    return { shadow_default: true, scenarios: [{ id: "direct", title: "Direct", summary: "s", dispatch: "none", requirements: [], estimated_children: 0, engine: "" }] };
+    return {
+      shadow_default: true,
+      scenarios: [
+        {
+          id: "direct",
+          title: "Direct",
+          summary: "s",
+          dispatch: "none",
+          requirements: [],
+          estimated_children: 0,
+          engine: "",
+        },
+      ],
+    };
   });
   const catalogue = await mod.getScenarioCatalogue();
   assert.equal(catalogue.shadowDefault, true);
@@ -20,12 +33,19 @@ test("the catalogue reads the shadow policy instead of assuming it", async () =>
 test("a catalogue with no shadow_default reads false, not true", async () => {
   setHandler(() => ({ scenarios: [] }));
   const catalogue = await mod.getScenarioCatalogue();
-  assert.equal(catalogue.shadowDefault, false, "an unreported policy must not read as the permissive one");
+  assert.equal(
+    catalogue.shadowDefault,
+    false,
+    "an unreported policy must not read as the permissive one",
+  );
   assert.deepEqual(catalogue.scenarios, []);
 });
 
 test("a malformed scenario row is dropped rather than half-rendered", async () => {
-  setHandler(() => ({ shadow_default: true, scenarios: [{ title: "no id" }, null, { id: "direct", dispatch: "none" }] }));
+  setHandler(() => ({
+    shadow_default: true,
+    scenarios: [{ title: "no id" }, null, { id: "direct", dispatch: "none" }],
+  }));
   const catalogue = await mod.getScenarioCatalogue();
   assert.equal(catalogue.scenarios.length, 1);
   assert.equal(catalogue.scenarios[0].id, "direct");
@@ -36,7 +56,11 @@ test("the plan route sends only the count it reads", async () => {
   setHandler((path, method, payload) => {
     assert.equal(path, "/subagents/plan");
     assert.equal(method, "POST");
-    assert.deepEqual(payload, {}, "prompt, capabilities and budget are ignored by the route, so they are not sent");
+    assert.deepEqual(
+      payload,
+      {},
+      "prompt, capabilities and budget are ignored by the route, so they are not sent",
+    );
     return { planned: 3, spawned: false, roles: ["researcher", "coder", "reviewer"] };
   });
   await mod.previewExecutionPlan({
@@ -150,7 +174,12 @@ test("a SKIPPED scenario is worth showing even with no degradations", () => {
   // informative case: "you asked for a tournament, Arena could not be read,
   // this will run directly instead".
   const plan = _plan({
-    considered: [{ scenario: "tournament", why: "Arena could not be read, so it is unknown rather than absent" }],
+    considered: [
+      {
+        scenario: "tournament",
+        why: "Arena could not be read, so it is unknown rather than absent",
+      },
+    ],
   });
   assert.equal(plan.degradations.length, 0, "precondition: the old gate would have hidden this");
   assert.equal(mod.planIsNoteworthy(plan), true);

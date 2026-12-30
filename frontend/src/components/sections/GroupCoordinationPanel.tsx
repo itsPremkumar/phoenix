@@ -1,16 +1,21 @@
 "use client";
 
-import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { AlertTriangle, Hand, RefreshCw, Send, ShieldAlert, Users } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useInitialLoad } from "@/components/hooks/use-initial-load";
+import { Badge, Btn, EmptyState, ErrorBox, inputCls, Notice, StatCard } from "@/components/ui";
+import { subscribeClock } from "@/lib/clock";
 import {
-  activityBadge,
+  type AgentActivity,
   ASSIGNMENT_INTENTS,
   ASSIGNMENT_KINDS,
+  type AssignmentDraft,
+  ATTENTION_STATES,
+  activityBadge,
   assignmentProblems,
   assignmentReceipt,
   assignmentWarnings,
-  ATTENTION_STATES,
   byUrgency,
   claimExpiryView,
   claimsBySubject,
@@ -22,24 +27,19 @@ import {
   fetchGroupTree,
   fetchRoomCoordination,
   healthBadge,
-  lastReadView,
   LIVE_POLL_MS,
+  lastReadView,
+  type RoomCoordination,
   reclaimAffordance,
   reclaimClaim,
   reconcileRoom,
   releaseClaim,
   roomHeadline,
-  TTL_MAX_SECONDS,
-  type AssignmentDraft,
-  type AgentActivity,
-  type RoomCoordination,
   type SoftConflict,
+  TTL_MAX_SECONDS,
   type WorkClaim,
 } from "@/lib/group-coordination";
-import { Badge, Btn, EmptyState, ErrorBox, inputCls, Notice, StatCard } from "@/components/ui";
-import { subscribeClock } from "@/lib/clock";
 import { errMsg } from "@/lib/http";
-import { AlertTriangle, Hand, RefreshCw, Send, ShieldAlert, Users } from "lucide-react";
 
 function RetryRoomsButton(props: { busy: boolean; onRetry: () => void }) {
   return (
@@ -49,10 +49,7 @@ function RetryRoomsButton(props: { busy: boolean; onRetry: () => void }) {
       disabled={props.busy}
       title="Read the room list again"
     >
-      <RefreshCw
-        className={`size-3 ${props.busy ? "animate-spin" : ""}`}
-        aria-hidden="true"
-      />
+      <RefreshCw className={`size-3 ${props.busy ? "animate-spin" : ""}`} aria-hidden="true" />
       Retry rooms
     </Btn>
   );
@@ -108,7 +105,10 @@ function RetryRoomsButton(props: { busy: boolean; onRetry: () => void }) {
  */
 const ROOM_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 32_000, 64_000];
 
-export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (room: string) => void }) {
+export function GroupCoordinationPanel(props: {
+  room: string;
+  onRoomChange?: (room: string) => void;
+}) {
   const [rooms, setRooms] = useState<string[]>([]);
   // Why the room list could not be read, or null when it could. This is a
   // different fact from `rooms.length === 0`, which means the server *said*
@@ -348,14 +348,21 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
   }, [hasSnapshot]);
 
   const freshness = useMemo(() => lastReadView(lastReadAt, now), [lastReadAt, now]);
-  const roster = useMemo(() => (snapshot ? snapshot.agents.map((a) => a.bot_name) : []), [snapshot]);
+  const roster = useMemo(
+    () => (snapshot ? snapshot.agents.map((a) => a.bot_name) : []),
+    [snapshot],
+  );
   const problems = useMemo(() => assignmentProblems(draft), [draft]);
   const warnings = useMemo(() => assignmentWarnings(draft, roster), [draft, roster]);
 
   const headline = useMemo(() => (snapshot ? roomHeadline(snapshot) : null), [snapshot]);
-  const conflicts = useMemo(() => (snapshot ? conflictIndex(snapshot) : new Map<string, SoftConflict>()), [snapshot]);
+  const conflicts = useMemo(
+    () => (snapshot ? conflictIndex(snapshot) : new Map<string, SoftConflict>()),
+    [snapshot],
+  );
   const needsAttention = useMemo(
-    () => (snapshot ? snapshot.agents.filter((a) => ATTENTION_STATES.includes(a.activity)).length : 0),
+    () =>
+      snapshot ? snapshot.agents.filter((a) => ATTENTION_STATES.includes(a.activity)).length : 0,
     [snapshot],
   );
 
@@ -374,9 +381,14 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
       if (!crashed) {
         setReceipt("No agent in this room reads as crashed, so nothing was moved.");
       } else if (!moved) {
-        setReceipt(`${crashed} crashed, but ${crashed === 1 ? "it was" : "they were"} holding no live claim.`);
+        setReceipt(
+          `${crashed} crashed, but ${crashed === 1 ? "it was" : "they were"} holding no live claim.`,
+        );
       } else {
-        const announce = moved === result.announced ? "" : ` ${result.announced} of ${moved} announced in the room.`;
+        const announce =
+          moved === result.announced
+            ? ""
+            : ` ${result.announced} of ${moved} announced in the room.`;
         setReceipt(
           `${moved} claim${moved === 1 ? "" : "s"} from ${crashed} crashed ${crashed === 1 ? "agent" : "agents"} ${moved === 1 ? "is" : "are"} now available.${announce}`,
         );
@@ -483,8 +495,8 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
         <div>
           <h3 className="text-sm font-semibold tracking-tight">Live coordination</h3>
           <p className="text-xs text-muted-foreground mt-0.5 max-w-2xl">
-            What this room is doing right now, read from the run store and the activity ledger. Activity and health
-            are separate questions: an agent can be blocked and still answering.
+            What this room is doing right now, read from the run store and the activity ledger.
+            Activity and health are separate questions: an agent can be blocked and still answering.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -552,7 +564,12 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
             Auto-refresh
           </label>
 
-          <Btn variant="ghost" onClick={() => void load()} disabled={loading} title="Re-read the room">
+          <Btn
+            variant="ghost"
+            onClick={() => void load()}
+            disabled={loading}
+            title="Re-read the room"
+          >
             <RefreshCw className={`size-3 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
             Refresh
           </Btn>
@@ -604,7 +621,9 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
             <Notice
               tone="warn"
               message={`Auto-refresh could not re-read this room — ${pollError}. The board still shows ${
-                lastReadAt == null ? "no confirmed read" : `the read from ${freshness.label.replace(/^read /, "")}`
+                lastReadAt == null
+                  ? "no confirmed read"
+                  : `the read from ${freshness.label.replace(/^read /, "")}`
               }.`}
             />
           )}
@@ -612,7 +631,10 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
           {loading && !snapshot ? (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {Array.from({ length: 4 }, (_, i) => `skeleton-${i}`).map((slot) => (
-                <div key={slot} className="h-16 rounded-xl border border-border/60 bg-card/60 animate-pulse" />
+                <div
+                  key={slot}
+                  className="h-16 rounded-xl border border-border/60 bg-card/60 animate-pulse"
+                />
               ))}
             </div>
           ) : null}
@@ -624,7 +646,9 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
                 <StatCard
                   label="Live claims"
                   value={String(snapshot.live_claim_count)}
-                  sub={snapshot.live_claim_count === 1 ? "one subject held" : "subjects held right now"}
+                  sub={
+                    snapshot.live_claim_count === 1 ? "one subject held" : "subjects held right now"
+                  }
                 />
                 <StatCard
                   label="Contested"
@@ -638,17 +662,25 @@ export function GroupCoordinationPanel(props: { room: string; onRoomChange?: (ro
                 <StatCard
                   label="Needs a look"
                   value={String(needsAttention)}
-                  sub={needsAttention === 0 ? "every member is working or idle" : "crashed, blocked or unresponsive"}
+                  sub={
+                    needsAttention === 0
+                      ? "every member is working or idle"
+                      : "crashed, blocked or unresponsive"
+                  }
                 />
               </div>
 
               {orphanedCount > 0 && (
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 text-xs flex items-start gap-2">
-                  <AlertTriangle className="size-3.5 mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
+                  <AlertTriangle
+                    className="size-3.5 mt-0.5 shrink-0 text-amber-600"
+                    aria-hidden="true"
+                  />
                   <span>
-                    {orphanedCount} claim{orphanedCount === 1 ? "" : "s"} {orphanedCount === 1 ? "is" : "are"} orphaned
-                    {orphanedCount === 1 ? "" : ""} — the holder crashed and the work is recorded as free. Handing it to a peer
-                    is still a separate, deliberate step.
+                    {orphanedCount} claim{orphanedCount === 1 ? "" : "s"}{" "}
+                    {orphanedCount === 1 ? "is" : "are"} orphaned
+                    {orphanedCount === 1 ? "" : ""} — the holder crashed and the work is recorded as
+                    free. Handing it to a peer is still a separate, deliberate step.
                   </span>
                 </div>
               )}
@@ -747,13 +779,17 @@ function AssignWorkForm(props: {
             <Send className="size-3.5 text-primary" aria-hidden="true" />
             <span>
               Assign work in{" "}
-              <span className="font-mono normal-case tracking-normal text-muted-foreground break-all">{props.room}</span>
+              <span className="font-mono normal-case tracking-normal text-muted-foreground break-all">
+                {props.room}
+              </span>
             </span>
           </h4>
           <p className="text-[11px] text-muted-foreground mt-0.5 max-w-2xl">
-            Records a real claim through <code className="font-mono">POST /api/groups/&#123;room&#125;/coordination/claims</code>. A claim
-            records intent to touch a subject — it is advisory, does not start a run, and never refuses two agents from
-            holding the same one. That overlap is reported as contested on the board below.
+            Records a real claim through{" "}
+            <code className="font-mono">POST /api/groups/&#123;room&#125;/coordination/claims</code>
+            . A claim records intent to touch a subject — it is advisory, does not start a run, and
+            never refuses two agents from holding the same one. That overlap is reported as
+            contested on the board below.
           </p>
         </div>
         <Badge tone="blue" title="This control performs a real write against the Gateway">
@@ -763,7 +799,10 @@ function AssignWorkForm(props: {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className={row}>
-          <label htmlFor="assign-holder" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label
+            htmlFor="assign-holder"
+            className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground"
+          >
             Holder <span className="text-destructive">*</span>
           </label>
           <input
@@ -778,14 +817,21 @@ function AssignWorkForm(props: {
           />
           <datalist id="assign-holder-options">
             {props.roster.map((name) => (
-              <option key={name} value={name}>{name}</option>
+              <option key={name} value={name}>
+                {name}
+              </option>
             ))}
           </datalist>
-          {problemFor("holder") && <p className="text-[11px] text-destructive">{problemFor("holder")}</p>}
+          {problemFor("holder") && (
+            <p className="text-[11px] text-destructive">{problemFor("holder")}</p>
+          )}
         </div>
 
         <div className={row}>
-          <label htmlFor="assign-kind" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label
+            htmlFor="assign-kind"
+            className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground"
+          >
             Kind
           </label>
           <select
@@ -801,11 +847,16 @@ function AssignWorkForm(props: {
               </option>
             ))}
           </select>
-          {problemFor("kind") && <p className="text-[11px] text-destructive">{problemFor("kind")}</p>}
+          {problemFor("kind") && (
+            <p className="text-[11px] text-destructive">{problemFor("kind")}</p>
+          )}
         </div>
 
         <div className={row}>
-          <label htmlFor="assign-intent" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label
+            htmlFor="assign-intent"
+            className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground"
+          >
             Intent
           </label>
           <select
@@ -821,11 +872,16 @@ function AssignWorkForm(props: {
               </option>
             ))}
           </select>
-          {problemFor("intent") && <p className="text-[11px] text-destructive">{problemFor("intent")}</p>}
+          {problemFor("intent") && (
+            <p className="text-[11px] text-destructive">{problemFor("intent")}</p>
+          )}
         </div>
 
         <div className={row}>
-          <label htmlFor="assign-ttl" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label
+            htmlFor="assign-ttl"
+            className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground"
+          >
             Lease
           </label>
           <input
@@ -855,13 +911,18 @@ function AssignWorkForm(props: {
               </button>
             ))}
           </div>
-          {problemFor("ttl_seconds") && <p className="text-[11px] text-destructive">{problemFor("ttl_seconds")}</p>}
+          {problemFor("ttl_seconds") && (
+            <p className="text-[11px] text-destructive">{problemFor("ttl_seconds")}</p>
+          )}
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-3">
         <div className={row}>
-          <label htmlFor="assign-subject" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label
+            htmlFor="assign-subject"
+            className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground"
+          >
             Subject <span className="text-destructive">*</span>
             <span className="ml-1.5 font-normal normal-case text-muted-foreground/70">
               {draft.subject.length}/{2000}
@@ -876,11 +937,16 @@ function AssignWorkForm(props: {
             onChange={(e) => set({ subject: e.target.value })}
             aria-invalid={problemFor("subject") !== null}
           />
-          {problemFor("subject") && <p className="text-[11px] text-destructive">{problemFor("subject")}</p>}
+          {problemFor("subject") && (
+            <p className="text-[11px] text-destructive">{problemFor("subject")}</p>
+          )}
         </div>
 
         <div className={row}>
-          <label htmlFor="assign-detail" className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+          <label
+            htmlFor="assign-detail"
+            className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground"
+          >
             Detail
             <span className="ml-1.5 font-normal normal-case text-muted-foreground/70">
               {draft.detail.length}/{DETAIL_MAX_LENGTH}
@@ -896,12 +962,17 @@ function AssignWorkForm(props: {
             onChange={(e) => set({ detail: e.target.value })}
             aria-invalid={problemFor("detail") !== null}
           />
-          {problemFor("detail") && <p className="text-[11px] text-destructive">{problemFor("detail")}</p>}
+          {problemFor("detail") && (
+            <p className="text-[11px] text-destructive">{problemFor("detail")}</p>
+          )}
         </div>
       </div>
 
       {props.warnings.map((w) => (
-        <div key={w} className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300">
+        <div
+          key={w}
+          className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300"
+        >
           <AlertTriangle className="size-3 inline mr-1.5 -mt-0.5" aria-hidden="true" />
           {w}
         </div>
@@ -956,7 +1027,10 @@ function ActivityColumn(props: { agents: AgentActivity[] }) {
         <span className="text-muted-foreground font-normal">({props.agents.length})</span>
       </h3>
       {props.agents.length === 0 ? (
-        <EmptyState title="No members resolved" hint="This room has nobody in its effective roster — not even inherited or rule-matched members." />
+        <EmptyState
+          title="No members resolved"
+          hint="This room has nobody in its effective roster — not even inherited or rule-matched members."
+        />
       ) : (
         <ul className="space-y-1.5">
           {ordered.map((agent) => (
@@ -1021,7 +1095,13 @@ function ClaimsColumn(props: {
   onRelease: (claim: WorkClaim) => void;
 }) {
   const unresolved = useMemo(
-    () => [...props.conflicts.values()].filter((c) => !c.claim_ids.some((id) => props.groups.some((g) => g.claims.some((claim) => claim.claim_id === id)))),
+    () =>
+      [...props.conflicts.values()].filter(
+        (c) =>
+          !c.claim_ids.some((id) =>
+            props.groups.some((g) => g.claims.some((claim) => claim.claim_id === id)),
+          ),
+      ),
     [props.conflicts, props.groups],
   );
 
@@ -1039,7 +1119,8 @@ function ClaimsColumn(props: {
       ) : (
         <ul className="space-y-1.5">
           {props.groups.map((group) => {
-            const conflict = group.claims.map((c) => props.conflicts.get(c.claim_id)).find(Boolean) ?? null;
+            const conflict =
+              group.claims.map((c) => props.conflicts.get(c.claim_id)).find(Boolean) ?? null;
             return (
               <li
                 key={group.subject}
@@ -1049,7 +1130,9 @@ function ClaimsColumn(props: {
                 title={conflict?.detail ?? undefined}
               >
                 <div className="flex items-start gap-2 flex-wrap justify-between">
-                  <span className="text-xs font-mono font-semibold break-all min-w-0">{group.subject}</span>
+                  <span className="text-xs font-mono font-semibold break-all min-w-0">
+                    {group.subject}
+                  </span>
                   {conflict && (
                     <Badge tone={conflict.reclaimable ? "red" : "amber"} title={conflict.detail}>
                       {conflict.reclaimable ? "Free to take" : "Contested"}
@@ -1058,7 +1141,10 @@ function ClaimsColumn(props: {
                 </div>
                 <ul className="mt-1.5 space-y-1">
                   {group.claims.map((claim) => {
-                    const affordance = reclaimAffordance(claim, props.conflicts.get(claim.claim_id) ?? conflict);
+                    const affordance = reclaimAffordance(
+                      claim,
+                      props.conflicts.get(claim.claim_id) ?? conflict,
+                    );
                     const working = props.busy === claim.claim_id;
                     // Lease age, ticked by the panel's 1s clock. An assigned
                     // claim visibly counts down, and an expired one says how
@@ -1069,7 +1155,10 @@ function ClaimsColumn(props: {
                         ? `Lease ends ${new Date(claim.expires_at * 1000).toLocaleString()}`
                         : "The server sent no expiry for this claim";
                     return (
-                      <li key={claim.claim_id} className="flex items-center gap-2 flex-wrap text-[11px]">
+                      <li
+                        key={claim.claim_id}
+                        className="flex items-center gap-2 flex-wrap text-[11px]"
+                      >
                         <span className="font-semibold">{claim.holder}</span>
                         <Badge tone="gray" title={`Claim kind: ${claim.kind}`}>
                           {claim.intent}
@@ -1078,19 +1167,36 @@ function ClaimsColumn(props: {
                           {expiry.label}
                         </Badge>
                         {claim.state !== "active" && (
-                          <Badge tone={claim.state === "orphaned" ? "red" : "gray"} title={JSON.stringify(claim.orphan_evidence ?? {})}>
+                          <Badge
+                            tone={claim.state === "orphaned" ? "red" : "gray"}
+                            title={JSON.stringify(claim.orphan_evidence ?? {})}
+                          >
                             {claim.state}
                           </Badge>
                         )}
-                        {claim.detail && <span className="text-muted-foreground break-words">{claim.detail}</span>}
+                        {claim.detail && (
+                          <span className="text-muted-foreground break-words">{claim.detail}</span>
+                        )}
                         <span className="ml-auto flex items-center gap-1.5">
                           {claim.live && (
-                            <Btn variant="ghost" className="px-2 py-1" disabled={working} onClick={() => props.onRelease(claim)} title="Give this claim up">
+                            <Btn
+                              variant="ghost"
+                              className="px-2 py-1"
+                              disabled={working}
+                              onClick={() => props.onRelease(claim)}
+                              title="Give this claim up"
+                            >
                               Release
                             </Btn>
                           )}
                           {affordance.allowed && (
-                            <Btn variant="primary" className="px-2 py-1" disabled={working} onClick={() => props.onReclaim(claim)} title={affordance.reason}>
+                            <Btn
+                              variant="primary"
+                              className="px-2 py-1"
+                              disabled={working}
+                              onClick={() => props.onReclaim(claim)}
+                              title={affordance.reason}
+                            >
                               {affordance.label}
                             </Btn>
                           )}

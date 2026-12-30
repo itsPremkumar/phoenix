@@ -7,12 +7,11 @@
 // switch, the guarded mount, and that nothing was removed to achieve the
 // disable.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const lionDir = new URL("../../src/components/lion-pet/", import.meta.url);
 
@@ -28,12 +27,15 @@ test("the master switch is exported and off", async () => {
 
   // And the feature's public barrel re-exports it, so ChatView imports it from
   // the lion-pet entry point rather than reaching into a private file.
-  assert.match(read("../../src/components/lion-pet/index.ts"), /export { LION_PET_ENABLED } from "\.\/lion-pet-config";/);
+  assert.match(
+    read("../../src/components/lion-pet/index.ts"),
+    /export { LION_PET_ENABLED } from "\.\/lion-pet-config";/,
+  );
 });
 
 test("ChatView mounts the pet only behind the master switch", () => {
   const chatSource = read("../../src/components/ChatView.tsx");
-  assert.match(chatSource, /LION_PET_ENABLED && <LionPet/);
+  assert.match(chatSource, /LION_PET_ENABLED\s*&&\s*\(?\s*<LionPet/);
 
   // Match every occurrence: one unguarded mount is enough to bring the pet
   // back, and "there is a guarded one somewhere" would not catch it.
@@ -43,7 +45,7 @@ test("ChatView mounts the pet only behind the master switch", () => {
     const before = chatSource.slice(Math.max(0, mount.index - 80), mount.index);
     assert.match(
       before,
-      /LION_PET_ENABLED &&\s*$/,
+      /LION_PET_ENABLED\s*&&\s*\(?\s*$/,
       `unguarded <LionPet at index ${mount.index}: every mount must sit behind LION_PET_ENABLED`,
     );
   }

@@ -1,6 +1,5 @@
 "use client";
 
-import type React from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -13,41 +12,32 @@ import {
   Pencil,
   RefreshCw,
 } from "lucide-react";
-import {
-  updateProject,
-  archiveProject,
-  restoreProject,
-  type Project,
-  type ProjectThread,
-} from "@/lib/projects";
-import { projectStatusText } from "@/lib/chat-shell";
-import { absoluteStamp, relTime } from "@/lib/time";
-import { boardViewUrl, roomViewUrl } from "@/lib/workspace-view";
-import {
-  PROJECT_CONVERSATION_SCOPE_NOTE,
-  type ProjectRoomsView,
-} from "@/lib/project-hub";
-import {
-  Badge,
-  Btn,
-  Field,
-  LoadingRows,
-  inputCls,
-} from "@/components/ui";
-import {
-  SettingsCard,
-  SettingsRow,
-  StateBoundary,
-} from "@/components/patterns";
+import type React from "react";
 import { FolderPicker } from "@/components/common/FolderPicker";
+import Link from "@/components/Link";
+import { SettingsCard, SettingsRow, StateBoundary } from "@/components/patterns";
 import { ProjectCard } from "@/components/projects/ProjectCard";
-import { ProjectConversationRows } from "@/components/projects/project-conversations";
-import { ProjectStaffingPanel, type ProjectStaffingPanelProps } from "@/components/projects/project-staffing-panel";
 import { ProjectCrewPanel } from "@/components/projects/ProjectCrewPanel";
+import { ProjectConversationRows } from "@/components/projects/project-conversations";
 import { ProjectOverviewPanel } from "@/components/projects/project-overview-panel";
 import { presentationRows } from "@/components/projects/project-presentation";
+import {
+  ProjectStaffingPanel,
+  type ProjectStaffingPanelProps,
+} from "@/components/projects/project-staffing-panel";
 import type { ProjectConversationListRow } from "@/components/projects/project-types";
-import Link from "@/components/Link";
+import { Badge, Btn, Field, inputCls, LoadingRows } from "@/components/ui";
+import { projectStatusText } from "@/lib/chat-shell";
+import { PROJECT_CONVERSATION_SCOPE_NOTE, type ProjectRoomsView } from "@/lib/project-hub";
+import {
+  archiveProject,
+  type Project,
+  type ProjectThread,
+  restoreProject,
+  updateProject,
+} from "@/lib/projects";
+import { absoluteStamp, relTime } from "@/lib/time";
+import { boardViewUrl, roomViewUrl } from "@/lib/workspace-view";
 import type { Thread } from "@/types/chat";
 
 /**
@@ -180,438 +170,499 @@ export function ProjectDetailPanel(props: ProjectDetailPanelProps) {
   } = props;
   return (
     <>
-                            <DetailPanel tab="overview" active={detailTab}>
-                            <ProjectCard title="Overview" icon={<Folder className="size-4 text-agent-ink-secondary" />}>
-                              <dl className="space-y-0">
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Name</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{p.name}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Project id</dt>
-                                  <dd className="min-w-0 break-all text-right font-mono text-xs font-medium text-agent-ink-primary">{p.id}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Status</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{projectStatusText(p.status)}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Company</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{companyLabel ?? companyNote}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Folder</dt>
-                                  <dd className="min-w-0 break-all text-right font-mono text-xs font-medium text-agent-ink-primary">{p.folder ?? "not reported"}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Created</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{absoluteStamp(p.created_at) ?? "not reported"}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Updated</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{absoluteStamp(p.updated_at) ?? "not reported"}</dd>
-                                </div>
-                                <div className="flex items-baseline justify-between gap-3 py-1">
-                                  <dt className="shrink-0 text-xs text-agent-ink-tertiary">Conversations</dt>
-                                  <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">{total} chat{total === 1 ? "" : "s"}</dd>
-                                </div>
-                              </dl>
-                              {!p.folder && (
-                                <div className="space-y-2 rounded-xl border border-agent-status-attention/40 bg-agent-status-attention/5 p-2.5">
-                                  <p className="text-xs font-semibold text-agent-status-attention">No project folder</p>
-                                  <p className="text-xs text-agent-ink-secondary">
-                                    A conversation is bound to a project through its folder: the folder is the
-                                    project workspace and the agent&apos;s filesystem jail. Without one, chats cannot
-                                    be scoped to this project.
-                                  </p>
-                                  <div className="flex flex-wrap gap-2">
-                                    <input
-                                      value={folderDraft[p.id] ?? ""}
-                                      onChange={(event) =>
-                                        setFolderDraft((previous) => ({ ...previous, [p.id]: event.target.value }))
-                                      }
-                                      placeholder="Path inside your workspace roots…"
-                                      className={`${inputCls} min-w-52 flex-1`}
-                                      aria-label={`Project folder for ${p.name}`}
-                                    />
-                                    <Btn variant="ghost" onClick={() => setFolderPickerFor("inline")}>
-                                      Browse…
-                                    </Btn>
-                                    <Btn
-                                      onClick={() => void saveProjectFolder(p)}
-                                      disabled={!(folderDraft[p.id] ?? "").trim() || folderSaving === p.id}
-                                    >
-                                      {folderSaving === p.id ? "Saving…" : "Set folder"}
-                                    </Btn>
-                                    <Btn
-                                      variant="ghost"
-                                      onClick={() => void setDefaultProjectFolder(p)}
-                                      disabled={folderSaving === p.id}
-                                      title="Create the default folder under your workspace root"
-                                    >
-                                      Use default
-                                    </Btn>
-                                  </div>
-                                  {folderPickerFor === "inline" && (
-                                    <FolderPicker
-                                      open
-                                      startPath={(folderDraft[p.id] ?? "").trim() || null}
-                                      onClose={() => setFolderPickerFor(null)}
-                                      onPick={(path) => {
-                                        setFolderDraft((previous) => ({ ...previous, [p.id]: path }));
-                                        setFolderPickerFor(null);
-                                      }}
-                                    />
-                                  )}
-                                </div>
-                              )}
-                              <div className="space-y-1">
-                                <p className="text-xs font-semibold text-agent-ink-secondary">Instructions</p>
-                                <p className="whitespace-pre-wrap text-xs text-agent-ink-primary">{p.instructions || "No instructions yet."}</p>
-                              </div>
-                              {presentationCount > 0 ? (
-                                <details className="rounded-xl border border-agent-line-subtle p-2.5">
-                                  <summary className="cursor-pointer text-xs font-semibold text-agent-ink-secondary">
-                                    Presentation ({presentationCount} field{presentationCount === 1 ? "" : "s"})
-                                  </summary>
-                                  <dl className="mt-2 space-y-1">
-                                    {presentationRows(p.presentation).map((row) => (
-                                      <div key={row.label} className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1 last:border-0">
-                                        <dt className="shrink-0 font-mono text-xs text-agent-ink-tertiary">{row.label}</dt>
-                                        <dd className="min-w-0 break-words text-right text-xs font-medium text-agent-ink-primary">{row.value}</dd>
-                                      </div>
-                                    ))}
-                                  </dl>
-                                </details>
-                              ) : null}
-                            </ProjectCard>
-                            </DetailPanel>
+      <DetailPanel tab="overview" active={detailTab}>
+        <ProjectCard title="Overview" icon={<Folder className="size-4 text-agent-ink-secondary" />}>
+          <dl className="space-y-0">
+            <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
+              <dt className="shrink-0 text-xs text-agent-ink-tertiary">Name</dt>
+              <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">
+                {p.name}
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
+              <dt className="shrink-0 text-xs text-agent-ink-tertiary">Project id</dt>
+              <dd className="min-w-0 break-all text-right font-mono text-xs font-medium text-agent-ink-primary">
+                {p.id}
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
+              <dt className="shrink-0 text-xs text-agent-ink-tertiary">Status</dt>
+              <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">
+                {projectStatusText(p.status)}
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
+              <dt className="shrink-0 text-xs text-agent-ink-tertiary">Company</dt>
+              <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">
+                {companyLabel ?? companyNote}
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
+              <dt className="shrink-0 text-xs text-agent-ink-tertiary">Folder</dt>
+              <dd className="min-w-0 break-all text-right font-mono text-xs font-medium text-agent-ink-primary">
+                {p.folder ?? "not reported"}
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
+              <dt className="shrink-0 text-xs text-agent-ink-tertiary">Created</dt>
+              <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">
+                {absoluteStamp(p.created_at) ?? "not reported"}
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1">
+              <dt className="shrink-0 text-xs text-agent-ink-tertiary">Updated</dt>
+              <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">
+                {absoluteStamp(p.updated_at) ?? "not reported"}
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between gap-3 py-1">
+              <dt className="shrink-0 text-xs text-agent-ink-tertiary">Conversations</dt>
+              <dd className="min-w-0 text-right text-xs font-medium text-agent-ink-primary">
+                {total} chat{total === 1 ? "" : "s"}
+              </dd>
+            </div>
+          </dl>
+          {!p.folder && (
+            <div className="space-y-2 rounded-xl border border-agent-status-attention/40 bg-agent-status-attention/5 p-2.5">
+              <p className="text-xs font-semibold text-agent-status-attention">No project folder</p>
+              <p className="text-xs text-agent-ink-secondary">
+                A conversation is bound to a project through its folder: the folder is the project
+                workspace and the agent&apos;s filesystem jail. Without one, chats cannot be scoped
+                to this project.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  value={folderDraft[p.id] ?? ""}
+                  onChange={(event) =>
+                    setFolderDraft((previous) => ({ ...previous, [p.id]: event.target.value }))
+                  }
+                  placeholder="Path inside your workspace roots…"
+                  className={`${inputCls} min-w-52 flex-1`}
+                  aria-label={`Project folder for ${p.name}`}
+                />
+                <Btn variant="ghost" onClick={() => setFolderPickerFor("inline")}>
+                  Browse…
+                </Btn>
+                <Btn
+                  onClick={() => void saveProjectFolder(p)}
+                  disabled={!(folderDraft[p.id] ?? "").trim() || folderSaving === p.id}
+                >
+                  {folderSaving === p.id ? "Saving…" : "Set folder"}
+                </Btn>
+                <Btn
+                  variant="ghost"
+                  onClick={() => void setDefaultProjectFolder(p)}
+                  disabled={folderSaving === p.id}
+                  title="Create the default folder under your workspace root"
+                >
+                  Use default
+                </Btn>
+              </div>
+              {folderPickerFor === "inline" && (
+                <FolderPicker
+                  open
+                  startPath={(folderDraft[p.id] ?? "").trim() || null}
+                  onClose={() => setFolderPickerFor(null)}
+                  onPick={(path) => {
+                    setFolderDraft((previous) => ({ ...previous, [p.id]: path }));
+                    setFolderPickerFor(null);
+                  }}
+                />
+              )}
+            </div>
+          )}
+          <div className="space-y-1">
+            <p className="text-xs font-semibold text-agent-ink-secondary">Instructions</p>
+            <p className="whitespace-pre-wrap text-xs text-agent-ink-primary">
+              {p.instructions || "No instructions yet."}
+            </p>
+          </div>
+          {presentationCount > 0 ? (
+            <details className="rounded-xl border border-agent-line-subtle p-2.5">
+              <summary className="cursor-pointer text-xs font-semibold text-agent-ink-secondary">
+                Presentation ({presentationCount} field{presentationCount === 1 ? "" : "s"})
+              </summary>
+              <dl className="mt-2 space-y-1">
+                {presentationRows(p.presentation).map((row) => (
+                  <div
+                    key={row.label}
+                    className="flex items-baseline justify-between gap-3 border-b border-agent-line-subtle py-1 last:border-0"
+                  >
+                    <dt className="shrink-0 font-mono text-xs text-agent-ink-tertiary">
+                      {row.label}
+                    </dt>
+                    <dd className="min-w-0 break-words text-right text-xs font-medium text-agent-ink-primary">
+                      {row.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          ) : null}
+        </ProjectCard>
+      </DetailPanel>
 
-                            <DetailPanel tab="crew" active={detailTab}>
-                            <ProjectStaffingPanel project={p} {...staffing} />
-                            </DetailPanel>
+      <DetailPanel tab="crew" active={detailTab}>
+        <ProjectStaffingPanel project={p} {...staffing} />
+      </DetailPanel>
 
-                            <DetailPanel tab="details" active={detailTab}>
-                            <ProjectCard title="Project details" icon={<Pencil className="size-4 text-agent-ink-secondary" />}>
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <p className="text-xs text-agent-ink-secondary">
-                                  Rename, retarget or rewrite what every conversation in this project follows.
-                                </p>
-                                {editing?.id !== p.id && (
-                                  <Btn
-                                    variant="ghost"
-                                    onClick={() => {
-                                      setEditing({ id: p.id, name: p.name, instructions: p.instructions });
-                                      setEditMeta({ company_id: p.company_id ?? "", folder: p.folder ?? "" });
-                                    }}
-                                  >
-                                    <Pencil className="size-3.5" /> Edit
-                                  </Btn>
-                                )}
-                              </div>
-                              {editing?.id === p.id ? (
-                                <div className="space-y-2">
-                                  <Field label="Project name" hint="Shown everywhere this project is listed.">
-                                    <input
-                                      value={editing.name}
-                                      onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                                      className={inputCls}
-                                      aria-label="Project name"
-                                    />
-                                  </Field>
-                                  <Field label="Project instructions" hint="The agent follows these in every conversation inside this project.">
-                                    <textarea
-                                      value={editing.instructions}
-                                      onChange={(e) => setEditing({ ...editing, instructions: e.target.value })}
-                                      rows={3}
-                                      className={inputCls}
-                                      aria-label="Project instructions to save"
-                                    />
-                                  </Field>
-                                  <div className="grid gap-2 sm:grid-cols-2">
-                                    <Field label="Project folder" hint="Optional local directory. Browse picks one inside your allowed workspace roots.">
-                                      <div className="flex gap-2">
-                                        <input
-                                          value={editMeta.folder}
-                                          onChange={(e) => setEditMeta({ ...editMeta, folder: e.target.value })}
-                                          className={inputCls}
-                                          placeholder="/path/to/my-project"
-                                          aria-label="Project folder"
-                                        />
-                                        <Btn variant="ghost" onClick={() => setFolderPickerFor("edit")}>
-                                          Browse…
-                                        </Btn>
-                                      </div>
-                                      {folderPickerFor === "edit" && (
-                                        <FolderPicker
-                                          open
-                                          startPath={editMeta.folder || null}
-                                          onClose={() => setFolderPickerFor(null)}
-                                          onPick={(path) => {
-                                            setEditMeta({ ...editMeta, folder: path });
-                                            setFolderPickerFor(null);
-                                          }}
-                                        />
-                                      )}
-                                    </Field>
-                                    <Field label="Company ID" hint="Optional company scope.">
-                                      <input
-                                        value={editMeta.company_id}
-                                        onChange={(e) => setEditMeta({ ...editMeta, company_id: e.target.value })}
-                                        className={inputCls}
-                                        placeholder="northwind-robotics"
-                                        aria-label="Company ID"
-                                      />
-                                    </Field>
-                                  </div>
-                                  <div className="flex gap-2">
-                                    <Btn
-                                      onClick={() =>
-                                        void act(
-                                          () =>
-                                            updateProject(p.id, {
-                                              name: editing.name.trim() || p.name,
-                                              instructions: editing.instructions,
-                                              folder: editMeta.folder.trim() || null,
-                                              company_id: editMeta.company_id.trim() || null,
-                                            }).then(() => setEditing(null)),
-                                          "Project updated.",
-                                        )
-                                      }
-                                      disabled={!editing.name.trim() || (editing.name === p.name && editing.instructions === p.instructions && editMeta.folder === (p.folder ?? "") && editMeta.company_id === (p.company_id ?? ""))}
-                                    >
-                                      Save changes
-                                    </Btn>
-                                    <Btn variant="ghost" onClick={() => setEditing(null)}>Cancel</Btn>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  <p className="text-xs font-semibold text-agent-ink-primary">{p.name}</p>
-                                  <p className="whitespace-pre-wrap text-xs text-agent-ink-secondary">{p.instructions || "No instructions yet."}</p>
-                                </div>
-                              )}
-                            </ProjectCard>
-                            </DetailPanel>
+      <DetailPanel tab="details" active={detailTab}>
+        <ProjectCard
+          title="Project details"
+          icon={<Pencil className="size-4 text-agent-ink-secondary" />}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-agent-ink-secondary">
+              Rename, retarget or rewrite what every conversation in this project follows.
+            </p>
+            {editing?.id !== p.id && (
+              <Btn
+                variant="ghost"
+                onClick={() => {
+                  setEditing({ id: p.id, name: p.name, instructions: p.instructions });
+                  setEditMeta({ company_id: p.company_id ?? "", folder: p.folder ?? "" });
+                }}
+              >
+                <Pencil className="size-3.5" /> Edit
+              </Btn>
+            )}
+          </div>
+          {editing?.id === p.id ? (
+            <div className="space-y-2">
+              <Field label="Project name" hint="Shown everywhere this project is listed.">
+                <input
+                  value={editing.name}
+                  onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                  className={inputCls}
+                  aria-label="Project name"
+                />
+              </Field>
+              <Field
+                label="Project instructions"
+                hint="The agent follows these in every conversation inside this project."
+              >
+                <textarea
+                  value={editing.instructions}
+                  onChange={(e) => setEditing({ ...editing, instructions: e.target.value })}
+                  rows={3}
+                  className={inputCls}
+                  aria-label="Project instructions to save"
+                />
+              </Field>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Field
+                  label="Project folder"
+                  hint="Optional local directory. Browse picks one inside your allowed workspace roots."
+                >
+                  <div className="flex gap-2">
+                    <input
+                      value={editMeta.folder}
+                      onChange={(e) => setEditMeta({ ...editMeta, folder: e.target.value })}
+                      className={inputCls}
+                      placeholder="/path/to/my-project"
+                      aria-label="Project folder"
+                    />
+                    <Btn variant="ghost" onClick={() => setFolderPickerFor("edit")}>
+                      Browse…
+                    </Btn>
+                  </div>
+                  {folderPickerFor === "edit" && (
+                    <FolderPicker
+                      open
+                      startPath={editMeta.folder || null}
+                      onClose={() => setFolderPickerFor(null)}
+                      onPick={(path) => {
+                        setEditMeta({ ...editMeta, folder: path });
+                        setFolderPickerFor(null);
+                      }}
+                    />
+                  )}
+                </Field>
+                <Field label="Company ID" hint="Optional company scope.">
+                  <input
+                    value={editMeta.company_id}
+                    onChange={(e) => setEditMeta({ ...editMeta, company_id: e.target.value })}
+                    className={inputCls}
+                    placeholder="northwind-robotics"
+                    aria-label="Company ID"
+                  />
+                </Field>
+              </div>
+              <div className="flex gap-2">
+                <Btn
+                  onClick={() =>
+                    void act(
+                      () =>
+                        updateProject(p.id, {
+                          name: editing.name.trim() || p.name,
+                          instructions: editing.instructions,
+                          folder: editMeta.folder.trim() || null,
+                          company_id: editMeta.company_id.trim() || null,
+                        }).then(() => setEditing(null)),
+                      "Project updated.",
+                    )
+                  }
+                  disabled={
+                    !editing.name.trim() ||
+                    (editing.name === p.name &&
+                      editing.instructions === p.instructions &&
+                      editMeta.folder === (p.folder ?? "") &&
+                      editMeta.company_id === (p.company_id ?? ""))
+                  }
+                >
+                  Save changes
+                </Btn>
+                <Btn variant="ghost" onClick={() => setEditing(null)}>
+                  Cancel
+                </Btn>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-agent-ink-primary">{p.name}</p>
+              <p className="whitespace-pre-wrap text-xs text-agent-ink-secondary">
+                {p.instructions || "No instructions yet."}
+              </p>
+            </div>
+          )}
+        </ProjectCard>
+      </DetailPanel>
 
-                            <DetailPanel tab="work" active={detailTab}>
-                            <ProjectCard
-                              title="Work"
-                              icon={<LayoutGrid className="size-4 text-agent-ink-secondary" />}
-                              actions={
-                                <Link
-                                  href={boardViewUrl(p.id)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-agent-line-subtle px-2 py-1 text-xs font-semibold text-agent-ink-primary hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
-                                >
-                                  Open board <ChevronRight aria-hidden="true" className="size-3" />
-                                </Link>
-                              }
-                            >
-                              <p className="text-xs text-agent-ink-tertiary">{PROJECT_CONVERSATION_SCOPE_NOTE}</p>
-                              <StateBoundary
-                                loading={threadLoading}
-                                error={threadError ? `This project's conversations could not be read: ${threadError}` : null}
-                                onRetry={() => void refreshThreads(p.id)}
-                                skeleton={<LoadingRows what="this project's conversations" rows={2} />}
-                              >
-                                {conversationRows.length === 0 ? (
-                                  <p className="text-xs text-agent-ink-secondary">
-                                    Empty — Start conversation above, or move a chat here from the sidebar menu.
-                                  </p>
-                                ) : (
-                                  <ProjectConversationRows
-                                    project={p}
-                                    conversationRows={conversationRows}
-                                    onOpenThread={props.onOpenThread}
-                                    shareExistingThread={shareExistingThread}
-                                    act={act}
-                                    setThreads={setThreads}
-                                    onThreadsChanged={props.onThreadsChanged}
-                                  />
-                                )}
-                              </StateBoundary>
-                            </ProjectCard>
-                            </DetailPanel>
+      <DetailPanel tab="work" active={detailTab}>
+        <ProjectCard
+          title="Work"
+          icon={<LayoutGrid className="size-4 text-agent-ink-secondary" />}
+          actions={
+            <Link
+              href={boardViewUrl(p.id)}
+              className="inline-flex items-center gap-1 rounded-lg border border-agent-line-subtle px-2 py-1 text-xs font-semibold text-agent-ink-primary hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
+            >
+              Open board <ChevronRight aria-hidden="true" className="size-3" />
+            </Link>
+          }
+        >
+          <p className="text-xs text-agent-ink-tertiary">{PROJECT_CONVERSATION_SCOPE_NOTE}</p>
+          <StateBoundary
+            loading={threadLoading}
+            error={
+              threadError ? `This project's conversations could not be read: ${threadError}` : null
+            }
+            onRetry={() => void refreshThreads(p.id)}
+            skeleton={<LoadingRows what="this project's conversations" rows={2} />}
+          >
+            {conversationRows.length === 0 ? (
+              <p className="text-xs text-agent-ink-secondary">
+                Empty — Start conversation above, or move a chat here from the sidebar menu.
+              </p>
+            ) : (
+              <ProjectConversationRows
+                project={p}
+                conversationRows={conversationRows}
+                onOpenThread={props.onOpenThread}
+                shareExistingThread={shareExistingThread}
+                act={act}
+                setThreads={setThreads}
+                onThreadsChanged={props.onThreadsChanged}
+              />
+            )}
+          </StateBoundary>
+        </ProjectCard>
+      </DetailPanel>
 
-                            <DetailPanel tab="messages" active={detailTab}>
-                            <ProjectCard
-                              title="Messages"
-                              icon={<MessagesSquare className="size-4 text-agent-ink-secondary" />}
-                              actions={
-                                room ? (
-                                  <Link
-                                    href={roomViewUrl(room.name)}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-agent-line-subtle px-2 py-1 text-xs font-semibold text-agent-ink-primary hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
-                                  >
-                                    Open room <ChevronRight aria-hidden="true" className="size-3" />
-                                  </Link>
-                                ) : (
-                                  <Btn variant="ghost" onClick={() => void openProjectRoom(p)} disabled={!props.onOpenRoom}>
-                                    <MessagesSquare className="size-3.5" /> Find room
-                                  </Btn>
-                                )
-                              }
-                            >
-                              <StateBoundary
-                                loading={roomLoading}
-                                error={roomError ? `This project's rooms could not be read: ${roomError}` : null}
-                                onRetry={() => void refreshRooms(p.id)}
-                                skeleton={<LoadingRows what="this project's rooms" rows={1} />}
-                                empty={!roomsView || roomsView.rooms.length === 0}
-                                emptyState={
-                                  <p className="text-xs text-agent-ink-secondary">
-                                    {staffing.membersKnown && staffing.members.length >= 2
-                                      ? "No room is bound to this project yet. Find room creates one for the crew."
-                                      : staffing.membersKnown
-                                        ? `No room yet — a shared room opens once this project has 2 agents. It has ${staffing.members.length}.`
-                                        : "No room is bound to this project. The crew roster has not been read, so whether one is due is unknown."}
-                                  </p>
-                                }
-                              >
-                                <ul className="space-y-1">
-                                  {(roomsView?.rooms ?? []).map((row) => (
-                                    <li
-                                      key={row.name}
-                                      className="flex flex-wrap items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-canvas px-2.5 py-1.5 text-xs"
-                                    >
-                                      <span className="font-medium text-agent-ink-primary">{row.name}</span>
-                                      <Badge tone={row.status === "active" ? "green" : "gray"}>{row.status}</Badge>
-                                      <span className="text-agent-ink-tertiary">
-                                        {row.memberCount} member{row.memberCount === 1 ? "" : "s"}
-                                      </span>
-                                      <Link
-                                        href={roomViewUrl(row.name)}
-                                        className="ml-auto font-semibold text-agent-ink-primary hover:underline"
-                                      >
-                                        Open
-                                      </Link>
-                                    </li>
-                                  ))}
-                                </ul>
-                              </StateBoundary>
-                              <div className="space-y-1 border-t border-agent-line-subtle pt-2">
-                                <p className="text-xs font-semibold text-agent-ink-secondary">Recent activity</p>
-                                <StateBoundary
-                                  loading={threadLoading}
-                                  error={threadError ? `Recent activity could not be read: ${threadError}` : null}
-                                  empty={recentThreads.length === 0}
-                                  emptyState={
-                                    <p className="text-xs text-agent-ink-tertiary">No recent activity reported.</p>
-                                  }
-                                  skeleton={<LoadingRows what="recent activity" rows={1} />}
-                                >
-                                  <ul className="space-y-0.5">
-                                    {recentThreads.map((t) => (
-                                      <li key={t.thread_id} className="flex items-center justify-between gap-2 text-xs">
-                                        <button
-                                          type="button"
-                                          onClick={() => props.onOpenThread(t.thread_id)}
-                                          className="truncate text-left text-agent-ink-secondary hover:text-agent-ink-primary"
-                                        >
-                                          {t.display_name || t.thread_id}
-                                        </button>
-                                        <span className="shrink-0 text-agent-ink-tertiary">
-                                          {relTime(t.updated_at) ?? "no date"}
-                                        </span>
-                                      </li>
-                                    ))}
-                                  </ul>
-                                </StateBoundary>
-                              </div>
-                            </ProjectCard>
-                            </DetailPanel>
+      <DetailPanel tab="messages" active={detailTab}>
+        <ProjectCard
+          title="Messages"
+          icon={<MessagesSquare className="size-4 text-agent-ink-secondary" />}
+          actions={
+            room ? (
+              <Link
+                href={roomViewUrl(room.name)}
+                className="inline-flex items-center gap-1 rounded-lg border border-agent-line-subtle px-2 py-1 text-xs font-semibold text-agent-ink-primary hover:bg-agent-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-agent-line-focus"
+              >
+                Open room <ChevronRight aria-hidden="true" className="size-3" />
+              </Link>
+            ) : (
+              <Btn
+                variant="ghost"
+                onClick={() => void openProjectRoom(p)}
+                disabled={!props.onOpenRoom}
+              >
+                <MessagesSquare className="size-3.5" /> Find room
+              </Btn>
+            )
+          }
+        >
+          <StateBoundary
+            loading={roomLoading}
+            error={roomError ? `This project's rooms could not be read: ${roomError}` : null}
+            onRetry={() => void refreshRooms(p.id)}
+            skeleton={<LoadingRows what="this project's rooms" rows={1} />}
+            empty={!roomsView || roomsView.rooms.length === 0}
+            emptyState={
+              <p className="text-xs text-agent-ink-secondary">
+                {staffing.membersKnown && staffing.members.length >= 2
+                  ? "No room is bound to this project yet. Find room creates one for the crew."
+                  : staffing.membersKnown
+                    ? `No room yet — a shared room opens once this project has 2 agents. It has ${staffing.members.length}.`
+                    : "No room is bound to this project. The crew roster has not been read, so whether one is due is unknown."}
+              </p>
+            }
+          >
+            <ul className="space-y-1">
+              {(roomsView?.rooms ?? []).map((row) => (
+                <li
+                  key={row.name}
+                  className="flex flex-wrap items-center gap-2 rounded-lg border border-agent-line-subtle bg-agent-surface-canvas px-2.5 py-1.5 text-xs"
+                >
+                  <span className="font-medium text-agent-ink-primary">{row.name}</span>
+                  <Badge tone={row.status === "active" ? "green" : "gray"}>{row.status}</Badge>
+                  <span className="text-agent-ink-tertiary">
+                    {row.memberCount} member{row.memberCount === 1 ? "" : "s"}
+                  </span>
+                  <Link
+                    href={roomViewUrl(row.name)}
+                    className="ml-auto font-semibold text-agent-ink-primary hover:underline"
+                  >
+                    Open
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </StateBoundary>
+          <div className="space-y-1 border-t border-agent-line-subtle pt-2">
+            <p className="text-xs font-semibold text-agent-ink-secondary">Recent activity</p>
+            <StateBoundary
+              loading={threadLoading}
+              error={threadError ? `Recent activity could not be read: ${threadError}` : null}
+              empty={recentThreads.length === 0}
+              emptyState={
+                <p className="text-xs text-agent-ink-tertiary">No recent activity reported.</p>
+              }
+              skeleton={<LoadingRows what="recent activity" rows={1} />}
+            >
+              <ul className="space-y-0.5">
+                {recentThreads.map((t) => (
+                  <li key={t.thread_id} className="flex items-center justify-between gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => props.onOpenThread(t.thread_id)}
+                      className="truncate text-left text-agent-ink-secondary hover:text-agent-ink-primary"
+                    >
+                      {t.display_name || t.thread_id}
+                    </button>
+                    <span className="shrink-0 text-agent-ink-tertiary">
+                      {relTime(t.updated_at) ?? "no date"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </StateBoundary>
+          </div>
+        </ProjectCard>
+      </DetailPanel>
 
-                            <DetailPanel tab="operations" active={detailTab}>
-                            <SettingsCard title="Project controls">
-                              <SettingsRow
-                                label="Project lifecycle"
-                                description={
-                                  p.status === "archived"
-                                    ? "This project is archived; restoring returns it to the active list."
-                                    : "Archiving keeps its conversations and takes it out of the active list."
-                                }
-                              >
-                                {p.status === "archived" ? (
-                                  <Btn variant="ghost" onClick={() => void act(() => restoreProject(p.id), "Restored.")}>
-                                    <ArchiveRestore className="size-3.5" /> Restore
-                                  </Btn>
-                                ) : (
-                                  <Btn variant="ghost" onClick={() => void act(() => archiveProject(p.id), "Archived.")}>
-                                    <Archive className="size-3.5" /> Archive
-                                  </Btn>
-                                )}
-                              </SettingsRow>
-                              {p.folder && (
-                                <SettingsRow label="Project files" description={p.folder}>
-                                  <Btn
-                                    variant="ghost"
-                                    onClick={() => {
-                                      const folder = p.folder;
-                                      if (!folder) return;
-                                      if (filesFor === p.id) {
-                                        setFilesFor(null);
-                                        return;
-                                      }
-                                      setFilesFor(p.id);
-                                      readProjectFiles(p.id, folder);
-                                    }}
-                                  >
-                                    <Folder className="size-3.5" /> Files{filesFor === p.id ? " (open)" : ""}
-                                  </Btn>
-                                </SettingsRow>
-                              )}
-                              {filesFor === p.id && (
-                                <div className="space-y-1 rounded-xl border border-agent-line-subtle bg-agent-surface-canvas p-2.5 my-3">
-                                  <p className="break-all text-xs text-agent-ink-tertiary">{p.folder}</p>
-                                  {fileLoading ? (
-                                    <LoadingRows what="the project folder" rows={1} />
-                                  ) : fileError ? (
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <p className="text-xs text-agent-status-error" role="alert">{fileError}</p>
-                                      <Btn
-                                        variant="ghost"
-                                        onClick={() => {
-                                          const folder = p.folder;
-                                          if (folder) readProjectFiles(p.id, folder);
-                                        }}
-                                      >
-                                        <RefreshCw className="size-3.5" /> Retry
-                                      </Btn>
-                                    </div>
-                                  ) : fileEntries.length === 0 ? (
-                                    <p className="text-xs text-agent-ink-tertiary">
-                                      The folder is empty — the agent&apos;s work products will appear here.
-                                    </p>
-                                  ) : (
-                                    <ul className="space-y-0.5">
-                                      {fileEntries.map((entry) => (
-                                        <li key={entry.name} className="flex items-center gap-2 text-xs">
-                                          {entry.kind === "dir" ? (
-                                            <Folder aria-hidden="true" className="size-3 text-agent-ink-tertiary" />
-                                          ) : (
-                                            <FileText aria-hidden="true" className="size-3 text-agent-ink-tertiary" />
-                                          )}
-                                          <span className="truncate">{entry.name}</span>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
-                                </div>
-                              )}
-                            </SettingsCard>
+      <DetailPanel tab="operations" active={detailTab}>
+        <SettingsCard title="Project controls">
+          <SettingsRow
+            label="Project lifecycle"
+            description={
+              p.status === "archived"
+                ? "This project is archived; restoring returns it to the active list."
+                : "Archiving keeps its conversations and takes it out of the active list."
+            }
+          >
+            {p.status === "archived" ? (
+              <Btn
+                variant="ghost"
+                onClick={() => void act(() => restoreProject(p.id), "Restored.")}
+              >
+                <ArchiveRestore className="size-3.5" /> Restore
+              </Btn>
+            ) : (
+              <Btn
+                variant="ghost"
+                onClick={() => void act(() => archiveProject(p.id), "Archived.")}
+              >
+                <Archive className="size-3.5" /> Archive
+              </Btn>
+            )}
+          </SettingsRow>
+          {p.folder && (
+            <SettingsRow label="Project files" description={p.folder}>
+              <Btn
+                variant="ghost"
+                onClick={() => {
+                  const folder = p.folder;
+                  if (!folder) return;
+                  if (filesFor === p.id) {
+                    setFilesFor(null);
+                    return;
+                  }
+                  setFilesFor(p.id);
+                  readProjectFiles(p.id, folder);
+                }}
+              >
+                <Folder className="size-3.5" /> Files{filesFor === p.id ? " (open)" : ""}
+              </Btn>
+            </SettingsRow>
+          )}
+          {filesFor === p.id && (
+            <div className="space-y-1 rounded-xl border border-agent-line-subtle bg-agent-surface-canvas p-2.5 my-3">
+              <p className="break-all text-xs text-agent-ink-tertiary">{p.folder}</p>
+              {fileLoading ? (
+                <LoadingRows what="the project folder" rows={1} />
+              ) : fileError ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs text-agent-status-error" role="alert">
+                    {fileError}
+                  </p>
+                  <Btn
+                    variant="ghost"
+                    onClick={() => {
+                      const folder = p.folder;
+                      if (folder) readProjectFiles(p.id, folder);
+                    }}
+                  >
+                    <RefreshCw className="size-3.5" /> Retry
+                  </Btn>
+                </div>
+              ) : fileEntries.length === 0 ? (
+                <p className="text-xs text-agent-ink-tertiary">
+                  The folder is empty — the agent&apos;s work products will appear here.
+                </p>
+              ) : (
+                <ul className="space-y-0.5">
+                  {fileEntries.map((entry) => (
+                    <li key={entry.name} className="flex items-center gap-2 text-xs">
+                      {entry.kind === "dir" ? (
+                        <Folder aria-hidden="true" className="size-3 text-agent-ink-tertiary" />
+                      ) : (
+                        <FileText aria-hidden="true" className="size-3 text-agent-ink-tertiary" />
+                      )}
+                      <span className="truncate">{entry.name}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </SettingsCard>
 
-                            <ProjectCard title="Live project state" icon={<Brain className="size-4 text-agent-ink-secondary" />}>
-                              <ProjectOverviewPanel projectId={p.id} onOpenLive={props.onOpenLiveProject} />
-                              <ProjectCrewPanel
-                                projectId={p.id}
-                                projectName={p.name}
-                                onAddAgent={() => {
-                                  setDetailTab("crew");
-                                  staffing.setAddAgentOpen(true);
-                                }}
-                              />
-                            </ProjectCard>
-                            </DetailPanel>
+        <ProjectCard
+          title="Live project state"
+          icon={<Brain className="size-4 text-agent-ink-secondary" />}
+        >
+          <ProjectOverviewPanel projectId={p.id} onOpenLive={props.onOpenLiveProject} />
+          <ProjectCrewPanel
+            projectId={p.id}
+            projectName={p.name}
+            onAddAgent={() => {
+              setDetailTab("crew");
+              staffing.setAddAgentOpen(true);
+            }}
+          />
+        </ProjectCard>
+      </DetailPanel>
     </>
   );
 }

@@ -1,21 +1,21 @@
 "use client";
 
+import { AlertTriangle, Check, Loader2, Lock, Plus, Save, Trash2 } from "lucide-react";
 import type React from "react";
 import { useMemo, useState } from "react";
-import { AlertTriangle, Check, Loader2, Lock, Plus, Save, Trash2 } from "lucide-react";
+import { Btn, ErrorBox } from "@/components/ui";
 import {
+  type BotFieldSpec,
   changedBotFields,
   collapsedBotFields,
   hasChanges,
   isOperatorSet,
   visibleBotFields,
-  type BotFieldSpec,
 } from "@/lib/bot-fields";
 import { updateBotProfile } from "@/lib/bots";
 import { errMsg } from "@/lib/http";
-import { Btn, ErrorBox } from "@/components/ui";
-import { BotSubagentPresetControl } from "./BotSubagentPresetControl";
 import type { BotProfile } from "@/types/bots";
+import { BotSubagentPresetControl } from "./BotSubagentPresetControl";
 
 /**
  * The selected agent's own record, editable in place.
@@ -233,7 +233,10 @@ function Field({
   const locked = disabled || field.readOnly === true || rejectedByPatch;
 
   const label = (
-    <label htmlFor={id} className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
+    <label
+      htmlFor={id}
+      className="flex items-center gap-1.5 text-[11px] font-medium text-foreground"
+    >
       {field.label}
       {operatorSet && (
         <span
@@ -315,12 +318,20 @@ function Field({
         ) : (
           <ul className="space-y-1">
             {rows.map((row, i) => (
-              <li key={JSON.stringify(row)} className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <li
+                key={JSON.stringify(row)}
+                className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
+              >
                 <span className="truncate font-mono">{JSON.stringify(row)}</span>
                 <button
                   type="button"
                   disabled={locked}
-                  onClick={() => onChange(field.key, rows.filter((_, j) => j !== i))}
+                  onClick={() =>
+                    onChange(
+                      field.key,
+                      rows.filter((_, j) => j !== i),
+                    )
+                  }
                   className="ml-auto p-0.5 rounded hover:text-destructive transition-colors cursor-pointer disabled:opacity-40"
                   aria-label={`Remove entry ${i + 1} of ${field.label}`}
                 >
@@ -466,9 +477,7 @@ function StringListField({
         </button>
       </div>
       {field.maxItems !== undefined && value.length >= field.maxItems && (
-        <p className="text-[11px] text-amber-400">
-          At the server limit of {field.maxItems}.
-        </p>
+        <p className="text-[11px] text-amber-400">At the server limit of {field.maxItems}.</p>
       )}
       {hint}
     </div>

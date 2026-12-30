@@ -1,24 +1,24 @@
 "use client";
 
+import { AlertTriangle, Ban, Check, Cpu, FileDiff, MessagesSquare, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { listThreadRuns, cancelRun, formatTokenCount, type RunInfo } from "@/lib/runs";
+import { PageHeader, SettingsCard, StateBoundary } from "@/components/patterns";
+import { Badge, Btn, EmptyState, SkeletonList } from "@/components/ui";
+import { errMsg } from "@/lib/http";
+import { cancelRun, formatTokenCount, listThreadRuns, type RunInfo } from "@/lib/runs";
 import {
   fetchRunMessageCount,
   fetchWorkspaceChangesForRun,
-  workspaceChangeCount,
   type RunMessageCount,
   type WorkspaceChanges,
+  workspaceChangeCount,
 } from "@/lib/runs-inspector";
-import { EmptyState, Badge, Btn, SkeletonList } from "@/components/ui";
-import { PageHeader, SettingsCard, StateBoundary } from "@/components/patterns";
-import { SectionPageTabs, SectionTabPanel } from "./section-tabs";
-import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
-import { errMsg } from "@/lib/http";
 import { absoluteStamp } from "@/lib/time";
-import { AlertTriangle, Ban, Check, RefreshCw, FileDiff, MessagesSquare, Cpu } from "lucide-react";
 import { RunInspectorSection } from "./RunInspectorSection";
 import { RunReplayControls } from "./RunReplayControls";
 import { RunUsagePanel } from "./RunUsagePanel";
+import { buildSectionTabItems, selectSectionTab } from "./section-helpers";
+import { SectionPageTabs, SectionTabPanel } from "./section-tabs";
 
 /**
  * A tone for a run's own status word in the list.
@@ -88,7 +88,9 @@ export function RunListCard(props: {
           </span>
           <span
             className="text-xs text-muted-foreground ml-auto"
-            title={absoluteStamp(r.created_at) ?? "the Gateway reported no creation time for this run"}
+            title={
+              absoluteStamp(r.created_at) ?? "the Gateway reported no creation time for this run"
+            }
           >
             {absoluteStamp(r.created_at) ?? "created time not reported"}
           </span>
@@ -108,7 +110,10 @@ export function RunListCard(props: {
           {r.total_tokens === null ? (
             <span className="italic">token totals not reported by this Gateway</span>
           ) : (
-            <span className="font-mono" title={`${r.total_tokens} tokens, as reported by the Gateway on this run's record`}>
+            <span
+              className="font-mono"
+              title={`${r.total_tokens} tokens, as reported by the Gateway on this run's record`}
+            >
               {formatTokenCount(r.total_tokens)} tokens
             </span>
           )}
@@ -125,7 +130,11 @@ export function RunListCard(props: {
             variant="danger"
             onClick={() => props.onCancel(r)}
             disabled={props.cancelling}
-            title={props.cancelling ? "The cancellation request is in flight" : `Ask the Gateway to stop run ${r.run_id}`}
+            title={
+              props.cancelling
+                ? "The cancellation request is in flight"
+                : `Ask the Gateway to stop run ${r.run_id}`
+            }
           >
             <Ban className="size-3.5" /> {props.cancelling ? "Stopping…" : "Stop this run"}
           </Btn>
@@ -142,7 +151,6 @@ const RUNS_TABS: ReadonlyArray<{ id: RunsTab; label: string }> = [
   { id: "active", label: "Active runs" },
   { id: "inspector", label: "Inspector" },
 ];
-
 
 /** One run list, shared by the history and active tabs. */
 function RunCardList(props: {
@@ -302,7 +310,9 @@ function RunGlance(props: {
                   */}
                   {changeCount === null ? (
                     <>
-                      <div className="text-sm font-bold mt-1 text-agent-status-attention">unknown</div>
+                      <div className="text-sm font-bold mt-1 text-agent-status-attention">
+                        unknown
+                      </div>
                       <div className="text-xs text-muted-foreground">
                         {detail.workspace.available === false
                           ? "comparison not available for this run"
@@ -334,7 +344,10 @@ export function RunsSection(props: { threadId: string | null }) {
   // story — that is <RunInspectorSection>'s job — but a failed read here must
   // still never render as "0 messages / 0 file changes", and neither must an
   // *unavailable* comparison.
-  const [detail, setDetail] = useState<{ messages: RunMessageCount; workspace: WorkspaceChanges } | null>(null);
+  const [detail, setDetail] = useState<{
+    messages: RunMessageCount;
+    workspace: WorkspaceChanges;
+  } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   // The run whose stop request is in flight, so exactly one Stop control is
@@ -342,7 +355,11 @@ export function RunsSection(props: { threadId: string | null }) {
   const [cancelling, setCancelling] = useState<string | null>(null);
   // What the Gateway actually said about the stop. Rendered in words; never
   // folded into the run's status, which only a re-read can change.
-  const [cancelNotice, setCancelNotice] = useState<{ runId: string; message: string; ok: boolean } | null>(null);
+  const [cancelNotice, setCancelNotice] = useState<{
+    runId: string;
+    message: string;
+    ok: boolean;
+  } | null>(null);
   // The page's domains, navigated by PageTabs. The list opens first because it
   // is how an operator finds the run whose story they want.
   const [tab, setTab] = useState<RunsTab>("history");
@@ -470,7 +487,8 @@ export function RunsSection(props: { threadId: string | null }) {
     {
       id: "history" as const,
       title: "Run history",
-      description: "Pick one to see its measured tokens and cost, replay it step by step (including an errors-only view), and the files it changed — or stop a run that is still going.",
+      description:
+        "Pick one to see its measured tokens and cost, replay it step by step (including an errors-only view), and the files it changed — or stop a run that is still going.",
       runs,
       emptyTitle: "No runs yet",
       emptyHint: "Send a message in Chat and each agent response will be listed here.",
@@ -479,7 +497,8 @@ export function RunsSection(props: { threadId: string | null }) {
     {
       id: "active" as const,
       title: "Active runs",
-      description: "Runs the Gateway still reports as running or pending. Stopping one sends the same request as the history list; its status changes only on a re-read.",
+      description:
+        "Runs the Gateway still reports as running or pending. Stopping one sends the same request as the history list; its status changes only on a re-read.",
       runs: activeRuns,
       emptyTitle: "No active runs",
       emptyHint: "Nothing is running or pending right now. Every run stays in Run history.",
@@ -531,11 +550,19 @@ export function RunsSection(props: { threadId: string | null }) {
         ) : null}
 
         {!props.threadId ? (
-          <EmptyState title="No conversation selected" hint="Start or pick a chat first — its runs will appear here." />
+          <EmptyState
+            title="No conversation selected"
+            hint="Start or pick a chat first — its runs will appear here."
+          />
         ) : (
           <>
             {runListPanels.map((panel) => (
-              <SectionTabPanel key={panel.id} id={panel.id} active={tab === panel.id} baseId={tabsBaseId}>
+              <SectionTabPanel
+                key={panel.id}
+                id={panel.id}
+                active={tab === panel.id}
+                baseId={tabsBaseId}
+              >
                 <RunsListCard
                   title={panel.title}
                   description={panel.description}
@@ -557,7 +584,10 @@ export function RunsSection(props: { threadId: string | null }) {
             {/* ── One run's story ───────────────────────────────────────── */}
             <SectionTabPanel id="inspector" active={tab === "inspector"} baseId={tabsBaseId}>
               {!selected ? (
-                <EmptyState title="Select a run" hint="Click any run in Run history or Active runs to inspect it." />
+                <EmptyState
+                  title="Select a run"
+                  hint="Click any run in Run history or Active runs to inspect it."
+                />
               ) : (
                 <>
                   <RunGlance
@@ -565,16 +595,20 @@ export function RunsSection(props: { threadId: string | null }) {
                     detail={detail}
                     loading={detailLoading}
                     error={
-                      detailError ? (
-                        `Couldn't load this run's detail — messages/file changes are unavailable, not zero. (${detailError})`
-                      ) : null
+                      detailError
+                        ? `Couldn't load this run's detail — messages/file changes are unavailable, not zero. (${detailError})`
+                        : null
                     }
                     onRetry={() => void inspect(selected)}
                   />
                   {/* The run's full story: the prompt, every tool call with its
                       resolved status, the event timeline, the delivery receipt,
                       and the tokens. */}
-                  <RunInspectorSection threadId={props.threadId} runId={selected.run_id} showPicker={false} />
+                  <RunInspectorSection
+                    threadId={props.threadId}
+                    runId={selected.run_id}
+                    showPicker={false}
+                  />
                   <RunUsagePanel threadId={props.threadId} runId={selected.run_id} run={selected} />
                   <RunReplayControls threadId={props.threadId} runId={selected.run_id} />
                 </>

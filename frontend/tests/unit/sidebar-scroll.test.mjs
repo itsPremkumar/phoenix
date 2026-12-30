@@ -51,9 +51,7 @@ function divCloseOffset(source, from) {
 test("the rail is natural height so the sidebar's scroller can scroll", () => {
   // `h-full` pinned the rail to exactly its container's height, leaving the
   // parent with scrollHeight === clientHeight and nothing to scroll.
-  const root = rail.match(
-    /<div\s+className="([^"]+)"\s+data-shell="bot-workspace"/,
-  );
+  const root = rail.match(/<div\s+className="([^"]+)"\s+data-shell="bot-workspace"/);
   assert.ok(root, "rail root div not found");
   assert.ok(
     !/\bh-full\b/.test(root[1]),
@@ -80,10 +78,7 @@ test("a fixed number decides how many rows show", () => {
   // presence request scope all use the same cap.
   const limit = rail.match(/^\s*(?:export\s+)?const SIDEBAR_ROW_LIMIT = (\d+);$/m);
   assert.ok(limit, "SIDEBAR_ROW_LIMIT must be the single source of the cap");
-  assert.ok(
-    Number(limit[1]) > 0,
-    `the fixed number must be positive, got ${limit[1]}`,
-  );
+  assert.ok(Number(limit[1]) > 0, `the fixed number must be positive, got ${limit[1]}`);
 
   const slices = rail.match(/\.slice\(0,\s*[^)]+\)/g) ?? [];
   assert.equal(
@@ -116,10 +111,7 @@ test("Show more / Show fewer stay available on both lists", () => {
   );
   for (const flag of ["showAllStandalone", "showAllProjects"]) {
     const uses = rail.split(flag).length - 1;
-    assert.ok(
-      uses >= 3,
-      `${flag} must be declared, read and cleared — found ${uses} uses`,
-    );
+    assert.ok(uses >= 3, `${flag} must be declared, read and cleared — found ${uses} uses`);
   }
   // The control must actually flip: both lists can expand and both can
   // collapse again, so neither may read the flag without writing it.
@@ -131,11 +123,7 @@ test("Show more / Show fewer stay available on both lists", () => {
 
 test("the sidebar has exactly one scroll region", () => {
   const scrollers = sidebar.match(/overflow-y-auto/g) ?? [];
-  assert.equal(
-    scrollers.length,
-    1,
-    `expected one scroll region, found ${scrollers.length}`,
-  );
+  assert.equal(scrollers.length, 1, `expected one scroll region, found ${scrollers.length}`);
   assert.match(
     sidebar,
     /<div className="flex-1 min-h-0 overflow-y-auto">/,
@@ -156,8 +144,5 @@ test("the history footer rides inside that scroll region", () => {
     "the footer is pinned *below* the scroller — it must travel with it, so " +
       "one scrollbar reaches every conversation, Backup/Restore and the version chip",
   );
-  assert.ok(
-    sidebar.indexOf("</aside>") > close,
-    "the scroller must close inside the aside",
-  );
+  assert.ok(sidebar.indexOf("</aside>") > close, "the scroller must close inside the aside");
 });

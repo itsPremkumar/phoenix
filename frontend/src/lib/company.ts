@@ -1,5 +1,5 @@
-import { get, send, asList, pick } from "./http";
 import { text } from "./api-envelope";
+import { asList, get, pick, send } from "./http";
 
 /**
  * Company OS client.
@@ -283,7 +283,6 @@ export interface OrgNode {
   decision_authority: string[];
 }
 
-
 /** Rejects on failure — an unreachable catalogue must not read as "no archetypes". */
 function toApproval(a: Record<string, unknown>): Approval {
   return {
@@ -304,7 +303,9 @@ function toTickRecord(t: Record<string, unknown>): TickRecord {
     reason: String(pick(t, ["reason"], "")),
     started_at: Number(pick(t, ["started_at"], 0)),
     duration_ms: pick(t, ["duration_ms"], null) as number | null,
-    dispatched: Array.isArray(t["dispatched"]) ? (t["dispatched"] as Array<Record<string, unknown>>) : [],
+    dispatched: Array.isArray(t["dispatched"])
+      ? (t["dispatched"] as Array<Record<string, unknown>>)
+      : [],
     deferred: Array.isArray(t["deferred"]) ? (t["deferred"] as Array<Record<string, unknown>>) : [],
     failures: Array.isArray(t["failures"]) ? (t["failures"] as Array<Record<string, unknown>>) : [],
     cost_usd: pick(t, ["cost_usd"], null) as number | null,
@@ -376,7 +377,11 @@ export async function listCompanies(): Promise<CompanySummary[]> {
 /** Read a company's owner-scoped work board. Failures are never returned as an empty board. */
 export async function getCompanyWork(companyId: string): Promise<WorkItem[]> {
   const body = await get<unknown>(`/companies/${encodeURIComponent(companyId)}/work`);
-  if (!body || typeof body !== "object" || !Array.isArray((body as Record<string, unknown>)["items"])) {
+  if (
+    !body ||
+    typeof body !== "object" ||
+    !Array.isArray((body as Record<string, unknown>)["items"])
+  ) {
     throw new Error("The server returned an unreadable company work board.");
   }
   return (body as { items: unknown[] }).items.map((value) => {
@@ -385,7 +390,7 @@ export async function getCompanyWork(companyId: string): Promise<WorkItem[]> {
       task_id: String(pick(item, ["task_id"], "")),
       board_id: String(pick(item, ["board_id"], "")),
       title: String(pick(item, ["title"], "")),
-      assignee_agent_handle: (pick(item, ["assignee_agent_handle"], null) as string | null),
+      assignee_agent_handle: pick(item, ["assignee_agent_handle"], null) as string | null,
       column: String(pick(item, ["column"], "")),
       priority: String(pick(item, ["priority"], "medium")),
       definition_of_done: asList(item, ["definition_of_done"]).map(String),
@@ -396,7 +401,9 @@ export async function getCompanyWork(companyId: string): Promise<WorkItem[]> {
 }
 
 export async function getCompany(companyId: string): Promise<Overview> {
-  const d = await get<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/overview`);
+  const d = await get<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/overview`,
+  );
   const rawHealth = (d["health"] ?? {}) as Record<string, unknown>;
   const rawCost = (d["cost"] ?? {}) as Record<string, unknown>;
   const rawMetrics = (d["metrics"] ?? {}) as Record<string, unknown>;
@@ -427,7 +434,9 @@ export async function getCompany(companyId: string): Promise<Overview> {
     rituals: (d["rituals"] ?? { due: [], ran: [], last_ritual_at: {}, cadence: {} }) as Rituals,
     approvals: asList({ approvals: d["approvals"] }, ["approvals"]).map((a) => toApproval(a)),
     invariants_ok: rec_bool(d["invariants_ok"]),
-    invariant_problems: Array.isArray(d["invariant_problems"]) ? (d["invariant_problems"] as string[]) : [],
+    invariant_problems: Array.isArray(d["invariant_problems"])
+      ? (d["invariant_problems"] as string[])
+      : [],
   };
 }
 
@@ -465,7 +474,6 @@ export async function createCompany(payload: {
   };
 }
 
-
 export async function hireEmployee(
   companyId: string,
   payload: {
@@ -476,18 +484,34 @@ export async function hireEmployee(
     bot_template?: string | null;
   },
 ): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/employees`, "POST", payload);
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/employees`,
+    "POST",
+    payload,
+  );
 }
 
-
-export async function terminateEmployee(companyId: string, handle: string): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/employees/terminate`, "POST", { handle });
+export async function terminateEmployee(
+  companyId: string,
+  handle: string,
+): Promise<Record<string, unknown>> {
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/employees/terminate`,
+    "POST",
+    { handle },
+  );
 }
 
-export async function promoteEmployee(companyId: string, handle: string): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/employees/promote`, "POST", { handle });
+export async function promoteEmployee(
+  companyId: string,
+  handle: string,
+): Promise<Record<string, unknown>> {
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/employees/promote`,
+    "POST",
+    { handle },
+  );
 }
-
 
 export async function createWorkItem(
   companyId: string,
@@ -500,7 +524,11 @@ export async function createWorkItem(
     objective_id?: string | null;
   },
 ): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/work`, "POST", payload);
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/work`,
+    "POST",
+    payload,
+  );
 }
 
 export async function moveWorkItem(
@@ -526,36 +554,54 @@ export async function createGroup(
   companyId: string,
   payload: { name: string; topic?: string; members?: string[] },
 ): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/groups`, "POST", payload);
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/groups`,
+    "POST",
+    payload,
+  );
 }
 
 export async function announce(
   companyId: string,
   payload: { room_id: string; sender?: string; content: string },
 ): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/announce`, "POST", {
-    room_id: payload.room_id,
-    sender: payload.sender ?? "company",
-    content: payload.content,
-  });
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/announce`,
+    "POST",
+    {
+      room_id: payload.room_id,
+      sender: payload.sender ?? "company",
+      content: payload.content,
+    },
+  );
 }
 
 export async function attachProject(
   companyId: string,
   payload: { project_id: string; title?: string; objective_ids?: string[] },
 ): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/projects`, "POST", payload);
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/projects`,
+    "POST",
+    payload,
+  );
 }
 
 /** `limit` is clamped to the router's 1..200 window. */
 export async function listTicks(companyId: string, limit = 25): Promise<TickRecord[]> {
   const bounded = Math.max(1, Math.min(Math.floor(limit), 200));
-  const d = await get<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/loop?limit=${bounded}`);
+  const d = await get<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/loop?limit=${bounded}`,
+  );
   return asList(d, ["ticks"]).map((t) => toTickRecord(t));
 }
 
 export async function runTick(companyId: string): Promise<TickRecord> {
-  const d = await send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/loop/tick`, "POST", {});
+  const d = await send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/loop/tick`,
+    "POST",
+    {},
+  );
   const t = (d["tick"] ?? {}) as Record<string, unknown>;
   return toTickRecord(t);
 }
@@ -564,14 +610,22 @@ export async function setLoopPolicy(
   companyId: string,
   patch: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/loop`, "PATCH", patch);
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/loop`,
+    "PATCH",
+    patch,
+  );
 }
 
 export async function setCompanyState(
   companyId: string,
   state: string,
 ): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/state`, "POST", { state });
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/state`,
+    "POST",
+    { state },
+  );
 }
 
 /**
@@ -622,7 +676,9 @@ export async function patchCompany(
  * Archive keeps the company for history; delete removes the document. Linked
  * projects, rooms, and boards stay — they are facts of their own tables.
  */
-export async function deleteCompany(companyId: string): Promise<{ deleted: boolean; company_id: string }> {
+export async function deleteCompany(
+  companyId: string,
+): Promise<{ deleted: boolean; company_id: string }> {
   const d = await send<Record<string, unknown>>(
     `/companies/${encodeURIComponent(companyId)}`,
     "DELETE",
@@ -635,7 +691,9 @@ export async function deleteCompany(companyId: string): Promise<{ deleted: boole
 
 export async function listApprovals(companyId: string, status?: string): Promise<Approval[]> {
   const q = status ? `?status=${encodeURIComponent(status)}` : "";
-  const d = await get<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/approvals${q}`);
+  const d = await get<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/approvals${q}`,
+  );
   return asList(d, ["approvals"]).map((a) => toApproval(a));
 }
 
@@ -661,7 +719,8 @@ export function healthLabel(health: Health | null | undefined): string {
 }
 
 export function healthTone(health: Health | null | undefined): "green" | "amber" | "gray" {
-  if (!health || health.health_percent === null || health.health_percent === undefined) return "gray";
+  if (!health || health.health_percent === null || health.health_percent === undefined)
+    return "gray";
   if (health.health_percent >= 70) return "green";
   if (health.health_percent >= 40) return "amber";
   return "gray";

@@ -41,7 +41,9 @@ beforeEach(() => {
 
 describe("VoiceSettingsPanel", () => {
   it("reports the local engine only when the capability row says available", async () => {
-    mocks.getCapabilities.mockResolvedValue(report([row("tts", "sherpa", "available", "kokoro-82m int8")]));
+    mocks.getCapabilities.mockResolvedValue(
+      report([row("tts", "sherpa", "available", "kokoro-82m int8")]),
+    );
     render(<VoiceSettingsPanel name="test-bot" />);
     expect(await screen.findByText(/Local speech engine is available/)).toBeInTheDocument();
   });

@@ -21,9 +21,9 @@
 // 5. The strip itself, rendered through react-dom/server, prints no green
 //    healthy cell, no 1.00 and no "responsive" claim for that fleet.
 import assert from "node:assert/strict";
-import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
+import { lucideReactUrl as lucideUrl } from "../support/lucide-entry.mjs";
 import { createRenderHarness } from "./_render-harness.mjs";
 
 const { resolveUrl, read, transpile, toDataUrl: dataUrl } = createRenderHarness(import.meta.url);

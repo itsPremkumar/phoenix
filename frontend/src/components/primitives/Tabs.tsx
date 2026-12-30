@@ -116,7 +116,7 @@ export const TAB_DISABLED = "disabled:pointer-events-none disabled:opacity-50";
  * wrap, Home/End jump, disabled tabs are skipped, and activation follows focus
  * (automatic activation) via `onChange`. The caller owns rendering.
  */
-export function useRovingTabList<T extends TabItem,>(options: {
+export function useRovingTabList<T extends TabItem>(options: {
   items: readonly T[];
   value: string;
   onChange: (id: T["id"]) => void;

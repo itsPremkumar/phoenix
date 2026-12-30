@@ -46,7 +46,10 @@ test("ownership_rows_show_not_reported_not_null", () => {
   assert.ok(rows.length >= 8, `expected every owned resource, read ${rows.length}`);
   for (const row of rows) {
     assert.equal(typeof row.value, "string", `${row.resource}: the value must be words`);
-    assert.ok(row.value.trim().length > 0, `${row.resource}: absence must be a sentence, never a blank`);
+    assert.ok(
+      row.value.trim().length > 0,
+      `${row.resource}: absence must be a sentence, never a blank`,
+    );
     assert.notEqual(
       row.value.trim(),
       "not reported",
@@ -83,7 +86,11 @@ test("a learning ledger that answered is summarized from its own lists", () => {
   assert.equal(learning.reported, true);
   assert.match(learning.value, /1 proposal/);
   assert.match(learning.value, /active/);
-  assert.match(learning.value, /revisions not reported/, "an absent list stays absent inside the sentence");
+  assert.match(
+    learning.value,
+    /revisions not reported/,
+    "an absent list stays absent inside the sentence",
+  );
   assert.match(learning.value, /0 timeline/);
 
   // An unaddressed partition is explained by the id it would need.
@@ -150,10 +157,17 @@ test("logs_panel_disabled_when_route_is_absent", async () => {
 
   const panel = read("../../src/components/bots/settings/BotLogsPanel.tsx");
   assert.match(panel, /logsUnavailableNotice/, "the panel shows the route's absence");
-  assert.match(panel, /\{!unavailable && \(/, "filters are not rendered for a viewer with nothing to show");
+  assert.match(
+    panel,
+    /\{!unavailable && \(/,
+    "filters are not rendered for a viewer with nothing to show",
+  );
   assert.match(panel, /\{page\?\.available &&/, "lines render only for an available page");
   const disabledControls = panel.match(/disabled=\{unavailable/g) ?? [];
-  assert.ok(disabledControls.length >= 4, `every filter control must be disabled, found ${disabledControls.length}`);
+  assert.ok(
+    disabledControls.length >= 4,
+    `every filter control must be disabled, found ${disabledControls.length}`,
+  );
 });
 
 /* ── Swarms ─────────────────────────────────────────────────────────────── */
@@ -170,9 +184,17 @@ test("swarm_membership_not_reported_when_unread", () => {
     state: "ok",
     value: [{ id: "sw-1" }, { id: "sw-2" }],
   });
-  assert.match(listed, /not reported/, "the list route carries no members, so membership is not reported");
+  assert.match(
+    listed,
+    /not reported/,
+    "the list route carries no members, so membership is not reported",
+  );
   assert.match(listed, /2 swarms/);
-  assert.match(listed, /GET \/api\/swarms\/\{id\}/, "the sentence names the route that could answer");
+  assert.match(
+    listed,
+    /GET \/api\/swarms\/\{id\}/,
+    "the sentence names the route that could answer",
+  );
   assert.doesNotMatch(listed, /\bis a member\b|\bis not a member\b/, "no membership is claimed");
 
   const view = read("../../src/components/bots/BotDetailView.tsx");
@@ -189,5 +211,5 @@ test("the access tab's sandbox card states the missing route instead of a null r
   const access = read("../../src/components/bots/BotAccessTab.tsx");
   assert.doesNotMatch(access, /<Row label="Per-bot sandbox policy" value=\{null\}/);
   assert.match(access, /not available yet/);
-  assert.match(access, /no per-bot sandbox-policy\s+read/);
+  assert.match(access, /no per-bot\s+sandbox-policy\s+read/);
 });

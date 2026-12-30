@@ -65,6 +65,13 @@ export async function dispatchPlan(prompt: string): Promise<Record<string, unkno
 }
 
 /** Point the live browser tab at a URL (needs browser control enabled + a chat). */
-export async function navigateBrowser(threadId: string, url: string): Promise<Record<string, unknown>> {
-  return send<Record<string, unknown>>(`/threads/${encodeURIComponent(threadId)}/browser/navigate`, "POST", { url });
+export async function navigateBrowser(
+  threadId: string,
+  url: string,
+): Promise<Record<string, unknown>> {
+  return send<Record<string, unknown>>(
+    `/threads/${encodeURIComponent(threadId)}/browser/navigate`,
+    "POST",
+    { url },
+  );
 }

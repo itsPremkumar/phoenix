@@ -1,15 +1,15 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { Search, Settings, ExternalLink, Compass, LogOut } from "lucide-react";
+import { Compass, ExternalLink, LogOut, Search, Settings } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { BrandLogo } from "@/components/BrandLogo";
+import { useBrowserSession } from "@/components/BrowserSessionGate";
 import { NotificationsBell } from "@/components/shell/NotificationsBell";
 import { UpdateControl } from "@/components/UpdateControl";
-import { ANONYMOUS_INITIALS, ANONYMOUS_LABEL, ANONYMOUS_ROLE } from "@/lib/operator";
-import type { WorkspaceView } from "@/lib/workspace-view";
-import { useBrowserSession } from "@/components/BrowserSessionGate";
 import { hasOpenOverlay } from "@/lib/a11y";
+import { ANONYMOUS_INITIALS, ANONYMOUS_LABEL, ANONYMOUS_ROLE } from "@/lib/operator";
 import { useFloatingMenu } from "@/lib/use-floating-menu";
+import type { WorkspaceView } from "@/lib/workspace-view";
 
 export interface WorkspaceTopBarProps {
   onOpenSearch: () => void;
@@ -89,7 +89,11 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
   });
 
   return (
-    <header data-dense-controls="" data-lion-pet-keepout="" className="h-14 border-b border-border/60 bg-card/60 backdrop-blur-md px-4 flex items-center justify-between gap-4 shrink-0 z-30 select-none">
+    <header
+      data-dense-controls=""
+      data-lion-pet-keepout=""
+      className="h-14 border-b border-border/60 bg-card/60 backdrop-blur-md px-4 flex items-center justify-between gap-4 shrink-0 z-30 select-none"
+    >
       {/* Brand logo & workspace label */}
       <div className="flex items-center gap-3 min-w-0 shrink-0">
         <BrandLogo logoSize={28} textClassName="text-sm font-bold text-foreground tracking-tight" />
@@ -113,7 +117,9 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
       >
         <div className="flex items-center gap-2.5 truncate">
           <Search className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary transition-colors" />
-          <span className="truncate text-[11px] font-normal">Search agents, projects, conversations...</span>
+          <span className="truncate text-[11px] font-normal">
+            Search agents, projects, conversations...
+          </span>
         </div>
         <kbd className="hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-border/80 bg-background/80 text-[11px] font-mono text-muted-foreground">
           <span className="text-[11px]">Ctrl</span>+<span>K</span>
@@ -125,15 +131,21 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
         {/* Connection status dot */}
         <div
           className="hidden lg:flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-medium bg-muted/40 border border-border/60"
-          title={gatewayOk === false ? "Gateway is offline" : gatewayOk ? "Gateway connected" : "Connecting to Gateway..."}
+          title={
+            gatewayOk === false
+              ? "Gateway is offline"
+              : gatewayOk
+                ? "Gateway connected"
+                : "Connecting to Gateway..."
+          }
         >
           <span
             className={`size-2 rounded-full ${
               gatewayOk === false
                 ? "bg-destructive animate-pulse"
                 : gatewayOk
-                ? "bg-emerald-500"
-                : "bg-amber-400 animate-pulse"
+                  ? "bg-emerald-500"
+                  : "bg-amber-400 animate-pulse"
             }`}
           />
           <span className="text-muted-foreground text-[11px]">
@@ -190,7 +202,10 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
           </button>
 
           {profileOpen && (
-            <div id="operator-profile-menu" className="absolute right-0 mt-2 w-56 rounded-2xl border border-border bg-card elev-3 p-2 text-xs z-50 animate-in fade-in zoom-in-95 dur-fast">
+            <div
+              id="operator-profile-menu"
+              className="absolute right-0 mt-2 w-56 rounded-2xl border border-border bg-card elev-3 p-2 text-xs z-50 animate-in fade-in zoom-in-95 dur-fast"
+            >
               {/* Both lines used to be invented: the name was `"MK"`, and the
                   role read "Operator • Lead Administrator" as a flat string
                   regardless of whether anything had authorised anything. Phoenix
@@ -198,9 +213,17 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
                   local operator — and an absent name falls back to the generic
                   label with a pointer at the one place it can be set. */}
               <div className="px-2 py-1.5 border-b border-border/60 mb-1">
-                <p className="font-semibold text-foreground text-xs">{userName || ANONYMOUS_LABEL}</p>
-                <p className="text-[11px] text-muted-foreground truncate">{browserSession?.session?.roles?.join(", ") || ANONYMOUS_ROLE}</p>
-                {browserSession?.session?.email && <p className="text-[11px] text-muted-foreground truncate">{browserSession.session.email}</p>}
+                <p className="font-semibold text-foreground text-xs">
+                  {userName || ANONYMOUS_LABEL}
+                </p>
+                <p className="text-[11px] text-muted-foreground truncate">
+                  {browserSession?.session?.roles?.join(", ") || ANONYMOUS_ROLE}
+                </p>
+                {browserSession?.session?.email && (
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    {browserSession.session.email}
+                  </p>
+                )}
                 {!userName && (
                   <button
                     type="button"
@@ -249,13 +272,21 @@ export function WorkspaceTopBar(props: WorkspaceTopBarProps) {
                 </button>
               )}
               {browserSession?.session.kind === "session" && (
-                <button type="button" disabled={browserSession.signingOut}
+                <button
+                  type="button"
+                  disabled={browserSession.signingOut}
                   onClick={() => void browserSession.signOut()}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground text-left text-xs disabled:opacity-40">
-                  <LogOut className="size-3.5" /> {browserSession.signingOut ? "Signing out…" : "Sign out"}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground text-left text-xs disabled:opacity-40"
+                >
+                  <LogOut className="size-3.5" />{" "}
+                  {browserSession.signingOut ? "Signing out…" : "Sign out"}
                 </button>
               )}
-              {browserSession?.error && <p role="alert" className="px-2 py-1 text-xs text-destructive">{browserSession.error}</p>}
+              {browserSession?.error && (
+                <p role="alert" className="px-2 py-1 text-xs text-destructive">
+                  {browserSession.error}
+                </p>
+              )}
             </div>
           )}
         </div>

@@ -1,11 +1,20 @@
 "use client";
 
+import {
+  Bell,
+  BellOff,
+  Check,
+  Monitor,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  Volume2,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, BellOff, Check, Monitor, ShieldCheck, Sparkles, Users, Volume2, X, Send } from "lucide-react";
-
-import { Btn, ErrorBox } from "@/components/ui";
-import { followVisibility } from "@/lib/visibility";
 import { EntityLink } from "@/components/common/EntityLink";
+import { Btn, ErrorBox } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import {
   allows,
@@ -17,19 +26,20 @@ import {
   groupByDay,
   markAllNotificationsRead,
   markNotificationRead,
+  type NotificationPreferences,
+  type NotificationPreferencesRead,
+  type NotificationRecord,
+  notificationAudioReady,
   playNotificationSound,
   popToast,
   primeNotificationAudio,
-  notificationAudioReady,
   requestDesktopPermission,
   sendTestNotification,
   shouldSound,
   showDesktopNotification,
   updateNotificationPreferences,
-  type NotificationPreferences,
-  type NotificationPreferencesRead,
-  type NotificationRecord,
 } from "@/lib/notifications";
+import { followVisibility } from "@/lib/visibility";
 
 const POLL_MS = 20_000;
 const TOAST_MS = 6_000;
@@ -153,9 +163,12 @@ export function NotificationsBell(props: {
     let sounded = false;
     const firstFresh = fresh[0];
     if (!firstFresh) return;
-    if (shouldSound(current, firstFresh)) sounded = playNotificationSound(firstFresh.priority ?? "normal");
+    if (shouldSound(current, firstFresh))
+      sounded = playNotificationSound(firstFresh.priority ?? "normal");
     if (!sounded && shouldSound(current, { ...firstFresh, sound: true })) {
-      setAudioNotice("A notification arrived but the browser had not unlocked audio yet — click anywhere once.");
+      setAudioNotice(
+        "A notification arrived but the browser had not unlocked audio yet — click anywhere once.",
+      );
     }
     if (current && allows(current, firstFresh)) showDesktopNotification(firstFresh);
     setToasts((state) => fresh.reduce((next, n) => enqueueToast(next, n, MAX_VISIBLE), state));
@@ -207,10 +220,7 @@ export function NotificationsBell(props: {
         .then(() => void loadUnread())
         .catch((e) => setItemsError(errMsg(e)));
     };
-    return followVisibility(
-      () => window.setInterval(poll, POLL_MS),
-      poll,
-    );
+    return followVisibility(() => window.setInterval(poll, POLL_MS), poll);
   }, [loadUnread, loadPrefs, loadList]);
 
   // Toast expiry: the stack is newest-first, so one tick retires the oldest —
@@ -281,9 +291,7 @@ export function NotificationsBell(props: {
    * honest for TypeScript too, where `unread` is still `number | null`.
    */
   const summary = [
-    badge && unread !== null
-      ? `${unread} unread notification${unread === 1 ? "" : "s"}`
-      : "",
+    badge && unread !== null ? `${unread} unread notification${unread === 1 ? "" : "s"}` : "",
     teamDot && teamUnread !== null
       ? `${teamUnread} unread message${teamUnread === 1 ? "" : "s"}`
       : "",
@@ -304,8 +312,12 @@ export function NotificationsBell(props: {
               <Bell className="size-4 text-primary mt-0.5 shrink-0" aria-hidden="true" />
               <div className="flex-1 min-w-0">
                 <p className="text-[11px] font-bold truncate">{toast.title}</p>
-                {toast.body && <p className="text-[11px] text-muted-foreground line-clamp-2">{toast.body}</p>}
-                {toast.room_id && <p className="text-[9px] text-muted-foreground">in {toast.room_id}</p>}
+                {toast.body && (
+                  <p className="text-[11px] text-muted-foreground line-clamp-2">{toast.body}</p>
+                )}
+                {toast.room_id && (
+                  <p className="text-[9px] text-muted-foreground">in {toast.room_id}</p>
+                )}
               </div>
               <button
                 type="button"
@@ -318,7 +330,9 @@ export function NotificationsBell(props: {
             </div>
           ))}
           {toasts.queued > 0 && (
-            <p className="text-[11px] text-muted-foreground text-right">+{toasts.queued} more waiting</p>
+            <p className="text-[11px] text-muted-foreground text-right">
+              +{toasts.queued} more waiting
+            </p>
           )}
         </div>
       )}
@@ -342,7 +356,10 @@ export function NotificationsBell(props: {
               {badge}
             </span>
           ) : teamDot ? (
-            <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary ring-2 ring-card" aria-hidden="true" />
+            <span
+              className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary ring-2 ring-card"
+              aria-hidden="true"
+            />
           ) : null}
         </button>
 
@@ -350,10 +367,19 @@ export function NotificationsBell(props: {
           <div className="absolute right-0 mt-2 w-80 max-h-[70vh] overflow-y-auto rounded-xl border border-border bg-card shadow-xl z-40 p-3 space-y-3">
             <div className="flex items-center gap-2">
               <p className="text-xs font-bold flex-1">Notifications</p>
-              <Btn variant="ghost" onClick={() => void onTest()} disabled={busy} title="Create one so the whole path can be checked">
+              <Btn
+                variant="ghost"
+                onClick={() => void onTest()}
+                disabled={busy}
+                title="Create one so the whole path can be checked"
+              >
                 <Send className="size-3" aria-hidden="true" /> Test
               </Btn>
-              <Btn variant="ghost" onClick={() => void onMarkAll()} disabled={busy || (unread ?? 0) === 0}>
+              <Btn
+                variant="ghost"
+                onClick={() => void onMarkAll()}
+                disabled={busy || (unread ?? 0) === 0}
+              >
                 <Check className="size-3" aria-hidden="true" /> All read
               </Btn>
             </div>
@@ -385,7 +411,9 @@ export function NotificationsBell(props: {
                     />
                     Notifications on
                     {!prefs.enabled_reported && (
-                      <span className="text-[9px] text-muted-foreground">not reported by the server</span>
+                      <span className="text-[9px] text-muted-foreground">
+                        not reported by the server
+                      </span>
                     )}
                   </label>
                   <label className="flex items-center gap-2 text-[11px]">
@@ -400,7 +428,9 @@ export function NotificationsBell(props: {
                     />
                     <Volume2 className="size-3" aria-hidden="true" /> Notification sound
                     {!prefs.sound_reported && (
-                      <span className="text-[9px] text-muted-foreground">not reported by the server</span>
+                      <span className="text-[9px] text-muted-foreground">
+                        not reported by the server
+                      </span>
                     )}
                   </label>
                   <div className="flex items-center gap-2 text-[11px]">
@@ -414,12 +444,17 @@ export function NotificationsBell(props: {
                     />
                     <Monitor className="size-3" aria-hidden="true" />
                     Desktop popups
-                    {desktop === "unsupported" && <span className="text-[9px] text-muted-foreground">not supported</span>}
-                    {desktop === "denied" && <span className="text-[9px] text-destructive">blocked by the browser</span>}
+                    {desktop === "unsupported" && (
+                      <span className="text-[9px] text-muted-foreground">not supported</span>
+                    )}
+                    {desktop === "denied" && (
+                      <span className="text-[9px] text-destructive">blocked by the browser</span>
+                    )}
                   </div>
                   {!notificationAudioReady() && (
                     <p className="text-[9px] text-amber-600">
-                      Audio is not unlocked yet — browsers require one click before a sound can play.
+                      Audio is not unlocked yet — browsers require one click before a sound can
+                      play.
                     </p>
                   )}
                   {audioNotice && <p className="text-[9px] text-amber-600">{audioNotice}</p>}
@@ -454,7 +489,10 @@ export function NotificationsBell(props: {
                 </div>
               </div>
               <div className="flex items-start gap-1.5 text-[11px]">
-                <Users className="size-3 text-muted-foreground mt-0.5 shrink-0" aria-hidden="true" />
+                <Users
+                  className="size-3 text-muted-foreground mt-0.5 shrink-0"
+                  aria-hidden="true"
+                />
                 <div className="min-w-0">
                   <p className="font-medium text-foreground">
                     {teamUnread === null
@@ -478,12 +516,15 @@ export function NotificationsBell(props: {
                 </div>
               </div>
               <div className="flex items-start gap-1.5 text-[11px]">
-                <ShieldCheck className="size-3 text-muted-foreground mt-0.5 shrink-0" aria-hidden="true" />
+                <ShieldCheck
+                  className="size-3 text-muted-foreground mt-0.5 shrink-0"
+                  aria-hidden="true"
+                />
                 <div className="min-w-0">
                   <p className="font-medium text-foreground">Service status</p>
                   <p className="text-[11px] text-muted-foreground">
-                    Not reported here. The Supervisor, Integration and System views carry the measured
-                    per-loop status and the reason any control is off.
+                    Not reported here. The Supervisor, Integration and System views carry the
+                    measured per-loop status and the reason any control is off.
                   </p>
                 </div>
               </div>
@@ -502,7 +543,9 @@ export function NotificationsBell(props: {
             ) : (
               groups.map((group) => (
                 <div key={group.key} className="space-y-1">
-                  <p className="text-[9px] font-bold text-muted-foreground uppercase">{group.label}</p>
+                  <p className="text-[9px] font-bold text-muted-foreground uppercase">
+                    {group.label}
+                  </p>
                   {group.items.map((notification) => {
                     const visible = prefs === null || allows(prefs, notification);
                     return (
@@ -515,7 +558,9 @@ export function NotificationsBell(props: {
                         <div className="flex-1 min-w-0">
                           <p className="text-[11px] font-semibold truncate">{notification.title}</p>
                           {notification.body && (
-                            <p className="text-[11px] text-muted-foreground line-clamp-2">{notification.body}</p>
+                            <p className="text-[11px] text-muted-foreground line-clamp-2">
+                              {notification.body}
+                            </p>
                           )}
                           <p className="text-[9px] text-muted-foreground">
                             {notification.priority ?? "priority not reported"}
@@ -542,8 +587,8 @@ export function NotificationsBell(props: {
             )}
 
             <p className="text-[9px] text-muted-foreground">
-              <BellOff className="size-3 inline align-[-2px]" aria-hidden="true" /> Muting delivery keeps every record
-              here — a muted notification is not a deleted one.
+              <BellOff className="size-3 inline align-[-2px]" aria-hidden="true" /> Muting delivery
+              keeps every record here — a muted notification is not a deleted one.
             </p>
           </div>
         )}

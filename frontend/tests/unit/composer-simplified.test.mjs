@@ -30,8 +30,7 @@ import { moduleUrl } from "../support/test-modules.mjs";
 
 const { CHAT_MODES, chatModesByGroup } = await import(moduleUrl("chat-modes"));
 
-const read = (relative) =>
-  readFileSync(new URL(relative, import.meta.url), "utf8");
+const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 const composer = read("../../src/components/Composer.tsx");
 const modes = read("../../src/components/chat/composer/ComposerModes.tsx");
@@ -60,7 +59,11 @@ test("the core row is message, attach, voice and send", () => {
     /aria-label=\{\s*!input\.trim\(\)\s*\?\s*"Send message \(type a message first\)"\s*:\s*swarmModeEnabled\s*\?\s*"Send as swarm"\s*:\s*"Send message"\s*\}/,
     "the disabled send button explains why it cannot be used, and active sends name their mode",
   );
-  assert.match(composer, /aria-label="Stop generating"/, "stop stays reachable while a run is in flight");
+  assert.match(
+    composer,
+    /aria-label="Stop generating"/,
+    "stop stays reachable while a run is in flight",
+  );
 });
 
 test("the mode chip, the model chip and the core row are all rendered", () => {
@@ -100,16 +103,27 @@ test("the sheet is searchable because the catalog exceeds eight modes", () => {
   assert.ok(CHAT_MODES.length > 8, "the search is required by the catalog size");
   // Searchability is derived from the modes actually on offer (the backend can
   // hide whole families), never from a hardcoded true or the full catalog size.
-  assert.match(modes, /availableCount > 8/, "searchability is derived from the offered modes, not guessed");
+  assert.match(
+    modes,
+    /availableCount > 8/,
+    "searchability is derived from the offered modes, not guessed",
+  );
   assert.match(modes, /type="search"/);
-  assert.match(modes, /No mode matches/, "an empty search result says so instead of rendering nothing");
+  assert.match(
+    modes,
+    /No mode matches/,
+    "an empty search result says so instead of rendering nothing",
+  );
 });
 
 test("the complete native selector and the swarm settings live inside the sheet", () => {
   // The select (including the runtime `type:*` workers the static catalog
   // cannot enumerate) and SwarmModeControl moved one level down, not away.
   assert.match(composer, /<ComposerModes[\s\S]*aria-label="Subagent mode"/);
-  assert.match(composer, /<ComposerModes[\s\S]*<optgroup key=\{group\.id\} label=\{group\.label\}>/);
+  assert.match(
+    composer,
+    /<ComposerModes[\s\S]*<optgroup key=\{group\.id\} label=\{group\.label\}>/,
+  );
   assert.match(modes, /<SwarmModeControl/);
   assert.match(modes, /swarmControls|SwarmModeControl/);
 });
@@ -129,7 +143,11 @@ test("the mode chip names runtime workers from the selector's own label", () => 
 // ---------------------------------------------------------------------------
 
 test("swarm is a send mode, not a permanent standalone button", () => {
-  assert.doesNotMatch(composer, /<SwarmModeControl/, "the standalone swarm control left the composer row");
+  assert.doesNotMatch(
+    composer,
+    /<SwarmModeControl/,
+    "the standalone swarm control left the composer row",
+  );
   assert.match(modes, /<SwarmModeControl/, "...and is rendered by the modes sheet");
   assert.match(
     composer,
@@ -143,7 +161,11 @@ test("swarm is a send mode, not a permanent standalone button", () => {
   // The toggle and the send button used to share one accessible name; the
   // toggle is "Swarm mode" and only the send is "Send as swarm".
   assert.match(swarmControl, /<span>Swarm mode<\/span>/);
-  assert.doesNotMatch(swarmControl, /Send as swarm/, "the toggle must not duplicate the send's name");
+  assert.doesNotMatch(
+    swarmControl,
+    /Send as swarm/,
+    "the toggle must not duplicate the send's name",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -151,7 +173,11 @@ test("swarm is a send mode, not a permanent standalone button", () => {
 // ---------------------------------------------------------------------------
 
 test("voice controls are grouped and hidden when the engine is unavailable", () => {
-  assert.doesNotMatch(composer, /<VoiceControls\b/, "the composer renders the voice group, not the raw controls");
+  assert.doesNotMatch(
+    composer,
+    /<VoiceControls\b/,
+    "the composer renders the voice group, not the raw controls",
+  );
   assert.match(voice, /<VoiceControls\b/);
   assert.match(voice, /<fieldset/, "the controls stay one labelled group");
   assert.match(voice, /getCapabilities\(\)/, "availability is a real read");

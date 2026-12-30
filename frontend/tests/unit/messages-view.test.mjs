@@ -4,9 +4,10 @@
 // evaluates it behind a throwing `require`, so an accidental import in the
 // module is a test failure rather than a second implementation drifting beside
 // it.
-import test from "node:test";
+
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
+import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import { instantiateCommonJsFile } from "../support/transitive-import-stubs.mjs";
@@ -98,20 +99,11 @@ test("isInboundToUser: only mail an agent addressed to the operator counts", () 
   // The honest trap the old sender-only reading fell into: a per-agent inbox
   // holds agent-to-agent handoffs too, so `architect -> docs-writer` is in a
   // mailbox and is not mail to the operator.
-  assert.equal(
-    isInboundToUser([{ sender: "architect", to: "docs-writer" }], me),
-    false,
-  );
+  assert.equal(isInboundToUser([{ sender: "architect", to: "docs-writer" }], me), false);
   // What the agent sent *you* is the A→U direction.
-  assert.equal(
-    isInboundToUser([{ sender: "architect", to: "operator" }], me),
-    true,
-  );
+  assert.equal(isInboundToUser([{ sender: "architect", to: "operator" }], me), true);
   // What *you* sent is U→A, not A→U.
-  assert.equal(
-    isInboundToUser([{ sender: "operator", to: "architect" }], me),
-    false,
-  );
+  assert.equal(isInboundToUser([{ sender: "operator", to: "architect" }], me), false);
   // One inbound row anywhere in the thread makes the thread an A→U thread.
   assert.equal(
     isInboundToUser(
@@ -210,10 +202,7 @@ test("groupMessageRuns: one message is one run", () => {
 });
 
 test("groupMessageRuns: consecutive rows from one author collapse into a run", () => {
-  const runs = groupMessageRuns(
-    [msg("a", "ada"), msg("b", "ada"), msg("c", "ada")],
-    dayOf,
-  );
+  const runs = groupMessageRuns([msg("a", "ada"), msg("b", "ada"), msg("c", "ada")], dayOf);
   assert.equal(runs.length, 1);
   assert.equal(runs[0].items.length, 3);
   assert.equal(runs[0].sender, "ada");
@@ -326,7 +315,7 @@ test("the chips and the list count with the same predicate", () => {
   // of three: the chip counts one implementation, the list renders the other.
   assert.match(
     section,
-    /const matchesFilter = useCallback\(\(c: Conv, f: Filter, q: string\): boolean =>/,
+    /const matchesFilter = useCallback\(\s*\(c: Conv, f: Filter, q: string\): boolean =>/,
   );
   // One count memo: each chip counts what IT would show with the other
   // facet's choice applied, through the same predicate the list renders with.
@@ -351,14 +340,8 @@ test("the workspace unread badge is measured before the filter", () => {
   // Summing the *filtered* rows meant pressing "Groups" silently dropped unread
   // DMs from the total, and capping each row at 99 before adding understated
   // every genuinely noisy room.
-  assert.match(
-    section,
-    /allConvs\.reduce\(\(n, c\) => n \+ Math\.max\(c\.unread, 0\), 0\)/,
-  );
-  assert.doesNotMatch(
-    section,
-    /convs\.reduce\(\(n, c\) => n \+ Math\.min\(c\.unread, 99\)/,
-  );
+  assert.match(section, /allConvs\.reduce\(\(n, c\) => n \+ Math\.max\(c\.unread, 0\), 0\)/);
+  assert.doesNotMatch(section, /convs\.reduce\(\(n, c\) => n \+ Math\.min\(c\.unread, 99\)/);
 });
 
 test("a shortened list says how many rows it is missing", () => {
@@ -380,11 +363,7 @@ test("a decisions/blockers filter names the rooms it could not search", () => {
 test("the conversation column renders in sections, and an empty half is omitted", () => {
   assert.match(section, /sectionConversations\(/);
   assert.match(section, /\)\.map\(\(section\) => \(/);
-  assert.match(
-    section,
-    /\{section\.rows\.length\}/,
-    "a section states its own row count",
-  );
+  assert.match(section, /\{section\.rows\.length\}/, "a section states its own row count");
   // The zero case is not reachable from this component: the section list comes
   // from `sectionConversations`, which drops an empty half entirely, so there
   // is no branch here that could render a header over nothing.
@@ -394,15 +373,8 @@ test("the A→U chip narrows the direct mailbox by recipient, not by sender", ()
   // The chip sits beside A2A and answers a different question: which threads
   // carry mail an agent addressed *to the operator*. Filtering on `sender`
   // alone would sweep in agent-to-agent handoffs that share the mailbox.
-  assert.match(
-    section,
-    /if \(f === "a2u"\) \{[\s\S]{0,600}isInboundToUser\(msgs, OPERATOR\)/,
-  );
-  assert.match(
-    section,
-    /a2u: "A→U"/,
-    "the chip's word lives in the one label map",
-  );
+  assert.match(section, /if \(f === "a2u"\) \{[\s\S]{0,600}isInboundToUser\(msgs, OPERATOR\)/);
+  assert.match(section, /a2u: "A→U"/, "the chip's word lives in the one label map");
   // The chip must count with the same predicate the list renders with, which is
   // why it is in `matchesFilter` and not a private `convs.filter` beside it.
   assert.match(
@@ -430,7 +402,8 @@ test("the top filter bar is one line fed by one chip registry", () => {
   // visible (no More panel), carries its measured count from the one flat
   // `filterBarCounts` (which applies the other facet's active choice).
   const bar =
-    section.match(/data-messages-filter-bar[\s\S]*?aria-hidden="true"[\s\S]*?<\/fieldset>/)?.[0] ?? "";
+    section.match(/data-messages-filter-bar[\s\S]*?aria-hidden="true"[\s\S]*?<\/fieldset>/)?.[0] ??
+    "";
   assert.ok(bar, "expected the MessagesFilterBar component");
   assert.match(bar, /chips=\{SCOPE_CHIPS\}/);
   assert.match(bar, /chips=\{FOCUS_CHIPS\}/);
@@ -475,11 +448,7 @@ test("the transcript renders runs and names an author once per run", () => {
     /const showSender = i === 0;/,
     "only the run's first bubble may print the sender",
   );
-  assert.match(
-    section,
-    /gap-0\.5/,
-    "a run must be visually tighter than the gap between runs",
-  );
+  assert.match(section, /gap-0\.5/, "a run must be visually tighter than the gap between runs");
 });
 
 test("the members headline counts the roster it lists, not a defaulted zero", () => {
@@ -487,14 +456,8 @@ test("the members headline counts the roster it lists, not a defaulted zero", ()
   // transport reads an absent number as 0, so the Members dialog said
   // "· 0 members" above rows naming two members. The lists are that same
   // read's membership, so a count the server did not send comes from them.
-  assert.match(
-    section,
-    /direct_count: roster\.direct_count \|\| roster\.direct\.length/,
-  );
-  assert.match(
-    section,
-    /effective_count: roster\.effective_count \|\| roster\.effective\.length/,
-  );
+  assert.match(section, /direct_count: roster\.direct_count \|\| roster\.direct\.length/);
+  assert.match(section, /effective_count: roster\.effective_count \|\| roster\.effective\.length/);
 });
 
 test("the pinned read-failure and nesting sentences are all still rendered", () => {

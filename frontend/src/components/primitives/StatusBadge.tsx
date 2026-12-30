@@ -1,5 +1,5 @@
-import { cn } from "@/lib/utils";
 import { isKnownStatus, readAgentStatus } from "@/lib/status-vocabulary";
+import { cn } from "@/lib/utils";
 import { Badge, type BadgeTone } from "./Badge";
 import type { StatusDotStatus } from "./StatusDot";
 

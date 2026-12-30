@@ -1,4 +1,4 @@
-import { get, send, asList, pick } from "./http";
+import { asList, get, pick, send } from "./http";
 
 export interface SlashCommand {
   name: string;
@@ -50,7 +50,10 @@ export async function commandCategories(): Promise<Array<{ name: string; count: 
 }
 
 /** Run a slash command (e.g. "/goal status"). Returns a human-readable summary. */
-export async function executeCommand(command: string, context?: Record<string, unknown>): Promise<string> {
+export async function executeCommand(
+  command: string,
+  context?: Record<string, unknown>,
+): Promise<string> {
   const d = await send<Record<string, unknown>>("/commands/execute", "POST", {
     command,
     ...(context ? { context } : {}),

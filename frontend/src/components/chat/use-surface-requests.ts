@@ -9,18 +9,16 @@
  * consume the requests acknowledge them, so a request never re-fires on the
  * next mount.
  */
-import { useRef, useState } from "react";
+
 import type { Dispatch, SetStateAction } from "react";
-import type { BotProfile } from "@/types/bots";
+import { useRef, useState } from "react";
 import type { InspectorTab } from "@/lib/project-hub";
 import type { WorkspaceView } from "@/lib/workspace-view";
+import type { BotProfile } from "@/types/bots";
 
 export interface SurfaceRequestsOptions {
   /** Switch the visible section (and its URL) when a request opens a surface. */
-  setView: (
-    next: WorkspaceView,
-    explicit?: Readonly<Record<string, string>>,
-  ) => void;
+  setView: (next: WorkspaceView, explicit?: Readonly<Record<string, string>>) => void;
   /** The roster the employee-bot link resolves against. */
   bots: BotProfile[];
   /** The Bots view's tab and the profile its drawer shows. */
@@ -102,7 +100,9 @@ export function useSurfaceRequests({
    * caller passes the name the server gave. Same nonce/acknowledge contract as
    * the two requests above.
    */
-  const [roomOpenRequest, setRoomOpenRequest] = useState<{ name: string; nonce: number } | null>(null);
+  const [roomOpenRequest, setRoomOpenRequest] = useState<{ name: string; nonce: number } | null>(
+    null,
+  );
   const roomOpenNonceRef = useRef(0);
   const openRoomDetail = (name: string) => {
     roomOpenNonceRef.current += 1;
@@ -113,12 +113,35 @@ export function useSurfaceRequests({
   const [companyOpenRequest, setCompanyOpenRequest] = useState<{
     companyId: string;
     nonce: number;
-    panel?: "overview" | "workforce" | "work" | "projects" | "groups" | "budget" | "loop" | "approvals";
+    panel?:
+      | "overview"
+      | "workforce"
+      | "work"
+      | "projects"
+      | "groups"
+      | "budget"
+      | "loop"
+      | "approvals";
   } | null>(null);
   const companyOpenNonceRef = useRef(0);
-  const openCompany = (companyId: string, panel?: "overview" | "workforce" | "work" | "projects" | "groups" | "budget" | "loop" | "approvals") => {
+  const openCompany = (
+    companyId: string,
+    panel?:
+      | "overview"
+      | "workforce"
+      | "work"
+      | "projects"
+      | "groups"
+      | "budget"
+      | "loop"
+      | "approvals",
+  ) => {
     companyOpenNonceRef.current += 1;
-    setCompanyOpenRequest({ companyId, nonce: companyOpenNonceRef.current, ...(panel !== undefined ? { panel } : {}) });
+    setCompanyOpenRequest({
+      companyId,
+      nonce: companyOpenNonceRef.current,
+      ...(panel !== undefined ? { panel } : {}),
+    });
     setView("company", { company: companyId, ...(panel ? { panel } : {}) });
   };
   const openEmployeeBot = (handle: string) => {

@@ -3,7 +3,6 @@
 // The open conversation's transcript: runs, bubbles, their actions and states.
 // Moved verbatim from the Messages section.
 
-import React from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Check,
@@ -16,18 +15,26 @@ import {
   Smile,
   Trash2,
 } from "lucide-react";
-import { OPERATOR, REACTION_EMOJI, kindTone, senderColor, type ChatMsg, type RoomPoll } from "@/lib/comm";
+import React from "react";
+import { Btn, EmptyState, ErrorBox, Notice } from "@/components/ui";
+import {
+  type ChatMsg,
+  kindTone,
+  OPERATOR,
+  REACTION_EMOJI,
+  type RoomPoll,
+  senderColor,
+} from "@/lib/comm";
 import { errMsg } from "@/lib/http";
 import { createPluginCard, updatePluginCard } from "@/lib/kanban";
-import { groupMessageRuns, roomBoardId, type MessageRun } from "@/lib/messages-view";
+import { groupMessageRuns, type MessageRun, roomBoardId } from "@/lib/messages-view";
 import { absoluteStamp } from "@/lib/time";
 import { FLASH_HIGHLIGHT_MS, NOTICE_DISMISS_MS } from "@/lib/timings";
-import { Btn, EmptyState, ErrorBox, Notice } from "@/components/ui";
 import { Avatar } from "./Avatar";
-import { BubbleAction } from "./shared";
 import { PollCard } from "./PollCard";
 import { interleavePollRuns } from "./poll-card";
 import { targetIsOpen } from "./search";
+import { BubbleAction } from "./shared";
 import { isSystemNotice } from "./system-notice";
 import type { MessagesModel } from "./useMessagesWorkspace";
 
@@ -54,10 +61,7 @@ const TRANSCRIPT_OVERSCAN = 6;
  * The transcript is virtualized, so absence here no longer means the message
  * is absent from the loaded timeline - only that its row is not mounted.
  */
-function findMessageRow(
-  container: HTMLElement | null,
-  messageId: string,
-): HTMLElement | null {
+function findMessageRow(container: HTMLElement | null, messageId: string): HTMLElement | null {
   const rows = container?.querySelectorAll<HTMLElement>("[data-message-id]");
   if (!rows) return null;
   return Array.from(rows).find((el) => el.dataset["messageId"] === messageId) ?? null;
@@ -120,9 +124,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
   const [cardNotice, setCardNotice] = React.useState<string | null>(null);
   /** A jump whose row is not mounted yet; cleared once revealed or the room changes. */
   const pendingJumpRef = React.useRef<{ messageId: string; openKey: string } | null>(null);
-  const openKey = sel
-    ? `${sel.kind}:${sel.kind === "group" ? sel.name : sel.peer}`
-    : "";
+  const openKey = sel ? `${sel.kind}:${sel.kind === "group" ? sel.name : sel.peer}` : "";
 
   // Navigating away ends any highlight or miss notice from the last room.
   // This is a prop-change reset, so it is derived during render (the
@@ -206,17 +208,13 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
       if (!item) return String(index);
       // Polls are keyed by their id; a run by its first message, so an
       // appended message never renames the rows above it.
-      return item.kind === "poll"
-        ? item.key
-        : `run-${item.run.items[0]?.id ?? String(index)}`;
+      return item.kind === "poll" ? item.key : `run-${item.run.items[0]?.id ?? String(index)}`;
     },
   });
 
   const virtualRows = rowVirtualizer.getVirtualItems();
   const renderedRange =
-    virtualRows.length > 0
-      ? `${virtualRows[0]?.index}:${virtualRows.at(-1)?.index}`
-      : "";
+    virtualRows.length > 0 ? `${virtualRows[0]?.index}:${virtualRows.at(-1)?.index}` : "";
 
   // The card confirmation is transient: it reports where the card landed,
   // it is not a second status line for the room.
@@ -241,12 +239,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
     // once the read has settled. A failed read still settles: the row may be
     // absent because the fetch failed, and the notice says it could not be
     // located rather than pretending it was seen.
-    if (
-      sel.kind === "group" &&
-      roomRead?.state !== "ok" &&
-      roomRead?.state !== "failed"
-    )
-      return;
+    if (sel.kind === "group" && roomRead?.state !== "ok" && roomRead?.state !== "failed") return;
     const row = findMessageRow(transcriptRef.current, jumpTarget.messageId);
     if (row) {
       // The operator asked for this row, not the newest one: keep the
@@ -260,9 +253,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
       // timeline row carrying it, and the range effect below finishes the
       // reveal once it has rendered.
       const index = timeline.findIndex(
-        (item) =>
-          item.kind === "run" &&
-          item.run.items.some((m) => m.id === jumpTarget.messageId),
+        (item) => item.kind === "run" && item.run.items.some((m) => m.id === jumpTarget.messageId),
       );
       if (index >= 0) {
         pendingJumpRef.current = { messageId: jumpTarget.messageId, openKey };
@@ -366,9 +357,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
           it. The avatar in the gutter repeats the sender the bubble already
           names — a mark, never a second identity claim. */}
         <div className="flex items-start gap-2">
-          {run.items[0] &&
-          run.items[0].sender !== OPERATOR &&
-          !isSystemNotice(run.items[0]) ? (
+          {run.items[0] && run.items[0].sender !== OPERATOR && !isSystemNotice(run.items[0]) ? (
             <Avatar
               name={run.items[0].sender}
               avatar={avatarByName[run.items[0].sender] ?? null}
@@ -387,9 +376,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
               return (
                 <React.Fragment key={m.id}>
                   {(() => {
-                    const dmMatch = m.content?.match(
-                      /^\[DM from ([^\]]+)\]\s*([\s\S]*)$/,
-                    );
+                    const dmMatch = m.content?.match(/^\[DM from ([^\]]+)\]\s*([\s\S]*)$/);
                     const isA2A = Boolean(dmMatch);
                     const a2aSender = dmMatch ? dmMatch[1] : null;
                     const cleanContent = dmMatch ? dmMatch[2] : m.content;
@@ -409,17 +396,10 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                           <span className="shrink-0 font-semibold uppercase tracking-wide">
                             System
                           </span>
-                          <span
-                            className="min-w-0 flex-1 truncate"
-                            title={cleanContent}
-                          >
+                          <span className="min-w-0 flex-1 truncate" title={cleanContent}>
                             {cleanContent}
                           </span>
-                          {m.at && (
-                            <span className="shrink-0 tabular-nums">
-                              {fmtTime(m.at)}
-                            </span>
-                          )}
+                          {m.at && <span className="shrink-0 tabular-nums">{fmtTime(m.at)}</span>}
                         </div>
                       );
                     }
@@ -474,9 +454,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                               className={`text-xs italic mb-1 ${mine ? "text-primary-foreground/75" : "text-muted-foreground"}`}
                             >
                               ↪ forwarded from #{m.forwardedFrom.room}
-                              {m.forwardedFrom.sender
-                                ? ` by ${m.forwardedFrom.sender}`
-                                : ""}
+                              {m.forwardedFrom.sender ? ` by ${m.forwardedFrom.sender}` : ""}
                             </p>
                           )}
 
@@ -496,9 +474,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                             >
                               <p
                                 className={`text-xs font-bold uppercase tracking-wide ${
-                                  mine
-                                    ? "text-primary-foreground/80"
-                                    : "text-primary"
+                                  mine ? "text-primary-foreground/80" : "text-primary"
                                 }`}
                               >
                                 {m.kind === "task_request"
@@ -512,25 +488,17 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                   <>
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        void answerCard(m, "approve")
-                                      }
+                                      onClick={() => void answerCard(m, "approve")}
                                       className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
-                                      onKeyDown={(event) =>
-                                        event.stopPropagation()
-                                      }
+                                      onKeyDown={(event) => event.stopPropagation()}
                                     >
                                       Approve
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        void answerCard(m, "reject")
-                                      }
+                                      onClick={() => void answerCard(m, "reject")}
                                       className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
-                                      onKeyDown={(event) =>
-                                        event.stopPropagation()
-                                      }
+                                      onKeyDown={(event) => event.stopPropagation()}
                                     >
                                       Reject
                                     </button>
@@ -539,25 +507,17 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                   <>
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        void answerCard(m, "accept")
-                                      }
+                                      onClick={() => void answerCard(m, "accept")}
                                       className="rounded-md border border-agent-status-online/50 px-2 py-0.5 text-xs text-agent-status-online hover:bg-agent-status-online/10 cursor-pointer"
-                                      onKeyDown={(event) =>
-                                        event.stopPropagation()
-                                      }
+                                      onKeyDown={(event) => event.stopPropagation()}
                                     >
                                       Accept
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        void answerCard(m, "decline")
-                                      }
+                                      onClick={() => void answerCard(m, "decline")}
                                       className="rounded-md border border-destructive/50 px-2 py-0.5 text-xs text-destructive hover:bg-destructive/10 cursor-pointer"
-                                      onKeyDown={(event) =>
-                                        event.stopPropagation()
-                                      }
+                                      onKeyDown={(event) => event.stopPropagation()}
                                     >
                                       Decline
                                     </button>
@@ -580,9 +540,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                             >
                               {replyQuote ? (
                                 <>
-                                  <span className="font-bold">
-                                    {replyQuote.sender}
-                                  </span>
+                                  <span className="font-bold">{replyQuote.sender}</span>
                                   {": "}
                                   {replyQuote.deleted ? (
                                     <em>message deleted</em>
@@ -621,10 +579,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                   })
                                 }
                                 onKeyDown={(e) => {
-                                  if (
-                                    e.key === "Enter" &&
-                                    (e.metaKey || e.ctrlKey)
-                                  )
+                                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey))
                                     void onSaveEdit(m.id);
                                   if (e.key === "Escape") {
                                     // The editor owns Escape: cancelling the
@@ -639,10 +594,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                 className="w-full text-[13px] rounded-lg border border-border bg-background p-2 focus:outline-none focus:ring-1 focus:ring-primary/40"
                               />
                               <div className="flex items-center gap-2 justify-end">
-                                <Btn
-                                  variant="ghost"
-                                  onClick={() => setEditing(null)}
-                                >
+                                <Btn variant="ghost" onClick={() => setEditing(null)}>
                                   Cancel
                                 </Btn>
                                 <Btn
@@ -723,15 +675,11 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                               </span>
                             )}
                             {m.editedAt && !m.deleted && (
-                              <span
-                                title={`Edited ${absoluteStamp(m.editedAt) ?? ""}`}
-                              >
+                              <span title={`Edited ${absoluteStamp(m.editedAt) ?? ""}`}>
                                 edited
                               </span>
                             )}
-                            <span
-                              title={absoluteStamp(m.at) ?? "no recorded time"}
-                            >
+                            <span title={absoluteStamp(m.at) ?? "no recorded time"}>
                               {fmtTime(m.at)}
                             </span>
                             {mine &&
@@ -751,30 +699,16 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                             own sender line. */}
                           {!m.deleted && (
                             <div className="flex flex-wrap justify-end gap-0.5 absolute -top-3 right-2 max-w-[calc(100%-0.5rem)] rounded-2xl border border-border/70 bg-popover px-1 py-0.5 elev-3 opacity-0 focus-within:opacity-100 group-hover/bubble:opacity-100 [@media(pointer:coarse)]:opacity-100 motion-safe:transition-opacity motion-reduce:transition-none">
-                              <BubbleAction
-                                title="Reply"
-                                onClick={() => setReplyTo(m)}
-                              >
-                                <CornerUpLeft
-                                  className="size-3"
-                                  aria-hidden="true"
-                                />
-                                <span className="sr-only">
-                                  Reply to {m.sender}
-                                </span>
+                              <BubbleAction title="Reply" onClick={() => setReplyTo(m)}>
+                                <CornerUpLeft className="size-3" aria-hidden="true" />
+                                <span className="sr-only">Reply to {m.sender}</span>
                               </BubbleAction>
                               <BubbleAction
                                 title="React"
-                                onClick={() =>
-                                  setReactingTo((cur) =>
-                                    cur === m.id ? null : m.id,
-                                  )
-                                }
+                                onClick={() => setReactingTo((cur) => (cur === m.id ? null : m.id))}
                               >
                                 <Smile className="size-3" aria-hidden="true" />
-                                <span className="sr-only">
-                                  React to message from {m.sender}
-                                </span>
+                                <span className="sr-only">React to message from {m.sender}</span>
                               </BubbleAction>
                               {sel.kind === "group" && (
                                 <>
@@ -787,13 +721,8 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                       })
                                     }
                                   >
-                                    <Pencil
-                                      className="size-3"
-                                      aria-hidden="true"
-                                    />
-                                    <span className="sr-only">
-                                      Edit message from {m.sender}
-                                    </span>
+                                    <Pencil className="size-3" aria-hidden="true" />
+                                    <span className="sr-only">Edit message from {m.sender}</span>
                                   </BubbleAction>
                                   <BubbleAction
                                     title="Forward"
@@ -802,13 +731,8 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                       setForwardRoom("");
                                     }}
                                   >
-                                    <Forward
-                                      className="size-3"
-                                      aria-hidden="true"
-                                    />
-                                    <span className="sr-only">
-                                      Forward message from {m.sender}
-                                    </span>
+                                    <Forward className="size-3" aria-hidden="true" />
+                                    <span className="sr-only">Forward message from {m.sender}</span>
                                   </BubbleAction>
                                   {sel?.kind === "group" && (
                                     <BubbleAction
@@ -822,13 +746,10 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                         // owns a board, and the card carries
                                         // the project binding so the board's
                                         // own filters find it.
-                                        const boardId = roomBoardId(
-                                          activeConv?.companyId ?? null,
-                                        );
+                                        const boardId = roomBoardId(activeConv?.companyId ?? null);
                                         void createPluginCard(boardId, {
                                           title:
-                                            cardMsg.content.slice(0, 80) ||
-                                            `From #${roomName}`,
+                                            cardMsg.content.slice(0, 80) || `From #${roomName}`,
                                           description: cardMsg.content,
                                           status: "todo",
                                           assignee: null,
@@ -854,15 +775,11 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                           .catch((e) => setError(errMsg(e)));
                                       }}
                                     >
-                                      <span
-                                        className="size-3 leading-none"
-                                        aria-hidden="true"
-                                      >
+                                      <span className="size-3 leading-none" aria-hidden="true">
                                         🗂
                                       </span>
                                       <span className="sr-only">
-                                        Make kanban card from message from{" "}
-                                        {m.sender}
+                                        Make kanban card from message from {m.sender}
                                       </span>
                                     </BubbleAction>
                                   )}
@@ -871,13 +788,8 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                     danger
                                     onClick={() => setDeletingMsg(m)}
                                   >
-                                    <Trash2
-                                      className="size-3"
-                                      aria-hidden="true"
-                                    />
-                                    <span className="sr-only">
-                                      Delete message from {m.sender}
-                                    </span>
+                                    <Trash2 className="size-3" aria-hidden="true" />
+                                    <span className="sr-only">Delete message from {m.sender}</span>
                                   </BubbleAction>
                                 </>
                               )}
@@ -888,9 +800,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
                                 }}
                               >
                                 <Copy className="size-3" aria-hidden="true" />
-                                <span className="sr-only">
-                                  Copy message from {m.sender}
-                                </span>
+                                <span className="sr-only">Copy message from {m.sender}</span>
                               </BubbleAction>
                             </div>
                           )}
@@ -909,15 +819,8 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
 
   return (
     <>
-      <output
-        className="sr-only"
-        aria-live="polite"
-        aria-atomic="true"
-        data-message-live
-      >
-        {latestMessage
-          ? `New message from ${latestMessage.sender}: ${latestMessage.content}`
-          : ""}
+      <output className="sr-only" aria-live="polite" aria-atomic="true" data-message-live>
+        {latestMessage ? `New message from ${latestMessage.sender}: ${latestMessage.content}` : ""}
       </output>
       {jumpMiss && (
         <output
@@ -925,23 +828,16 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
           className="shrink-0 mx-4 sm:mx-8 mt-3 px-3 py-2 rounded-xl border border-agent-status-attention/30 bg-agent-status-attention/5 text-xs text-agent-status-attention flex items-start gap-2"
         >
           <span className="flex-1">
-            The message this search hit pointed at is not in the loaded
-            transcript, so it could not be located.
+            The message this search hit pointed at is not in the loaded transcript, so it could not
+            be located.
           </span>
-          <button
-            type="button"
-            onClick={() => setJumpMiss(null)}
-            className="underline shrink-0"
-          >
+          <button type="button" onClick={() => setJumpMiss(null)} className="underline shrink-0">
             Dismiss
           </button>
         </output>
       )}
       {cardNotice && (
-        <output
-          data-kanban-card-notice
-          className="block shrink-0 mx-4 sm:mx-8 mt-3"
-        >
+        <output data-kanban-card-notice className="block shrink-0 mx-4 sm:mx-8 mt-3">
           <Notice message={cardNotice} />
         </output>
       )}
@@ -972,9 +868,7 @@ export function RoomTranscript({ model }: { model: MessagesModel }) {
           </div>
         ) : sel.kind === "group" && roomRead?.state === "loading" ? (
           <div className="h-full flex items-center justify-center">
-            <p className="text-xs text-muted-foreground">
-              Reading {sel.name}…
-            </p>
+            <p className="text-xs text-muted-foreground">Reading {sel.name}…</p>
           </div>
         ) : timeline.length === 0 ? (
           <div className="h-full flex items-center justify-center">

@@ -34,8 +34,8 @@
  */
 
 import { asRecord, firstString, optNum, optStr } from "./api-envelope";
-import { errMsg, get, send } from "./http";
 import { looksLikeRawKey } from "./coerce";
+import { errMsg, get, send } from "./http";
 
 /* ── Section catalogue ──────────────────────────────────────────────────── */
 
@@ -98,7 +98,15 @@ const SECRET_COMPONENTS = new Set([
 ]);
 
 /** Components that qualify a `key`/`keys` component as a credential. */
-const KEY_QUALIFIERS = new Set(["api", "private", "access", "signing", "encryption", "master", "auth"]);
+const KEY_QUALIFIERS = new Set([
+  "api",
+  "private",
+  "access",
+  "signing",
+  "encryption",
+  "master",
+  "auth",
+]);
 
 /**
  * Split a field name into lower-case components: camelCase becomes
@@ -136,7 +144,9 @@ export function isSecretFieldName(name: string): boolean {
   if (!last) return false;
   if (last === "env" || last === "id" || last === "name") return false;
   if (components.some((component) => SECRET_COMPONENTS.has(component))) return true;
-  if (components.some((component, index) => component === "api" && components[index + 1] === "key")) {
+  if (
+    components.some((component, index) => component === "api" && components[index + 1] === "key")
+  ) {
     return true;
   }
   if (last === "token") return true;
@@ -148,8 +158,6 @@ export function isSecretFieldName(name: string): boolean {
   }
   return components.length === 1 && components[0] === "key";
 }
-
-
 
 /**
  * Recursively drop credential-shaped fields and raw-key-shaped strings.
@@ -471,7 +479,9 @@ export function normalizeUiDefaults(value: unknown): UiDefaults {
     },
     refresh: {
       listRefreshMs: sizeOrNull(refresh["list_refresh_ms"] ?? refresh["listRefreshMs"]),
-      pollBackoffBaseMs: sizeOrNull(refresh["poll_backoff_base_ms"] ?? refresh["pollBackoffBaseMs"]),
+      pollBackoffBaseMs: sizeOrNull(
+        refresh["poll_backoff_base_ms"] ?? refresh["pollBackoffBaseMs"],
+      ),
       pollBackoffMaxMs: sizeOrNull(refresh["poll_backoff_max_ms"] ?? refresh["pollBackoffMaxMs"]),
     },
   };
@@ -536,7 +546,11 @@ export function uiDefaultsProblems(defaults: UiDefaults): UiDefaultsProblem[] {
     }
   }
   const { pollBackoffBaseMs, pollBackoffMaxMs } = defaults.refresh;
-  if (pollBackoffBaseMs !== null && pollBackoffMaxMs !== null && pollBackoffBaseMs > pollBackoffMaxMs) {
+  if (
+    pollBackoffBaseMs !== null &&
+    pollBackoffMaxMs !== null &&
+    pollBackoffBaseMs > pollBackoffMaxMs
+  ) {
     problems.push({
       field: "ui.refresh",
       message: `The poll backoff base (${pollBackoffBaseMs} ms) must not exceed its maximum (${pollBackoffMaxMs} ms).`,
@@ -586,12 +600,17 @@ function resolveUiField<T>(
  * workspace default, then the built-in fallback. An invalid theme is rejected
  * exactly like any other invalid value - it never reaches the session.
  */
-export function resolveUiDefaults(defaults: UiDefaults, overrides: UiOverrides = {}): UiEffectiveDefaults {
+export function resolveUiDefaults(
+  defaults: UiDefaults,
+  overrides: UiOverrides = {},
+): UiEffectiveDefaults {
   const problems = uiDefaultsProblems(defaults);
   const maxPageSize = defaults.pagination.maxPageSize;
   const usableMax = maxPageSize !== null && isPageSize(maxPageSize) ? maxPageSize : null;
   const pageSizeFallback =
-    usableMax !== null ? Math.min(UI_DEFAULTS_FALLBACK.pageSize, usableMax) : UI_DEFAULTS_FALLBACK.pageSize;
+    usableMax !== null
+      ? Math.min(UI_DEFAULTS_FALLBACK.pageSize, usableMax)
+      : UI_DEFAULTS_FALLBACK.pageSize;
   return {
     themeId: resolveUiField(
       "theme_id",
@@ -615,7 +634,9 @@ export function resolveUiDefaults(defaults: UiDefaults, overrides: UiOverrides =
       defaults.pageSize,
       pageSizeFallback,
       (value): value is number =>
-        typeof value === "number" && isPageSize(value) && (usableMax === null || value <= usableMax),
+        typeof value === "number" &&
+        isPageSize(value) &&
+        (usableMax === null || value <= usableMax),
       problems,
     ),
     problems,
@@ -632,10 +653,12 @@ export function uiDefaultsDocument(defaults: UiDefaults): Record<string, unknown
   if (defaults.pagination.defaultPageSize !== null) {
     pagination["default_page_size"] = defaults.pagination.defaultPageSize;
   }
-  if (defaults.pagination.maxPageSize !== null) pagination["max_page_size"] = defaults.pagination.maxPageSize;
+  if (defaults.pagination.maxPageSize !== null)
+    pagination["max_page_size"] = defaults.pagination.maxPageSize;
   if (Object.keys(pagination).length > 0) ui["pagination"] = pagination;
   const refresh: Record<string, unknown> = {};
-  if (defaults.refresh.listRefreshMs !== null) refresh["list_refresh_ms"] = defaults.refresh.listRefreshMs;
+  if (defaults.refresh.listRefreshMs !== null)
+    refresh["list_refresh_ms"] = defaults.refresh.listRefreshMs;
   if (defaults.refresh.pollBackoffBaseMs !== null) {
     refresh["poll_backoff_base_ms"] = defaults.refresh.pollBackoffBaseMs;
   }
@@ -651,7 +674,10 @@ export function uiDefaultsDocument(defaults: UiDefaults): Record<string, unknown
  * every other section. A field the edit cleared is deleted, which is how
  * "unset - use the next fallback" is expressed.
  */
-export function mergeUiDefaults(sectionValue: unknown, defaults: UiDefaults): Record<string, unknown> {
+export function mergeUiDefaults(
+  sectionValue: unknown,
+  defaults: UiDefaults,
+): Record<string, unknown> {
   const root = asRecord(sectionValue) ?? {};
   const existingUi = asRecord(root["ui"]) ?? {};
   const nextUi: Record<string, unknown> = { ...existingUi };
@@ -788,9 +814,7 @@ export function configEditorText(value: unknown): string {
   }
 }
 
-export type ConfigEditorParse =
-  | { ok: true; value: unknown }
-  | { ok: false; error: string };
+export type ConfigEditorParse = { ok: true; value: unknown } | { ok: false; error: string };
 
 export function parseConfigEditorText(text: string): ConfigEditorParse {
   try {
@@ -876,7 +900,11 @@ export async function saveRuntimeConfigSection(
   if (typeof expectedVersion === "number" && Number.isFinite(expectedVersion)) {
     payload.expected_version = expectedVersion;
   }
-  const body = await send<unknown>(`${ADMIN_CONFIG}/${encodeURIComponent(section)}`, "PUT", payload);
+  const body = await send<unknown>(
+    `${ADMIN_CONFIG}/${encodeURIComponent(section)}`,
+    "PUT",
+    payload,
+  );
   return entryFromResponse(section, body);
 }
 

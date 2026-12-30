@@ -30,11 +30,11 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const calls = [];
 const STUB_URL = controllableHttpStubUrl();
 
-const {
-  fetchThreadNetworkWaits,
-  toThreadNetworkWaits,
-} = await import(moduleUrl("network-wait", { stubs: { "./http": STUB_URL } }));
-const { networkWaitTimeline, networkWaitBubble, formatDuration, formatClock, waitUnbounded } = await import(moduleUrl("network-wait-view"));
+const { fetchThreadNetworkWaits, toThreadNetworkWaits } = await import(
+  moduleUrl("network-wait", { stubs: { "./http": STUB_URL } })
+);
+const { networkWaitTimeline, networkWaitBubble, formatDuration, formatClock, waitUnbounded } =
+  await import(moduleUrl("network-wait-view"));
 
 function stub(handler) {
   calls.length = 0;
@@ -160,7 +160,10 @@ test("an unfamiliar state string is preserved verbatim", () => {
 });
 
 test("a missing waits list maps to an empty array, and reported stays its own fact", () => {
-  const mapped = toThreadNetworkWaits({ reported: false, reason: "network_wait_store_unavailable" });
+  const mapped = toThreadNetworkWaits({
+    reported: false,
+    reason: "network_wait_store_unavailable",
+  });
   assert.deepEqual(mapped.waits, []);
   assert.equal(mapped.reported, false);
   assert.equal(mapped.open_wait, null);
@@ -212,7 +215,11 @@ test("an undeclared give-up policy stays a third state — no invented deadline"
 
 test("the bubble only paints a deadline badge for an explicit bounded policy", () => {
   const src = read("../../src/components/NetworkWaitBubbles.tsx");
-  assert.match(src, /bubble\.unbounded === false/, "the bounded badge must not render for a null policy");
+  assert.match(
+    src,
+    /bubble\.unbounded === false/,
+    "the bounded badge must not render for a null policy",
+  );
   assert.match(src, /give-up policy not reported/, "the unknown policy is disclosed in words");
 });
 
@@ -259,7 +266,11 @@ test("a settled wait does NOT show a live counter — the server measured it", (
     open_wait: null,
   });
   const [bubble] = networkWaitTimeline(mapped, false, Date.parse(BACK) + 3_600_000);
-  assert.equal(bubble.waited, "5m 22s", "an hour of browser time must not inflate a settled duration");
+  assert.equal(
+    bubble.waited,
+    "5m 22s",
+    "an hour of browser time must not inflate a settled duration",
+  );
 });
 
 test("a wait with an unmeasurable duration renders no duration, never 0s", () => {
@@ -336,7 +347,12 @@ test("a failed read is disclosed, not rendered as 'no outages'", () => {
 });
 
 test("a thread that never lost its internet renders no bubble at all", () => {
-  const mapped = toThreadNetworkWaits({ reported: true, bounded: false, waits: [], open_wait: null });
+  const mapped = toThreadNetworkWaits({
+    reported: true,
+    bounded: false,
+    waits: [],
+    open_wait: null,
+  });
   assert.deepEqual(networkWaitTimeline(mapped, false, Date.now()), []);
 });
 
@@ -347,7 +363,14 @@ test("every park is rendered, including the ones already over", () => {
     reported: true,
     bounded: false,
     waits: [
-      { wait_id: "w3", state: "waiting", reason: "connectivity_lost", attempt: 0, first_waited_at: LOST, terminal_at: null },
+      {
+        wait_id: "w3",
+        state: "waiting",
+        reason: "connectivity_lost",
+        attempt: 0,
+        first_waited_at: LOST,
+        terminal_at: null,
+      },
       {
         wait_id: "w2",
         state: "resumed",
@@ -357,13 +380,29 @@ test("every park is rendered, including the ones already over", () => {
         terminal_at: BACK,
         resumed_from_run_id: "r2",
       },
-      { wait_id: "w1", state: "resumed", reason: "connectivity_lost", attempt: 2, first_waited_at: LOST, terminal_at: BACK },
+      {
+        wait_id: "w1",
+        state: "resumed",
+        reason: "connectivity_lost",
+        attempt: 2,
+        first_waited_at: LOST,
+        terminal_at: BACK,
+      },
     ],
-    open_wait: { wait_id: "w3", state: "waiting", reason: "connectivity_lost", attempt: 0, first_waited_at: LOST },
+    open_wait: {
+      wait_id: "w3",
+      state: "waiting",
+      reason: "connectivity_lost",
+      attempt: 0,
+      first_waited_at: LOST,
+    },
   });
   const bubbles = networkWaitTimeline(mapped, false, Date.parse(BACK));
   assert.equal(bubbles.length, 3);
-  assert.deepEqual(bubbles.map((b) => b.kind), ["waiting", "resumed", "resumed"]);
+  assert.deepEqual(
+    bubbles.map((b) => b.kind),
+    ["waiting", "resumed", "resumed"],
+  );
 });
 
 test("an unfamiliar settled state does not claim the work resumed", () => {
@@ -371,7 +410,16 @@ test("an unfamiliar settled state does not claim the work resumed", () => {
   const mapped = toThreadNetworkWaits({
     reported: true,
     bounded: false,
-    waits: [{ wait_id: "w1", state: "hibernating", reason: "x", attempt: 1, first_waited_at: LOST, terminal_at: BACK }],
+    waits: [
+      {
+        wait_id: "w1",
+        state: "hibernating",
+        reason: "x",
+        attempt: 1,
+        first_waited_at: LOST,
+        terminal_at: BACK,
+      },
+    ],
     open_wait: null,
   });
   const [bubble] = networkWaitTimeline(mapped, false, Date.parse(BACK));
@@ -472,7 +520,10 @@ test("the component renders the derived bubbles rather than branching on a state
 
 test("an in-flight initial read does not claim the backend omitted network status", () => {
   const component = readComponent("../../src/components/NetworkWaitBubbles.tsx");
-  assert.match(component, /data === null && error === null[\s\S]*?\? \[\][\s\S]*?:\s*networkWaitTimeline/);
+  assert.match(
+    component,
+    /data === null && error === null[\s\S]*?\? \[\][\s\S]*?:\s*networkWaitTimeline/,
+  );
 });
 
 test("a failed read keeps its error visible instead of rendering an empty timeline", () => {

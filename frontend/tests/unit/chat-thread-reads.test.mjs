@@ -15,8 +15,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
-const { createThreadReads, ThreadGoneError, httpStatusOf, isUnusableThreadStatus } =
-  await import(moduleUrl("thread-reads"));
+const { createThreadReads, ThreadGoneError, httpStatusOf, isUnusableThreadStatus } = await import(
+  moduleUrl("thread-reads")
+);
 
 function deferred() {
   let resolve;
@@ -40,11 +41,7 @@ test("two effect instances share one history read instead of fanning out twice",
   const first = reads.read("history", "thr_dead", task);
   const second = reads.read("history", "thr_dead", task);
 
-  assert.equal(
-    calls,
-    1,
-    "the second consumer must join the first request, not issue another",
-  );
+  assert.equal(calls, 1, "the second consumer must join the first request, not issue another");
   assert.equal(first, second, "both consumers await the same promise");
 
   request.resolve({ ok: false, status: 404 });
@@ -119,11 +116,7 @@ test("a confirmed-missing thread is not read again by any consumer", async () =>
   await assert.rejects(reads.read("history", "thr_dead", task), ThreadGoneError);
   await assert.rejects(reads.read("goal", "thr_dead", task), ThreadGoneError);
   await assert.rejects(reads.read("runs", "thr_dead", task), ThreadGoneError);
-  assert.equal(
-    calls,
-    0,
-    "no consumer may touch the network for a thread the server said is gone",
-  );
+  assert.equal(calls, 0, "no consumer may touch the network for a thread the server said is gone");
 });
 
 test("a stale deep link fans out one request per endpoint, then stops on 404", async () => {
@@ -155,7 +148,10 @@ test("a stale deep link fans out one request per endpoint, then stops on 404", a
 
   // The verdict stops every later consumer, including the run watcher's retry.
   reads.markGone("thr_dead");
-  await assert.rejects(reads.read("runs", "thr_dead", () => dead("runs")), ThreadGoneError);
+  await assert.rejects(
+    reads.read("runs", "thr_dead", () => dead("runs")),
+    ThreadGoneError,
+  );
   assert.deepEqual(server, { history: 1, goal: 1, runs: 1 }, "no retry loop");
 });
 
@@ -221,10 +217,7 @@ test("a 400 on the runs read stops the poll instead of retrying", async () => {
 test("the verdict is scoped to one thread: a live thread still reads", async () => {
   const reads = createThreadReads();
   reads.markGone("thr_dead");
-  assert.equal(
-    await reads.read("history", "thr_live", async () => "ok"),
-    "ok",
-  );
+  assert.equal(await reads.read("history", "thr_live", async () => "ok"), "ok");
 });
 
 test("one thread's history and goal reads are not mistaken for the same request", async () => {
@@ -284,15 +277,8 @@ test("forget re-arms a thread after an explicit navigation", async () => {
   assert.equal(reads.claimRecovery("thr_1"), false, "recovery is claimed once");
   reads.forget("thr_1");
   assert.equal(reads.isGone("thr_1"), false);
-  assert.equal(
-    reads.claimRecovery("thr_1"),
-    true,
-    "an explicit navigation may recover again",
-  );
-  assert.equal(
-    await reads.read("history", "thr_1", async () => "back"),
-    "back",
-  );
+  assert.equal(reads.claimRecovery("thr_1"), true, "an explicit navigation may recover again");
+  assert.equal(await reads.read("history", "thr_1", async () => "back"), "back");
 });
 
 test("only a real HTTP status is treated as one", () => {
@@ -322,10 +308,7 @@ test("ChatView routes its per-thread reads through the coordinator", () => {
     new URL("../../src/components/ChatView.tsx", import.meta.url),
     "utf8",
   );
-  const helper = readFileSync(
-    new URL("../../src/lib/thread-reads.ts", import.meta.url),
-    "utf8",
-  );
+  const helper = readFileSync(new URL("../../src/lib/thread-reads.ts", import.meta.url), "utf8");
   assert.match(source, /from "@\/lib\/thread-reads"/);
   assert.match(source, /createThreadReads/);
   assert.match(source, /threadReads\.read\(\s*"history"/);

@@ -134,11 +134,29 @@ export function ownershipRows(input: OwnershipInput): OwnershipRow[] {
   const memory = measured(input.memory, "the memory read returned no scope");
   const skills = measured(input.skills, "the skills read returned no selection");
   const mcp = measured(input.mcpServers, "the capability read returned no MCP surface");
-  const delegation = measured(input.delegation, "the profile route reported no concurrency cap or budget");
+  const delegation = measured(
+    input.delegation,
+    "the profile route reported no concurrency cap or budget",
+  );
   return [
-    { resource: "Profile record", value: profile.text, reported: profile.reported, source: "GET /api/bots/{name}" },
-    { resource: "Memory scope", value: memory.text, reported: memory.reported, source: "GET /api/bots/{name}/memory" },
-    { resource: "Skills selection", value: skills.text, reported: skills.reported, source: "GET /api/bots/{name}/skills" },
+    {
+      resource: "Profile record",
+      value: profile.text,
+      reported: profile.reported,
+      source: "GET /api/bots/{name}",
+    },
+    {
+      resource: "Memory scope",
+      value: memory.text,
+      reported: memory.reported,
+      source: "GET /api/bots/{name}/memory",
+    },
+    {
+      resource: "Skills selection",
+      value: skills.text,
+      reported: skills.reported,
+      source: "GET /api/bots/{name}/skills",
+    },
     {
       resource: "MCP servers",
       value: mcp.text,

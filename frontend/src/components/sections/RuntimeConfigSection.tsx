@@ -22,10 +22,8 @@
  *     rendered as an empty list.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, Plus, RefreshCw, Save, SlidersHorizontal, Trash2 } from "lucide-react";
-
-import { Badge, Btn, Field, Notice, UnavailableNotice, inputCls } from "@/components/ui";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   PageHeader,
   PageTabs,
@@ -33,15 +31,12 @@ import {
   SettingsRow,
   StateBoundary,
 } from "@/components/patterns";
-import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
+import { SectionTabPanel } from "@/components/sections/SectionTabPanel";
+import { Badge, Btn, Field, inputCls, Notice, UnavailableNotice } from "@/components/ui";
 import { errMsg } from "@/lib/http";
 import { readServerPreference } from "@/lib/preferences";
 import {
-  UI_PAGE_SIZE_MAX,
-  UI_PAGE_SIZE_MIN,
-  UI_REFRESH_MIN_MS,
-  UI_THEME_IDS,
   addProviderKey,
   configEditorText,
   configSaveFailure,
@@ -51,22 +46,26 @@ import {
   listProviderKeys,
   mergeUiDefaults,
   normalizeUiDefaults,
+  type ProviderKeyRow,
   parseConfigEditorText,
   providerKeyStatusLabel,
   providerKeyStatusTone,
+  type RuntimeConfigEntry,
+  type RuntimeSectionRow,
   reloadRuntimeConfig,
   resolveUiDefaults,
   runtimeSection,
   runtimeSectionRows,
   sanitizeConfigValue,
   saveRuntimeConfigSection,
-  uiDefaultsDocument,
-  uiDefaultsProblems,
-  type ProviderKeyRow,
-  type RuntimeConfigEntry,
-  type RuntimeSectionRow,
+  UI_PAGE_SIZE_MAX,
+  UI_PAGE_SIZE_MIN,
+  UI_REFRESH_MIN_MS,
+  UI_THEME_IDS,
   type UiDefaults,
   type UiOverrides,
+  uiDefaultsDocument,
+  uiDefaultsProblems,
 } from "@/lib/runtime-config";
 import { useAsyncRead } from "@/lib/use-async-read";
 
@@ -102,7 +101,18 @@ function useRuntimeSaveFeedback(entry: RuntimeConfigEntry | null) {
   const [notice, setNotice] = useState<string | null>(null);
   const [applied, setApplied] = useState<boolean | null>(entry?.applied ?? null);
   const [serverNote, setServerNote] = useState<string | null>(entry?.note ?? null);
-  return { saving, setSaving, error, setError, notice, setNotice, applied, setApplied, serverNote, setServerNote };
+  return {
+    saving,
+    setSaving,
+    error,
+    setError,
+    notice,
+    setNotice,
+    applied,
+    setApplied,
+    serverNote,
+    setServerNote,
+  };
 }
 
 /**
@@ -126,7 +136,9 @@ export function RuntimeConfigSection() {
   const [tab, setTab] = useState<RuntimeTab>("models");
 
   const onDirtyChange = useCallback((id: string, unsaved: boolean) => {
-    setUnsavedSections((current) => (current[id] === unsaved ? current : { ...current, [id]: unsaved }));
+    setUnsavedSections((current) =>
+      current[id] === unsaved ? current : { ...current, [id]: unsaved },
+    );
   }, []);
   const unsavedCount = Object.values(unsavedSections).filter(Boolean).length;
 
@@ -212,7 +224,11 @@ export function RuntimeConfigSection() {
               }}
               disabled={reloadBusy}
             >
-              {reloadBusy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+              {reloadBusy ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="size-3.5" />
+              )}
               Reload from disk
             </Btn>
           }
@@ -244,14 +260,26 @@ export function RuntimeConfigSection() {
             <Loader2 className="size-3.5 animate-spin" /> Loading runtime configuration…
           </output>
         ) : read.state === "error" ? (
-          <UnavailableNotice what="the runtime configuration" reason={read.reason} onRetry={reload} />
+          <UnavailableNotice
+            what="the runtime configuration"
+            reason={read.reason}
+            onRetry={reload}
+          />
         ) : (
           <>
-            <SectionTabPanel label={tabLabel("models")} active={tab === "models"} className="space-y-4 focus-visible:outline-none">
+            <SectionTabPanel
+              label={tabLabel("models")}
+              active={tab === "models"}
+              className="space-y-4 focus-visible:outline-none"
+            >
               {rowsIn(MODELS_SECTION_IDS).map(sectionEditor)}
             </SectionTabPanel>
 
-            <SectionTabPanel label={tabLabel("workspace")} active={tab === "workspace"} className="space-y-4 focus-visible:outline-none">
+            <SectionTabPanel
+              label={tabLabel("workspace")}
+              active={tab === "workspace"}
+              className="space-y-4 focus-visible:outline-none"
+            >
               {rowsIn(WORKSPACE_SECTION_IDS).map(sectionEditor)}
               <UiDefaultsCard
                 key={`ui:${workspaceEntry?.version ?? "none"}:${workspaceEntry?.updatedAt ?? "none"}`}
@@ -261,15 +289,23 @@ export function RuntimeConfigSection() {
               />
             </SectionTabPanel>
 
-            <SectionTabPanel label={tabLabel("safety")} active={tab === "safety"} className="space-y-4 focus-visible:outline-none">
+            <SectionTabPanel
+              label={tabLabel("safety")}
+              active={tab === "safety"}
+              className="space-y-4 focus-visible:outline-none"
+            >
               <p className="text-xs italic text-muted-foreground" data-runtime-note="safety">
-                Security and limits are not runtime-config sections: the Gateway stores no rows
-                for them and rejects writes to those names. They are configured in the server
+                Security and limits are not runtime-config sections: the Gateway stores no rows for
+                them and rejects writes to those names. They are configured in the server
                 configuration file, not here.
               </p>
             </SectionTabPanel>
 
-            <SectionTabPanel label={tabLabel("other")} active={tab === "other"} className="space-y-4 focus-visible:outline-none">
+            <SectionTabPanel
+              label={tabLabel("other")}
+              active={tab === "other"}
+              className="space-y-4 focus-visible:outline-none"
+            >
               {otherRows.length === 0 ? (
                 <p className="text-xs italic text-muted-foreground">
                   The Gateway reported no sections outside the canonical list; anything it adds
@@ -280,7 +316,11 @@ export function RuntimeConfigSection() {
               )}
             </SectionTabPanel>
 
-            <SectionTabPanel label={tabLabel("keys")} active={tab === "keys"} className="space-y-4 focus-visible:outline-none">
+            <SectionTabPanel
+              label={tabLabel("keys")}
+              active={tab === "keys"}
+              className="space-y-4 focus-visible:outline-none"
+            >
               <ProviderKeysCard />
             </SectionTabPanel>
           </>
@@ -321,15 +361,26 @@ function SectionEditor({
   const [text, setText] = useState(() => (entry?.hasValue ? configEditorText(entry.value) : ""));
   const [baseline, setBaseline] = useState<unknown>(entry?.hasValue ? entry.value : undefined);
   const [version, setVersion] = useState<number | null>(entry?.version ?? null);
-  const { saving, setSaving, error, setError, notice, setNotice, applied, setApplied, serverNote, setServerNote } =
-    useRuntimeSaveFeedback(entry);
+  const {
+    saving,
+    setSaving,
+    error,
+    setError,
+    notice,
+    setNotice,
+    applied,
+    setApplied,
+    serverNote,
+    setServerNote,
+  } = useRuntimeSaveFeedback(entry);
   // The Gateway's verdict on the last write: `false` means stored but not
   // live, and the note is its own explanation, rendered verbatim.
 
   const parsed = useMemo(() => parseConfigEditorText(text), [text]);
   const dirty = parsed.ok && entry?.hasValue === true && !configValuesEqual(parsed.value, baseline);
   // Invalid JSON is still text the operator wrote and a reload would discard.
-  const unsaved = entry?.hasValue === true && (parsed.ok ? !configValuesEqual(parsed.value, baseline) : true);
+  const unsaved =
+    entry?.hasValue === true && (parsed.ok ? !configValuesEqual(parsed.value, baseline) : true);
 
   useEffect(() => {
     onDirtyChange?.(sectionId, unsaved);
@@ -396,8 +447,12 @@ function SectionEditor({
         <Badge tone={entry.version === null ? "amber" : "gray"}>
           version {entry.version ?? "not reported"}
         </Badge>
-        <span className="text-xs text-muted-foreground">source: {entry.source ?? "not reported"}</span>
-        <span className="text-xs text-muted-foreground">updated: {entry.updatedAt ?? "not reported"}</span>
+        <span className="text-xs text-muted-foreground">
+          source: {entry.source ?? "not reported"}
+        </span>
+        <span className="text-xs text-muted-foreground">
+          updated: {entry.updatedAt ?? "not reported"}
+        </span>
       </header>
 
       {!entry.hasValue ? (
@@ -441,7 +496,11 @@ function SectionEditor({
 
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Btn onClick={() => void save()} disabled={!parsed.ok || !dirty || saving}>
-              {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+              {saving ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Save className="size-3.5" />
+              )}
               {saving ? "Saving" : "Save section"}
             </Btn>
             <span
@@ -452,7 +511,9 @@ function SectionEditor({
                     ? "text-agent-status-attention"
                     : "text-muted-foreground"
               }`}
-              data-save-status={!parsed.ok ? "invalid" : dirty ? "dirty" : applied === false ? "stored" : "synced"}
+              data-save-status={
+                !parsed.ok ? "invalid" : dirty ? "dirty" : applied === false ? "stored" : "synced"
+              }
             >
               {!parsed.ok
                 ? "Invalid JSON — this text is not saved"
@@ -504,7 +565,9 @@ function UiDefaultsCard({
   const [overrides, setOverrides] = useState<UiOverrides>({});
   const [themeId, setThemeId] = useState(defaults.themeId ?? "");
   const [locale, setLocale] = useState(defaults.locale ?? "");
-  const [pageSize, setPageSize] = useState(defaults.pageSize === null ? "" : String(defaults.pageSize));
+  const [pageSize, setPageSize] = useState(
+    defaults.pageSize === null ? "" : String(defaults.pageSize),
+  );
   const [defaultPageSize, setDefaultPageSize] = useState(
     defaults.pagination.defaultPageSize === null ? "" : String(defaults.pagination.defaultPageSize),
   );
@@ -520,8 +583,18 @@ function UiDefaultsCard({
   const [backoffMaxMs, setBackoffMaxMs] = useState(
     defaults.refresh.pollBackoffMaxMs === null ? "" : String(defaults.refresh.pollBackoffMaxMs),
   );
-  const { saving, setSaving, error, setError, notice, setNotice, applied, setApplied, serverNote, setServerNote } =
-    useRuntimeSaveFeedback(entry);
+  const {
+    saving,
+    setSaving,
+    error,
+    setError,
+    notice,
+    setNotice,
+    applied,
+    setApplied,
+    serverNote,
+    setServerNote,
+  } = useRuntimeSaveFeedback(entry);
 
   useEffect(() => {
     let alive = true;
@@ -533,7 +606,10 @@ function UiDefaultsCard({
       if (!alive) return;
       setOverrides({
         themeId: theme.ok && theme.value?.mode ? theme.value.mode : null,
-        locale: localePreference.ok && localePreference.value?.locale ? localePreference.value.locale : null,
+        locale:
+          localePreference.ok && localePreference.value?.locale
+            ? localePreference.value.locale
+            : null,
         pageSize: page.ok && page.value?.page_size ? page.value.page_size : null,
       });
     });
@@ -575,13 +651,17 @@ function UiDefaultsCard({
     locale !== (defaults.locale ?? "") ||
     pageSize !== (defaults.pageSize === null ? "" : String(defaults.pageSize)) ||
     defaultPageSize !==
-      (defaults.pagination.defaultPageSize === null ? "" : String(defaults.pagination.defaultPageSize)) ||
+      (defaults.pagination.defaultPageSize === null
+        ? ""
+        : String(defaults.pagination.defaultPageSize)) ||
     maxPageSize !==
       (defaults.pagination.maxPageSize === null ? "" : String(defaults.pagination.maxPageSize)) ||
     listRefreshMs !==
       (defaults.refresh.listRefreshMs === null ? "" : String(defaults.refresh.listRefreshMs)) ||
     backoffBaseMs !==
-      (defaults.refresh.pollBackoffBaseMs === null ? "" : String(defaults.refresh.pollBackoffBaseMs)) ||
+      (defaults.refresh.pollBackoffBaseMs === null
+        ? ""
+        : String(defaults.refresh.pollBackoffBaseMs)) ||
     backoffMaxMs !==
       (defaults.refresh.pollBackoffMaxMs === null ? "" : String(defaults.refresh.pollBackoffMaxMs));
   const unsaved = entry !== null && (fieldsChanged || dirty || problems.length > 0);
@@ -739,11 +819,16 @@ function UiDefaultsCard({
       ) : null}
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Btn onClick={() => void save()} disabled={entry === null || problems.length > 0 || saving || !dirty}>
+        <Btn
+          onClick={() => void save()}
+          disabled={entry === null || problems.length > 0 || saving || !dirty}
+        >
           {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
           {saving ? "Saving" : "Save UI defaults"}
         </Btn>
-        <span className={`text-xs ${dirty || applied === false ? "text-agent-status-attention" : "text-muted-foreground"}`}>
+        <span
+          className={`text-xs ${dirty || applied === false ? "text-agent-status-attention" : "text-muted-foreground"}`}
+        >
           {entry === null
             ? "Nothing to save: the Gateway did not report workspace_settings"
             : dirty
@@ -782,7 +867,9 @@ function ProviderKeysCard() {
   // The row a Remove click belongs to, captured WITH its provider: the provider
   // field may be edited after a list is displayed, and the displayed list (not
   // the text field) is what the key ref belongs to.
-  const [pendingRemove, setPendingRemove] = useState<{ provider: string; ref: string } | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<{ provider: string; ref: string } | null>(
+    null,
+  );
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 

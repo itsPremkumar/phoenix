@@ -11,9 +11,12 @@ import test from "node:test";
 import ts from "@typescript/typescript6";
 import { MESSAGES_MODULES, MESSAGES_SECTION } from "./messages-test-helpers.mjs";
 
-const source = ts.transpileModule(readFileSync(new URL("../../src/lib/notifications-model.ts", import.meta.url), "utf8"), {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
+const source = ts.transpileModule(
+  readFileSync(new URL("../../src/lib/notifications-model.ts", import.meta.url), "utf8"),
+  {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  },
+).outputText;
 
 const model = {};
 new Function("exports", "require", source)(model, (d) => {
@@ -79,7 +82,10 @@ test("no preference read yet is the default posture, not silence", () => {
 });
 
 test("a disabled preference refuses everything", () => {
-  assert.equal(allows(preferences({ enabled: false }), notification({ priority: "urgent" })), false);
+  assert.equal(
+    allows(preferences({ enabled: false }), notification({ priority: "urgent" })),
+    false,
+  );
 });
 
 test("an absent key inherits the default rather than being muted", () => {
@@ -92,8 +98,14 @@ test("an absent key inherits the default rather than being muted", () => {
 });
 
 test("a type the preference never mentions is still allowed", () => {
-  assert.equal(allows(preferences({ types: { mention: true } }), notification({ type: "run" })), true);
-  assert.equal(allows(preferences({ types: { mention: false } }), notification({ type: "mention" })), false);
+  assert.equal(
+    allows(preferences({ types: { mention: true } }), notification({ type: "run" })),
+    true,
+  );
+  assert.equal(
+    allows(preferences({ types: { mention: false } }), notification({ type: "mention" })),
+    false,
+  );
 });
 
 test("the priority gate runs first, so a muted priority stays muted by type too", () => {
@@ -116,7 +128,10 @@ test("sound follows both switches independently", () => {
 });
 
 test("a record that opts out of sound stays silent even when sound is on", () => {
-  assert.equal(shouldSound(preferences(), notification({ sound: false }), new Date("2026-10-03T12:00:00")), false);
+  assert.equal(
+    shouldSound(preferences(), notification({ sound: false }), new Date("2026-10-03T12:00:00")),
+    false,
+  );
 });
 
 test("a muted type is history-only: no chime, but the record still exists", () => {
@@ -155,18 +170,30 @@ test("an absent, malformed or degenerate schedule means no quiet hours", () => {
   // Refusing to play over an unparsable schedule would invent a restriction
   // the operator never set.
   assert.equal(inQuietHours(preferences(), new Date("2026-10-03T03:00:00")), false);
-  assert.equal(inQuietHours(preferences({ quiet_hours_start: "22:00" }), new Date("2026-10-03T03:00:00")), false);
   assert.equal(
-    inQuietHours(preferences({ quiet_hours_start: "25:00", quiet_hours_end: "07:00" }), new Date("2026-10-03T03:00:00")),
+    inQuietHours(preferences({ quiet_hours_start: "22:00" }), new Date("2026-10-03T03:00:00")),
     false,
   );
   assert.equal(
-    inQuietHours(preferences({ quiet_hours_start: "07:00", quiet_hours_end: "07:00" }), new Date("2026-10-03T07:00:00")),
+    inQuietHours(
+      preferences({ quiet_hours_start: "25:00", quiet_hours_end: "07:00" }),
+      new Date("2026-10-03T03:00:00"),
+    ),
+    false,
+  );
+  assert.equal(
+    inQuietHours(
+      preferences({ quiet_hours_start: "07:00", quiet_hours_end: "07:00" }),
+      new Date("2026-10-03T07:00:00"),
+    ),
     false,
     "a zero-length window is not an always-on one",
   );
   assert.equal(
-    inQuietHours(preferences({ quiet_hours_start: "noon", quiet_hours_end: "07:00" }), new Date("2026-10-03T03:00:00")),
+    inQuietHours(
+      preferences({ quiet_hours_start: "noon", quiet_hours_end: "07:00" }),
+      new Date("2026-10-03T03:00:00"),
+    ),
     false,
   );
 });
@@ -199,11 +226,19 @@ test("re-delivering the same notification updates it instead of duplicating", ()
 test("popping dismisses the oldest on-screen toast and promotes exactly one queued", () => {
   let state = { visible: [], queued: 0 };
   for (const id of ["1", "2", "3", "4"]) state = enqueueToast(state, notification({ id }), 2);
-  assert.deepEqual(state.visible.map((n) => n.notification_id), ["n_4", "n_3"], "newest first");
+  assert.deepEqual(
+    state.visible.map((n) => n.notification_id),
+    ["n_4", "n_3"],
+    "newest first",
+  );
   assert.equal(state.queued, 2, "n_1 and n_2 never got a slot");
 
   state = popToast(state);
-  assert.deepEqual(state.visible.map((n) => n.notification_id), ["n_4"], "the oldest on screen leaves first");
+  assert.deepEqual(
+    state.visible.map((n) => n.notification_id),
+    ["n_4"],
+    "the oldest on screen leaves first",
+  );
   assert.equal(state.queued, 1, "one slot freed, so one queued toast moves up");
 
   state = popToast(state);
@@ -300,9 +335,7 @@ test("the header renders exactly one notification bell", () => {
   // Comments are stripped first. The comment above the mount explains this
   // change and names the old toggle `<Bell>` literally, so matching the raw
   // source would assert against my own prose rather than the rendered tree.
-  const code = topBar
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/^\s*\/\/.*$/gm, "");
+  const code = topBar.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   // `<Bell ` cannot match `<NotificationsBell`, so this is the second icon.
   assert.doesNotMatch(
     code,

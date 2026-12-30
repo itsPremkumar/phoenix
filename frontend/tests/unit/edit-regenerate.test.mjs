@@ -32,7 +32,9 @@ import { controllableHttpStubUrl, moduleUrl } from "../support/test-modules.mjs"
 
 const stubUrl = controllableHttpStubUrl();
 
-const runs = await import(moduleUrl("runs", { stubs: { "./http": stubUrl, "./run-usage": moduleUrl("run-usage") } }));
+const runs = await import(
+  moduleUrl("runs", { stubs: { "./http": stubUrl, "./run-usage": moduleUrl("run-usage") } })
+);
 const { setHttpHandler, ApiError } = await import(stubUrl);
 
 test("prepareRegenerate posts the target assistant message to the exact route", async () => {
@@ -40,7 +42,12 @@ test("prepareRegenerate posts the target assistant message to the exact route", 
     assert.equal(path, "/threads/t-9/runs/regenerate/prepare");
     assert.equal(method, "POST");
     assert.deepEqual(payload, { message_id: "asst-42" });
-    return { input: { messages: [] }, checkpoint: { checkpoint_id: "c1" }, metadata: {}, target_run_id: "r-1" };
+    return {
+      input: { messages: [] },
+      checkpoint: { checkpoint_id: "c1" },
+      metadata: {},
+      target_run_id: "r-1",
+    };
   });
   const prepared = await runs.prepareRegenerate("t-9", "asst-42");
   assert.equal(prepared?.target_run_id, "r-1");
@@ -64,7 +71,10 @@ test("a refusal from the Gateway is raised, not swallowed into `null`", async ()
   // because a swallowed reason turns into either a duplicate turn (the old
   // bug) or a silence the user cannot act on.
   const cases = [
-    new ApiError(409, "Request failed (HTTP 409). Only the latest assistant message can be regenerated"),
+    new ApiError(
+      409,
+      "Request failed (HTTP 409). Only the latest assistant message can be regenerated",
+    ),
     new ApiError(404, "Request failed (HTTP 404). Message asst-42 not found"),
     new ApiError(500, "Request failed (HTTP 500). Failed to read latest checkpoint"),
     new ApiError(0, "Request timed out after 60s — the server may be busy."),
@@ -73,8 +83,15 @@ test("a refusal from the Gateway is raised, not swallowed into `null`", async ()
     setHttpHandler(() => {
       throw failure;
     });
-    for (const prepare of [() => runs.prepareRegenerate("t-9", "asst-42"), () => runs.prepareEditRegenerate("t-9", "h-1", "x")]) {
-      await assert.rejects(prepare, (error) => error === failure, `expected ${failure.message} to propagate`);
+    for (const prepare of [
+      () => runs.prepareRegenerate("t-9", "asst-42"),
+      () => runs.prepareEditRegenerate("t-9", "h-1", "x"),
+    ]) {
+      await assert.rejects(
+        prepare,
+        (error) => error === failure,
+        `expected ${failure.message} to propagate`,
+      );
     }
   }
 });
@@ -107,7 +124,11 @@ function between(start, end) {
   const from = view.indexOf(start);
   assert.notEqual(from, -1, `ChatView.tsx must contain ${JSON.stringify(start)}`);
   const to = view.indexOf(end, from);
-  assert.notEqual(to, -1, `ChatView.tsx must contain ${JSON.stringify(end)} after ${JSON.stringify(start)}`);
+  assert.notEqual(
+    to,
+    -1,
+    `ChatView.tsx must contain ${JSON.stringify(end)} after ${JSON.stringify(start)}`,
+  );
   return view.slice(from, to);
 }
 
@@ -133,8 +154,16 @@ test("edit and regenerate both ask the Gateway to prepare a replay", () => {
     "appending the replacement after the message it replaces is the defect",
   );
 
-  assert.match(regenerateHandler, /prepareRegenerate\(\s*activeThreadId,/, "regenerate must prepare, not re-send");
-  assert.match(regenerateHandler, /appendUserMessage: false/, "regenerate re-asks the question already on screen");
+  assert.match(
+    regenerateHandler,
+    /prepareRegenerate\(\s*activeThreadId,/,
+    "regenerate must prepare, not re-send",
+  );
+  assert.match(
+    regenerateHandler,
+    /appendUserMessage: false/,
+    "regenerate re-asks the question already on screen",
+  );
   assert.match(
     regenerateHandler,
     /messages\.slice\(assistantIndex\)/,

@@ -13,7 +13,16 @@ import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
 const clock = await import(moduleUrl("time"));
-const { parseTime, hasTime, relTime, clockTime, dayLabel, absoluteStamp, isRecent, browserTimezone } = clock;
+const {
+  parseTime,
+  hasTime,
+  relTime,
+  clockTime,
+  dayLabel,
+  absoluteStamp,
+  isRecent,
+  browserTimezone,
+} = clock;
 
 const ISO = "2026-09-27T14:32:05.000Z";
 const EPOCH_MS = Date.parse(ISO);
@@ -27,7 +36,10 @@ test("the three wire shapes resolve to the same instant", () => {
   assert.equal(parseTime(EPOCH_MS + 0.487), EPOCH_MS);
   assert.equal(parseTime(String(EPOCH_S)), EPOCH_MS);
   const fractional = parseTime(EPOCH_S + 0.487);
-  assert.ok(Math.abs(fractional - EPOCH_MS) < 1000, "fractional epoch seconds stay in the same second");
+  assert.ok(
+    Math.abs(fractional - EPOCH_MS) < 1000,
+    "fractional epoch seconds stay in the same second",
+  );
 });
 
 test("an unreadable value is null, never the current time", () => {
@@ -47,7 +59,11 @@ test("magnitudes that are not record times are rejected", () => {
   assert.equal(parseTime(3600), null, "a duration is not an epoch");
   assert.equal(parseTime(978_307_199), null, "2000-12-31 in seconds predates every record");
   assert.equal(parseTime(1_750_000_000_000_000), null, "microseconds are out of scope");
-  assert.equal(parseTime(`0.${EPOCH_S}`), null, "a bare counter with a fraction is still not an epoch");
+  assert.equal(
+    parseTime(`0.${EPOCH_S}`),
+    null,
+    "a bare counter with a fraction is still not an epoch",
+  );
 });
 
 test("relative buckets are computed from the injected clock", () => {
@@ -61,7 +77,10 @@ test("relative buckets are computed from the injected clock", () => {
   assert.equal(relTime(now - 23 * 3_600_000, now), "23h ago");
   assert.equal(relTime(now - 24 * 3_600_000, now), "1d ago");
   assert.equal(relTime(now - 6 * 86_400_000, now), "6d ago");
-  assert.equal(relTime(now - 30 * 86_400_000, now), new Date(now - 30 * 86_400_000).toLocaleDateString());
+  assert.equal(
+    relTime(now - 30 * 86_400_000, now),
+    new Date(now - 30 * 86_400_000).toLocaleDateString(),
+  );
 });
 
 test("a future timestamp clamps to just now instead of counting down", () => {
@@ -85,11 +104,17 @@ test("day labels are Today / Yesterday / the date", () => {
   assert.equal(dayLabel("2026-09-27T23:59:00", now), "Today", "same calendar day, later hour");
   assert.equal(dayLabel("2026-09-27T00:00:30", now), "Today");
   assert.equal(dayLabel("2026-09-26T23:59:59", now), "Yesterday");
-  assert.equal(dayLabel("2026-09-25T12:00:00", now), new Date("2026-09-25T12:00:00").toLocaleDateString());
+  assert.equal(
+    dayLabel("2026-09-25T12:00:00", now),
+    new Date("2026-09-25T12:00:00").toLocaleDateString(),
+  );
 });
 
 test("clockTime and absoluteStamp agree with the locale they claim", () => {
-  assert.equal(clockTime(ISO), new Date(EPOCH_MS).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  assert.equal(
+    clockTime(ISO),
+    new Date(EPOCH_MS).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+  );
   assert.equal(absoluteStamp(ISO), new Date(EPOCH_MS).toLocaleString());
   assert.equal(clockTime("0"), null, "a zero stamp is not a time");
 });

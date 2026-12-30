@@ -12,12 +12,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { moduleUrl } from "../support/test-modules.mjs";
 
-const mods = await import(moduleUrl("mods", {
-  stubs: {
-    "./api-envelope": moduleUrl("api-envelope"),
-    "./time": moduleUrl("time"),
-  },
-}));
+const mods = await import(
+  moduleUrl("mods", {
+    stubs: {
+      "./api-envelope": moduleUrl("api-envelope"),
+      "./time": moduleUrl("time"),
+    },
+  })
+);
 
 test("mapFleet unwraps the router's data envelope", () => {
   assert.deepEqual(mods.mapFleet({ data: { chain: [], holds: [], audit: [] } }), {
@@ -28,7 +30,11 @@ test("mapFleet unwraps the router's data envelope", () => {
 });
 
 test("mapFleet still reads a flat envelope", () => {
-  assert.deepEqual(mods.mapFleet({ chain: [], mods: [], total: 0 }), { total: 0, chain: [], mods: [] });
+  assert.deepEqual(mods.mapFleet({ chain: [], mods: [], total: 0 }), {
+    total: 0,
+    chain: [],
+    mods: [],
+  });
 });
 
 test("mapFleet keeps an absent chain as null, not []", () => {

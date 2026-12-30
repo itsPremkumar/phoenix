@@ -14,17 +14,17 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { Btn, inputCls } from "@/components/ui";
-import { asRecord, text } from "@/lib/api-envelope";
 import { apiFetch } from "@/lib/api-client";
+import { asRecord, text } from "@/lib/api-envelope";
 import { errMsg } from "@/lib/http";
 
 import {
+  type LedgerRead,
   ledgerIsEmpty,
   ledgerRead,
   parseEvidence,
   proposalRows,
   revisionRows,
-  type LedgerRead,
   type SoulProposal,
   type SoulRevision,
 } from "./evolution-read";
@@ -58,8 +58,14 @@ async function jsonPost(path: string, body: unknown): Promise<unknown> {
 export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged?: () => void }) {
   // Each ledger read keeps its own answer: a failed proposals read must not
   // render as "no proposals" while the revision timeline below it is healthy.
-  const [proposalsRead, setProposalsRead] = useState<LedgerRead<SoulProposal>>({ rows: null, error: null });
-  const [revisionsRead, setRevisionsRead] = useState<LedgerRead<SoulRevision>>({ rows: null, error: null });
+  const [proposalsRead, setProposalsRead] = useState<LedgerRead<SoulProposal>>({
+    rows: null,
+    error: null,
+  });
+  const [revisionsRead, setRevisionsRead] = useState<LedgerRead<SoulRevision>>({
+    rows: null,
+    error: null,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -160,35 +166,43 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
         </Btn>
       </div>
       <p className="text-xs text-muted-foreground">
-        The engine drafts a soul revision from the bot&apos;s measured runs,
-        events and inbox. Approval applies it as a journaled soul revision — a
-        bot never rewrites its own soul without a decision here.
+        The engine drafts a soul revision from the bot&apos;s measured runs, events and inbox.
+        Approval applies it as a journaled soul revision — a bot never rewrites its own soul without
+        a decision here.
       </p>
 
       {error && (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+        <p
+          className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          role="alert"
+        >
           {error}
         </p>
       )}
       {loading && <p className="text-xs text-muted-foreground">Reading the ledger…</p>}
 
       {proposalsRead.error && (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
-          Soul proposals could not be read: <span className="font-mono">{proposalsRead.error}</span>. The proposal
-          list is unknown, not empty.
+        <p
+          className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          role="alert"
+        >
+          Soul proposals could not be read: <span className="font-mono">{proposalsRead.error}</span>
+          . The proposal list is unknown, not empty.
         </p>
       )}
       {revisionsRead.error && (
-        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
-          Soul revisions could not be read: <span className="font-mono">{revisionsRead.error}</span>. The timeline is
-          unknown, not empty.
+        <p
+          className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          role="alert"
+        >
+          Soul revisions could not be read: <span className="font-mono">{revisionsRead.error}</span>
+          . The timeline is unknown, not empty.
         </p>
       )}
 
       {!loading && ledgerEmpty && (
         <p className="text-xs text-muted-foreground">
-          No proposals yet — propose the first evolution after the bot has some
-          work behind it.
+          No proposals yet — propose the first evolution after the bot has some work behind it.
         </p>
       )}
 
@@ -196,10 +210,15 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
         const evidence = parseEvidence(proposal.evidence);
         const canReview = proposal.id !== "";
         return (
-          <div key={`${proposal.id || "pending-without-id"}-${index}`} className="rounded-xl border border-primary/40 bg-primary/5 p-2.5 space-y-1.5">
+          <div
+            key={`${proposal.id || "pending-without-id"}-${index}`}
+            className="rounded-xl border border-primary/40 bg-primary/5 p-2.5 space-y-1.5"
+          >
             <p className="text-xs font-semibold">
               Pending soul proposal · by {proposal.proposer ?? "proposer not reported"} ·{" "}
-              {proposal.base_version === null ? "base version not reported" : `base v${proposal.base_version}`}
+              {proposal.base_version === null
+                ? "base version not reported"
+                : `base v${proposal.base_version}`}
             </p>
             <p className="text-xs text-muted-foreground">{proposal.rationale}</p>
             {evidence.runs !== null && (
@@ -233,7 +252,11 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
               <Btn
                 onClick={() => void review(proposal.id, true)}
                 disabled={busy || !canReview}
-                title={canReview ? undefined : "The Gateway did not report this proposal's id, so it cannot be reviewed."}
+                title={
+                  canReview
+                    ? undefined
+                    : "The Gateway did not report this proposal's id, so it cannot be reviewed."
+                }
               >
                 Approve &amp; apply
               </Btn>
@@ -250,7 +273,10 @@ export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged
       })}
 
       {decided.map((proposal, index) => (
-        <div key={`${proposal.id || "decided-without-id"}-${index}`} className="rounded-xl border border-border/60 p-2 space-y-0.5">
+        <div
+          key={`${proposal.id || "decided-without-id"}-${index}`}
+          className="rounded-xl border border-border/60 p-2 space-y-0.5"
+        >
           <p className="text-xs font-semibold">
             {proposal.state === "approved"
               ? "✅ Approved"

@@ -48,7 +48,11 @@ function realWatchdogDetail(workers) {
   const n = Array.isArray(workers) ? workers.length : 0;
   if (n === 0) return "no workers reporting — no heartbeat received, nothing is being watched";
   const anomalies = (Array.isArray(workers) ? workers : []).filter(
-    (w) => w && w.unresolved_anomalies_count !== null && w.unresolved_anomalies_count !== undefined && w.unresolved_anomalies_count > 0,
+    (w) =>
+      w &&
+      w.unresolved_anomalies_count !== null &&
+      w.unresolved_anomalies_count !== undefined &&
+      w.unresolved_anomalies_count > 0,
   ).length;
   const base = `${n} ${n === 1 ? "worker" : "workers"} reporting`;
   return anomalies > 0 ? `${base} · ${anomalies} with unresolved anomalies` : base;

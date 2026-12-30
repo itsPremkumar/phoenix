@@ -1,15 +1,15 @@
 "use client";
 
-import { type BotProfile, botDisplayName } from "@/types/bots";
+import { botPresence } from "@/lib/chat-shell";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import type { Project } from "@/lib/projects";
 import { threadTitle } from "@/lib/threads-ext";
+import { type BotProfile, botDisplayName } from "@/types/bots";
+import type { Thread } from "@/types/chat";
 import { BotWorkspaceRail, type BotWorkspaceRailProps } from "./BotWorkspaceRail";
 import { ChatShellLanding } from "./ChatShellLanding";
-import { WorkspaceTopBar } from "./WorkspaceTopBar";
 import { BotGlyph, LeadGlyph, PresenceLine } from "./Honest";
-import { botPresence } from "@/lib/chat-shell";
-import type { Thread } from "@/types/chat";
+import { WorkspaceTopBar } from "./WorkspaceTopBar";
 
 export type ChatShellProps = BotWorkspaceRailProps;
 
@@ -24,8 +24,7 @@ export function ChatShell(props: ChatShellProps) {
 /**
  * The landing state, mounted into the empty message viewport.
  */
-export { ChatShellLanding as ChatShellEmptyState };
-export { WorkspaceTopBar };
+export { ChatShellLanding as ChatShellEmptyState, WorkspaceTopBar };
 
 /** The one-line "who and where" summary, for callers that want just that. */
 export function ChatShellSummary(props: {
@@ -35,8 +34,10 @@ export function ChatShellSummary(props: {
   projects: Project[];
   threads: Thread[];
 }) {
-  const project = props.projects.find((candidate) => candidate.id === props.activeProjectId) ?? null;
-  const thread = props.threads.find((candidate) => candidate.thread_id === props.activeThreadId) ?? null;
+  const project =
+    props.projects.find((candidate) => candidate.id === props.activeProjectId) ?? null;
+  const thread =
+    props.threads.find((candidate) => candidate.thread_id === props.activeThreadId) ?? null;
   const presence = props.activeBot
     ? botPresence(props.activeBot)
     : { state: "unrecorded" as const, label: `${DEFAULT_AGENT_NAME} auto-routes`, raw: null };

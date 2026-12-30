@@ -3,10 +3,10 @@ import { createRequire } from "node:module";
 import { MESSAGES_MODULES, moduleSource } from "./messages-test-helpers.mjs";
 
 export {
-  assertNoForbiddenConstructs,
   assertForbiddenScanDetectsAll,
-  forbiddenFindings,
+  assertNoForbiddenConstructs,
   FORBIDDEN_CONSTRUCT_PROBES,
+  forbiddenFindings,
   stripComments,
 } from "./forbidden-constructs.mjs";
 export { compile, MESSAGES_MODULES, moduleSource } from "./messages-test-helpers.mjs";

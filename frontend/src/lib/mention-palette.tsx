@@ -22,8 +22,9 @@
  * explanatory section is additive - real rows stay rendered, so the
  * `aria-activedescendant` id a caller points at still exists.
  */
-import type { ReactNode } from "react";
+
 import { ArrowLeftRight, AtSign, Users } from "lucide-react";
+import type { ReactNode } from "react";
 import type { MentionRow } from "@/lib/agent-mentions";
 
 export interface MentionSection {
@@ -68,9 +69,24 @@ export function mentionSections(
     return [emptySection("Type a name, or create a bot in Bots")];
   }
   const groups: MentionSection[] = [
-    { id: "tag", label: "Bots — tag by handle", icon: <AtSign className="size-3.5 text-primary" />, rows: [] },
-    { id: "mode", label: "Switch this chat's agent (bot mode)", icon: <ArrowLeftRight className="size-3.5 text-primary" />, rows: [] },
-    { id: "broad", label: "Broad tags", icon: <Users className="size-3.5 text-primary" />, rows: [] },
+    {
+      id: "tag",
+      label: "Bots — tag by handle",
+      icon: <AtSign className="size-3.5 text-primary" />,
+      rows: [],
+    },
+    {
+      id: "mode",
+      label: "Switch this chat's agent (bot mode)",
+      icon: <ArrowLeftRight className="size-3.5 text-primary" />,
+      rows: [],
+    },
+    {
+      id: "broad",
+      label: "Broad tags",
+      icon: <Users className="size-3.5 text-primary" />,
+      rows: [],
+    },
   ];
   rows.forEach((row, index) => {
     const bucket = row.mode === "switch" ? 1 : row.mode === "mention" ? 0 : 2;

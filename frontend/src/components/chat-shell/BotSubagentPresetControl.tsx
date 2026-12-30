@@ -2,18 +2,16 @@
 
 import { useEffect, useState } from "react";
 import {
+  type BotSubagentPresetSelection,
   fetchBotSubagentPreset,
   fetchSubagentPresets,
-  saveBotSubagentPreset,
-  type BotSubagentPresetSelection,
   type SubagentPresetOption,
+  saveBotSubagentPreset,
 } from "@/lib/bot-subagent-preset";
 import { errMsg } from "@/lib/http";
 
 type ReadState<T> =
-  | { state: "loading" }
-  | { state: "error"; reason: string }
-  | { state: "ok"; value: T };
+  { state: "loading" } | { state: "error"; reason: string } | { state: "ok"; value: T };
 
 interface PresetControlState {
   catalog: ReadState<SubagentPresetOption[]>;
@@ -45,10 +43,15 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
     let cancelled = false;
     void fetchSubagentPresets()
       .then((catalog) => {
-        if (!cancelled) setView((current) => ({ ...current, catalog: { state: "ok", value: catalog } }));
+        if (!cancelled)
+          setView((current) => ({ ...current, catalog: { state: "ok", value: catalog } }));
       })
       .catch((error: unknown) => {
-        if (!cancelled) setView((current) => ({ ...current, catalog: { state: "error", reason: errMsg(error) } }));
+        if (!cancelled)
+          setView((current) => ({
+            ...current,
+            catalog: { state: "error", reason: errMsg(error) },
+          }));
       });
     void fetchBotSubagentPreset(botId)
       .then((selection) => {
@@ -60,7 +63,11 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
         }
       })
       .catch((error: unknown) => {
-        if (!cancelled) setView((current) => ({ ...current, selection: { state: "error", reason: errMsg(error) } }));
+        if (!cancelled)
+          setView((current) => ({
+            ...current,
+            selection: { state: "error", reason: errMsg(error) },
+          }));
       });
     return () => {
       cancelled = true;
@@ -76,12 +83,10 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
         botId,
         view.selection.value,
       );
-      setView((current) =>
-        ({
-          ...current,
-          selection: { state: "ok", value: saved.preset_id },
-        }),
-      );
+      setView((current) => ({
+        ...current,
+        selection: { state: "ok", value: saved.preset_id },
+      }));
       setNotice(saved.preset_id ? `Saved ${saved.preset_id}.` : "Preset selection cleared.");
     } catch (error) {
       setNotice(`Save failed: ${errMsg(error)}`);
@@ -96,15 +101,23 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
   const selectedPreset = view.selection.state === "ok" ? view.selection.value : null;
 
   return (
-    <section className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-2" aria-labelledby="bot-preset-title">
+    <section
+      className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-2"
+      aria-labelledby="bot-preset-title"
+    >
       <div>
-        <h3 id="bot-preset-title" className="text-xs font-semibold">Subagent preset plugin</h3>
+        <h3 id="bot-preset-title" className="text-xs font-semibold">
+          Subagent preset plugin
+        </h3>
         <p className="text-[11px] text-muted-foreground mt-0.5">
-          Selects a plugin-contributed role, prompt, and child-run budget. Host permissions remain authoritative.
+          Selects a plugin-contributed role, prompt, and child-run budget. Host permissions remain
+          authoritative.
         </p>
       </div>
 
-      {view.catalog.state === "loading" && <p className="text-[11px] text-muted-foreground">Loading the active plugin catalog…</p>}
+      {view.catalog.state === "loading" && (
+        <p className="text-[11px] text-muted-foreground">Loading the active plugin catalog…</p>
+      )}
       {view.catalog.state === "error" && (
         <p role="alert" className="text-[11px] text-destructive">
           Plugin catalog unavailable: {view.catalog.reason}
@@ -138,7 +151,7 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
               {selectedPreset &&
                 (view.catalog.state !== "ok" ||
                   !view.catalog.value.some((preset) => preset.id === selectedPreset)) && (
-                <option value={selectedPreset}>{selectedPreset} · unavailable plugin</option>
+                  <option value={selectedPreset}>{selectedPreset} · unavailable plugin</option>
                 )}
               {(view.catalog.state === "ok" ? view.catalog.value : []).map((preset) => (
                 <option key={preset.id} value={preset.id}>
@@ -161,7 +174,9 @@ export function BotSubagentPresetControl({ botId }: { botId: string }) {
             >
               {busy ? "Saving…" : "Save preset"}
             </button>
-            {notice && <output className="block text-[11px] text-muted-foreground">{notice}</output>}
+            {notice && (
+              <output className="block text-[11px] text-muted-foreground">{notice}</output>
+            )}
           </div>
         </>
       )}

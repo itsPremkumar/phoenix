@@ -8,8 +8,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  UPDATED_MODULES, hasStub, libSource, relativeLibImports, rewriteLibImports,
-  stubModuleExports, stubModuleUrl,
+  hasStub,
+  libSource,
+  relativeLibImports,
+  rewriteLibImports,
+  stubModuleExports,
+  stubModuleUrl,
+  UPDATED_MODULES,
 } from "../support/transitive-import-stubs.mjs";
 
 test("the stub map covers every lib import of every updated module", () => {
@@ -39,7 +44,8 @@ test("the map resolves real module exports, not empty namespaces", () => {
 });
 
 test("rewiring leaves unknown specifiers untouched and honours overrides", () => {
-  const source = 'import { get } from "./http";\nimport { optNum } from "./api-envelope";\nimport x from "./not-a-lib";';
+  const source =
+    'import { get } from "./http";\nimport { optNum } from "./api-envelope";\nimport x from "./not-a-lib";';
   const code = rewriteLibImports(source, { "./http": "data:text/javascript,stub" });
   assert.match(code, /from "data:text\/javascript,stub"/);
   assert.doesNotMatch(code, /from "\.\/http"/);

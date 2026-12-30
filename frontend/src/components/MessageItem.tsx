@@ -1,34 +1,36 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   Bot,
-  User,
-  Copy,
   Check,
-  ThumbsUp,
-  ThumbsDown,
-  RotateCcw,
-  Pencil,
-  Users,
-  ShieldCheck,
+  Copy,
   FileDown,
+  Loader2,
+  Pencil,
+  RotateCcw,
+  ShieldCheck,
+  ThumbsDown,
+  ThumbsUp,
+  User,
+  Users,
+  Volume2,
 } from "lucide-react";
-import type { ChatMessage } from "@/types/chat";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { branding } from "@/lib/branding";
-import { absoluteStamp, clockTime } from "@/lib/time";
-import { TaskList } from "./TaskList";
-import { HumanApprovalCard } from "./HumanApprovalCard";
-import { ThinkingBlock } from "./agent-ui/ThinkingBlock";
-import { AgentToolBlocks } from "./agent-ui/AgentToolBlocks";
-import { ArtifactStrip } from "./agent-ui/ArtifactStrip";
-import { TurnCostStrip } from "./agent-ui/TurnCostStrip";
-import { LazyMarkdownMessage } from "./agent-ui/LazyMarkdownMessage";
-import { markdownComponents } from "./agent-ui/CodeBlock";
-import { Volume2, Loader2, AlertCircle } from "lucide-react";
 import { enqueueSpeech, isSpeechCancellation } from "@/lib/speech";
+import { absoluteStamp, clockTime } from "@/lib/time";
 import { COPIED_FEEDBACK_MS, OBJECT_URL_REVOKE_MS } from "@/lib/timings";
 import { primeSpeakerPlayback, speak, speakErrorMessage } from "@/lib/voice";
+import type { ChatMessage } from "@/types/chat";
+import { AgentToolBlocks } from "./agent-ui/AgentToolBlocks";
+import { ArtifactStrip } from "./agent-ui/ArtifactStrip";
+import { markdownComponents } from "./agent-ui/CodeBlock";
+import { LazyMarkdownMessage } from "./agent-ui/LazyMarkdownMessage";
+import { ThinkingBlock } from "./agent-ui/ThinkingBlock";
+import { TurnCostStrip } from "./agent-ui/TurnCostStrip";
+import { HumanApprovalCard } from "./HumanApprovalCard";
+import { TaskList } from "./TaskList";
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -129,9 +131,9 @@ export const MessageItem = React.memo(function MessageItem({
   const groupSender = groupMatch ? groupMatch[3] : null;
 
   const displayContent = dmMatch
-    ? dmMatch[2] ?? message.content
+    ? (dmMatch[2] ?? message.content)
     : groupMatch
-      ? groupMatch[4] ?? message.content
+      ? (groupMatch[4] ?? message.content)
       : message.content;
 
   const autonomousExecution = message.autonomousDetection?.execution_result;
@@ -144,8 +146,7 @@ export const MessageItem = React.memo(function MessageItem({
 
   /** Answers past this length collapse behind "Show more". */
   const LONG_ANSWER_CHARS = 4000;
-  const isLongAnswer =
-    !isUser && !streaming && (displayContent?.length ?? 0) > LONG_ANSWER_CHARS;
+  const isLongAnswer = !isUser && !streaming && (displayContent?.length ?? 0) > LONG_ANSWER_CHARS;
   const clampAnswer = isLongAnswer && !answerExpanded;
 
   // All message/voice playback shares one serial SpeechQueue.
@@ -226,9 +227,7 @@ export const MessageItem = React.memo(function MessageItem({
     <div
       data-message-id={message.id}
       className={`flex w-full gap-3 rounded-2xl px-4 py-4 transition-all scroll-mt-4 ${
-        searchHit
-          ? "ring-2 ring-primary/60 ring-offset-2 ring-offset-background"
-          : ""
+        searchHit ? "ring-2 ring-primary/60 ring-offset-2 ring-offset-background" : ""
       } ${
         isUser
           ? "ml-auto max-w-3xl border border-primary/15 bg-primary/5 elev-1"
@@ -255,9 +254,7 @@ export const MessageItem = React.memo(function MessageItem({
         ) : isGroupChat ? (
           <Users className="size-4 text-purple-400" />
         ) : (
-          <Bot
-            className={`size-4 ${isA2A ? "text-blue-400" : "text-primary"}`}
-          />
+          <Bot className={`size-4 ${isA2A ? "text-blue-400" : "text-primary"}`} />
         )}
       </div>
 
@@ -330,9 +327,7 @@ export const MessageItem = React.memo(function MessageItem({
                 title="Ask again (regenerate)"
                 aria-label="Regenerate answer"
               >
-                <RotateCcw
-                  className={`size-3.5 ${regenerating ? "animate-spin" : ""}`}
-                />
+                <RotateCcw className={`size-3.5 ${regenerating ? "animate-spin" : ""}`} />
               </button>
             )}
             {isUser && onEdit && (
@@ -394,9 +389,7 @@ export const MessageItem = React.memo(function MessageItem({
                 ) : speechLoading ? (
                   <Loader2 className="size-3.5 animate-spin" />
                 ) : (
-                  <Volume2
-                    className={`size-3.5 ${speaking ? "text-primary" : ""}`}
-                  />
+                  <Volume2 className={`size-3.5 ${speaking ? "text-primary" : ""}`} />
                 )}
               </button>
             )}
@@ -441,9 +434,7 @@ export const MessageItem = React.memo(function MessageItem({
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-blue-500/30 bg-blue-500/10 text-xs my-1">
             <Bot className="size-3.5 text-blue-400 shrink-0" />
             <span className="font-semibold text-blue-400">@{a2aSender}</span>
-            <span className="text-muted-foreground text-[11px]">
-              ➔ autonomous dispatch to team
-            </span>
+            <span className="text-muted-foreground text-[11px]">➔ autonomous dispatch to team</span>
             <span className="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 font-mono font-medium flex items-center gap-1">
               <ShieldCheck className="size-3" /> Server-Verified A2A Attribution
             </span>
@@ -456,8 +447,7 @@ export const MessageItem = React.memo(function MessageItem({
             <Users className="size-3.5 text-purple-400 shrink-0" />
             <span className="font-semibold text-purple-400">#{groupName}</span>
             <span className="text-muted-foreground text-[11px]">
-              Multi-Agent Room Broadcast{" "}
-              {groupSender ? `from @${groupSender}` : ""}
+              Multi-Agent Room Broadcast {groupSender ? `from @${groupSender}` : ""}
             </span>
             <span className="ml-auto text-[11px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 font-mono font-medium">
               Group Channel
@@ -502,10 +492,7 @@ export const MessageItem = React.memo(function MessageItem({
                 writing the trace, with a rough token estimate and
                 a markdown body (see `agent-ui/ThinkingBlock`). */}
             {message.thinking && (
-              <ThinkingBlock
-                thinking={message.thinking}
-                streaming={streaming}
-              />
+              <ThinkingBlock thinking={message.thinking} streaming={streaming} />
             )}
 
             {/* `message.todos` is the plan as it stood when this message was
@@ -562,10 +549,7 @@ export const MessageItem = React.memo(function MessageItem({
                   className={`response-prose ${clampAnswer ? "max-h-96 overflow-hidden" : ""}`}
                   data-answer-clamped={clampAnswer || undefined}
                 >
-                  <LazyMarkdownMessage
-                    components={markdownComponents}
-                    urlTransform={(uri) => uri}
-                  >
+                  <LazyMarkdownMessage components={markdownComponents} urlTransform={(uri) => uri}>
                     {displayContent}
                   </LazyMarkdownMessage>
                 </div>
@@ -608,10 +592,7 @@ export const MessageItem = React.memo(function MessageItem({
                 screen followed by silence reads as a hang, so the turn keeps a
                 quiet trailing indicator until the run actually settles. */}
             {streaming && (
-              <div
-                className="flex items-center gap-1 pt-0.5"
-                aria-hidden="true"
-              >
+              <div className="flex items-center gap-1 pt-0.5" aria-hidden="true">
                 <span className="size-1.5 animate-pulse rounded-full bg-primary/60" />
                 <span className="size-1.5 animate-pulse rounded-full bg-primary/40 [animation-delay:150ms]" />
                 <span className="size-1.5 animate-pulse rounded-full bg-primary/25 [animation-delay:300ms]" />

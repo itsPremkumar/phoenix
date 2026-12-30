@@ -90,6 +90,21 @@ function resolveStub(value) {
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Rewrite listed static import specifiers and report any that were absent. */
+export function rewriteModuleImports(source, replacements) {
+  const unmatched = [];
+  for (const [specifier, url] of Object.entries(replacements)) {
+    let matched = false;
+    const pattern = new RegExp(`from\\s*["']${escapeRegExp(specifier)}["']`, "g");
+    source = source.replace(pattern, () => {
+      matched = true;
+      return `from "${url}"`;
+    });
+    if (!matched) unmatched.push(specifier);
+  }
+  return { source, unmatched };
+}
+
 /**
  * Shared controllable `./http` stub for the client tests.
  *
@@ -242,22 +257,18 @@ export function moduleUrl(name, options = {}) {
   const cacheKey = stubEntries.length ? `${name}\0${JSON.stringify(stubEntries)}` : name;
   if (urls.has(cacheKey)) return urls.get(cacheKey);
   let source = readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8");
-  const unmatched = [];
-  for (const [specifier, url] of stubEntries) {
-    let matched = false;
-    const pattern = new RegExp(`from\\s*["']${escapeRegExp(specifier)}["']`, "g");
-    source = source.replace(pattern, () => {
-      matched = true;
-      return `from "${url}"`;
-    });
-    if (!matched) unmatched.push(specifier);
-  }
+  const { source: rewrittenSource, unmatched } = rewriteModuleImports(
+    source,
+    Object.fromEntries(stubEntries),
+  );
   if (unmatched.length > 0) {
     throw new Error(
       `moduleUrl("${name}"): stub for ${JSON.stringify(unmatched[0])} never matched an import in src/lib/${name}.ts — ` +
         "stubs are keyed by the specifier exactly as written in the module",
     );
   }
+  source = rewrittenSource;
+
   // Pure modules with no imports are loaded directly; modules whose relative
   // imports must resolve to the transpiled form get rewritten. A type-only
   // `import type` erases during transpile, so `@/types/chat` needs no entry

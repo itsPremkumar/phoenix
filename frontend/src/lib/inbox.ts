@@ -1,5 +1,5 @@
-import { get, send, asList, pick } from "./http";
 import { text } from "./api-envelope";
+import { asList, get, pick, send } from "./http";
 
 const base = (threadId: string) => `/threads/${encodeURIComponent(threadId)}/agent-messages`;
 
@@ -21,7 +21,11 @@ export async function fetchRoster(threadId: string): Promise<RosterAgent[]> {
   }));
 }
 
-export async function registerRosterAgent(threadId: string, name: string, role = "worker"): Promise<void> {
+export async function registerRosterAgent(
+  threadId: string,
+  name: string,
+  role = "worker",
+): Promise<void> {
   await send(`${base(threadId)}/register`, "POST", { name, role, status: "idle" });
 }
 
@@ -32,7 +36,7 @@ export async function sendAgentMessage(
   content: string,
   // The server's own default (`SendMessageRequest.kind`); sent explicitly so a
   // chosen envelope type is never silently dropped to `message` on the wire.
-  kind = "message"
+  kind = "message",
 ): Promise<void> {
   await send(`${base(threadId)}/messages`, "POST", {
     sender_name: sender,
@@ -63,7 +67,9 @@ export async function fetchInbox(threadId: string, agent: string): Promise<Inbox
   // route's default marks rows read *and* returns only unread — so a plain
   // read would consume the other agent's mailbox and empty the thread after
   // one cycle. Viewing never consumes (same rule as `protocols.getAgentInbox`).
-  const d = await get<unknown>(`${base(threadId)}/inbox?agent_name=${encodeURIComponent(agent)}&mark_as_read=false`);
+  const d = await get<unknown>(
+    `${base(threadId)}/inbox?agent_name=${encodeURIComponent(agent)}&mark_as_read=false`,
+  );
   return asList(d, ["messages", "inbox", "data"]).map((m, i) => {
     const at = pick<unknown>(m, ["created_at", "timestamp", "at", "time"], null);
     return {
@@ -82,6 +88,10 @@ export async function fetchInbox(threadId: string, agent: string): Promise<Inbox
   });
 }
 
-export async function setRosterStatus(threadId: string, agent: string, status: string): Promise<void> {
+export async function setRosterStatus(
+  threadId: string,
+  agent: string,
+  status: string,
+): Promise<void> {
   await send(`${base(threadId)}/${encodeURIComponent(agent)}/status`, "PATCH", { status });
 }

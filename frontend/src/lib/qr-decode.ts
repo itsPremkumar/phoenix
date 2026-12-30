@@ -20,7 +20,9 @@ export async function decodeQrFromImageData(image: ImageData): Promise<string | 
   // jsqr is ~227 KiB of source and is only needed once a frame is actually
   // decoded, so it stays out of the chunks that merely render the scanner.
   const { default: jsQR } = await import("jsqr");
-  return jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" })?.data ?? null;
+  return (
+    jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" })?.data ?? null
+  );
 }
 
 /** Return a useful distinction between a missing code and a rejected image. */
@@ -31,7 +33,9 @@ export async function decodeQrFromImageFile(file: File): Promise<string | null> 
     throw new QrDecodeError("that image file is too large to scan safely");
   }
   if (typeof createImageBitmap !== "function") {
-    throw new QrDecodeError("this browser cannot decode an image file; use the camera scanner instead");
+    throw new QrDecodeError(
+      "this browser cannot decode an image file; use the camera scanner instead",
+    );
   }
   let bitmap: ImageBitmap;
   try {
@@ -54,15 +58,22 @@ function bitmapToImageData(bitmap: ImageBitmap): ImageData {
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new QrDecodeError("this browser could not provide a 2D canvas to read the image");
+  if (!context)
+    throw new QrDecodeError("this browser could not provide a 2D canvas to read the image");
   context.drawImage(bitmap, 0, 0);
   return context.getImageData(0, 0, bitmap.width, bitmap.height);
 }
 
 /** Render a matrix as image pixels for round-trip tests and local previews. */
-export function matrixToImageData(matrix: { size: number; modules: boolean[][] }, scale = 4, quiet = 4): ImageData {
+export function matrixToImageData(
+  matrix: { size: number; modules: boolean[][] },
+  scale = 4,
+  quiet = 4,
+): ImageData {
   if (!Number.isInteger(scale) || scale < 1 || !Number.isInteger(quiet) || quiet < 4) {
-    throw new QrDecodeError("QR rendering needs a positive integer scale and a quiet zone of at least four modules");
+    throw new QrDecodeError(
+      "QR rendering needs a positive integer scale and a quiet zone of at least four modules",
+    );
   }
   const width = (matrix.size + quiet * 2) * scale;
   const data = new Uint8ClampedArray(width * width * 4).fill(255);

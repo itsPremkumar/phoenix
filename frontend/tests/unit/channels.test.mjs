@@ -76,7 +76,14 @@ const httpUrl = toDataUrl(httpCode);
 let channelsCode = transpile(read("../../src/lib/channels.ts"));
 channelsCode = channelsCode.replace(/from\s+"\.\/http"/g, `from "${httpUrl}"`);
 assert.equal(channelsCode.includes('"./http"'), false, "channels.ts http specifier survived");
-const { channelStatus, restartChannel, listProviders, listConnections, larkStatus, saveChannelRuntimeConfig } = await import(toDataUrl(channelsCode));
+const {
+  channelStatus,
+  restartChannel,
+  listProviders,
+  listConnections,
+  larkStatus,
+  saveChannelRuntimeConfig,
+} = await import(toDataUrl(channelsCode));
 const { setResponses, recorded, ApiClientError } = await import(apiClientUrl);
 
 // Verbatim from the live Gateway (GET /api/channels, 10 channels, all disabled).
@@ -100,11 +107,23 @@ test("channelStatus surfaces the backend's channel map instead of reporting zero
   setResponses([{ body: LIVE_CHANNELS }]);
   const channels = await channelStatus();
 
-  assert.equal(channels.length, 10, `expected 10 channels from the live contract, got ${channels.length}`);
-  assert.deepEqual(
-    channels.map((c) => c.name).sort(),
-    ["buzz", "dingtalk", "discord", "feishu", "github", "signal", "slack", "telegram", "wechat", "wecom"],
+  assert.equal(
+    channels.length,
+    10,
+    `expected 10 channels from the live contract, got ${channels.length}`,
   );
+  assert.deepEqual(channels.map((c) => c.name).sort(), [
+    "buzz",
+    "dingtalk",
+    "discord",
+    "feishu",
+    "github",
+    "signal",
+    "slack",
+    "telegram",
+    "wechat",
+    "wecom",
+  ]);
 
   const slack = channels.find((c) => c.name === "slack");
   assert.equal(slack.enabled, true, "enabled flag must come through");
@@ -167,14 +186,24 @@ test("channelStatus reads the Rust roster rows by id and derives running from en
   setResponses([{ body: RUST_CHANNELS }]);
   const channels = await channelStatus();
 
-  assert.deepEqual(channels.map((c) => c.name), ["telegram", "slack", "discord"], "the id is the only label");
+  assert.deepEqual(
+    channels.map((c) => c.name),
+    ["telegram", "slack", "discord"],
+    "the id is the only label",
+  );
   assert.deepEqual(
     channels.map((c) => c.connected),
     [true, false, false],
     "a healthy enabled adapter is running; unavailable or disabled is not",
   );
-  assert.deepEqual(channels.map((c) => c.status), ["ok", "unavailable", "ok"]);
-  assert.deepEqual(channels.map((c) => c.enabled), [true, true, false]);
+  assert.deepEqual(
+    channels.map((c) => c.status),
+    ["ok", "unavailable", "ok"],
+  );
+  assert.deepEqual(
+    channels.map((c) => c.enabled),
+    [true, true, false],
+  );
 });
 
 test("Restart addresses the roster id, not a blank label", async () => {
@@ -182,10 +211,13 @@ test("Restart addresses the roster id, not a blank label", async () => {
   const [first] = await channelStatus();
   setResponses([{ body: { message: "restart recorded" } }]);
   await restartChannel(first.name);
-  assert.equal(recorded()[0].path, "/channels/telegram/restart", "the restart path carries the real roster id");
+  assert.equal(
+    recorded()[0].path,
+    "/channels/telegram/restart",
+    "the restart path carries the real roster id",
+  );
   assert.equal(recorded()[0].method, "POST");
 });
-
 
 test("listProviders and listConnections read their envelope arrays", async () => {
   setResponses([
@@ -194,10 +226,16 @@ test("listProviders and listConnections read their envelope arrays", async () =>
   ]);
   const { providers, enabled } = await listProviders();
   const connections = await listConnections();
-  assert.deepEqual(providers.map((p) => p.id), ["slack"]);
+  assert.deepEqual(
+    providers.map((p) => p.id),
+    ["slack"],
+  );
   assert.equal(providers[0].configured, true);
   assert.equal(enabled, true);
-  assert.deepEqual(connections.map((c) => c.id), ["c1"]);
+  assert.deepEqual(
+    connections.map((c) => c.id),
+    ["c1"],
+  );
 });
 
 /* — the channel-connections master switch must survive the read ————————
@@ -220,7 +258,11 @@ test("listProviders carries the subsystem's own enabled switch instead of collap
 test("an absent enabled field is unknown, not a guess of true or false", async () => {
   setResponses([{ body: { providers: [] } }]);
   const catalog = await listProviders();
-  assert.equal(catalog.enabled, null, "the Gateway said nothing, so the client must not invent a switch state");
+  assert.equal(
+    catalog.enabled,
+    null,
+    "the Gateway said nothing, so the client must not invent a switch state",
+  );
 });
 
 /* ── F11: a FAILED request must reject, never resolve as an empty list ────
@@ -266,10 +308,7 @@ test("larkStatus rejects when the gateway is unreachable instead of resolving nu
 });
 
 test("a genuinely empty list is still [] — empty means the server said empty, not that it failed", async () => {
-  setResponses([
-    { body: { enabled: true, providers: [] } },
-    { body: { connections: [] } },
-  ]);
+  setResponses([{ body: { enabled: true, providers: [] } }, { body: { connections: [] } }]);
   assert.deepEqual((await listProviders()).providers, []);
   assert.deepEqual(await listConnections(), []);
 });
@@ -368,14 +407,27 @@ test("a provider row with no credential fields maps to none — the form invents
 test("a provider the server marks non-connectable keeps its reason", async () => {
   // channels_ext.rs sends `connectable` and `unavailable_reason` on every row;
   // dropping them offered a Connect button the server was certain to refuse.
-  const reason = "WeCom has no Phoenix delivery transport; credentials and health are recorded, delivery is refused.";
+  const reason =
+    "WeCom has no Phoenix delivery transport; credentials and health are recorded, delivery is refused.";
   setResponses([
     {
       body: {
         enabled: true,
         providers: [
-          { id: "wecom", name: "WeCom", configured: false, connectable: false, unavailable_reason: reason },
-          { id: "telegram", name: "Telegram", configured: true, connectable: true, unavailable_reason: null },
+          {
+            id: "wecom",
+            name: "WeCom",
+            configured: false,
+            connectable: false,
+            unavailable_reason: reason,
+          },
+          {
+            id: "telegram",
+            name: "Telegram",
+            configured: true,
+            connectable: true,
+            unavailable_reason: null,
+          },
         ],
       },
     },
@@ -389,8 +441,14 @@ test("a provider the server marks non-connectable keeps its reason", async () =>
 
 test("the chat-app card disables Connect on a non-connectable provider and shows the reason", () => {
   const section = read("../../src/components/sections/ChannelsSection.tsx");
-  assert.match(section, /disabled=\{p\.connectable === false \|\| isBusy\(busyKey\("connect", p\.id\)\)\}/);
-  assert.match(section, /Cannot connect: \{p\.unavailableReason \?\? "the server did not say why"\}/);
+  assert.match(
+    section,
+    /disabled=\{p\.connectable === false \|\| isBusy\(busyKey\("connect", p\.id\)\)\}/,
+  );
+  assert.match(
+    section,
+    /Cannot connect: \{p\.unavailableReason \?\? "the server did not say why"\}/,
+  );
 });
 
 test("saveChannelRuntimeConfig POSTs the provider's own route with a values envelope", async () => {
@@ -419,7 +477,10 @@ test("the save reports the server's post-write verdict, not an assumed success",
 
 test("a non-admin runtime-config save rejects with the Gateway's own refusal", async () => {
   setResponses([
-    { status: 403, body: { detail: "Admin privileges required to manage channel runtime credentials." } },
+    {
+      status: 403,
+      body: { detail: "Admin privileges required to manage channel runtime credentials." },
+    },
   ]);
   await assert.rejects(
     () => saveChannelRuntimeConfig("telegram", { bot_token: "t" }),

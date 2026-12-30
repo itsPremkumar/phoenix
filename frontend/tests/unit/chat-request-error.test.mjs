@@ -4,17 +4,11 @@ import test from "node:test";
 import ts from "@typescript/typescript6";
 import { moduleUrl } from "../support/test-modules.mjs";
 
-const { createApiClient, ApiClientError } = await import(
-  moduleUrl("api-client")
-);
-const { consumeChatStream, StreamRunFailure } = await import(
-  moduleUrl("chat-stream")
-);
+const { createApiClient, ApiClientError } = await import(moduleUrl("api-client"));
+const { consumeChatStream, StreamRunFailure } = await import(moduleUrl("chat-stream"));
 const { chatSupportId } = await import(moduleUrl("chat-support-id"));
 const { emptyTodoPlan } = await import(moduleUrl("sse-reducer"));
-const { newIdempotencyKey, sendIdempotent } = await import(
-  moduleUrl("idempotency")
-);
+const { newIdempotencyKey, sendIdempotent } = await import(moduleUrl("idempotency"));
 // The send path coalesces stream events through this helper; bind the real one
 // so the harness exercises the same batching semantics as the component.
 const { createFrameBatcher } = await import(moduleUrl("frame-batch"));
@@ -22,9 +16,7 @@ const { createFrameBatcher } = await import(moduleUrl("frame-batch"));
 // unconditionally (only the branch that spends its result is gated by
 // `kind`), so the harness binds the REAL one rather than a shape-compatible
 // stub — a stub would silently accept an input the shipped composer rejects.
-const { buildSwarmSendRequest, SWARM_RUN_ASYNC_BODY } = await import(
-  moduleUrl("swarm-send")
-);
+const { buildSwarmSendRequest, SWARM_RUN_ASYNC_BODY } = await import(moduleUrl("swarm-send"));
 const { pick } = await import(moduleUrl("http"));
 const { confirmApprovalPause } = await import(moduleUrl("utilities"));
 
@@ -52,10 +44,7 @@ const { chatRequestErrorMessage } = await import(
 );
 const source = [
   readFileSync(new URL("../../src/components/ChatView.tsx", import.meta.url), "utf8"),
-  readFileSync(
-    new URL("../../src/components/chat/use-send-message.ts", import.meta.url),
-    "utf8",
-  ),
+  readFileSync(new URL("../../src/components/chat/use-send-message.ts", import.meta.url), "utf8"),
 ].join("\n");
 const ast = ts.createSourceFile(
   "ChatView.tsx",
@@ -66,10 +55,7 @@ const ast = ts.createSourceFile(
 );
 let sendSource;
 function visit(node) {
-  if (
-    ts.isVariableDeclaration(node) &&
-    node.name.getText(ast) === "sendMessage"
-  ) {
+  if (ts.isVariableDeclaration(node) && node.name.getText(ast) === "sendMessage") {
     sendSource = node.initializer.getText(ast);
   }
   ts.forEachChild(node, visit);
@@ -101,13 +87,8 @@ const helperDeclarations = HELPER_MODULES.flatMap((file) => {
     ts.ScriptKind.TS,
   );
   return helperAst.statements
-    .filter(
-      (statement) =>
-        ts.isFunctionDeclaration(statement) && statement.name !== undefined,
-    )
-    .map((statement) =>
-      statement.getText(helperAst).replace(/^export\s+/, ""),
-    );
+    .filter((statement) => ts.isFunctionDeclaration(statement) && statement.name !== undefined)
+    .map((statement) => statement.getText(helperAst).replace(/^export\s+/, ""));
 });
 const sendHelperSource = helperDeclarations.join("\n\n");
 // The pin reads the composed send path: `sendMessage` plus the helper
@@ -248,7 +229,9 @@ async function send(
       if (failCreateThread) throw new Error("Gateway unavailable");
       return "server-thread";
     },
-    flash: (message) => { state.flash = message; },
+    flash: (message) => {
+      state.flash = message;
+    },
     errMsg: (error) => error.message,
     emptyTodoPlan,
     autoTriggerCommand: async () => null,
@@ -265,11 +248,13 @@ async function send(
       state.runFailureReads.push({ threadId, runId });
       return "provider `vireonix` failed: HTTP 502: upstream unavailable";
     },
-    confirmApprovalPause: (threadId, runId) => confirmApprovalPause(threadId, runId, async (path) => {
-      state.pauseReads.push(path);
-      return path.endsWith("/review") ? { data: approvalPause ? [approvalPause] : [] }
-        : { id: runId, thread_id: threadId, state: "awaiting_approval", cancel_requested: false };
-    }),
+    confirmApprovalPause: (threadId, runId) =>
+      confirmApprovalPause(threadId, runId, async (path) => {
+        state.pauseReads.push(path);
+        return path.endsWith("/review")
+          ? { data: approvalPause ? [approvalPause] : [] }
+          : { id: runId, thread_id: threadId, state: "awaiting_approval", cancel_requested: false };
+      }),
     listThreadRuns: async () => {
       state.runs++;
       return [];
@@ -349,10 +334,7 @@ async function send(
 }
 
 function assertFailed(state, { partial = "" } = {}) {
-  assert.equal(
-    state.messages.filter((message) => message.role === "assistant").length,
-    0,
-  );
+  assert.equal(state.messages.filter((message) => message.role === "assistant").length, 0);
   assert.equal(
     state.saved.filter((message) => message.role === "assistant").length,
     partial ? 1 : 0,
@@ -397,19 +379,45 @@ test("Gateway 5xx errors identify a server failure and direct users to Runs", ()
 function pendingToolStream() {
   const frames = [
     ["metadata", { run_id: "run-approval", thread_id: "thread-1" }],
-    ["messages/partial", { id: "pending-assistant", type: "ai", content: "", tool_calls: [
-      { id: "pending-call", name: "fs_write", args: { path: "proof.txt" } },
-    ] }],
+    [
+      "messages/partial",
+      {
+        id: "pending-assistant",
+        type: "ai",
+        content: "",
+        tool_calls: [{ id: "pending-call", name: "fs_write", args: { path: "proof.txt" } }],
+      },
+    ],
     ["error", { message: "Untrusted prose is not evidence of an approval pause" }],
   ];
-  return new Response(frames.map(([event, data], index) => `id: ${index + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join(""),
-    { headers: { "Content-Type": "text/event-stream" } });
+  return new Response(
+    frames
+      .map(
+        ([event, data], index) =>
+          `id: ${index + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+      )
+      .join(""),
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
 }
 
 test("a server-confirmed approval pause keeps the exact pending call visible and never claims completion", async () => {
-  const approvalPause = { id: "apr-confirmed", thread_id: "thread-1", run_id: "run-approval", call_id: "pending-call", tool: "fs_write",
-    argument_digest: "a".repeat(64), risk: "mutating", state: "pending", reason: null, decision_scope: null,
-    created_at: "2026-11-01T00:00:00Z", expires_at: null, decided_at: null, actor: null };
+  const approvalPause = {
+    id: "apr-confirmed",
+    thread_id: "thread-1",
+    run_id: "run-approval",
+    call_id: "pending-call",
+    tool: "fs_write",
+    argument_digest: "a".repeat(64),
+    risk: "mutating",
+    state: "pending",
+    reason: null,
+    decision_scope: null,
+    created_at: "2026-11-01T00:00:00Z",
+    expires_at: null,
+    decided_at: null,
+    actor: null,
+  };
   const state = await send(pendingToolStream, { approvalPause });
   const messages = state.messages.filter((message) => message.role === "assistant");
   assert.equal(messages.length, 1);
@@ -418,7 +426,11 @@ test("a server-confirmed approval pause keeps the exact pending call visible and
   assert.equal(state.error.approvalId, approvalPause.id);
   assert.match(state.error.message, /waiting for an operator decision/);
   assert.doesNotMatch(state.error.message, /interrupted|Untrusted prose/);
-  assert.equal(state.input, "", "an admitted paused request must not be restored as a new submission to retry");
+  assert.equal(
+    state.input,
+    "",
+    "an admitted paused request must not be restored as a new submission to retry",
+  );
   assert.equal(state.followUps, 0);
   assert.deepEqual(state.pauseReads, ["/approvals/review", "/runs/run-approval"]);
   assert.equal(state.saved.filter((message) => message.role === "assistant").length, 1);
@@ -438,8 +450,10 @@ test("an unconfirmed stream error retains tool evidence without guessing an appr
 function sseStream(frames) {
   return new Response(
     frames
-      .map(([event, data], index) =>
-        `id: ${index + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+      .map(
+        ([event, data], index) =>
+          `id: ${index + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+      )
       .join(""),
     { headers: { "Content-Type": "text/event-stream" } },
   );
@@ -449,11 +463,14 @@ test("a stream error's own reason and support id reach the card without a run-re
   const state = await send(() =>
     sseStream([
       ["metadata", { run_id: "run-1", thread_id: "thread-1" }],
-      ["error", {
-        code: "run_failed",
-        message: "provider `openrouter` rate limited (retry after 1000ms)",
-        correlation_id: "req-abc",
-      }],
+      [
+        "error",
+        {
+          code: "run_failed",
+          message: "provider `openrouter` rate limited (retry after 1000ms)",
+          correlation_id: "req-abc",
+        },
+      ],
     ]),
   );
   assert.match(
@@ -471,9 +488,7 @@ test("a stream error with no reason reads the run record and shows its cause", a
       ["error", { code: "run_failed" }],
     ]),
   );
-  assert.deepEqual(state.runFailureReads, [
-    { threadId: "thread-1", runId: "run-2" },
-  ]);
+  assert.deepEqual(state.runFailureReads, [{ threadId: "thread-1", runId: "run-2" }]);
   assert.match(
     state.error.message,
     /Server reason: provider `vireonix` failed: HTTP 502: upstream unavailable/,
@@ -482,7 +497,9 @@ test("a stream error with no reason reads the run record and shows its cause", a
 
 test("a failed first-thread admission preserves the draft and never posts a run to a local id", async () => {
   const state = await send(
-    () => { throw new Error("the run endpoint must not be called"); },
+    () => {
+      throw new Error("the run endpoint must not be called");
+    },
     { activeThreadId: null, failCreateThread: true },
   );
   assert.equal(state.fetchCalls, 0);
@@ -496,7 +513,9 @@ test("a failed first-thread admission preserves the draft and never posts a run 
 
 test("retrying a local-only draft re-attempts server admission before any run request", async () => {
   const state = await send(
-    () => { throw new Error("the run endpoint must not be called"); },
+    () => {
+      throw new Error("the run endpoint must not be called");
+    },
     { activeThreadId: "local-retry", failCreateThread: true },
   );
   assert.equal(state.createThreadCalls, 1);
@@ -614,10 +633,7 @@ test("a transport failure on admission is retried under the same Idempotency-Key
   // The retried admission succeeded and streamed a real answer.
   assert.equal(state.error, null);
   assert.equal(state.messages.at(-1).content, "answer after retry");
-  assert.equal(
-    state.saved.filter((message) => message.role === "assistant").length,
-    1,
-  );
+  assert.equal(state.saved.filter((message) => message.role === "assistant").length, 1);
 });
 
 for (const partial of ["", "actual partial answer"]) {
@@ -641,10 +657,7 @@ for (const partial of ["", "actual partial answer"]) {
     }));
     assertFailed(state, { partial });
     assert.equal(state.error.partial, partial);
-    assert.match(
-      state.error.message,
-      /interrupted.*incomplete.*local history archive/,
-    );
+    assert.match(state.error.message, /interrupted.*incomplete.*local history archive/);
     assert.doesNotMatch(state.error.message, /secret/);
     assert.equal(released, true);
   });
@@ -673,10 +686,7 @@ test("local abort is reported without claiming confirmed server cancellation", a
     { abort: true },
   );
   assertFailed(state);
-  assert.match(
-    state.error.message,
-    /stopped locally.*cancellation is not confirmed/,
-  );
+  assert.match(state.error.message, /stopped locally.*cancellation is not confirmed/);
 });
 
 test("late Stop during post-stream metadata failure keeps and saves the delivered answer", async () => {
@@ -685,10 +695,7 @@ test("late Stop during post-stream metadata failure keeps and saves the delivere
   });
   assert.equal(state.error, null);
   assert.equal(state.messages.at(-1).content, "complete answer");
-  assert.equal(
-    state.saved.filter((message) => message.role === "assistant").length,
-    1,
-  );
+  assert.equal(state.saved.filter((message) => message.role === "assistant").length, 1);
   assert.equal(state.input, "");
 });
 
@@ -722,10 +729,7 @@ test("successful streamed content is preserved and saved once", async () => {
   assert.equal(state.error, null);
   assert.equal(state.input, "");
   assert.equal(state.messages.at(-1).content, "real answer");
-  assert.equal(
-    state.saved.filter((message) => message.role === "assistant").length,
-    1,
-  );
+  assert.equal(state.saved.filter((message) => message.role === "assistant").length, 1);
   assert.equal(state.saved.at(-1).content, "real answer");
   assert.equal(state.followUps, 1);
 });
@@ -736,16 +740,10 @@ test("a run that outlives its conversation is archived but never repaints the ne
     navigateMidStream: true,
   });
   // The transcript is real history, so it is saved on this computer...
-  assert.equal(
-    state.saved.filter((message) => message.role === "assistant").length,
-    1,
-  );
+  assert.equal(state.saved.filter((message) => message.role === "assistant").length, 1);
   assert.equal(state.saved.at(-1).content, "answer for the old thread");
   // ...but no per-thread UI state is written into the newly opened thread.
-  assert.equal(
-    state.messages.filter((message) => message.role === "assistant").length,
-    0,
-  );
+  assert.equal(state.messages.filter((message) => message.role === "assistant").length, 0);
   assert.equal(state.suggestions.length, 0);
   assert.equal(state.error, null);
   // The workspace-wide in-flight flag must still clear, or the composer wedges.
@@ -774,10 +772,7 @@ test("a failure in a navigated-away run archives the partial answer without show
     { navigateMidStream: true },
   );
   // Partial history is preserved locally...
-  assert.equal(
-    state.saved.filter((message) => message.role === "assistant").length,
-    1,
-  );
+  assert.equal(state.saved.filter((message) => message.role === "assistant").length, 1);
   // ...but the retry/draft panel belongs to the thread that is no longer open.
   assert.equal(state.error, null);
   // The composer was cleared optimistically when the run started; restoring the
@@ -787,17 +782,11 @@ test("a failure in a navigated-away run archives the partial answer without show
 });
 
 test("error UI is thread-scoped, accessible, and uses plain text for incomplete content", () => {
-  assert.match(
-    source,
-    /requestError &&\s+requestError\.threadId === activeThreadId/,
-  );
+  assert.match(source, /requestError &&\s+requestError\.threadId === activeThreadId/);
   assert.match(source, /role="alert"/);
   assert.match(source, /<ErrorBox\s+message=\{requestError.message\}/);
   assert.match(source, /<pre[^>]*>\s*\{requestError\.partial\}\s*<\/pre>/);
-  assert.doesNotMatch(
-    source,
-    /has received your request and evaluated the workflow/,
-  );
+  assert.doesNotMatch(source, /has received your request and evaluated the workflow/);
 });
 
 test("each run seeds its own silence clock, so a clock left dead by the last turn cannot announce a stall", async () => {
@@ -813,24 +802,14 @@ test("each run seeds its own silence clock, so a clock left dead by the last tur
   const at = state.lastByteAtRef.current;
   // `null` would mean "no reading" and render no notice at all — the run must
   // start from a real timestamp, and it must be THIS run's.
-  assert.ok(
-    typeof at === "number" && Number.isFinite(at),
-    "a run must begin with a byte reading",
-  );
-  assert.ok(
-    Date.now() - at < 10_000,
-    "the reading belongs to this run, not a previous turn",
-  );
+  assert.ok(typeof at === "number" && Number.isFinite(at), "a run must begin with a byte reading");
+  assert.ok(Date.now() - at < 10_000, "the reading belongs to this run, not a previous turn");
 });
 
 test("the silence notice is fed raw bytes, and the subagent stream mode is requested", () => {
   // Heartbeat comments parse to nothing, so a hook on parsed frames would
   // never fire during exactly the quiet period the notice exists to catch.
-  assert.match(
-    sendSource,
-    /onActivity:\s*\(/,
-    "ChatView must subscribe to byte arrivals",
-  );
+  assert.match(sendSource, /onActivity:\s*\(/, "ChatView must subscribe to byte arrivals");
   assert.match(
     sendSource,
     /lastByteAtRef\.current\s*=\s*Date\.now\(\)/,
