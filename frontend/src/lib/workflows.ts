@@ -514,13 +514,21 @@ export async function simulateWorkflow(opts: {
  * nothing else is claimed. `reason` is still sent on the query string for a
  * Gateway that records it; this route currently reads no query parameters.
  */
-export async function suspendWorkflowRun(runId: string, reason = ""): Promise<WorkflowRun> {
+async function postWorkflowRunAction(
+  runId: string,
+  action: "suspend" | "resume",
+  reason = "",
+): Promise<WorkflowRun> {
   const suffix = reason ? `?reason=${encodeURIComponent(reason)}` : "";
   const d = await send<Record<string, unknown>>(
-    `/workflows/runs/${encodeURIComponent(runId)}/suspend${suffix}`,
+    `/workflows/runs/${encodeURIComponent(runId)}/${action}${suffix}`,
     "POST",
   );
   return toRun(d);
+}
+
+export async function suspendWorkflowRun(runId: string, reason = ""): Promise<WorkflowRun> {
+  return postWorkflowRunAction(runId, "suspend", reason);
 }
 
 /**
@@ -530,12 +538,7 @@ export async function suspendWorkflowRun(runId: string, reason = ""): Promise<Wo
  * run. `reason` is not read by the current route.
  */
 export async function resumeWorkflowRun(runId: string, reason = ""): Promise<WorkflowRun> {
-  const suffix = reason ? `?reason=${encodeURIComponent(reason)}` : "";
-  const d = await send<Record<string, unknown>>(
-    `/workflows/runs/${encodeURIComponent(runId)}/resume${suffix}`,
-    "POST",
-  );
-  return toRun(d);
+  return postWorkflowRunAction(runId, "resume", reason);
 }
 
 export interface SignalResult {

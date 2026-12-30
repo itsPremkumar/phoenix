@@ -1,18 +1,10 @@
 # Plain-assertion tests for powershell/shared/Phoenix.Process.ps1.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot 'Phoenix.TestSupport.ps1')
 . (Join-Path $root 'powershell/shared/Phoenix.Config.ps1')
 . (Join-Path $root 'powershell/shared/Phoenix.Console.ps1')
 . (Join-Path $root 'powershell/shared/Phoenix.Process.ps1')
-
-function Assert-True($Value, $Label) {
-    if (-not $Value) { throw "ASSERT FAIL [$Label]" }
-    Write-Host "ok - $Label"
-}
-function Assert-False($Value, $Label) {
-    if ($Value) { throw "ASSERT FAIL [$Label]" }
-    Write-Host "ok - $Label"
-}
 
 Assert-True ([bool](Get-Command Start-DetachedViaWmi -ErrorAction Stop)) 'Start-DetachedViaWmi exists'
 Assert-True ([bool](Get-Command Wait-PhoenixHealth -ErrorAction Stop)) 'Wait-PhoenixHealth exists'

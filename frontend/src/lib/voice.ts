@@ -858,16 +858,18 @@ export class VoiceSession {
   }
 
   /** SPEAKING-state hooks for playback driven outside the session (autoplay `speak`). */
-  playbackStarted(): void {
+  private dispatchPlaybackEvent(conversationType: "conversation_play" | "conversation_play_end", defaultType: "play" | "play_end"): void {
     this.dispatch(
-      this.modeValue === "conversation" ? { type: "conversation_play" } : { type: "play" },
+      this.modeValue === "conversation" ? { type: conversationType } : { type: defaultType },
     );
   }
 
+  playbackStarted(): void {
+    this.dispatchPlaybackEvent("conversation_play", "play");
+  }
+
   playbackFinished(): void {
-    this.dispatch(
-      this.modeValue === "conversation" ? { type: "conversation_play_end" } : { type: "play_end" },
-    );
+    this.dispatchPlaybackEvent("conversation_play_end", "play_end");
   }
 
   // -- Wake word ------------------------------------------------------------

@@ -22,18 +22,20 @@ export async function supervisionAnomalies(): Promise<Array<Record<string, unkno
   }
 }
 
-export async function recoverWorker(workerId: string): Promise<string> {
-  const d = await send<Record<string, unknown>>("/supervision/recover", "POST", {
-    worker_id: workerId,
-  });
+async function postSupervisionAction(
+  path: string,
+  body: Record<string, unknown>,
+): Promise<string> {
+  const d = await send<Record<string, unknown>>(path, "POST", body);
   return JSON.stringify(d).slice(0, 1000);
 }
 
+export async function recoverWorker(workerId: string): Promise<string> {
+  return postSupervisionAction("/supervision/recover", { worker_id: workerId });
+}
+
 export async function adoptOrphans(supervisorId: string): Promise<string> {
-  const d = await send<Record<string, unknown>>("/supervision/adopt", "POST", {
-    supervisor_id: supervisorId,
-  });
-  return JSON.stringify(d).slice(0, 1000);
+  return postSupervisionAction("/supervision/adopt", { supervisor_id: supervisorId });
 }
 
 /** One worker as reported by `GET /api/supervision/fleet`. Null fields mean "not reported", never a guessed 0. */

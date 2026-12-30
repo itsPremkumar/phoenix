@@ -42,28 +42,28 @@ export async function batchItems(threadId: string, batchId: string): Promise<Bat
   }));
 }
 
-export async function pauseBatch(threadId: string, batchId: string): Promise<void> {
+async function postBatchAction(
+  threadId: string,
+  batchId: string,
+  action: "pause" | "resume" | "cancel",
+): Promise<void> {
   await send(
-    `/threads/${encodeURIComponent(threadId)}/subagent-batches/${encodeURIComponent(batchId)}/pause`,
+    `/threads/${encodeURIComponent(threadId)}/subagent-batches/${encodeURIComponent(batchId)}/${action}`,
     "POST",
     {},
   );
+}
+
+export async function pauseBatch(threadId: string, batchId: string): Promise<void> {
+  await postBatchAction(threadId, batchId, "pause");
 }
 
 export async function resumeBatch(threadId: string, batchId: string): Promise<void> {
-  await send(
-    `/threads/${encodeURIComponent(threadId)}/subagent-batches/${encodeURIComponent(batchId)}/resume`,
-    "POST",
-    {},
-  );
+  await postBatchAction(threadId, batchId, "resume");
 }
 
 export async function cancelBatch(threadId: string, batchId: string): Promise<void> {
-  await send(
-    `/threads/${encodeURIComponent(threadId)}/subagent-batches/${encodeURIComponent(batchId)}/cancel`,
-    "POST",
-    {},
-  );
+  await postBatchAction(threadId, batchId, "cancel");
 }
 
 export async function retryBatchItem(

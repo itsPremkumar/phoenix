@@ -874,16 +874,23 @@ export async function fetchPerpetualStatus(projectId: string): Promise<Perpetual
   return get(`/projects/${enc(projectId)}/perpetual/status`);
 }
 
+async function postPerpetualAction<T>(
+  projectId: string,
+  action: "start" | "stop",
+): Promise<T> {
+  return send(`/projects/${enc(projectId)}/perpetual/${action}`, "POST", {});
+}
+
 export async function startPerpetualDaemon(
   projectId: string,
 ): Promise<{ project_id: string; state: string }> {
-  return send(`/projects/${enc(projectId)}/perpetual/start`, "POST", {});
+  return postPerpetualAction(projectId, "start");
 }
 
 export async function stopPerpetualDaemon(
   projectId: string,
 ): Promise<{ project_id: string; state: string }> {
-  return send(`/projects/${enc(projectId)}/perpetual/stop`, "POST", {});
+  return postPerpetualAction(projectId, "stop");
 }
 
 export async function triggerPerpetualHeartbeat(

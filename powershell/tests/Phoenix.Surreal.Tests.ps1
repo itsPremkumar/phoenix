@@ -7,14 +7,7 @@ $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $root 'powershell/shared/Phoenix.DotEnv.ps1')
 . (Join-Path $root 'powershell/shared/Phoenix.Surreal.ps1')
 
-function Assert-True($Value, $Label) {
-    if (-not $Value) { throw "ASSERT FAIL [$Label]" }
-    Write-Host "ok - $Label"
-}
-function Assert-False($Value, $Label) {
-    if ($Value) { throw "ASSERT FAIL [$Label]" }
-    Write-Host "ok - $Label"
-}
+
 
 # Get-EndpointAuthority strips the scheme and any path.
 $surrealAuthority = "$($script:PhoenixHost):$($script:SurrealPort)"

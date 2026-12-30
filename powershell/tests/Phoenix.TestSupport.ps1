@@ -28,3 +28,15 @@ function Assert-PhoenixException {
     }
     Write-Host "ok - $Label"
 }
+
+function Assert-True {
+    param($Value, $Label)
+    if (-not $Value) { throw "ASSERT FAIL [$Label]" }
+    Write-Host "ok - $Label"
+}
+
+function Assert-False {
+    param($Value, $Label)
+    if ($Value) { throw "ASSERT FAIL [$Label]" }
+    Write-Host "ok - $Label"
+}
