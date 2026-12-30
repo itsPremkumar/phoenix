@@ -212,6 +212,20 @@ async fn bot_or_error(state: &AppState, bot_id: &str) -> Result<BotRow, Response
     }
 }
 
+fn parse_bot_metadata_object(bot: &BotRow) -> Result<Value, Response> {
+    match bot.metadata.as_deref() {
+        Some(raw) => match serde_json::from_str::<Value>(raw) {
+            Ok(value) if value.is_object() => Ok(value),
+            Ok(_) => Err(api_error(StatusCode::CONFLICT, "bot metadata is not a JSON object")),
+            Err(error) => Err(api_error(
+                StatusCode::CONFLICT,
+                format!("bot metadata is invalid JSON: {error}"),
+            )),
+        },
+        None => Ok(json!({})),
+    }
+}
+
 async fn bot_companies(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
@@ -426,18 +440,9 @@ async fn bot_subagent_preset(
     }) else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
-    let metadata = match bot.metadata.as_deref() {
-        Some(raw) => match serde_json::from_str::<Value>(raw) {
-            Ok(value) if value.is_object() => value,
-            Ok(_) => return api_error(StatusCode::CONFLICT, "bot metadata is not a JSON object"),
-            Err(error) => {
-                return api_error(
-                    StatusCode::CONFLICT,
-                    format!("bot metadata is invalid JSON: {error}"),
-                )
-            }
-        },
-        None => json!({}),
+    let metadata = match parse_bot_metadata_object(&bot) {
+        Ok(value) => value,
+        Err(response) => return response,
     };
     match metadata.get("subagent_preset") {
         None => Json(json!({"bot_id": bot.id, "preset_id": Value::Null})).into_response(),
@@ -489,18 +494,9 @@ async fn set_bot_subagent_preset(
         }
     };
 
-    let mut metadata = match bot.metadata.as_deref() {
-        Some(raw) => match serde_json::from_str::<Value>(raw) {
-            Ok(value) if value.is_object() => value,
-            Ok(_) => return api_error(StatusCode::CONFLICT, "bot metadata is not a JSON object"),
-            Err(error) => {
-                return api_error(
-                    StatusCode::CONFLICT,
-                    format!("bot metadata is invalid JSON: {error}"),
-                )
-            }
-        },
-        None => json!({}),
+    let mut metadata = match parse_bot_metadata_object(&bot) {
+        Ok(value) => value,
+        Err(response) => return response,
     };
     let Some(object) = metadata.as_object_mut() else {
         return api_error(StatusCode::CONFLICT, "bot metadata is not a JSON object");
@@ -1362,6 +1358,13 @@ fn routine_read_answer(
     })
 }
 
+async fn bot_routines_or_error(state: &AppState, bot_id: &str) -> Result<Vec<BotRoutineRow>, Response> {
+    if let Err(response) = bot_or_error(state, bot_id).await {
+        return Err(response);
+    }
+    routine_read_answer(bot_id, state.bot_config().list_routines(bot_id).await)
+}
+
 /// The routine-store key for one resolved bot: its canonical id, so an
 /// id-addressed and a name-addressed route resolve to the same key.
 fn routine_owner(bot: &BotRow) -> &str {
@@ -1369,14 +1372,10 @@ fn routine_owner(bot: &BotRow) -> &str {
 }
 
 async fn bot_routines(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    if let Err(response) = bot_or_error(&state, &bot_id).await {
-        return response;
-    }
-    let routines =
-        match routine_read_answer(&bot_id, state.bot_config().list_routines(&bot_id).await) {
-            Ok(routines) => routines,
-            Err(response) => return response,
-        };
+    let routines = match bot_routines_or_error(&state, &bot_id).await {
+        Ok(routines) => routines,
+        Err(response) => return response,
+    };
     let list: Vec<Value> = routines.iter().map(routine_json).collect();
     Json(json!({
         "bot": bot_id,
@@ -1603,14 +1602,10 @@ async fn bot_routines_due(
     Path(bot_id): Path<String>,
     Query(query): Query<super::workforce::LimitQuery>,
 ) -> Response {
-    if let Err(response) = bot_or_error(&state, &bot_id).await {
-        return response;
-    }
-    let routines =
-        match routine_read_answer(&bot_id, state.bot_config().list_routines(&bot_id).await) {
-            Ok(routines) => routines,
-            Err(response) => return response,
-        };
+    let routines = match bot_routines_or_error(&state, &bot_id).await {
+        Ok(routines) => routines,
+        Err(response) => return response,
+    };
     let now = chrono::Utc::now();
     let mut rows: Vec<Value> = routines
         .iter()
