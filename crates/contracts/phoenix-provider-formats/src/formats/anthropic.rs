@@ -767,6 +767,24 @@ pub fn thinking_budget_tokens(model_config: &ModelConfig) -> i32 {
 
 pub const MIN_ANSWER_TOKENS: i32 = 1024;
 
+fn insert_enabled_thinking(
+    obj: &mut Map<String, Value>,
+    model_config: &ModelConfig,
+    max_tokens: i32,
+) {
+    let budget_tokens =
+        thinking_budget_tokens(model_config).min(max_tokens.saturating_sub(MIN_ANSWER_TOKENS));
+    if budget_tokens >= MIN_ANSWER_TOKENS {
+        obj.insert(
+            "thinking".to_string(),
+            json!({
+                "type": "enabled",
+                "budget_tokens": budget_tokens
+            }),
+        );
+    }
+}
+
 fn apply_thinking_config(
     payload: &mut Value,
     provider_name: &str,
@@ -782,34 +800,14 @@ fn apply_thinking_config(
             obj.insert("output_config".to_string(), json!({"effort": effort}));
         }
         ThinkingType::Enabled => {
-            let budget_tokens = thinking_budget_tokens(model_config)
-                .min(max_tokens.saturating_sub(MIN_ANSWER_TOKENS));
-            if budget_tokens >= MIN_ANSWER_TOKENS {
-                obj.insert(
-                    "thinking".to_string(),
-                    json!({
-                        "type": "enabled",
-                        "budget_tokens": budget_tokens
-                    }),
-                );
-            }
+            insert_enabled_thinking(obj, model_config, max_tokens);
         }
         ThinkingType::Disabled => {}
     }
 
     if options.preserve_thinking_context && !options.thinking_disabled {
         if !obj.contains_key("thinking") {
-            let budget_tokens = thinking_budget_tokens(model_config)
-                .min(max_tokens.saturating_sub(MIN_ANSWER_TOKENS));
-            if budget_tokens >= MIN_ANSWER_TOKENS {
-                obj.insert(
-                    "thinking".to_string(),
-                    json!({
-                        "type": "enabled",
-                        "budget_tokens": budget_tokens
-                    }),
-                );
-            }
+            insert_enabled_thinking(obj, model_config, max_tokens);
         }
 
         if options.emit_clear_thinking {
@@ -3197,11 +3195,9 @@ mod tests {
             }
         }
 
-        #[test]
-        fn explicit_five_minute_ttl_matches_default_wire_format() {
-            let config = cfg("claude-sonnet-4-5").with_cache_ttl("5m");
+        fn assert_default_ephemeral_cache_controls(config: &ModelConfig) {
             let req = create_request_with_default_options(
-                &config,
+                config,
                 "You are a careful coding assistant.",
                 &[Message::user().with_text("Hello")],
                 &sample_tools(),
@@ -3214,19 +3210,15 @@ mod tests {
         }
 
         #[test]
+        fn explicit_five_minute_ttl_matches_default_wire_format() {
+            let config = cfg("claude-sonnet-4-5").with_cache_ttl("5m");
+            assert_default_ephemeral_cache_controls(&config);
+        }
+
+        #[test]
         fn unrecognized_ttl_value_falls_back_to_default() {
             let config = cfg("claude-sonnet-4-5").with_cache_ttl("2h");
-            let req = create_request_with_default_options(
-                &config,
-                "You are a careful coding assistant.",
-                &[Message::user().with_text("Hello")],
-                &sample_tools(),
-            )
-            .unwrap();
-
-            for cc in cache_control_values(&req) {
-                assert_eq!(cc, json!({ "type": "ephemeral" }));
-            }
+            assert_default_ephemeral_cache_controls(&config);
         }
 
         #[test]
