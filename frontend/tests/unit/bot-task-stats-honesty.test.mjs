@@ -19,20 +19,12 @@
 // These tests import the real modules (and render the real components through
 // react-dom/server) so they fail if the mapping regresses.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { lucideReactUrl } from "../support/lucide-entry.mjs";
-import { readFileSync } from "node:fs";
+import { createInlineTestModuleTools } from "../support/test-modules.mjs";
 import test from "node:test";
 import ts from "@typescript/typescript6";
 
-const require = createRequire(import.meta.url);
-const resolveUrl = (specifier) => require("node:url").pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra },
-  }).outputText;
-const load = (code) => import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
+const { resolveUrl, read, transpile, importCode: load } = createInlineTestModuleTools(import.meta.url);
 
 /* ── the real client, with only the transport stubbed ─────────────────────── */
 

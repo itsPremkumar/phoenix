@@ -31,33 +31,17 @@
 // Node test (node --test src/lib/*.test.mjs): no server, no browser, no DOM
 // shim, because every component here is rendered by the server renderer.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import ts from "@typescript/typescript6";
 import { createLegibilityProbes } from "../../scripts/ui-legibility-fixtures.mjs";
 import { lucideReactUrl as LUCIDE } from "../support/lucide-entry.mjs";
-import { moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
+import { createInlineTestModuleTools, moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
 import { createRenderHarness } from "./_render-harness.mjs";
 
-const require = createRequire(import.meta.url);
-
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (source, extra = {}) =>
-  ts.transpileModule(source, {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      ...extra,
-    },
-  }).outputText;
-const load = async (code) =>
-  import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
-
-
+const { resolveUrl, read, transpile, importCode: load } = createInlineTestModuleTools(import.meta.url);
 
 /* ── The real component, rendered for real ──────────────────────────────── */
 

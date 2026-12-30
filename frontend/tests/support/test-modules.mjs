@@ -27,7 +27,9 @@ export function createInlineTestModuleTools(baseUrl) {
       },
     }).outputText;
 
-  return { dataUrl: toDataUrl, read, resolveUrl, transpile: compile };
+  const importCode = (code) => import(toDataUrl(code));
+
+  return { dataUrl: toDataUrl, importCode, read, resolveUrl, transpile: compile };
 }
 
 /**

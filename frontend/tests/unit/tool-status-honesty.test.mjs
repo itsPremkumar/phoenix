@@ -19,22 +19,12 @@
 // the result as a data: URL — no dev server, no browser, no DOM shim needed
 // because the component is rendered with the server renderer.
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { lucideReactUrl } from "../support/lucide-entry.mjs";
-import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
 import ts from "@typescript/typescript6";
-import { moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
+import { createInlineTestModuleTools, moduleUrl, uiCatalogUrl } from "../support/test-modules.mjs";
 
-const require = createRequire(import.meta.url);
-
-const resolveUrl = (specifier) => pathToFileURL(require.resolve(specifier)).href;
-const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
-const transpile = (source, extra = {}) => ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, ...extra },
-}).outputText;
-const load = async (code) => import(`data:text/javascript;charset=utf-8,${encodeURIComponent(code)}`);
+const { resolveUrl, read, transpile, importCode: load } = createInlineTestModuleTools(import.meta.url);
 
 /* ── ToolPill, rendered for real ─────────────────────────────────────────── */
 
