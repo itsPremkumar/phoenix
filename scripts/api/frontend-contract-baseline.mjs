@@ -18,24 +18,15 @@ import {
   matchesManifestPath,
   normalizePath,
 } from '../../frontend/tests/support/api-path.mjs';
+import { walkFiles } from '../lib/fs-walk.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const FRONTEND_SRC = path.join(ROOT, 'frontend', 'src');
 const MANIFEST = path.join(ROOT, 'qa', 'endpoint-manifest.json');
 const OUT = path.join(ROOT, 'frontend', 'tests', 'support', 'api-contract-baseline.json');
 
-function walk(dir, acc = []) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) walk(full, acc);
-    else if (/\.(ts|tsx)$/.test(entry.name)) acc.push(full);
-  }
-  return acc;
-}
-
 const manifestPaths = JSON.parse(fs.readFileSync(MANIFEST, 'utf8')).endpoints.map((entry) => entry.path);
 const unmatched = new Set();
-for (const file of walk(FRONTEND_SRC)) {
+for (const file of walkFiles(ROOT, 'frontend-contract')) {
   for (const raw of extractApiPaths(fs.readFileSync(file, 'utf8'))) {
     const normalized = normalizePath(raw);
     if (normalized.startsWith('/plugins/')) continue;

@@ -36,6 +36,15 @@ export const PROFILES = Object.freeze({
     reportSymlinks: true,
     subdir: null,
   }),
+  /** Frontend API contract scan: recursive TS/TSX traversal with no extra exclusions. */
+  "frontend-contract": Object.freeze({
+    excludedDirs: Object.freeze([]),
+    maxDepth: Infinity,
+    extensions: Object.freeze([".ts", ".tsx"]),
+    sortNames: false,
+    reportSymlinks: false,
+    subdir: "frontend/src",
+  }),
   /**
    * QA PowerShell gates: crates/**\/*.rs excluding tests?/examples/benches
    * components. `callSites` switches to their frontend/config consumer corpus,

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { extractApiPaths, matchesManifestPath, normalizePath } from "../support/api-path.mjs";
+import { walkFiles } from "../../../scripts/lib/fs-walk.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const frontend = path.resolve(here, "..", "..");
@@ -16,15 +17,6 @@ const manifestPaths = manifest.endpoints.map((entry) => entry.path);
 const baseline = JSON.parse(
   fs.readFileSync(path.join(frontend, "tests", "support", "api-contract-baseline.json"), "utf8"),
 );
-
-function walk(dir, acc = []) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) walk(full, acc);
-    else if (/\.(ts|tsx)$/.test(entry.name)) acc.push(full);
-  }
-  return acc;
-}
 
 // These fixtures deliberately contain literal `${...}` placeholders: the
 // transport helpers must treat them as expressions, not paste them through.
@@ -78,7 +70,7 @@ test("extracts only transport path literals", () => {
 
 test("every frontend API path is served by the endpoint manifest", () => {
   const unmatched = new Set();
-  for (const file of walk(path.join(frontend, "src"))) {
+  for (const file of walkFiles(repo, "frontend-contract")) {
     for (const raw of extractApiPaths(fs.readFileSync(file, "utf8"))) {
       const normalized = normalizePath(raw);
       // Plugin namespaces are mounted dynamically and are not in the host manifest.

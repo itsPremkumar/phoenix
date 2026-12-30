@@ -36,6 +36,27 @@ test('path and directory filters preserve the recursive file set', (t) => {
   );
 });
 
+test('frontend contract profile finds only recursive TypeScript sources', (t) => {
+  const root = temporaryRoot(t);
+  fs.mkdirSync(path.join(root, 'frontend', 'src', 'nested'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'frontend', 'src', 'node_modules'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'frontend', 'src', 'entry.ts'), '');
+  fs.writeFileSync(path.join(root, 'frontend', 'src', 'nested', 'view.tsx'), '');
+  fs.writeFileSync(path.join(root, 'frontend', 'src', 'ignored.js'), '');
+  fs.writeFileSync(path.join(root, 'frontend', 'src', 'node_modules', 'included.ts'), '');
+
+  assert.deepEqual(
+    walkFiles(root, 'frontend-contract')
+      .map((file) => path.relative(root, file).split(path.sep).join('/'))
+      .sort(),
+    [
+      'frontend/src/entry.ts',
+      'frontend/src/nested/view.tsx',
+      'frontend/src/node_modules/included.ts',
+    ].sort(),
+  );
+});
+
 test('matching symlink entries are included only when explicitly requested', (t) => {
   const root = temporaryRoot(t);
   const linkedEntry = {
