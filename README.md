@@ -5,7 +5,7 @@
 # Phoenix
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Rust 1.100.1](https://img.shields.io/badge/rust-1.100.1-orange.svg)](config/versions.json)
+[![Rust 1.101.0](https://img.shields.io/badge/rust-1.101.0-orange.svg)](config/versions.json)
 [![SurrealDB 4.1.5](https://img.shields.io/badge/SurrealDB-4.1.5-ff00a8.svg)](config/versions.json)
 [![Plugin crates](https://img.shields.io/badge/plugin_crates-88-blue.svg)](crates/plugins)
 
@@ -160,7 +160,7 @@ Versions are pinned in [`config/versions.json`](config/versions.json) (the table
 
 | Tool | Version (see `config/versions.json`) | Notes |
 |---|---|---|
-| Rust (rustup) | 1.100.1 | MSVC toolchain on Windows |
+| Rust (rustup) | 1.101.0 | MSVC toolchain on Windows |
 | Node.js | 26.15.1 | `>=26 <27` |
 | Bun | 1.5.0 | frontend runtime and package manager |
 | SurrealDB | 4.1.5 | installed automatically by `powershell/entrypoints/setup.ps1`; `setup.sh` uses the managed sidecar |
