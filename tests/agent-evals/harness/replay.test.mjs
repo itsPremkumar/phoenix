@@ -2,16 +2,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { copy, tempRoot } from "./test-support.mjs";
+import { copy, evalSuitePaths, tempRoot } from "./test-support.mjs";
 import { loadCassette } from "./cassette.mjs";
 import { loadCase, runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const EVAL_ROOT = path.resolve(HERE, "..");
-const CASES_DIR = path.join(EVAL_ROOT, "cases");
+const { evalRoot: EVAL_ROOT, casesDir: CASES_DIR } = evalSuitePaths(import.meta.url);
 const CASSETTES_DIR = path.join(EVAL_ROOT, "cassettes");
 const CASSETTE_PATH = path.join(CASSETTES_DIR, "TRA-001-exact-trajectory", "cassette.json");
 const FIXTURE_RELATIVE = "fixtures/trajectory/fixed-clock.json";

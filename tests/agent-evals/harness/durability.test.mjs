@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
@@ -10,6 +9,7 @@ import {
   assertCaseSourcesContainNoEndpointOrCredential,
   assertCaseUsesUnitFieldSet,
   copy,
+  evalSuitePaths,
   mergeOutcome,
   readCase,
   readJson,
@@ -22,10 +22,7 @@ import {
 // store declare an isolated namespace on the external SurrealDB endpoint as a
 // precondition; the replay itself only reads the supplied JSON object.
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const EVAL_ROOT = path.resolve(HERE, "..");
-const CASES_DIR = path.join(EVAL_ROOT, "cases");
-const UNIT_PATH = path.join(CASES_DIR, "unit", "UNIT-001-usage-cost-accumulation.json");
+const { evalRoot: EVAL_ROOT, casesDir: CASES_DIR, unitPath: UNIT_PATH } = evalSuitePaths(import.meta.url);
 
 const CASE_IDS = [
   "PERS-001-failed-idempotency-persist",

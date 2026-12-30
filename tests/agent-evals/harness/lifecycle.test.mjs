@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { copy, tempRoot } from "./test-support.mjs";
+import { copy, evalSuitePaths, tempRoot } from "./test-support.mjs";
 import { loadCase, runCase } from "./run.mjs";
 import { REQUIRED_FIELDS, validateCase } from "./schema.mjs";
 
@@ -12,9 +11,7 @@ import { REQUIRED_FIELDS, validateCase } from "./schema.mjs";
 // degraded outcome naming the exact grader that caught it. Reports go to an
 // OS temp directory; no cargo, model, tool, network, or database call is made.
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const EVAL_ROOT = path.resolve(HERE, "..");
-const CASES_DIR = path.join(EVAL_ROOT, "cases");
+const { evalRoot: EVAL_ROOT, casesDir: CASES_DIR } = evalSuitePaths(import.meta.url);
 const RUBRIC_PATH = path.join(EVAL_ROOT, "rubrics", "run-trace-thread.json");
 
 const CASE_LEVELS = {

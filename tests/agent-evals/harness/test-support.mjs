@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { resolveCasePath } from "./run.mjs";
+
+export function evalSuitePaths(metaUrl) {
+  const harnessDir = path.dirname(fileURLToPath(metaUrl));
+  const evalRoot = path.resolve(harnessDir, "..");
+  const casesDir = path.join(evalRoot, "cases");
+  const unitPath = path.join(casesDir, "unit", "UNIT-001-usage-cost-accumulation.json");
+  return { harnessDir, evalRoot, casesDir, unitPath };
+}
 
 export function readJson(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));

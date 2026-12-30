@@ -2,13 +2,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { copy, tempRoot } from "./test-support.mjs";
+import { copy, evalSuitePaths, tempRoot } from "./test-support.mjs";
 import { evaluateAssertion, runCase } from "./run.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const CASES_DIR = path.resolve(HERE, "..", "cases");
+const { harnessDir: HERE, casesDir: CASES_DIR } = evalSuitePaths(import.meta.url);
 const RUNNER = path.join(HERE, "run.mjs");
 const CASE_ID = "UNIT-001-usage-cost-accumulation";
 

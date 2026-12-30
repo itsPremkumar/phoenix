@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { tempRoot } from "./test-support.mjs";
+import { evalSuitePaths, tempRoot } from "./test-support.mjs";
 import { runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
 
@@ -13,10 +12,8 @@ import { validateCase } from "./schema.mjs";
 // Replay is pure logic; reports go only to os.tmpdir(). No cargo, no network,
 // no model call, and no embedded database is involved.
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const EVAL_ROOT = path.resolve(HERE, "..");
+const { evalRoot: EVAL_ROOT, casesDir: CASES_DIR } = evalSuitePaths(import.meta.url);
 const REPO_ROOT = path.resolve(EVAL_ROOT, "../..");
-const CASES_DIR = path.join(EVAL_ROOT, "cases");
 const FEATURES_DIR = path.join(CASES_DIR, "features");
 const MANIFEST_PATH = path.join(REPO_ROOT, "qa/endpoint-manifest.json");
 

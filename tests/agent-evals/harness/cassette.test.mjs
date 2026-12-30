@@ -3,9 +3,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { copy } from "./test-support.mjs";
+import { copy, evalSuitePaths } from "./test-support.mjs";
 import {
   CASSETTE_VERSION,
   CassetteError,
@@ -17,8 +16,7 @@ import {
   validateCassette,
 } from "./cassette.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const EVAL_ROOT = path.resolve(HERE, "..");
+const { evalRoot: EVAL_ROOT } = evalSuitePaths(import.meta.url);
 const CASSETTE_PATH = path.join(
   EVAL_ROOT,
   "cassettes",

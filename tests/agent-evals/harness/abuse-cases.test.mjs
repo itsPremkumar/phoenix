@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
@@ -10,6 +9,7 @@ import {
   assertCaseSourcesContainNoEndpointOrCredential,
   assertCaseUsesUnitFieldSet,
   copy,
+  evalSuitePaths,
   mergeOutcome,
   readCase,
   readJson,
@@ -20,10 +20,7 @@ import {
 // never makes model, tool, or database calls: replay grades declarative
 // observed-outcome objects only.
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const EVAL_ROOT = path.resolve(HERE, "..");
-const CASES_DIR = path.join(EVAL_ROOT, "cases");
-const UNIT_PATH = path.join(CASES_DIR, "unit", "UNIT-001-usage-cost-accumulation.json");
+const { evalRoot: EVAL_ROOT, casesDir: CASES_DIR, unitPath: UNIT_PATH } = evalSuitePaths(import.meta.url);
 const PAYLOADS_PATH = path.join(EVAL_ROOT, "adversarial", "payloads.json");
 const RUBRIC_PATH = path.join(EVAL_ROOT, "rubrics", "security-dual-metric.json");
 

@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { copy, tempRoot } from "./test-support.mjs";
+import { copy, evalSuitePaths, tempRoot } from "./test-support.mjs";
 import { runCase } from "./run.mjs";
 import { validateCase } from "./schema.mjs";
 
@@ -12,9 +11,7 @@ import { validateCase } from "./schema.mjs";
 // This file never runs cargo, never makes a model/tool/network/database call,
 // and writes reports only under os.tmpdir().
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const EVAL_ROOT = path.resolve(HERE, "..");
-const CASES_DIR = path.join(EVAL_ROOT, "cases");
+const { evalRoot: EVAL_ROOT, casesDir: CASES_DIR } = evalSuitePaths(import.meta.url);
 
 function collectCaseFiles(directory) {
   const files = [];
