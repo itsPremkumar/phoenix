@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { commonJsModule } from "../support/test-modules.mjs";
-import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
+import { createBotDetailTestSupport } from "./bot-detail-test-support.mjs";
 
 /**
  * Regression coverage for the bot detail client.
@@ -26,15 +25,11 @@ import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
  * refuses anything else.
  */
 
-function load(name, dependencies = {}) {
-  return commonJsModule(name, {
-    require: dependencies,
-    globals: { process: { env: {} }, console: { error: () => {} } },
-  });
-}
-
 // The collaborators are never called by the mapping helpers under test; they
 // only have to exist so the module evaluates.
+const { botDetail } = createBotDetailTestSupport(import.meta.url, {
+  workRunsFor: (report, bot) => report.active_runs_by_bot?.[bot.trim().toLowerCase()] ?? [],
+});
 const {
   normalizeInbox,
   normalizeChat,
@@ -47,20 +42,7 @@ const {
   kanbanTasksFor,
   workRunsForBot,
   enumOrUnknown,
-} = load("bot-detail", {
-  "./api-envelope": stubModuleExports("./api-envelope"),
-  "./api-client": { apiFetch: async () => ({}) },
-  "./bots": { normalizeBot: (raw) => raw },
-  "./bot-working-status": {
-    fetchPauseState: async () => ({ ok: true, value: {} }),
-    normalizeWorkReport: (raw) => raw,
-    normalizeHealthOverview: (raw) => raw,
-    workRunsFor: (report, bot) => report.active_runs_by_bot?.[bot.trim().toLowerCase()] ?? [],
-  },
-  "./kanban": { listKanbanTasks: async () => [] },
-  "./bot-capabilities": { normalizeCapabilityScope: (raw) => raw },
-  "./bot-routines": { normalizeBotRoutines: (raw) => raw },
-});
+} = botDetail;
 
 /* -------------------------------------------------------------------------- */
 /* Inbox                                                                      */

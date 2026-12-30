@@ -3,7 +3,7 @@ import { commonJsModule } from "../support/test-modules.mjs";
 import { stubModuleExports } from "../support/transitive-import-stubs.mjs";
 
 /** Load source and the real bot-detail module with stable read-only dependencies. */
-export function createBotDetailTestSupport(importMetaUrl) {
+export function createBotDetailTestSupport(importMetaUrl, { workRunsFor = () => [] } = {}) {
   const read = (relative) => {
     try {
       return readFileSync(new URL(relative, importMetaUrl), "utf8");
@@ -20,7 +20,7 @@ export function createBotDetailTestSupport(importMetaUrl) {
         fetchPauseState: async () => ({ ok: true, value: {} }),
         normalizeWorkReport: (raw) => raw,
         normalizeHealthOverview: (raw) => raw,
-        workRunsFor: () => [],
+        workRunsFor,
       },
       "./kanban": { listKanbanTasks: async () => [] },
       "./bot-capabilities": { normalizeCapabilityScope: (raw) => raw },
