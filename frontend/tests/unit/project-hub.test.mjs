@@ -312,25 +312,29 @@ test("a solo project refuses to create a room", async () => {
   assert.equal(calls.filter((c) => c.name === "createRoom").length, 0);
 });
 
-test("losing the create race links the winner's room instead of minting a duplicate", async () => {
+function loadHubForDuplicateProjectRoomRace(createRoom) {
   let reads = 0;
   let linked = false;
-  const { hub, calls } = loadHub({
+  return loadHub({
     get: () => {
       reads += 1;
       if (reads === 1) return { rooms: [], count: 0 };
       return linked ? { rooms: [roomRow()], count: 1 } : { rooms: [], count: 0 };
     },
-    createRoom: () => {
-      const conflict = new Error("group already exists");
-      conflict.status = 409;
-      throw conflict;
-    },
+    createRoom,
     getRoom: () => ({ name: "project-p1" }),
     fetchGroupProjectLink: () => null,
     linkGroupProject: () => {
       linked = true;
     },
+  });
+}
+
+test("losing the create race links the winner's room instead of minting a duplicate", async () => {
+  const { hub, calls } = loadHubForDuplicateProjectRoomRace(() => {
+    const conflict = new Error("group already exists");
+    conflict.status = 409;
+    throw conflict;
   });
   const result = await hub.ensureProjectRoom({ projectId: "p1", crew: ["alice", "bob"] });
   assert.equal(result.room.name, "project-p1");
@@ -342,22 +346,8 @@ test("losing the create race links the winner's room instead of minting a duplic
 test("a duplicate-name failure with no status still joins the existing room", async () => {
   // The store's unique-index violation arrives as a 500 today; the recovery
   // must not depend on the status being 409.
-  let reads = 0;
-  let linked = false;
-  const { hub } = loadHub({
-    get: () => {
-      reads += 1;
-      if (reads === 1) return { rooms: [], count: 0 };
-      return linked ? { rooms: [roomRow()], count: 1 } : { rooms: [], count: 0 };
-    },
-    createRoom: () => {
-      throw new Error("storage error: Database index already contains the record");
-    },
-    getRoom: () => ({ name: "project-p1" }),
-    fetchGroupProjectLink: () => null,
-    linkGroupProject: () => {
-      linked = true;
-    },
+  const { hub } = loadHubForDuplicateProjectRoomRace(() => {
+    throw new Error("storage error: Database index already contains the record");
   });
   const result = await hub.ensureProjectRoom({ projectId: "p1", crew: ["alice", "bob"] });
   assert.equal(result.room.name, "project-p1");

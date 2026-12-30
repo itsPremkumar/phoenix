@@ -57,6 +57,20 @@ const COMPANY_WITH_EMPTY_RELATIONS = {
   cost: {},
 };
 
+const companyOperationalState = (enabled, state) => ({
+  loop: {
+    enabled,
+    state,
+    consecutive_no_progress_ticks: 0,
+    recent_outcomes: [],
+    last_ritual_at: {},
+  },
+  rituals: { due: [], ran: [], last_ritual_at: {}, cadence: {} },
+  approvals: [],
+  invariants_ok: true,
+  invariant_problems: [],
+});
+
 // --------------------------------------------------------------------------- //
 // Routes: exact paths and verbs
 // --------------------------------------------------------------------------- //
@@ -114,17 +128,7 @@ test("getCompany reads the overview route", async () => {
         measured_run_count: 3,
         last_measured_at: 1700000100,
       },
-      loop: {
-        enabled: true,
-        state: "active",
-        consecutive_no_progress_ticks: 0,
-        recent_outcomes: [],
-        last_ritual_at: {},
-      },
-      rituals: { due: [], ran: [], last_ritual_at: {}, cadence: {} },
-      approvals: [],
-      invariants_ok: true,
-      invariant_problems: [],
+      ...companyOperationalState(true, "active"),
     }),
   );
   const o = await f.client.getCompany("co-abc123");
@@ -240,17 +244,7 @@ test("an unreachable work board keeps reachable=false rather than zero counts", 
         measured_run_count: 0,
         last_measured_at: null,
       },
-      loop: {
-        enabled: false,
-        state: "draft",
-        consecutive_no_progress_ticks: 0,
-        recent_outcomes: [],
-        last_ritual_at: {},
-      },
-      rituals: { due: [], ran: [], last_ritual_at: {}, cadence: {} },
-      approvals: [],
-      invariants_ok: true,
-      invariant_problems: [],
+      ...companyOperationalState(false, "draft"),
     }),
   );
   const o = await f.client.getCompany("co-abc123");
