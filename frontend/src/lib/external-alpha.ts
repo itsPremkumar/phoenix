@@ -1,4 +1,4 @@
-﻿// Typed client for the External Alpha transcript surface.
+// Typed client for the External Alpha transcript surface.
 //
 // This reads the *conversation history* of the cross-installation plane: the
 // messages this installation exchanged with paired peers, the local turns they
