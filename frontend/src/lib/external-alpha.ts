@@ -1,4 +1,4 @@
-// Typed client for the External Alpha transcript surface.
+﻿// Typed client for the External Alpha transcript surface.
 //
 // This reads the *conversation history* of the cross-installation plane: the
 // messages this installation exchanged with paired peers, the local turns they
@@ -28,7 +28,7 @@
 //   * No raw `fetch`: everything goes through `get` from `./http`, which owns
 //     cookie auth, base-URL normalisation and the shared error shape.
 
-import { objectOr as record, text } from "./api-envelope";
+import { countMap, objectOr as record, text } from "./api-envelope";
 import {
   fieldNullableStr as nullableStr,
   fieldNumOrNull as numOrNull,
@@ -393,14 +393,7 @@ export async function getTurnTrace(conversationId: string, runId: string): Promi
   };
 }
 
-/** Coerce a `{key: count}` histogram; a non-object becomes an empty map, never `{}`-vs-missing ambiguity. */
-function countMap(value: unknown): Record<string, number> {
-  return Object.fromEntries(
-    Object.entries(record(value)).flatMap(([key, count]) =>
-      typeof count === "number" && Number.isFinite(count) ? [[key, count] as [string, number]] : [],
-    ),
-  );
-}
+
 
 export async function listTranscripts(options: { limit?: number } = {}): Promise<TranscriptIndex> {
   const limit = Math.max(1, Math.min(options.limit ?? 50, 200));

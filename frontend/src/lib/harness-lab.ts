@@ -7,7 +7,7 @@ import {
   send,
   assertReason as sharedAssertReason,
 } from "./http";
-import { setNonEmptyQueryParam } from "./query-params";
+import { assertOneOf, setNonEmptyQueryParam } from "./query-params";
 
 export { failureText };
 
@@ -1016,11 +1016,7 @@ function assertText(value: string, label: string, max: number): void {
 /** Refuse an approval kind the server does not accept, naming the allowed set. */
 export function assertApprovalKinds(kinds: readonly string[]): void {
   for (const kind of kinds) {
-    if (!(HARNESS_APPROVAL_KINDS as readonly string[]).includes(kind)) {
-      throw new Error(
-        `unknown approval kind ${JSON.stringify(kind)}; expected one of ${JSON.stringify([...HARNESS_APPROVAL_KINDS])}`,
-      );
-    }
+    assertOneOf("approval kind", kind, HARNESS_APPROVAL_KINDS);
   }
 }
 

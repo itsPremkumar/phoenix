@@ -8,7 +8,7 @@ import {
   assertReason as sharedAssertReason,
   clampLimit as sharedClampLimit,
 } from "./http";
-import { assertAllowedFilter, setNonEmptyQueryParam } from "./query-params";
+import { assertAllowedFilter, assertOneOf, setNonEmptyQueryParam } from "./query-params";
 
 export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
 
@@ -278,11 +278,7 @@ export function buildListPath(query: SideEffectListQuery = {}): string {
 
 /** Refuse a verdict the server does not accept, naming the allowed set. */
 function assertVerdict(verdict: string): void {
-  if (!(RECONCILE_VERDICTS as readonly string[]).includes(verdict)) {
-    throw new Error(
-      `unknown verdict ${JSON.stringify(verdict)}; expected one of ${JSON.stringify([...RECONCILE_VERDICTS])}`,
-    );
-  }
+  assertOneOf("verdict", verdict, RECONCILE_VERDICTS);
 }
 
 // ---------------------------------------------------------------------------

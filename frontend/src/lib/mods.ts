@@ -1,4 +1,4 @@
-import {
+﻿import {
   optBool,
   optCounts,
   optNum,
@@ -14,13 +14,13 @@ import {
   send,
   assertReason as sharedAssertReason,
 } from "./http";
-import { setNonEmptyQueryParam } from "./query-params";
+import { assertAllowedFilter, assertOneOf, setNonEmptyQueryParam } from "./query-params";
 import { absoluteStamp, relTime } from "./time";
 
 export { failureText };
 
 /**
- * The mod kernel client — `GET|POST /mods/*`.
+ * The mod kernel client â€” `GET|POST /mods/*`.
  *
  * This is the browser half of the operator surface over Alpha's ordered
  * middleware chain. The backend is `app/gateway/routers/mods.py`, a **read-only
@@ -32,7 +32,7 @@ export { failureText };
  * The rules, each with a tempting wrong reading:
  *
  * 1. **Absent is `null`, never `0`, `""` or `false`.** A count the Gateway did
- *    not send reads *not reported* — "the chain is empty" and "the chain could
+ *    not send reads *not reported* â€” "the chain is empty" and "the chain could
  *    not be read" lead to opposite actions. Every list (`chain`, `mods`,
  *    `commands`, `entries`, `holds`, `affected_paths`) is `T[] | null` for the
  *    same reason: an omitted list is not an empty one.
@@ -40,7 +40,7 @@ export { failureText };
  *    `kind` and `risk_level` are typed `string`, so a value from a newer Gateway
  *    renders as itself rather than being snapped to something this build knows.
  * 3. **`measurable` is tri-state.** `false` means the impact preview *could not
- *    be computed* — it is not "nothing is at stake" — and an absent `measurable`
+ *    be computed* â€” it is not "nothing is at stake" â€” and an absent `measurable`
  *    is a third state the Gateway never spoke. Both are kept apart from `true`.
  * 4. **A hold's `decision` is not whether it may proceed.** The store keeps an
  *    approval whose TTL has passed as `decision: "approved"`, because expiry is
@@ -51,12 +51,12 @@ export { failureText };
  *    own `ge=1, le=1000` (audit) and `ge=1, le=500` (holds); the hold decision
  *    filter is refused locally *with the allowed set named*, because the router
  *    accepts any string and answers an unknown one with an empty list that
- *    reads as "no holds" — a fabricated absence, not a 422.
+ *    reads as "no holds" â€” a fabricated absence, not a 422.
  * 6. **`failureText` keeps a refusal verbatim.** `errMsg` paraphrases 401/403/404
  *    on purpose, which is right for an incidental call and wrong here: the
  *    admin-only routes answer with their own sentence ("Admin privileges are
  *    required to read the mod audit ledger."), a missing audit mod answers
- *    `503`, and an approval-gated command answers `409` — those sentences *are*
+ *    `503`, and an approval-gated command answers `409` â€” those sentences *are*
  *    the answer, so the section renders them as written.
  * 7. **No client-side role check exists.** Authorisation is server-owned: the
  *    admin blocks render for every caller and the server's 403 is the verdict.
@@ -67,15 +67,15 @@ export { failureText };
  * the honesty claims the panel renders).
  */
 
-/** Server bound for `GET /mods/audit` — `Query(default=100, ge=1, le=1000)`. */
+/** Server bound for `GET /mods/audit` â€” `Query(default=100, ge=1, le=1000)`. */
 export const AUDIT_LIMIT_DEFAULT = 100;
 const AUDIT_LIMIT_MAX = 1000;
 
-/** Server bound for `GET /mods/holds` — `Query(default=100, ge=1, le=500)`. */
+/** Server bound for `GET /mods/holds` â€” `Query(default=100, ge=1, le=500)`. */
 export const HOLDS_LIMIT_DEFAULT = 100;
 const HOLDS_LIMIT_MAX = 500;
 
-/** `HoldDecisionRequest.reason` — `Field(default="", max_length=2000)`. */
+/** `HoldDecisionRequest.reason` â€” `Field(default="", max_length=2000)`. */
 export const HOLD_REASON_MAX_LENGTH = REASON_MAX_LENGTH;
 
 /** The four decisions a hold can carry, from `approvals.HoldDecision`. */
@@ -106,7 +106,7 @@ interface ChainRow {
 /**
  * One mod's review-facing description: declared beside observed, never merged.
  *
- * `error` is the kernel's own escape hatch — a `describe` that raised is
+ * `error` is the kernel's own escape hatch â€” a `describe` that raised is
  * reported as `{"name", "error"}` and every other field is absent, so a mod
  * whose description could not be produced reads as unavailable rather than as a
  * card with nothing in it.
@@ -122,9 +122,9 @@ export interface ModDescription {
   /** What the mod says it needs. A declaration, never a grant. */
   required_capabilities: string[] | null;
   subscribed_events: string[] | null;
-  /** The `ModManifest` as declared (`hooks`, `calls`, `state_reads`, …). */
+  /** The `ModManifest` as declared (`hooks`, `calls`, `state_reads`, â€¦). */
   declared: Record<string, unknown> | null;
-  /** What the kernel observed (`hooks`, `calls`, `state_reads`, …). */
+  /** What the kernel observed (`hooks`, `calls`, `state_reads`, â€¦). */
   observed: Record<string, unknown> | null;
   /** Every place the two disagree; `null` when the Gateway sent no list. */
   discrepancies: string[] | null;
@@ -132,7 +132,7 @@ export interface ModDescription {
   error: string | null;
 }
 
-/** `GET /mods` — the fleet, its ordered chain, and per-mod descriptions. */
+/** `GET /mods` â€” the fleet, its ordered chain, and per-mod descriptions. */
 export interface ModFleet {
   total: number | null;
   chain: ChainRow[] | null;
@@ -177,7 +177,7 @@ export interface AuditEntry {
   rewrites: { mod: string | null; reason: string | null }[] | null;
 }
 
-/** Aggregate counters over the *retained window* — not over all time. */
+/** Aggregate counters over the *retained window* â€” not over all time. */
 interface AuditStats {
   retained: number | null;
   capacity: number | null;
@@ -215,7 +215,7 @@ export interface HoldRecord {
 export interface HoldList {
   total: number | null;
   holds: HoldRecord[] | null;
-  /** Where the store is written. Single-process — the panel says so. */
+  /** Where the store is written. Single-process â€” the panel says so. */
   store_file: string | null;
 }
 
@@ -232,7 +232,7 @@ export interface HoldDecisionResult {
  */
 export interface ImpactPreview {
   kind: string;
-  /** `true` measured · `false` could not compute · `null` not reported. */
+  /** `true` measured Â· `false` could not compute Â· `null` not reported. */
   measurable: boolean | null;
   summary: string;
   affected_paths: string[] | null;
@@ -255,7 +255,7 @@ export interface HoldQuery {
 }
 
 // ---------------------------------------------------------------------------
-// Mapping — verbatim where the server spoke, null where it did not
+// Mapping â€” verbatim where the server spoke, null where it did not
 // ---------------------------------------------------------------------------
 
 function str(v: unknown, fallback = ""): string {
@@ -478,9 +478,9 @@ export function mapImpactPreview(raw: unknown): ImpactPreview {
 }
 
 /**
- * Read one declared-or-observed list (`hooks`, `calls`, `state_reads`, …).
+ * Read one declared-or-observed list (`hooks`, `calls`, `state_reads`, â€¦).
  *
- * Pure projection of a list the server already sent — never a re-derivation, so
+ * Pure projection of a list the server already sent â€” never a re-derivation, so
  * a missing key reads `null` rather than `[]`, which would claim the manifest
  * declared nothing.
  */
@@ -507,20 +507,15 @@ export function clampHoldsLimit(limit: number | null | undefined): number {
  * Refuse a decision filter the store cannot hold, naming the allowed set.
  *
  * The router accepts any string and an unknown one matches nothing, so a typo
- * would return an empty list that reads as "no holds are waiting" — the exact
+ * would return an empty list that reads as "no holds are waiting" â€” the exact
  * fabricated absence this client refuses to produce. Throwing here names the
  * set before a round trip instead of after one.
  */
 export function assertHoldDecision(decision: string | undefined): void {
-  if (decision === undefined || decision === "") return;
-  if (!(HOLD_DECISIONS as readonly string[]).includes(decision)) {
-    throw new Error(
-      `unknown hold decision ${JSON.stringify(decision)}; expected one of ${JSON.stringify([...HOLD_DECISIONS])}`,
-    );
-  }
+  assertAllowedFilter("hold decision", decision, HOLD_DECISIONS);
 }
 
-/** `GET /mods/audit?…`, with the limit always present and clamped. */
+/** `GET /mods/audit?â€¦`, with the limit always present and clamped. */
 export function buildAuditPath(query: AuditQuery = {}): string {
   const params = new URLSearchParams();
   setNonEmptyQueryParam(params, "event_name", query.event_name);
@@ -530,7 +525,7 @@ export function buildAuditPath(query: AuditQuery = {}): string {
   return `/mods/audit?${params.toString()}`;
 }
 
-/** `GET /mods/holds?…`, with the decision validated and the limit clamped. */
+/** `GET /mods/holds?â€¦`, with the decision validated and the limit clamped. */
 export function buildHoldsPath(query: HoldQuery = {}): string {
   assertHoldDecision(query.decision);
   const params = new URLSearchParams();
@@ -542,7 +537,7 @@ export function buildHoldsPath(query: HoldQuery = {}): string {
 /**
  * Refuse a hold reason the server would 422, naming the bound.
  *
- * Measured on the **raw** string, exactly as Pydantic measures it — trimming
+ * Measured on the **raw** string, exactly as Pydantic measures it â€” trimming
  * here would let a whitespace-only reason through a local check the server
  * rejects anyway.
  */
@@ -552,15 +547,11 @@ export function assertHoldReason(reason: string): void {
 
 /** Refuse a verdict verb the router does not have, naming the two it does. */
 export function assertHoldVerb(verb: string): asserts verb is HoldVerb {
-  if (!(HOLD_VERBS as readonly string[]).includes(verb)) {
-    throw new Error(
-      `unknown hold verb ${JSON.stringify(verb)}; expected one of ${JSON.stringify([...HOLD_VERBS])}`,
-    );
-  }
+  assertOneOf("hold verb", verb, HOLD_VERBS);
 }
 
 // ---------------------------------------------------------------------------
-// Expiry — the field beside `decision`, never inside it
+// Expiry â€” the field beside `decision`, never inside it
 // ---------------------------------------------------------------------------
 
 export interface HoldExpiryView {
@@ -575,8 +566,8 @@ export interface HoldExpiryView {
  * Read `expires_at` beside the decision.
  *
  * The store deliberately keeps `decision: "approved"` on a hold whose TTL has
- * elapsed — expiry is time-based and voids the verdict rather than rewriting it
- * — so a panel that rendered only `decision` would show "approved" for a hold
+ * elapsed â€” expiry is time-based and voids the verdict rather than rewriting it
+ * â€” so a panel that rendered only `decision` would show "approved" for a hold
  * that can no longer release anything. This reads the timestamp too, against
  * the **browser's** clock, and says so: it never gates a control, because the
  * store is the only authority on whether a hold is expired.
@@ -604,23 +595,23 @@ export function holdAge(hold: HoldRecord, now: number = Date.now()): string | nu
 // Routes
 // ---------------------------------------------------------------------------
 
-/** `GET /mods` — the fleet, its ordered chain, and every mod's description. */
+/** `GET /mods` â€” the fleet, its ordered chain, and every mod's description. */
 export async function fetchModFleet(): Promise<ModFleet> {
   return mapFleet(await get<unknown>("/mods"));
 }
 
-/** `GET /mods/commands` — the commands mods contributed. */
+/** `GET /mods/commands` â€” the commands mods contributed. */
 export async function fetchModCommands(): Promise<ModCommandList> {
   return mapModCommandList(await get<unknown>("/mods/commands"));
 }
 
 /**
- * `POST /mods/commands/{name}` — run one mod command now (no model turn).
+ * `POST /mods/commands/{name}` â€” run one mod command now (no model turn).
  *
  * The body is the router's `ModCommandRunRequest`, so the caller's payload goes
  * under `payload` verbatim. An unknown command is `404` (so a caller can fall
  * through to the ordinary registry) and a command declaring
- * `requires_approval` is refused `409` — this route has no approval flow.
+ * `requires_approval` is refused `409` â€” this route has no approval flow.
  */
 export async function runModCommand(
   name: string,
@@ -631,18 +622,18 @@ export async function runModCommand(
   );
 }
 
-/** `GET /mods/audit?…` — recent records plus the retained-window counters. */
+/** `GET /mods/audit?â€¦` â€” recent records plus the retained-window counters. */
 export async function fetchModAudit(query: AuditQuery = {}): Promise<AuditPage> {
   return mapAuditPage(await get<unknown>(buildAuditPath(query)));
 }
 
-/** `GET /mods/holds?…` — held actions, newest first. */
+/** `GET /mods/holds?â€¦` â€” held actions, newest first. */
 export async function fetchModHolds(query: HoldQuery = {}): Promise<HoldList> {
   return mapHoldList(await get<unknown>(buildHoldsPath(query)));
 }
 
 /**
- * `POST /mods/holds/{hold_id}/approve|reject` — record one operator decision.
+ * `POST /mods/holds/{hold_id}/approve|reject` â€” record one operator decision.
  *
  * Admin-only server-side; the operator recorded is the authenticated caller,
  * never a body-supplied name. This client sends the reason and surfaces the
@@ -663,7 +654,7 @@ export async function decideHold(
 }
 
 /**
- * `POST /mods/preview` — a bounded estimate of what a tool call would touch.
+ * `POST /mods/preview` â€” a bounded estimate of what a tool call would touch.
  *
  * **This never executes the tool.** It is a read-only walk and a bounded parse;
  * `measurable: false` means the preview could not be computed, never that

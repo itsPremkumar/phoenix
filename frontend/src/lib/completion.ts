@@ -1,4 +1,4 @@
-import {
+﻿import {
   optBool,
   optStrList as optList,
   optNum,
@@ -15,12 +15,12 @@ import {
   send,
   assertReason as sharedAssertReason,
 } from "./http";
-import { assertAllowedFilter, setNonEmptyQueryParam } from "./query-params";
+import { assertAllowedFilter, assertOneOf, setNonEmptyQueryParam } from "./query-params";
 
 export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
 
 /**
- * The completion-engine client — `GET|POST /completion/*`.
+ * The completion-engine client â€” `GET|POST /completion/*`.
  *
  * This is the browser half of the acceptance-contract ledger. The backend is
  * `app/gateway/routers/completion.py` over `alpha.completion`, and it is the
@@ -30,7 +30,7 @@ export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
  * The rules, each with a tempting wrong reading:
  *
  * 1. **Absent is `null`, never `0`, `""` or `false`.** A count the Gateway did
- *    not send reads *not reported*, not `0` — "the ledger recorded zero
+ *    not send reads *not reported*, not `0` â€” "the ledger recorded zero
  *    passed gates" and "the ledger could not be read" lead to opposite
  *    actions. `scopes: null` is `ScopeSummary[] | null` for the same reason: an
  *    omitted list is not an empty one.
@@ -38,7 +38,7 @@ export { failureText, REASON_MAX_LENGTH, REASON_MIN_LENGTH };
  *    `outcome`, `freshness`, `verdict` and `mode` are typed `string`, so a
  *    value from a newer Gateway renders as itself rather than being snapped to
  *    something this build knows. The exported `*STATUSES` arrays are the
- *    *filter* vocabularies the server accepts today — a filter a member of a
+ *    *filter* vocabularies the server accepts today â€” a filter a member of a
  *    newer Gateway's enum is refused locally with the allowed set named,
  *    because sending it would only earn a 422 with the same list in it.
  * 3. **Bounds are mirrored, not tightened.** `limit` is clamped onto the
@@ -135,8 +135,8 @@ export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
  * The only renderings that may look like a success.
  *
  * `passed` is the sole status that satisfies a gate. `current` is the sole
- * freshness that lets evidence speak for the present. Everything else — a
- * `stale` pass, a `waived` gate, a check that `not_run` — is a decision to be
+ * freshness that lets evidence speak for the present. Everything else â€” a
+ * `stale` pass, a `waived` gate, a check that `not_run` â€” is a decision to be
  * *shown*, not a green tick to be softened.
  */
 export const PASSED_TONES: readonly string[] = ["passed", "current", "met", "complete"];
@@ -155,7 +155,7 @@ export const EVENT_LIMIT_MAX = 2000;
 // ---------------------------------------------------------------------------
 
 /**
- * The engine's posture. `count` is `null` when the ledger could not be read —
+ * The engine's posture. `count` is `null` when the ledger could not be read â€”
  * never `0`, which would read as "nothing recorded".
  */
 export interface CompletionHealth {
@@ -170,7 +170,7 @@ export interface CompletionHealth {
   enabled: boolean | null;
   /** `"enforce"` | `"observe"`, or `null` when not reported. */
   mode: string | null;
-  /** Enabled *and* enforcing — a disabled engine never reads as a live gate. */
+  /** Enabled *and* enforcing â€” a disabled engine never reads as a live gate. */
   enforcing: boolean | null;
   guarding: boolean | null;
   policy_id: string | null;
@@ -192,7 +192,7 @@ interface CompletionLimits {
   max_scopes: number | null;
 }
 
-/** `GET /checks` — the allowlist plus the vocabularies a planner writes against. */
+/** `GET /checks` â€” the allowlist plus the vocabularies a planner writes against. */
 export interface CompletionChecks {
   /** `null` means "the Gateway sent no check list", distinct from `[]`. */
   checks: string[] | null;
@@ -237,7 +237,7 @@ export interface ScopeSummary {
   final_status: string | null;
 }
 
-/** `GET /scopes` — an explicit envelope, so an unreadable ledger is not a `[]`. */
+/** `GET /scopes` â€” an explicit envelope, so an unreadable ledger is not a `[]`. */
 export interface ScopeList {
   /** `false` means the Gateway did not report, not "there are none". */
   reported: boolean;
@@ -399,7 +399,7 @@ export interface Blocker {
 
 /** The original-request-to-contract audit. */
 export interface ReconciliationView {
-  /** Named because it *is* a heuristic — `heuristic_clause_match`. */
+  /** Named because it *is* a heuristic â€” `heuristic_clause_match`. */
   basis: string | null;
   clauses_seen: number | null;
   /** Request clauses with no requirement covering them. */
@@ -414,7 +414,7 @@ export interface ReconciliationView {
 
 /**
  * The finalization report. `enforced: false` means the engine computed the
- * decision and did **not** move the scope — observe mode never claims a
+ * decision and did **not** move the scope â€” observe mode never claims a
  * completion it did not apply.
  */
 export interface FinalReport {
@@ -439,7 +439,7 @@ export interface FinalReport {
   scope_status: string | null;
 }
 
-/** `GET /scopes/{id}` — the full live projection. */
+/** `GET /scopes/{id}` â€” the full live projection. */
 export interface ScopeDetail {
   scope: ScopeSummary | null;
   contract: ContractView | null;
@@ -455,7 +455,7 @@ export interface ScopeDetail {
   policy_id: string | null;
 }
 
-/** `GET /scopes/{id}/events` — the bounded journal. */
+/** `GET /scopes/{id}/events` â€” the bounded journal. */
 interface EventList {
   scope_id: string | null;
   count: number | null;
@@ -474,7 +474,7 @@ interface CompletionEvent {
   payload: Record<string, string> | null;
 }
 
-/** `GET /scopes/{id}/gates/{gid}/approval` — what a grant would cover. */
+/** `GET /scopes/{id}/gates/{gid}/approval` â€” what a grant would cover. */
 interface ApprovalBrief {
   gate_id: string | null;
   definition_digest: string | null;
@@ -482,7 +482,7 @@ interface ApprovalBrief {
   [key: string]: unknown;
 }
 
-/** `POST .../tasks/{tid}/verify` — `VerificationResult.to_dict()`. */
+/** `POST .../tasks/{tid}/verify` â€” `VerificationResult.to_dict()`. */
 export interface VerifyResult {
   task_id: string | null;
   state: string | null;
@@ -507,14 +507,14 @@ interface EventQuery {
 }
 
 // ---------------------------------------------------------------------------
-// Mapping — verbatim where the server spoke, null where it did not
+// Mapping â€” verbatim where the server spoke, null where it did not
 // ---------------------------------------------------------------------------
 
 /**
  * A record of enum strings, or `null`.
  *
  * One non-string value makes the whole table unreadable: a partial verdict map
- * is not a partial answer to "which gates passed" — it is an answer you cannot
+ * is not a partial answer to "which gates passed" â€” it is an answer you cannot
  * trust, so the view says so.
  */
 function optStrMap(v: unknown): Record<string, string> | null {
@@ -956,8 +956,8 @@ export function clampEventLimit(limit: number | null | undefined): number {
 /**
  * Refuse a filter the server would reject, naming the allowed set.
  *
- * Mirrors the router's own `invalid_filter` check exactly — same set, same
- * refusal — so a typo is explained before a round trip rather than after one.
+ * Mirrors the router's own `invalid_filter` check exactly â€” same set, same
+ * refusal â€” so a typo is explained before a round trip rather than after one.
  * An empty string is *omitted* instead: the server reads `status=` as a value,
  * not as "no filter".
  */
@@ -966,7 +966,7 @@ export function assertReason(reason: string): void {
   sharedAssertReason(reason, { minLength: REASON_MIN_LENGTH, maxLength: REASON_MAX_LENGTH });
 }
 
-/** Build `GET /completion/scopes?…`, omitting empty filters and clamping `limit`. */
+/** Build `GET /completion/scopes?â€¦`, omitting empty filters and clamping `limit`. */
 export function buildScopeListPath(query: ScopeListQuery = {}): string {
   assertAllowedFilter("status", query.status, SCOPE_STATUSES);
   const params = new URLSearchParams();
@@ -979,7 +979,7 @@ export function buildScopeListPath(query: ScopeListQuery = {}): string {
   return `/completion/scopes?${params.toString()}`;
 }
 
-/** Build `GET /completion/scopes/{id}/events?…`. */
+/** Build `GET /completion/scopes/{id}/events?â€¦`. */
 function buildEventPath(scopeId: string, query: EventQuery = {}): string {
   assertAllowedFilter("kind", query.kind, EVENT_KINDS);
   const params = new URLSearchParams();
@@ -990,20 +990,12 @@ function buildEventPath(scopeId: string, query: EventQuery = {}): string {
 
 /** Refuse a verify mode the server does not accept, naming the allowed set. */
 function assertVerifyMode(mode: string): void {
-  if (!(VERIFY_MODES as readonly string[]).includes(mode)) {
-    throw new Error(
-      `unknown mode ${JSON.stringify(mode)}; expected one of ${JSON.stringify([...VERIFY_MODES])}`,
-    );
-  }
+  assertOneOf("mode", mode, VERIFY_MODES);
 }
 
 /** Refuse a review verdict the server does not accept, naming the allowed set. */
 function assertReviewVerdict(verdict: string): void {
-  if (!(REVIEW_VERDICTS as readonly string[]).includes(verdict)) {
-    throw new Error(
-      `unknown verdict ${JSON.stringify(verdict)}; expected one of ${JSON.stringify([...REVIEW_VERDICTS])}`,
-    );
-  }
+  assertOneOf("verdict", verdict, REVIEW_VERDICTS);
 }
 
 /** A refusal that carries the engine's own machine-readable code, if any. */
@@ -1042,7 +1034,7 @@ export function mapRefusal(raw: unknown): CompletionRefusal {
  * Is this refusal a refusal this panel knows how to explain?
  *
  * `true` when the body carried the router's own `code`, so the caller can show
- * the engine's vocabulary (`illegal_transition`, `approval_required`, …)
+ * the engine's vocabulary (`illegal_transition`, `approval_required`, â€¦)
  * instead of a generic sentence.
  */
 export function isEngineRefusal(body: unknown): boolean {
@@ -1053,39 +1045,39 @@ export function isEngineRefusal(body: unknown): boolean {
 // Routes
 // ---------------------------------------------------------------------------
 
-/** `GET /completion/health` — the engine's posture. Rejects with the server's reason. */
+/** `GET /completion/health` â€” the engine's posture. Rejects with the server's reason. */
 export async function fetchHealth(): Promise<CompletionHealth> {
   return mapHealth(await get<unknown>("/completion/health"));
 }
 
-/** `GET /completion/checks` — the check allowlist plus the planner's vocabularies. */
+/** `GET /completion/checks` â€” the check allowlist plus the planner's vocabularies. */
 export async function fetchChecks(): Promise<CompletionChecks> {
   return mapChecks(await get<unknown>("/completion/checks"));
 }
 
-/** `GET /completion/scopes` — a newest-first page of summaries. */
+/** `GET /completion/scopes` â€” a newest-first page of summaries. */
 export async function fetchScopes(query: ScopeListQuery = {}): Promise<ScopeList> {
   return mapScopeList(await get<unknown>(buildScopeListPath(query)));
 }
 
-/** `GET /completion/scopes/{id}` — the full live projection. */
+/** `GET /completion/scopes/{id}` â€” the full live projection. */
 export async function fetchScope(scopeId: string): Promise<ScopeDetail> {
   return mapScopeDetail(await get<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}`));
 }
 
-/** `GET /completion/scopes/{id}/contract` — obligations and their findings. */
+/** `GET /completion/scopes/{id}/contract` â€” obligations and their findings. */
 export async function fetchContract(scopeId: string): Promise<ContractView> {
   return mapContract(
     await get<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}/contract`),
   );
 }
 
-/** `GET /completion/scopes/{id}/events` — the bounded journal. */
+/** `GET /completion/scopes/{id}/events` â€” the bounded journal. */
 export async function fetchEvents(scopeId: string, query: EventQuery = {}): Promise<EventList> {
   return mapEventList(await get<unknown>(buildEventPath(scopeId, query)));
 }
 
-/** `GET /completion/scopes/{id}/reconciliation` — the read-only request audit. */
+/** `GET /completion/scopes/{id}/reconciliation` â€” the read-only request audit. */
 export async function fetchReconciliation(scopeId: string): Promise<ReconciliationView> {
   return mapReconciliation(
     await get<unknown>(`/completion/scopes/${encodeURIComponent(scopeId)}/reconciliation`),
@@ -1093,7 +1085,7 @@ export async function fetchReconciliation(scopeId: string): Promise<Reconciliati
 }
 
 /**
- * `GET /completion/scopes/{id}/finalization/preview` — the decision, unapplied.
+ * `GET /completion/scopes/{id}/finalization/preview` â€” the decision, unapplied.
  *
  * Deliberately a read: this route never moves a scope, and the report it
  * returns is labelled `enforced: false`.
@@ -1104,7 +1096,7 @@ export async function fetchFinalizationPreview(scopeId: string): Promise<FinalRe
   );
 }
 
-/** `GET /completion/scopes/{id}/gates/{gid}/approval` — what a grant covers. */
+/** `GET /completion/scopes/{id}/gates/{gid}/approval` â€” what a grant covers. */
 export async function fetchApprovalBrief(scopeId: string, gateId: string): Promise<ApprovalBrief> {
   return mapApprovalBrief(
     await get<unknown>(
@@ -1114,15 +1106,15 @@ export async function fetchApprovalBrief(scopeId: string, gateId: string): Promi
 }
 
 // ---------------------------------------------------------------------------
-// Mutations — every one is admin-gated server-side
+// Mutations â€” every one is admin-gated server-side
 // ---------------------------------------------------------------------------
 
 /**
- * `POST /completion/scopes` — open one.
+ * `POST /completion/scopes` â€” open one.
  *
  * Admin-only server-side; this client does not decide that, it sends the
  * request and surfaces the server's 403. A contract with blocking findings is
- * a 422 carrying every finding — and the refused scope is still readable,
+ * a 422 carrying every finding â€” and the refused scope is still readable,
  * because a rejected plan is a record the caller can repair.
  */
 
@@ -1135,12 +1127,12 @@ async function postScopeAction(
   );
 }
 
-/** `POST /completion/scopes/{id}/start` — or resume a parked scope with its reason. */
+/** `POST /completion/scopes/{id}/start` â€” or resume a parked scope with its reason. */
 export function startScope(scopeId: string): Promise<Record<string, unknown>> {
   return postScopeAction(scopeId, "start");
 }
 
-/** `POST /completion/scopes/{id}/cancel` — with a recorded reason. */
+/** `POST /completion/scopes/{id}/cancel` â€” with a recorded reason. */
 export async function cancelScope(
   scopeId: string,
   reason: string,
@@ -1154,7 +1146,7 @@ export async function cancelScope(
 }
 
 /**
- * `POST /completion/scopes/{id}/contract/revise` — amend the obligations.
+ * `POST /completion/scopes/{id}/contract/revise` â€” amend the obligations.
  *
  * Gates that previously passed are demoted to `stale`: the obligations moved,
  * so what a gate proved no longer answers the question now being asked.
@@ -1172,7 +1164,7 @@ export async function reviseContract(
   );
 }
 
-/** `POST /completion/scopes/{id}/tasks` — extend the plan under the ceilings. */
+/** `POST /completion/scopes/{id}/tasks` â€” extend the plan under the ceilings. */
 export async function addTasks(
   scopeId: string,
   tasks: Array<Record<string, unknown>>,
@@ -1186,12 +1178,12 @@ export async function addTasks(
   );
 }
 
-/** `POST /completion/scopes/{id}/schedule` — recompute readiness, report what may start. */
+/** `POST /completion/scopes/{id}/schedule` â€” recompute readiness, report what may start. */
 export function scheduleScope(scopeId: string): Promise<Record<string, unknown>> {
   return postScopeAction(scopeId, "schedule");
 }
 
-/** `POST /completion/scopes/{id}/dispatch` — request one task's launch. */
+/** `POST /completion/scopes/{id}/dispatch` â€” request one task's launch. */
 export async function dispatchTask(
   scopeId: string,
   taskId: string,
@@ -1220,7 +1212,7 @@ async function postDispatchAction(
   );
 }
 
-/** `POST .../dispatches/{did}/confirm` — the handle is what makes a task in-flight. */
+/** `POST .../dispatches/{did}/confirm` â€” the handle is what makes a task in-flight. */
 export function confirmLaunch(
   scopeId: string,
   dispatchId: string,
@@ -1229,7 +1221,7 @@ export function confirmLaunch(
   return postDispatchAction(scopeId, dispatchId, "confirm", { handle });
 }
 
-/** `POST .../dispatches/{did}/launch-failed` — recorded, never retried into a loop. */
+/** `POST .../dispatches/{did}/launch-failed` â€” recorded, never retried into a loop. */
 export function launchFailed(
   scopeId: string,
   dispatchId: string,
@@ -1239,7 +1231,7 @@ export function launchFailed(
 }
 
 /**
- * `POST .../dispatches/{did}/return` — record a worker's result as RETURNED.
+ * `POST .../dispatches/{did}/return` â€” record a worker's result as RETURNED.
  *
  * **Never VERIFIED.** This route cannot hand a task `verified`, which is the
  * whole point of the state machine; only the task's own gates do that.
@@ -1262,7 +1254,7 @@ export async function workerReturned(
   );
 }
 
-/** `POST .../tasks/{tid}/block` — park everything that depends on it. */
+/** `POST .../tasks/{tid}/block` â€” park everything that depends on it. */
 export async function blockTask(
   scopeId: string,
   taskId: string,
@@ -1279,11 +1271,11 @@ export async function blockTask(
 }
 
 /**
- * `POST .../tasks/{tid}/verify` — run a task's gates and record the evidence.
+ * `POST .../tasks/{tid}/verify` â€” run a task's gates and record the evidence.
  *
  * `status` computes without executing; `verify` runs only what is not already
  * proven current; `reverify` re-runs required gates even when they previously
- * passed. Retry exhaustion moves the task to FAILED with the reason — never to
+ * passed. Retry exhaustion moves the task to FAILED with the reason â€” never to
  * VERIFIED.
  */
 export async function verifyTask(
@@ -1302,7 +1294,7 @@ export async function verifyTask(
   );
 }
 
-/** `POST .../gates/{gid}/run` — execute one gate and record its evidence. */
+/** `POST .../gates/{gid}/run` â€” execute one gate and record its evidence. */
 export async function runGate(scopeId: string, gateId: string, worker = ""): Promise<EvidenceRow> {
   return mapEvidence(
     await send<unknown>(
@@ -1313,7 +1305,7 @@ export async function runGate(scopeId: string, gateId: string, worker = ""): Pro
   );
 }
 
-/** `POST .../gates/{gid}/approve` — the grant is bound to the gate's digest. */
+/** `POST .../gates/{gid}/approve` â€” the grant is bound to the gate's digest. */
 export async function approveGate(
   scopeId: string,
   gateId: string,
@@ -1329,7 +1321,7 @@ export async function approveGate(
   );
 }
 
-/** `POST .../gates/{gid}/revoke` — a later run needs a fresh grant. */
+/** `POST .../gates/{gid}/revoke` â€” a later run needs a fresh grant. */
 export async function revokeGate(
   scopeId: string,
   gateId: string,
@@ -1345,9 +1337,9 @@ export async function revokeGate(
 }
 
 /**
- * `POST .../gates/{gid}/review` — a human verdict on a `manual.review` gate.
+ * `POST .../gates/{gid}/review` â€” a human verdict on a `manual.review` gate.
  *
- * The verdict lands as evidence attributed to a named reviewer — never
+ * The verdict lands as evidence attributed to a named reviewer â€” never
  * disguised as an automated pass. A failed review is FAILED evidence, not
  * NOT_RUN.
  */
@@ -1368,7 +1360,7 @@ export async function reviewGate(
   );
 }
 
-/** `POST /completion/scopes/{id}/recover` — fold what the host reports back in. */
+/** `POST /completion/scopes/{id}/recover` â€” fold what the host reports back in. */
 export async function recoverScope(
   scopeId: string,
   hostStates: Record<string, string>,
@@ -1381,11 +1373,11 @@ export async function recoverScope(
 }
 
 /**
- * `POST /completion/scopes/{id}/finalize` — the completion guard.
+ * `POST /completion/scopes/{id}/finalize` â€” the completion guard.
  *
  * `rerun_required` (default true) re-executes required gates at this boundary
  * so a stale pass cannot answer for work done since. A non-complete outcome is
- * a 200 with `complete: false` and its blockers — the refusal *is* the answer,
+ * a 200 with `complete: false` and its blockers â€” the refusal *is* the answer,
  * not a transport error. In observe mode (or on a disabled engine) the decision
  * is recorded with `enforced: false` and the status is left alone.
  */
@@ -1426,12 +1418,12 @@ export function gatesPassedText(summary: ScopeSummary): string {
  * no longer speaks for the current world. Neither is a pass.
  */
 export function freshnessText(gate: GateView): string {
-  if (!gate.latest_evidence) return "no evidence recorded — this gate has never been checked";
+  if (!gate.latest_evidence) return "no evidence recorded â€” this gate has never been checked";
   const freshness = gate.latest_evidence.freshness;
   if (freshness === null || freshness === "") return "freshness not reported";
   if (freshness === "stale")
-    return "stale — a pass from before the last edit cannot answer for work done since";
+    return "stale â€” a pass from before the last edit cannot answer for work done since";
   if (freshness === "unknown")
-    return "freshness unknown — the inputs this check observed could not be re-read";
+    return "freshness unknown â€” the inputs this check observed could not be re-read";
   return `freshness: ${freshness}`;
 }

@@ -1,10 +1,10 @@
-// lib/supervisor.ts — real-API client for the autonomy plane.
+﻿// lib/supervisor.ts â€” real-API client for the autonomy plane.
 //
 // Routers (crates/hosts/phoenix-api-parity-ext/src/autonomy.rs, prefix /api/autonomy):
-//   GET  /autonomy/status           → sentinel state + last run + signal/escalation counts
-//   GET  /autonomy/sentinel/reports → capability-ledger records of completed passes
-//   POST /autonomy/sentinel/run     → one real Sentinel pass; returns the report record
-//   GET  /autonomy/sentinel/signals → capability-ledger records of persisted signals
+//   GET  /autonomy/status           â†’ sentinel state + last run + signal/escalation counts
+//   GET  /autonomy/sentinel/reports â†’ capability-ledger records of completed passes
+//   POST /autonomy/sentinel/run     â†’ one real Sentinel pass; returns the report record
+//   GET  /autonomy/sentinel/signals â†’ capability-ledger records of persisted signals
 //
 // Honesty contract:
 //   * The status route sends no supervisor block, no request-time config and no
@@ -14,6 +14,7 @@
 //     `body`. Counts keep a reported 0; an absent count is null, never 0.
 //   * `last_run` is null when no pass was recorded, never a zero-signal run.
 
+import { countMap, objectOr as record } from "./api-envelope";
 import { numOrNull as countOrNull, strOrNull } from "./coerce";
 import { get, pick, send } from "./http";
 import { sentinelSignalBodyFields } from "./sentinel-signal";
@@ -86,18 +87,7 @@ export interface SentinelSignals {
   count: number;
 }
 
-function record(v: unknown): Record<string, unknown> {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-}
 
-function countMap(v: unknown): Record<string, number> {
-  return Object.fromEntries(
-    Object.entries(record(v)).filter(
-      (entry): entry is [string, number] =>
-        typeof entry[1] === "number" && Number.isFinite(entry[1]),
-    ),
-  );
-}
 
 function stringList(v: unknown): string[] {
   return Array.isArray(v) ? v.map((item) => String(item)) : [];
@@ -113,7 +103,7 @@ function toLastRun(v: unknown): SentinelLastRun | null {
   };
 }
 
-/** GET /autonomy/status → sentinel state, last run, signal/escalation counts. */
+/** GET /autonomy/status â†’ sentinel state, last run, signal/escalation counts. */
 export async function getSupervisorStatus(): Promise<SupervisorStatus> {
   const d = await get<Record<string, unknown>>("/autonomy/status");
   return {
@@ -149,7 +139,7 @@ function toReport(raw: unknown): SentinelReport {
   };
 }
 
-/** GET /autonomy/sentinel/reports → completed passes, newest first. */
+/** GET /autonomy/sentinel/reports â†’ completed passes, newest first. */
 export async function getSentinelReports(): Promise<SentinelReports> {
   const d = await get<Record<string, unknown>>("/autonomy/sentinel/reports");
   const raw = Array.isArray(d["reports"]) ? d["reports"] : [];
@@ -160,7 +150,7 @@ export async function getSentinelReports(): Promise<SentinelReports> {
 }
 
 /**
- * POST /autonomy/sentinel/run — run one observe-only pass on the gateway.
+ * POST /autonomy/sentinel/run â€” run one observe-only pass on the gateway.
  * `auto_heal` is always sent: false = observe-only (the only mode the server
  * runs), true is refused with 422 ("no repair, verification or revert"), so a
  * caller must never read this as a repair pass.
@@ -172,7 +162,7 @@ export async function runSentinelPass(autoHeal = false): Promise<SentinelReport>
   return toReport(d ?? {});
 }
 
-/** GET /autonomy/sentinel/signals → signals persisted by Sentinel passes. */
+/** GET /autonomy/sentinel/signals â†’ signals persisted by Sentinel passes. */
 export async function getSentinelSignals(): Promise<SentinelSignals> {
   const d = await get<Record<string, unknown>>("/autonomy/sentinel/signals");
   const raw = Array.isArray(d["signals"]) ? d["signals"] : [];

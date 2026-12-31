@@ -1,3 +1,12 @@
+/** Validate a required value against an allowed set. */
+export function assertOneOf(name: string, value: string, allowed: readonly string[]): void {
+  if (!allowed.includes(value)) {
+    throw new Error(
+      `unknown ${name} ${JSON.stringify(value)}; expected one of ${JSON.stringify([...allowed])}`,
+    );
+  }
+}
+
 /** Validate optional query filters with the same error used by their routes. */
 export function assertAllowedFilter(
   name: string,
@@ -5,11 +14,7 @@ export function assertAllowedFilter(
   allowed: readonly string[],
 ): void {
   if (value === undefined || value === "") return;
-  if (!allowed.includes(value)) {
-    throw new Error(
-      `unknown ${name} ${JSON.stringify(value)}; expected one of ${JSON.stringify([...allowed])}`,
-    );
-  }
+  assertOneOf(name, value, allowed);
 }
 
 /** Add a query parameter only when its value is present and non-empty. */
