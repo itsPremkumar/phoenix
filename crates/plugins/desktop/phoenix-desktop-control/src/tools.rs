@@ -1300,7 +1300,8 @@ mod tests {
         Arc<FakeHud>,
     ) {
         let hud = Arc::new(FakeHud::new());
-        let (control, status, stop, resume, annotate) = session_tools(Arc::new(FakeDriver::new()), hud.clone());
+        let (control, status, stop, resume, annotate) =
+            session_tools(Arc::new(FakeDriver::new()), hud.clone());
         (control, status, stop, resume, annotate, hud)
     }
 
