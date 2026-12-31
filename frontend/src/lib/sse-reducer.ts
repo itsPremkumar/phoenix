@@ -165,7 +165,7 @@ const MAX_TODO_CONTENT_CHARS = 500;
 /** Backend stamp: `alpha.agents.todo_events.TODO_EVENT_TYPE`. */
 const TODO_EVENT_TYPE = "todos_updated";
 /** Mirrors `todo_events.TODO_STATUSES`; the wire is the only authority. */
-const TODO_STATUSES: ReadonlySet<string> = new Set([
+export const TODO_STATUSES: ReadonlySet<string> = new Set([
   "pending",
   "in_progress",
   "completed",

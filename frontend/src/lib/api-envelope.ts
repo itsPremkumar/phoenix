@@ -9,6 +9,7 @@
  */
 
 export type Row = Record<string, unknown>;
+export type Rec = Row;
 
 export function asRecord(value: unknown): Row | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Row) : null;

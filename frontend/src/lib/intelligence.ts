@@ -7,9 +7,8 @@ import {
   optStrList,
   asRecordOrEmpty as rec,
 } from "./api-envelope";
+import type { Rec } from "./api-envelope";
 import { get } from "./http";
-
-type Rec = Record<string, unknown>;
 
 /**
  * The intelligence control plane client — `GET /intelligence/control-plane`.

@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   AIModel,
   AutonomousDetection,
   ChatMessage,
@@ -8,19 +8,12 @@ import type {
   TodoItem,
 } from "@/types/chat";
 
-/** Mirrors `sse-reducer.TODO_STATUSES` and the backend projection. */
-const TODO_STATUSES: ReadonlySet<string> = new Set([
-  "pending",
-  "in_progress",
-  "completed",
-  "cancelled",
-]);
 
 import type { ToolCallStatus } from "@/types/chat";
 import { ApiClientError, apiFetch, configuredFetchWithTimeout } from "./api-client";
 import { text } from "./api-envelope";
 import { FALLBACK_LADDER } from "./reasoning-effort";
-import { honestToolStatus } from "./sse-reducer";
+import { honestToolStatus, TODO_STATUSES } from "./sse-reducer";
 
 /**
  * Distinguishable fetch outcome: a FAILED load is never an empty success.
@@ -69,7 +62,7 @@ const pageFetch = configuredFetchWithTimeout({
   retryTimeoutMs: THREAD_LIST_TIMEOUT_RETRY_MS,
 });
 
-/** Explicit overrides get one attempt — no hidden second timeout window. */
+/** Explicit overrides get one attempt â€” no hidden second timeout window. */
 const singleAttemptFetches = new Map<number, ReturnType<typeof configuredFetchWithTimeout>>();
 
 function singleAttemptFetch(timeoutMs: number): ReturnType<typeof configuredFetchWithTimeout> {
@@ -247,7 +240,7 @@ export async function fetchThreads(limit?: number): Promise<Thread[]> {
 }
 
 export interface CreateThreadOptions {
-  /** Specialist bot owning this conversation — stored on the server thread. */
+  /** Specialist bot owning this conversation â€” stored on the server thread. */
   botName?: string | null;
   projectId?: string | null;
   /**
@@ -500,7 +493,7 @@ function messageFromRow(
             });
           }),
         ],
-        // `null` when the Gateway stamped no time — never "now". Painting the
+        // `null` when the Gateway stamped no time â€” never "now". Painting the
         // page-load instant onto an unstamped history row makes a fabricated
         // time indistinguishable from a measured one (see lib/time.ts).
         createdAt: asString(row["created_at"]) || asString(inner["created_at"]) || null,
@@ -559,7 +552,7 @@ function todosFromStored(value: unknown): TodoItem[] | undefined {
         : "pending";
     items.push({
       id: typeof raw["id"] === "string" && raw["id"] ? raw["id"] : `todo-${items.length}`,
-      content: trimmed.length > 500 ? `${trimmed.slice(0, 499).trimEnd()}…` : trimmed,
+      content: trimmed.length > 500 ? `${trimmed.slice(0, 499).trimEnd()}â€¦` : trimmed,
       status,
       index: items.length,
     });
@@ -571,7 +564,7 @@ function todosFromStored(value: unknown): TodoItem[] | undefined {
  * Collapse feed rows that resolve to the same message id.
  *
  * The render list keys messages by `msg.id`, so two rows carrying the same id
- * — a re-journaled turn, or a legacy row whose message id equals the run id —
+ * â€” a re-journaled turn, or a legacy row whose message id equals the run id â€”
  * crash the chat view with a React duplicate-key error. The local archive merge
  * (`mergeMessages`) already treats same-id rows as one message; the direct
  * server-history path applies the same rule so both paths agree. First
@@ -736,7 +729,7 @@ export interface CatalogModel extends AIModel {
  *
  * The ladder and labels travel with the models on purpose. A client that
  * hardcodes its own copy of the rung order/labels drifts the moment a provider
- * adds a level, and the drift is invisible — the picker just shows a name the
+ * adds a level, and the drift is invisible â€” the picker just shows a name the
  * server has never heard of. An absent field means an older Gateway, so the
  * caller's fallback vocabulary applies; it is never invented as an empty list.
  */
@@ -748,7 +741,7 @@ export interface ModelCatalog {
    * guessing the first row.
    */
   defaultModel: string | null;
-  /** Canonical effort rungs, weakest → strongest. */
+  /** Canonical effort rungs, weakest â†’ strongest. */
   reasoningEffortLevels: string[];
   /** Display label per rung, keyed by the names above. */
   reasoningEffortLabels: Record<string, string>;
@@ -1042,7 +1035,7 @@ export async function searchCommands(q: string): Promise<CommandCatalogEntry[]> 
       .filter((row): row is CommandCatalogEntry => row !== null);
   } catch (err) {
     // Same contract as fetchCommands: a failed search must not render as
-    // "no command matches" — that is how a broken search looks like a real
+    // "no command matches" â€” that is how a broken search looks like a real
     // "there is no such command".
     throw err instanceof Error ? err : new ApiClientError("response");
   }

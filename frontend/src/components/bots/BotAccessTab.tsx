@@ -22,11 +22,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ConfirmDialog } from "@/components/primitives/overlays/ConfirmDialog";
 import { Btn, inputCls } from "@/components/ui";
-import type { CapabilityScope } from "@/lib/bot-capabilities";
 import {
   CHANNEL_BINDING_READ_CAP,
   clearBotProviderKey,
-  type DetailState,
   fetchBotChannelBindings,
   fetchBotProviderKey,
   setBotProviderKey,
@@ -44,9 +42,8 @@ import {
   sectionReadState,
   VerbatimBadge,
 } from "./detail-primitives";
+import type { ScopeState } from "./CapabilityScopePanel";
 import { AgentHubCard, SECTION_TITLES } from "./hub";
-
-type ScopeState = DetailState<CapabilityScope> | { state: "loading" };
 
 type IdleRead<T> =
   | { state: "idle" }

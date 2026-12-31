@@ -19,7 +19,7 @@ import { get, send } from "./http";
  * same reason.
  */
 
-type Rec = Record<string, unknown>;
+import type { Rec } from "./api-envelope";
 
 function rec(v: unknown): Rec {
   return v && typeof v === "object" ? (v as Rec) : {};

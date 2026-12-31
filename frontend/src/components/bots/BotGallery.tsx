@@ -32,6 +32,7 @@ import {
   healthRowIndex,
   needsAttention,
   type PauseState,
+  type ReadResult,
   WORKING_FACETS,
   type WorkingStatus,
   workingStatusFor,
@@ -78,8 +79,7 @@ interface BotGalleryProps {
 type Read<T> =
   { state: "loading" } | { state: "ok"; value: T } | { state: "error"; reason: string };
 
-/** The `ReadResult` the status client returns, so `settle` stays generic. */
-type ReadResult<T> = { ok: true; value: T } | { ok: false; error: string };
+/** `ReadResult` comes from the status client (`@/lib/bot-working-status`) so `settle` stays generic. */
 
 /** Names to name, not to dump: a fleet of 57 with 30 in a state is a sentence, not a wall of text. */
 const NAMED_ATTENTION_BOTS = 5;

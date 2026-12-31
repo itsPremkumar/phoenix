@@ -43,6 +43,7 @@ import {
   type LiveSubagent,
   listSubagentCatalog,
   type SubagentDef,
+  type SubagentLiveness,
   spawnSubagent,
   subagentResult,
   subagentStatusTone,
@@ -58,8 +59,9 @@ import { useNoticeTimer } from "@/lib/use-notice";
  * `LiveSubagent` is the mapped row this build shares and does not carry these
  * fields yet, so they are read structurally: an unmapped field is "not
  * reported" - never a guessed "running". Only an explicit "live" counts.
+ *
+ * Type source of truth: `@/lib/subagents`.
  */
-type SubagentLiveness = "live" | "stale" | "unknown" | "settled";
 
 function livenessOf(s: LiveSubagent): SubagentLiveness | null {
   const row: { id: string; liveness?: unknown } = s;

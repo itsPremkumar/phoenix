@@ -103,7 +103,7 @@ const REASON_TEXT: Record<string, string> = {
 
 /** Verdict words that mean "this did not work". Unknown words are never assumed to pass. */
 
-type Rec = Record<string, unknown>;
+import type { Rec } from "./api-envelope";
 
 function rec(value: unknown): Rec {
   return value && typeof value === "object" ? (value as Rec) : {};

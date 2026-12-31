@@ -113,7 +113,8 @@ export const INBOX_FILTERS: readonly InboxFilter[] = ["needs-you", "unread", "a2
 /* ---------------- one attention model ---------------- */
 
 /** Why a conversation is asking for the reader's attention, most urgent first. */
-export type AttentionKind = "approval" | "input" | "failure" | "running" | "unread";
+import type { AttentionKind } from "@/types/agents";
+export type { AttentionKind };
 
 export const ATTENTION_ORDER: readonly AttentionKind[] = [
   "approval",

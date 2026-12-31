@@ -15,7 +15,7 @@ import type { DetailState } from "@/lib/bot-detail";
 import { errMsg } from "@/lib/http";
 import { Notice, Row, TagList } from "./detail-primitives";
 
-type ScopeState = DetailState<CapabilityScope> | { state: "loading" };
+export type ScopeState = DetailState<CapabilityScope> | { state: "loading" };
 
 /** How a save's answer may be read: each arm is a different claim. */
 export type SaveReading =
