@@ -48,6 +48,27 @@ function quiet() {
   return { log() {}, error() {} };
 }
 
+function assertBaselineUnchanged({ baseline, runOptions = {}, expectedCode }) {
+  const root = fixture({
+    "crates/a/Cargo.toml": "[package]\nname = \"a\"\n",
+    "crates/a/src/lib.rs": "pub fn f() {}\n",
+    [BASELINE]: JSON.stringify(baseline),
+  });
+  try {
+    const before = fs.readFileSync(path.join(root, BASELINE), "utf8");
+    const code = run({
+      root,
+      metadata: metadata(root, [["a", "crates/a/Cargo.toml"]]),
+      ...runOptions,
+      ...quiet(),
+    });
+    assert.equal(code, expectedCode);
+    assert.equal(fs.readFileSync(path.join(root, BASELINE), "utf8"), before);
+  } finally {
+    cleanup(root);
+  }
+}
+
 test("manifestInheritsLints only counts workspace = true inside the [lints] table", () => {
   assert.equal(manifestInheritsLints("[package]\nname = \"a\"\n\n[lints]\nworkspace = true\n"), true);
   assert.equal(manifestInheritsLints("[lints]\n# inherit everything\nworkspace = true\n"), true);
@@ -187,19 +208,10 @@ test("compareToBaseline accepts an unchanged state", () => {
 });
 
 test("run exits 1 on a regression and leaves the baseline untouched", () => {
-  const root = fixture({
-    "crates/a/Cargo.toml": "[package]\nname = \"a\"\n",
-    "crates/a/src/lib.rs": "pub fn f() {}\n",
-    [BASELINE]: JSON.stringify({ nonInheritors: 0, cratesMissingForbid: 0 }),
+  assertBaselineUnchanged({
+    baseline: { nonInheritors: 0, cratesMissingForbid: 0 },
+    expectedCode: 1,
   });
-  try {
-    const before = fs.readFileSync(path.join(root, BASELINE), "utf8");
-    const code = run({ root, metadata: metadata(root, [["a", "crates/a/Cargo.toml"]]), ...quiet() });
-    assert.equal(code, 1);
-    assert.equal(fs.readFileSync(path.join(root, BASELINE), "utf8"), before);
-  } finally {
-    cleanup(root);
-  }
 });
 
 test("run --update records an improvement", () => {
@@ -225,24 +237,11 @@ test("run --update records an improvement", () => {
 });
 
 test("run --update is a no-op when nothing changed", () => {
-  const root = fixture({
-    "crates/a/Cargo.toml": "[package]\nname = \"a\"\n",
-    "crates/a/src/lib.rs": "pub fn f() {}\n",
-    [BASELINE]: JSON.stringify({ nonInheritors: 1, cratesMissingForbid: 1 }),
+  assertBaselineUnchanged({
+    baseline: { nonInheritors: 1, cratesMissingForbid: 1 },
+    runOptions: { update: true },
+    expectedCode: 0,
   });
-  try {
-    const before = fs.readFileSync(path.join(root, BASELINE), "utf8");
-    const code = run({
-      root,
-      metadata: metadata(root, [["a", "crates/a/Cargo.toml"]]),
-      update: true,
-      ...quiet(),
-    });
-    assert.equal(code, 0);
-    assert.equal(fs.readFileSync(path.join(root, BASELINE), "utf8"), before);
-  } finally {
-    cleanup(root);
-  }
 });
 
 test("run --update refuses when the baseline is missing", () => {

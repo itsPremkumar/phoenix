@@ -52,6 +52,19 @@ function readBaseline(root) {
   return JSON.parse(fs.readFileSync(path.join(root, "scripts", "qa", "rust-bypass-baseline.json"), "utf8"));
 }
 
+function emptyBaseline() {
+  return {
+    schema_version: 1,
+    files: {
+      "src/lib.rs": { unsafeSites: [], suppressions: [] },
+    },
+  };
+}
+
+function runFixture(t, options) {
+  return runCheck(createFixture(t, options));
+}
+
 test("counts unsafe sites and allow attributes per file", (t) => {
   const root = createFixture(t, {
     rustFiles: {
@@ -338,25 +351,18 @@ test("rejects compiler lint caps and warning overrides in build configuration", 
   ];
 
   for (const [file, source] of bypasses) {
-    const root = createFixture(t, {
+    const check = runFixture(t, {
       rustFiles: { "src/lib.rs": "pub fn a() {}\n" },
       configFiles: { [file]: source },
-      baseline: {
-        schema_version: 1,
-        files: {
-          "src/lib.rs": { unsafeSites: [], suppressions: [] },
-        },
-      },
+      baseline: emptyBaseline(),
     });
-
-    const check = runCheck(root);
     assert.equal(check.status, 1, `${file}: ${source}\n${check.stderr}`);
     assert.match(check.stderr, /compiler lint suppression\/cap override is forbidden/);
   }
 });
 
 test("does not treat PowerShell switches as Rust compiler flags", (t) => {
-  const root = createFixture(t, {
+  const check = runFixture(t, {
     rustFiles: { "src/lib.rs": "pub fn a() {}\n" },
     configFiles: {
       "powershell/build/clean-dev-artifacts.ps1": [
@@ -366,15 +372,9 @@ test("does not treat PowerShell switches as Rust compiler flags", (t) => {
         "",
       ].join("\n"),
     },
-    baseline: {
-      schema_version: 1,
-      files: {
-        "src/lib.rs": { unsafeSites: [], suppressions: [] },
-      },
-    },
+    baseline: emptyBaseline(),
   });
 
-  const check = runCheck(root);
   assert.equal(check.status, 0, check.stderr);
 });
 
@@ -391,7 +391,7 @@ test("rejects using --update-baseline and --force-baseline together", (t) => {
 });
 
 test("rejects unreviewed Rust 2024 #[unsafe(...)] attributes and static mut", (t) => {
-  const root = createFixture(t, {
+  const check = runFixture(t, {
     rustFiles: {
       "src/lib.rs": [
         "#[unsafe(no_mangle)]",
@@ -400,15 +400,9 @@ test("rejects unreviewed Rust 2024 #[unsafe(...)] attributes and static mut", (t
         "",
       ].join("\n"),
     },
-    baseline: {
-      schema_version: 1,
-      files: {
-        "src/lib.rs": { unsafeSites: [], suppressions: [] },
-      },
-    },
+    baseline: emptyBaseline(),
   });
 
-  const check = runCheck(root);
   assert.equal(check.status, 1);
   assert.match(check.stderr, /2 unreviewed unsafe site\(s\)/);
 });
