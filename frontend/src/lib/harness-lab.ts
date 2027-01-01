@@ -1,4 +1,5 @@
 import { optBool, optNum, optStr } from "./api-envelope";
+import type { Rec } from "./api-envelope";
 import {
   clampLimit,
   failureText,
@@ -554,8 +555,6 @@ export interface HarnessDiffOptions {
 // ---------------------------------------------------------------------------
 // Mapping — verbatim where the server spoke, null where it did not
 // ---------------------------------------------------------------------------
-
-type Rec = Record<string, unknown>;
 
 function rec(v: unknown): Rec {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {};
