@@ -501,7 +501,7 @@ tempfile = "3"
 surrealdb = { version = "=4.1.5", default-features = false, features = ["protocol-ws", "protocol-http", "rustls"] }
 thiserror = "2"
 tiny-skia = "0.11"
-sysinfo = { version = "0.33", default-features = false, features = ["disk", "multithread", "system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["disk", "multithread", "system"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "process", "signal", "net", "io-util", "io-std"] }
 console-subscriber = "0.4"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
