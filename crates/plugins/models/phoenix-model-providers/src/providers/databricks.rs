@@ -36,6 +36,33 @@ use crate::providers::retry::{
 use rmcp::model::Tool;
 use serde_json::json;
 
+pub(super) fn load_databricks_retry_config(
+    get_param: impl Fn(&str) -> Option<String>,
+) -> RetryConfig {
+    let max_retries = get_param("DATABRICKS_MAX_RETRIES")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DEFAULT_MAX_RETRIES);
+
+    let initial_interval_ms = get_param("DATABRICKS_INITIAL_RETRY_INTERVAL_MS")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_INITIAL_RETRY_INTERVAL_MS);
+
+    let backoff_multiplier = get_param("DATABRICKS_BACKOFF_MULTIPLIER")
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(DEFAULT_BACKOFF_MULTIPLIER);
+
+    let max_interval_ms = get_param("DATABRICKS_MAX_RETRY_INTERVAL_MS")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_MAX_RETRY_INTERVAL_MS);
+
+    RetryConfig::new(
+        max_retries,
+        initial_interval_ms,
+        backoff_multiplier,
+        max_interval_ms,
+    )
+}
+
 #[derive(Debug, Clone)]
 struct DatabricksEndpointInfo {
     name: String,
@@ -193,28 +220,7 @@ impl DatabricksProvider {
     }
 
     pub fn load_retry_config(get_param: impl Fn(&str) -> Option<String>) -> RetryConfig {
-        let max_retries = get_param("DATABRICKS_MAX_RETRIES")
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(DEFAULT_MAX_RETRIES);
-
-        let initial_interval_ms = get_param("DATABRICKS_INITIAL_RETRY_INTERVAL_MS")
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(DEFAULT_INITIAL_RETRY_INTERVAL_MS);
-
-        let backoff_multiplier = get_param("DATABRICKS_BACKOFF_MULTIPLIER")
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(DEFAULT_BACKOFF_MULTIPLIER);
-
-        let max_interval_ms = get_param("DATABRICKS_MAX_RETRY_INTERVAL_MS")
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(DEFAULT_MAX_RETRY_INTERVAL_MS);
-
-        RetryConfig::new(
-            max_retries,
-            initial_interval_ms,
-            backoff_multiplier,
-            max_interval_ms,
-        )
+        load_databricks_retry_config(get_param)
     }
 
     fn is_claude_model(model_name: &str) -> bool {
@@ -899,6 +905,33 @@ impl Provider for DatabricksProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_provider_versions_load_shared_retry_settings() {
+        let defaults = DatabricksProvider::load_retry_config(|_| None);
+        assert_eq!(defaults.max_retries, DEFAULT_MAX_RETRIES);
+        assert_eq!(
+            defaults.initial_interval_ms,
+            DEFAULT_INITIAL_RETRY_INTERVAL_MS
+        );
+        assert_eq!(defaults.backoff_multiplier, DEFAULT_BACKOFF_MULTIPLIER);
+        assert_eq!(defaults.max_interval_ms, DEFAULT_MAX_RETRY_INTERVAL_MS);
+
+        let configured =
+            crate::providers::databricks_v2::DatabricksV2Provider::load_retry_config(|name| {
+                match name {
+                    "DATABRICKS_MAX_RETRIES" => Some("2".into()),
+                    "DATABRICKS_INITIAL_RETRY_INTERVAL_MS" => Some("50".into()),
+                    "DATABRICKS_BACKOFF_MULTIPLIER" => Some("3.5".into()),
+                    "DATABRICKS_MAX_RETRY_INTERVAL_MS" => Some("4000".into()),
+                    _ => None,
+                }
+            });
+        assert_eq!(configured.max_retries, 2);
+        assert_eq!(configured.initial_interval_ms, 50);
+        assert_eq!(configured.backoff_multiplier, 3.5);
+        assert_eq!(configured.max_interval_ms, 4000);
+    }
 
     #[test]
     fn routing_retries_cached_metadata_failures() {

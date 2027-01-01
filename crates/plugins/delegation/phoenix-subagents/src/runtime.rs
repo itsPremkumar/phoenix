@@ -1331,14 +1331,49 @@ pub fn builtin_strategy_names() -> BTreeSet<String> {
 #[cfg(test)]
 pub(crate) mod test_support {
 
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
 
+    use crate::budget::Budget;
     use crate::error::SubagentResult;
+    use crate::events::InMemoryEventSink;
     use crate::executor::SubagentExecutor;
-    use crate::spawn::ChildContext;
+    use crate::lineage::Lineage;
+    use crate::spawn::{CancelFlag, ChildContext, ProgressReporter, ResolvedSpec, SpawnRequest};
     use crate::ChildResult;
+    use phoenix_core::RunId;
+
+    pub(crate) fn child_context(
+        goal: &str,
+        parameters: Vec<(&str, serde_json::Value)>,
+        event_capacity: usize,
+    ) -> ChildContext {
+        let run_id = RunId::new();
+        let mut request = SpawnRequest::new(goal);
+        for (key, value) in parameters {
+            request.parameters.insert(key.into(), value);
+        }
+        ChildContext {
+            run_id,
+            request,
+            spec: ResolvedSpec {
+                preset_id: None,
+                role_id: None,
+                soul: String::new(),
+                guidelines: Vec::new(),
+                toolsets: Vec::new(),
+                output_schema: None,
+            },
+            budget: Budget::default(),
+            lineage: Lineage::root(&run_id),
+            cancel: CancelFlag::new(),
+            progress: ProgressReporter::new(
+                run_id.to_string(),
+                Arc::new(InMemoryEventSink::new(event_capacity)),
+            ),
+        }
+    }
 
     pub struct ScriptedExecutor {
         pub answers: Mutex<Vec<String>>,

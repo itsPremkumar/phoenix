@@ -7,6 +7,30 @@ fn scrubbed(text: &str) -> String {
     crate::menu_panel::scrub_controls(text)
 }
 
+fn parse_factory_link(value: &Value) -> Option<(Vec<String>, String, Option<String>)> {
+    let from = match value.get("from") {
+        Some(Value::Array(sources)) => sources
+            .iter()
+            .filter_map(|source| source.as_str())
+            .map(scrubbed)
+            .collect::<Vec<_>>(),
+        Some(Value::String(source)) => vec![scrubbed(source)],
+        _ => return None,
+    };
+    if from.is_empty() {
+        return None;
+    }
+    Some((
+        from,
+        scrubbed(value.get("to")?.as_str()?),
+        value
+            .get("when")
+            .and_then(format_guard)
+            .map(|guard| scrubbed(&guard))
+            .filter(|guard| !guard.is_empty()),
+    ))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FactoryState {
     pub id: String,
@@ -46,27 +70,8 @@ pub struct FactoryTransition {
 
 impl FactoryTransition {
     pub fn parse(value: &Value) -> Option<Self> {
-        let from = match value.get("from") {
-            Some(Value::Array(sources)) => sources
-                .iter()
-                .filter_map(|source| source.as_str())
-                .map(scrubbed)
-                .collect::<Vec<_>>(),
-            Some(Value::String(source)) => vec![scrubbed(source)],
-            _ => return None,
-        };
-        if from.is_empty() {
-            return None;
-        }
-        Some(Self {
-            from,
-            to: scrubbed(value.get("to")?.as_str()?),
-            when: value
-                .get("when")
-                .and_then(format_guard)
-                .map(|guard| scrubbed(&guard))
-                .filter(|guard| !guard.is_empty()),
-        })
+        let (from, to, when) = parse_factory_link(value)?;
+        Some(Self { from, to, when })
     }
 
     pub fn edge_label(&self) -> String {
@@ -83,27 +88,8 @@ pub struct FactoryEdge {
 
 impl FactoryEdge {
     pub fn parse(value: &Value) -> Option<Self> {
-        let from = match value.get("from") {
-            Some(Value::Array(sources)) => sources
-                .iter()
-                .filter_map(|source| source.as_str())
-                .map(scrubbed)
-                .collect::<Vec<_>>(),
-            Some(Value::String(source)) => vec![scrubbed(source)],
-            _ => return None,
-        };
-        if from.is_empty() {
-            return None;
-        }
-        Some(Self {
-            from,
-            to: scrubbed(value.get("to")?.as_str()?),
-            when: value
-                .get("when")
-                .and_then(format_guard)
-                .map(|guard| scrubbed(&guard))
-                .filter(|guard| !guard.is_empty()),
-        })
+        let (from, to, when) = parse_factory_link(value)?;
+        Some(Self { from, to, when })
     }
 
     pub fn edge_label(&self) -> String {
@@ -344,5 +330,43 @@ pub fn format_guard(when: &Value) -> Option<String> {
             serde_json::to_string(value).ok()?
         )),
         None => Some(format!("{output}{path} {op}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FactoryEdge, FactoryTransition};
+
+    #[test]
+    fn transition_and_edge_share_the_same_scrubbed_wire_projection() {
+        let value = serde_json::json!({
+            "from": ["queued", "ready\u{1}"],
+            "to": "completed",
+            "when": {
+                "output": "result",
+                "path": "state",
+                "op": "eq",
+                "value": "ready"
+            }
+        });
+        let expected_from = vec!["queued".to_string(), "ready ".to_string()];
+        let expected_when = Some("result.state eq \"ready\"".to_string());
+
+        assert_eq!(
+            FactoryTransition::parse(&value),
+            Some(FactoryTransition {
+                from: expected_from.clone(),
+                to: "completed".to_string(),
+                when: expected_when.clone(),
+            })
+        );
+        assert_eq!(
+            FactoryEdge::parse(&value),
+            Some(FactoryEdge {
+                from: expected_from,
+                to: "completed".to_string(),
+                when: expected_when,
+            })
+        );
     }
 }

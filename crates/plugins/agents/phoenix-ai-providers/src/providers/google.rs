@@ -5,12 +5,14 @@ use crate::event_stream::{
     create_assistant_message_event_stream, AssistantMessageEventStream, AssistantMessageEventWriter,
 };
 use crate::models::clamp_thinking_level;
+use crate::providers::finish_assistant_stream;
 use crate::providers::google_shared::{
     budget_effort, convert_messages, convert_tools, get_disabled_thinking_config,
-    get_google_thinking_budget, get_thinking_level, uses_thinking_levels, API_GOOGLE_GENERATIVE_AI,
+    get_google_thinking_budget, get_thinking_level, merge_google_headers, uses_thinking_levels,
+    API_GOOGLE_GENERATIVE_AI,
 };
 use crate::providers::google_stream::{
-    consume_google_generate_content_sse, finalize_google_stream_result, initial_google_message,
+    consume_google_generate_content_sse, initial_google_message,
     send_google_generate_content_request,
 };
 use crate::providers::simple_options::build_base_options;
@@ -79,7 +81,7 @@ pub fn stream_google(
     tokio::spawn(async move {
         let mut output = initial_google_message(&model, API_GOOGLE_GENERATIVE_AI);
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
-        finalize_google_stream_result(result, &model, output, &writer);
+        finish_assistant_stream(&model, output, result, &writer);
     });
 
     reader
@@ -230,16 +232,7 @@ async fn run_stream(
         )
     };
 
-    let mut headers: Vec<(String, String)> = Vec::new();
-    for (name, value) in model.headers.iter().flatten() {
-        headers.push((name.clone(), value.clone()));
-    }
-    if let Some(options_headers) = &options.base.headers {
-        for (name, value) in options_headers {
-            headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-            headers.push((name.clone(), value.clone()));
-        }
-    }
+    let mut headers = merge_google_headers(model.headers.as_ref(), options.base.headers.as_ref());
     crate::providers::opencode_headers::apply(
         &mut headers,
         &model.provider,

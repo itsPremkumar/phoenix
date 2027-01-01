@@ -3,14 +3,15 @@ use std::collections::HashMap;
 use serde_json::{json, Map, Value};
 
 use crate::models::supports_thinking;
+use crate::providers::merge_optional_header_overrides;
 use crate::providers::openai_completions::convert::{convert_messages, convert_tools};
 use crate::providers::openai_completions::has_tool_history;
 use crate::providers::openai_completions::{
     OpenAICompatCacheControl, OpenAICompletionsOptions, ResolvedCompat,
 };
+use crate::providers::openai_shared::build_base_headers;
 use crate::types::{CacheRetention, Context, Model, ModelExt, ModelThinkingLevel};
 
-#[allow(clippy::too_many_lines)]
 pub(crate) fn build_params(
     model: &Model,
     context: &Context,
@@ -329,12 +330,7 @@ pub(crate) fn build_headers(
     compat: &ResolvedCompat,
     conversation_id: Option<&str>,
 ) -> Vec<(String, String)> {
-    let mut headers: Vec<(String, String)> =
-        vec![("Authorization".into(), format!("Bearer {api_key}"))];
-    for (name, value) in model.headers.iter().flatten() {
-        headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-        headers.push((name.clone(), value.clone()));
-    }
+    let mut headers = build_base_headers(api_key, model);
 
     if let Some(session_id) = cache_session_id {
         if compat.send_session_affinity_headers {
@@ -344,12 +340,7 @@ pub(crate) fn build_headers(
         }
     }
 
-    if let Some(options_headers) = options_headers {
-        for (name, value) in options_headers {
-            headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-            headers.push((name.clone(), value.clone()));
-        }
-    }
+    merge_optional_header_overrides(&mut headers, options_headers);
 
     crate::providers::opencode_headers::apply(&mut headers, &model.provider, conversation_id);
     headers

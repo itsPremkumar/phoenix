@@ -11,11 +11,15 @@ use phoenix_storage_surrealdb::{GroupEventRow, GroupMessageRow, GroupPresenceRow
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use super::presence::{
+    activity_from_presence, health_from_presence as health_of, record_activity_tallies,
+    rfc3339_seconds as parse_seconds, tone_from_activity as tone_of,
+};
+use super::supervision;
 use phoenix_api_kernel::parity_helpers::{
     bad, created, ledger_for, map_error, new_id, not_found, ok, unprocessable,
 };
 use phoenix_api_kernel::AppState;
-use super::supervision;
 
 const CLAIMS: &str = "group_coordination_claim";
 
@@ -160,18 +164,7 @@ async fn get_room_coordination(
             &held,
             now,
         );
-        let activity = agent
-            .get("activity")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_owned();
-        let tone = agent
-            .get("tone")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_owned();
-        *by_activity.entry(activity.clone()).or_default() += 1;
-        *by_tone.entry(tone).or_default() += 1;
+        let activity = record_activity_tallies(&mut by_activity, &mut by_tone, &agent);
         activity_by_bot.insert(bot.clone(), activity);
         agents.push(agent);
     }
@@ -841,46 +834,6 @@ fn claims_of_holder<'a>(live: &'a [Value], holder: &str) -> Vec<&'a Value> {
     live.iter()
         .filter(|claim| claim.get("holder").and_then(Value::as_str) == Some(holder))
         .collect()
-}
-
-fn activity_from_presence(status: &str) -> &'static str {
-    match status.trim().to_ascii_lowercase().as_str() {
-        "working" | "busy" | "running" => "working",
-        "idle" | "online" | "ready" | "available" => "idle",
-        "blocked" | "waiting" | "waiting_approval" | "paused" => "blocked",
-        "unresponsive" | "stale" | "stalled" => "unresponsive",
-        "crashed" | "dead" => "crashed",
-        "offline" | "sleeping" | "away" => "offline",
-        _ => "unknown",
-    }
-}
-
-fn tone_of(activity: &str) -> &'static str {
-    match activity {
-        "working" => "busy",
-        "idle" => "ok",
-        "blocked" | "unresponsive" => "warn",
-        "crashed" => "bad",
-        "offline" => "off",
-        _ => "unknown",
-    }
-}
-
-fn health_of(status: &str) -> Option<&'static str> {
-    match status.trim().to_ascii_lowercase().as_str() {
-        "healthy" => Some("healthy"),
-        "stale" => Some("stale"),
-        "stalled" => Some("stalled"),
-        "sleeping" => Some("sleeping"),
-        "dead" => Some("dead"),
-        _ => None,
-    }
-}
-
-fn parse_seconds(value: &str) -> Option<f64> {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|at| at.timestamp_millis() as f64 / 1000.0)
 }
 
 fn agent_json(

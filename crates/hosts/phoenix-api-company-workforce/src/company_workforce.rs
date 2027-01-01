@@ -66,8 +66,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/bots/{bot_id}/chat", get(bot_chat))
         .route("/api/bots/{bot_id}/dm-schema", get(bot_dm_schema))
         .route("/api/bots/{bot_id}/screen", get(bot_screen_status))
-        .route("/api/bots/{bot_id}/screen/takeover", post(bot_screen_takeover))
-        .route("/api/bots/{bot_id}/screen/handback", post(bot_screen_handback))
+        .route(
+            "/api/bots/{bot_id}/screen/takeover",
+            post(bot_screen_takeover),
+        )
+        .route(
+            "/api/bots/{bot_id}/screen/handback",
+            post(bot_screen_handback),
+        )
         .route("/api/bots/{bot_id}/skills", get(bot_skills))
         .route("/api/bots/{bot_id}/skills/distill", post(bot_skill_distill))
         .route(
@@ -93,10 +99,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/bots/departments", get(bot_departments))
         .route("/api/bots/events", get(bot_events))
         .route("/api/bots/health/overview", get(bot_health_overview))
-        .route(
-            "/api/bots/{bot_id}/routines/due",
-            get(bot_routines_due),
-        )
+        .route("/api/bots/{bot_id}/routines/due", get(bot_routines_due))
         .route(
             "/api/bots/{bot_id}/routines/{routine_name}/run",
             post(run_bot_routine),
@@ -216,7 +219,10 @@ fn parse_bot_metadata_object(bot: &BotRow) -> Result<Value, Response> {
     match bot.metadata.as_deref() {
         Some(raw) => match serde_json::from_str::<Value>(raw) {
             Ok(value) if value.is_object() => Ok(value),
-            Ok(_) => Err(api_error(StatusCode::CONFLICT, "bot metadata is not a JSON object")),
+            Ok(_) => Err(api_error(
+                StatusCode::CONFLICT,
+                "bot metadata is not a JSON object",
+            )),
             Err(error) => Err(api_error(
                 StatusCode::CONFLICT,
                 format!("bot metadata is invalid JSON: {error}"),
@@ -1358,7 +1364,10 @@ fn routine_read_answer(
     })
 }
 
-async fn bot_routines_or_error(state: &AppState, bot_id: &str) -> Result<Vec<BotRoutineRow>, Response> {
+async fn bot_routines_or_error(
+    state: &AppState,
+    bot_id: &str,
+) -> Result<Vec<BotRoutineRow>, Response> {
     if let Err(response) = bot_or_error(state, bot_id).await {
         return Err(response);
     }

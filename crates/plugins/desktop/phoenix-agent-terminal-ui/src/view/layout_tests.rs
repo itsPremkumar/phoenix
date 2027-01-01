@@ -6,6 +6,31 @@ fn view() -> AgentView {
     AgentView::new(Theme::builtin("phoenix", ColorMode::TrueColor))
 }
 
+fn row_text(frame: &[crate::Line], row: usize) -> String {
+    frame
+        .get(row)
+        .map(|line| line.iter().map(|span| span.content.as_str()).collect())
+        .unwrap_or_default()
+}
+
+fn completed_bash_card(id: &str, command: &str) -> ChatEntry {
+    ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
+        id: id.to_string(),
+        name: "bash".to_string(),
+        args: serde_json::json!({"command": command}),
+        started: true,
+        started_at: Some(std::time::Instant::now()),
+        ended_at: Some(std::time::Instant::now()),
+        result: Some(crate::chat::ToolResultView {
+            content: vec![serde_json::json!({"type": "text", "text": "done"})],
+            details: serde_json::Value::Null,
+            is_error: false,
+        }),
+        result_partial: false,
+        ..Default::default()
+    }))
+}
+
 #[test]
 fn row_pack_expands_byte_exact() {
     let styled = ratatui::style::Style::new().fg(ratatui::style::Color::Rgb(1, 2, 3));
@@ -571,33 +596,10 @@ fn height_cache_tracks_mutations_and_spacing_in_all_details() {
 
 #[test]
 fn a_push_after_a_user_row_folds_at_its_own_slot() {
-    let card = |id: &str| {
-        ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
-            id: id.to_string(),
-            name: "bash".to_string(),
-            args: serde_json::json!({"command": "echo done"}),
-            started: true,
-            started_at: Some(std::time::Instant::now()),
-            ended_at: Some(std::time::Instant::now()),
-            result: Some(crate::chat::ToolResultView {
-                content: vec![serde_json::json!({"type": "text", "text": "done"})],
-                details: serde_json::Value::Null,
-                is_error: false,
-            }),
-            result_partial: false,
-            ..Default::default()
-        }))
-    };
-    let row_text = |frame: &[crate::Line], row: usize| -> String {
-        frame
-            .get(row)
-            .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-            .unwrap_or_default()
-    };
     let mut view = view();
     view.detail = Detail::Overview;
     for index in 0..5 {
-        view.push_entry(card(&format!("a{index}")));
+        view.push_entry(completed_bash_card(&format!("a{index}"), "echo done"));
     }
     view.push_entry(ChatEntry::User {
         text: "the question".into(),
@@ -617,7 +619,7 @@ fn a_push_after_a_user_row_folds_at_its_own_slot() {
     assert!(view.begin_selection(row, 0));
     view.extend_active_selection(row, 80);
     let expected = row_text(&frame, row).trim_end().to_string();
-    view.push_entry(card("z0"));
+    view.push_entry(completed_bash_card("z0", "echo done"));
     view.render_frame(80, 12);
     view.render_frame(80, 12);
     assert_eq!(
@@ -667,32 +669,6 @@ fn an_orphan_result_keeps_its_own_row() {
 
 #[test]
 fn a_card_push_folds_at_the_pushed_slot() {
-    let card = |id: &str| {
-        ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
-            id: id.to_string(),
-            name: "bash".to_string(),
-            args: serde_json::json!({"command": format!("echo out {id}")}),
-            started: true,
-            started_at: Some(std::time::Instant::now()),
-            ended_at: Some(std::time::Instant::now()),
-            result: Some(crate::chat::ToolResultView {
-                content: vec![serde_json::json!({
-                    "type": "text",
-                    "text": "done"
-                })],
-                details: serde_json::Value::Null,
-                is_error: false,
-            }),
-            result_partial: false,
-            ..Default::default()
-        }))
-    };
-    let row_text = |frame: &[crate::Line], row: usize| -> String {
-        frame
-            .get(row)
-            .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-            .unwrap_or_default()
-    };
     let mut view = view();
     view.detail = Detail::Overview;
     view.push_entry(ChatEntry::User {
@@ -705,7 +681,10 @@ fn a_card_push_folds_at_the_pushed_slot() {
         });
     }
     for index in 0..1 {
-        view.push_entry(card(&format!("a{index}")));
+        view.push_entry(completed_bash_card(
+            &format!("a{index}"),
+            &format!("echo out a{index}"),
+        ));
     }
     let frame = view.render_frame(80, 12);
     let row = (1..=view.window_rows)
@@ -714,7 +693,7 @@ fn a_card_push_folds_at_the_pushed_slot() {
     assert!(view.begin_selection(row, 0));
     view.extend_active_selection(row, 80);
     let expected = row_text(&frame, row).trim_end().to_string();
-    view.push_entry(card("a1"));
+    view.push_entry(completed_bash_card("a1", "echo out a1"));
     view.render_frame(80, 12);
     view.render_frame(80, 12);
     assert_eq!(
@@ -726,32 +705,6 @@ fn a_card_push_folds_at_the_pushed_slot() {
 
 #[test]
 fn a_card_growth_folds_at_its_own_slot() {
-    let card = |id: &str| {
-        ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
-            id: id.to_string(),
-            name: "bash".to_string(),
-            args: serde_json::json!({"command": format!("echo out {id}")}),
-            started: true,
-            started_at: Some(std::time::Instant::now()),
-            ended_at: Some(std::time::Instant::now()),
-            result: Some(crate::chat::ToolResultView {
-                content: vec![serde_json::json!({
-                    "type": "text",
-                    "text": "done"
-                })],
-                details: serde_json::Value::Null,
-                is_error: false,
-            }),
-            result_partial: false,
-            ..Default::default()
-        }))
-    };
-    let row_text = |frame: &[crate::Line], row: usize| -> String {
-        frame
-            .get(row)
-            .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-            .unwrap_or_default()
-    };
     let mut view = view();
     view.detail = Detail::Overview;
     for index in 0..30 {
@@ -761,7 +714,10 @@ fn a_card_growth_folds_at_its_own_slot() {
         });
     }
     for index in 0..2 {
-        view.push_entry(card(&format!("b{index}")));
+        view.push_entry(completed_bash_card(
+            &format!("b{index}"),
+            &format!("echo out b{index}"),
+        ));
     }
     let frame = view.render_frame(80, 12);
     let row = (1..=view.window_rows)
@@ -793,32 +749,6 @@ fn a_card_growth_folds_at_its_own_slot() {
 
 #[test]
 fn a_card_pop_folds_at_the_popped_slot() {
-    let card = |id: &str| {
-        ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
-            id: id.to_string(),
-            name: "bash".to_string(),
-            args: serde_json::json!({"command": format!("echo out {id}")}),
-            started: true,
-            started_at: Some(std::time::Instant::now()),
-            ended_at: Some(std::time::Instant::now()),
-            result: Some(crate::chat::ToolResultView {
-                content: vec![serde_json::json!({
-                    "type": "text",
-                    "text": "done"
-                })],
-                details: serde_json::Value::Null,
-                is_error: false,
-            }),
-            result_partial: false,
-            ..Default::default()
-        }))
-    };
-    let row_text = |frame: &[crate::Line], row: usize| -> String {
-        frame
-            .get(row)
-            .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-            .unwrap_or_default()
-    };
     let mut view = view();
     view.detail = Detail::Overview;
     for index in 0..30 {
@@ -828,7 +758,10 @@ fn a_card_pop_folds_at_the_popped_slot() {
         });
     }
     for index in 0..2 {
-        view.push_entry(card(&format!("b{index}")));
+        view.push_entry(completed_bash_card(
+            &format!("b{index}"),
+            &format!("echo out b{index}"),
+        ));
     }
     let frame = view.render_frame(80, 30);
     let row = (1..=view.window_rows)
@@ -856,12 +789,6 @@ fn a_replayed_result_into_a_pending_card_folds_its_row_delta() {
             args: serde_json::json!({"command": format!("echo out {id}")}),
             ..Default::default()
         }))
-    };
-    let row_text = |frame: &[crate::Line], row: usize| -> String {
-        frame
-            .get(row)
-            .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-            .unwrap_or_default()
     };
     let mut view = view();
     view.detail = Detail::Overview;
@@ -946,33 +873,10 @@ fn a_background_shell_card_stays_uncached() {
 
 #[test]
 fn an_assistant_growth_folds_at_its_own_slot() {
-    let card = |id: &str| {
-        ChatEntry::Tool(Box::new(crate::chat::ToolCallCard {
-            id: id.to_string(),
-            name: "bash".to_string(),
-            args: serde_json::json!({"command": "echo done"}),
-            started: true,
-            started_at: Some(std::time::Instant::now()),
-            ended_at: Some(std::time::Instant::now()),
-            result: Some(crate::chat::ToolResultView {
-                content: vec![serde_json::json!({"type": "text", "text": "done"})],
-                details: serde_json::Value::Null,
-                is_error: false,
-            }),
-            result_partial: false,
-            ..Default::default()
-        }))
-    };
-    let row_text = |frame: &[crate::Line], row: usize| -> String {
-        frame
-            .get(row)
-            .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-            .unwrap_or_default()
-    };
     let mut view = view();
     view.detail = Detail::Overview;
     for index in 0..5 {
-        view.push_entry(card(&format!("a{index}")));
+        view.push_entry(completed_bash_card(&format!("a{index}"), "echo done"));
     }
     view.push_entry(ChatEntry::Assistant(Box::new(AssistantMessage {
         blocks: vec![

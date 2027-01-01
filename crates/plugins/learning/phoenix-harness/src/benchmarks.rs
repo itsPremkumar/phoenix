@@ -54,7 +54,7 @@ fn discover_nested_tasks(
             root.display()
         )));
     }
-    for entry in glob_files(root, pattern) {
+    for entry in crate::context::glob_files(root, pattern) {
         let Ok(rel) = entry.strip_prefix(root) else {
             continue;
         };
@@ -114,7 +114,7 @@ pub fn discover_workbuddy(
     }
     let field = if subset == "code" { "role" } else { "category" };
     let mut tasks = BTreeMap::new();
-    for entry in glob_files(&tasks_root, "*/task.toml") {
+    for entry in crate::context::glob_files(&tasks_root, "*/task.toml") {
         let Some(dir) = entry.parent() else { continue };
         let Ok(body) = std::fs::read_to_string(&entry) else {
             continue;
@@ -355,24 +355,6 @@ pub fn select(
         chosen.sort();
         Ok(chosen)
     }
-}
-
-fn glob_files(root: &Path, pattern: &str) -> Vec<std::path::PathBuf> {
-    let mut found: Vec<std::path::PathBuf> = Vec::new();
-    for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
-        let Ok(entry) = entry else { continue };
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let Ok(rel) = entry.path().strip_prefix(root) else {
-            continue;
-        };
-        let rel = rel.to_string_lossy().replace('\\', "/");
-        if crate::context::glob_matches(&rel, pattern) {
-            found.push(entry.path().to_path_buf());
-        }
-    }
-    found
 }
 
 #[cfg(test)]

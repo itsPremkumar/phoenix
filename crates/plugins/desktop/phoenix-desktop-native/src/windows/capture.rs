@@ -12,6 +12,7 @@ use phoenix_desktop_types::{
 use xcap::image::{imageops, RgbaImage};
 use xcap::{Monitor, Window};
 
+use crate::frame_geometry::fit_dimensions;
 use crate::title::bounded_title;
 
 /// Bytes per pixel in the 24-bit BMP frame.
@@ -228,33 +229,6 @@ fn downscale(image: RgbaImage, max_size: (u32, u32)) -> RgbaImage {
     imageops::resize(&image, width, height, imageops::FilterType::Nearest)
 }
 
-/// Dimensions scaled down to fit `max_size`, never upscaled.
-fn fit_dimensions(width: u32, height: u32, max_size: (u32, u32)) -> (u32, u32) {
-    let (max_width, max_height) = max_size;
-    if width <= max_width && height <= max_height {
-        return (width, height);
-    }
-    if width > max_width {
-        let scaled = u64::from(height)
-            .checked_mul(u64::from(max_width))
-            .and_then(|pixels| pixels.checked_div(u64::from(width)));
-        let height = scaled
-            .and_then(|pixels| u32::try_from(pixels).ok())
-            .unwrap_or(1)
-            .max(1);
-        (max_width, height)
-    } else {
-        let scaled = u64::from(width)
-            .checked_mul(u64::from(max_height))
-            .and_then(|pixels| pixels.checked_div(u64::from(height)));
-        let width = scaled
-            .and_then(|pixels| u32::try_from(pixels).ok())
-            .unwrap_or(1)
-            .max(1);
-        (width, max_height)
-    }
-}
-
 /// A frame whose BMP encoding would overflow 32-bit sizes.
 fn frame_too_large(width: u32, height: u32) -> DesktopError {
     DesktopError::InvalidInput(format!(
@@ -343,7 +317,7 @@ mod tests {
     use phoenix_desktop_types::{CaptureRequest, DesktopError, ObservationId};
     use xcap::image::RgbaImage;
 
-    use super::{encode_bmp, fit_dimensions, grab, monitors};
+    use super::{encode_bmp, grab, monitors};
 
     #[test]
     fn monitors_are_enumerable_or_the_desktop_is_unavailable() -> Result<(), DesktopError> {
@@ -434,14 +408,6 @@ mod tests {
             )),
             Err(error) => Err(error),
         }
-    }
-
-    #[test]
-    fn fitting_preserves_aspect_ratio_and_never_upscales() {
-        assert_eq!(fit_dimensions(640, 480, (800, 600)), (640, 480));
-        assert_eq!(fit_dimensions(1920, 1080, (800, 600)), (800, 450));
-        assert_eq!(fit_dimensions(640, 480, (320, 600)), (320, 240));
-        assert_eq!(fit_dimensions(100, 1000, (100, 100)), (10, 100));
     }
 
     #[test]

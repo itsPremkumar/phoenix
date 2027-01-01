@@ -20,6 +20,23 @@ fn next_spinner_deadline(started: Instant, now: Instant) -> Instant {
     now + Duration::from_millis((SPINNER_INTERVAL_MS - into_phase) as u64)
 }
 
+fn reconnect_deadline_notice(kind: RecoveryKind) -> (&'static str, &'static str) {
+    match kind {
+        RecoveryKind::Shutdown => (
+            "The Phoenix daemon shut down while this window was attached. The session transcript remains saved; restart Phoenix and reopen it from Agents View.",
+            "daemon_closed",
+        ),
+        RecoveryKind::Lost => (
+            "could not reconnect to the daemon within 10 minutes — run `phoenix-agent attach` to resume.",
+            "daemon_reconnect_failed",
+        ),
+        RecoveryKind::Update => (
+            "could not reconnect to the daemon within 10 minutes — the update finished but this window is detached. Run `phoenix-agent attach` to resume.",
+            "update_reconnect_failed",
+        ),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SessionOpenRoute {
     Cli,
@@ -1188,29 +1205,9 @@ async fn run_interactive_surface(
                     None => continue,
                 };
                 if tokio::time::Instant::now() > deadline {
-                    match kind {
-                        RecoveryKind::Shutdown => {
-                            session.note(
-                                "The Phoenix daemon shut down while this window was attached. The session transcript remains saved; restart Phoenix and reopen it from Agents View.",
-                                &mut view,
-                            );
-                            session.exit_reason = "daemon_closed";
-                        }
-                        RecoveryKind::Lost => {
-                            session.note(
-                                "could not reconnect to the daemon within 10 minutes — run `phoenix-agent attach` to resume.",
-                                &mut view,
-                            );
-                            session.exit_reason = "daemon_reconnect_failed";
-                        }
-                        RecoveryKind::Update => {
-                            session.note(
-                                "could not reconnect to the daemon within 10 minutes — the update finished but this window is detached. Run `phoenix-agent attach` to resume.",
-                                &mut view,
-                            );
-                            session.exit_reason = "update_reconnect_failed";
-                        }
-                    }
+                    let (notice, exit_reason) = reconnect_deadline_notice(kind);
+                    session.note(notice, &mut view);
+                    session.exit_reason = exit_reason;
                     reconnect = None;
                     session.dirty = true;
                     running = false;
@@ -1247,29 +1244,9 @@ async fn run_interactive_surface(
                     None => continue,
                 };
                 if expired {
-                    match kind {
-                        RecoveryKind::Shutdown => {
-                            session.note(
-                                "The Phoenix daemon shut down while this window was attached. The session transcript remains saved; restart Phoenix and reopen it from Agents View.",
-                                &mut view,
-                            );
-                            session.exit_reason = "daemon_closed";
-                        }
-                        RecoveryKind::Lost => {
-                            session.note(
-                                "could not reconnect to the daemon within 10 minutes — run `phoenix-agent attach` to resume.",
-                                &mut view,
-                            );
-                            session.exit_reason = "daemon_reconnect_failed";
-                        }
-                        RecoveryKind::Update => {
-                            session.note(
-                                "could not reconnect to the daemon within 10 minutes — the update finished but this window is detached. Run `phoenix-agent attach` to resume.",
-                                &mut view,
-                            );
-                            session.exit_reason = "update_reconnect_failed";
-                        }
-                    }
+                    let (notice, exit_reason) = reconnect_deadline_notice(kind);
+                    session.note(notice, &mut view);
+                    session.exit_reason = exit_reason;
                     reconnect = None;
                     session.dirty = true;
                     running = false;
@@ -1600,5 +1577,30 @@ mod tests {
         assert_eq!(next_spinner_deadline(started, at(81)), at(160));
         assert_eq!(next_spinner_deadline(started, at(161)), at(240));
         assert_eq!(next_spinner_deadline(started, at(239)), at(240));
+    }
+
+    #[test]
+    fn reconnect_deadline_notice_preserves_each_recovery_message_and_exit_reason() {
+        assert_eq!(
+            reconnect_deadline_notice(RecoveryKind::Shutdown),
+            (
+                "The Phoenix daemon shut down while this window was attached. The session transcript remains saved; restart Phoenix and reopen it from Agents View.",
+                "daemon_closed",
+            )
+        );
+        assert_eq!(
+            reconnect_deadline_notice(RecoveryKind::Lost),
+            (
+                "could not reconnect to the daemon within 10 minutes — run `phoenix-agent attach` to resume.",
+                "daemon_reconnect_failed",
+            )
+        );
+        assert_eq!(
+            reconnect_deadline_notice(RecoveryKind::Update),
+            (
+                "could not reconnect to the daemon within 10 minutes — the update finished but this window is detached. Run `phoenix-agent attach` to resume.",
+                "update_reconnect_failed",
+            )
+        );
     }
 }

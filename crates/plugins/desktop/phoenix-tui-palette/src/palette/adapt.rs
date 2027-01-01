@@ -283,15 +283,11 @@ pub fn adapt_bg_for_theme(color: Color, theme: ThemeId, ui: &UiTheme) -> Color {
     }
 }
 
-/// Macro matching the 12 color variants (Red, LightRed, Green, LightGreen, Yellow, LightYellow,
-/// Blue, LightBlue, Magenta, LightMagenta, Cyan, LightCyan) and mapping to a grayscale value.
+/// Match the 12 color variants that map to a grayscale value.
 ///
-/// Use as: `grayscale_variant_match!(color, GRAYSCALE_TEXT_SOFT)`
-#[must_use]
-macro_rules! grayscale_variant_match {
-    ($color:expr, $grayscale:expr) => {{
-        match $color {
-            Color::Red
+macro_rules! grayscale_variant_pattern {
+    () => {
+        Color::Red
             | Color::LightRed
             | Color::Green
             | Color::LightGreen
@@ -302,10 +298,8 @@ macro_rules! grayscale_variant_match {
             | Color::Magenta
             | Color::LightMagenta
             | Color::Cyan
-            | Color::LightCyan => $grayscale,
-            _ => $color,
-        }
-    }};
+            | Color::LightCyan
+    };
 }
 
 fn adapt_fg_for_grayscale_palette(color: Color) -> Color {
@@ -367,7 +361,7 @@ fn adapt_fg_for_grayscale_palette(color: Color) -> Color {
         match color {
             Color::Black => GRAYSCALE_TEXT_BODY,
             Color::Gray | Color::DarkGray => GRAYSCALE_TEXT_HINT,
-            grayscale_variant_match!(color, GRAYSCALE_TEXT_SOFT),
+            grayscale_variant_pattern!() => GRAYSCALE_TEXT_SOFT,
             Color::Rgb(r, g, b) => grayscale_fg_from_luma(luma(r, g, b)),
             Color::Indexed(_) => color,
             _ => color,
@@ -415,7 +409,7 @@ fn adapt_bg_for_grayscale_palette(color: Color) -> Color {
             Color::Black => GRAYSCALE_SURFACE,
             Color::White | Color::Gray => GRAYSCALE_ELEVATED,
             Color::DarkGray => GRAYSCALE_PANEL,
-            grayscale_variant_match!(color, GRAYSCALE_ELEVATED),
+            grayscale_variant_pattern!() => GRAYSCALE_ELEVATED,
             Color::Rgb(r, g, b) => grayscale_bg_from_luma(luma(r, g, b)),
             Color::Indexed(_) => color,
             _ => color,

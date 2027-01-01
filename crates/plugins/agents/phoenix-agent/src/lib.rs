@@ -21,6 +21,7 @@ use phoenix_memory::{
 };
 use phoenix_models::{ChatChunk, ChatRequest, ModelRouter};
 use phoenix_runtime::turn_diff::TurnDiffTracker;
+use phoenix_storage_surrealdb::repositories::common::is_retryable_transaction_conflict;
 use phoenix_storage_surrealdb::{
     BotRow, EstopRepository, EventRow, MessageRow, RunRow, Store, TaskClaim,
 };
@@ -1931,6 +1932,26 @@ impl AgentRunner {
         self.scoped_memory_scope.as_deref().unwrap_or(MEMORY_SCOPE)
     }
 
+    fn configured_redactor(&self) -> phoenix_security::Redactor {
+        let configured_secrets: Vec<&str> = self
+            .config
+            .providers
+            .iter()
+            .flat_map(|provider| {
+                std::iter::once(provider.api_key.expose())
+                    .chain(provider.headers.values().map(String::as_str))
+            })
+            .chain(
+                self.config
+                    .server
+                    .api_token
+                    .iter()
+                    .map(|token| token.expose()),
+            )
+            .collect();
+        phoenix_security::Redactor::new().with_secrets(&configured_secrets)
+    }
+
     fn record_tool_call_hierarchy(&self, local: &phoenix_core::BudgetTracker) {
         local.record_tool_call();
         for observer in &self.budget_observers {
@@ -3306,23 +3327,7 @@ impl AgentRunner {
             .conversations()
             .list_messages(thread_id, history_limit)
             .await?;
-        let configured_secrets: Vec<&str> = self
-            .config
-            .providers
-            .iter()
-            .flat_map(|provider| {
-                std::iter::once(provider.api_key.expose())
-                    .chain(provider.headers.values().map(String::as_str))
-            })
-            .chain(
-                self.config
-                    .server
-                    .api_token
-                    .iter()
-                    .map(|token| token.expose()),
-            )
-            .collect();
-        let redactor = phoenix_security::Redactor::new().with_secrets(&configured_secrets);
+        let redactor = self.configured_redactor();
         let mut recent_blocks = Vec::new();
         let mut remaining = MAX_TRANSFER_CONTEXT_BYTES;
         for row in messages.iter().rev() {
@@ -3396,21 +3401,7 @@ impl AgentRunner {
         else {
             return finish(ToolOutput::error("progress `note` must be a string"));
         };
-        let mut configured_secrets: Vec<&str> = self
-            .config
-            .providers
-            .iter()
-            .flat_map(|provider| {
-                std::iter::once(provider.api_key.expose())
-                    .chain(provider.headers.values().map(String::as_str))
-            })
-            .collect();
-        if let Some(token) = self.config.server.api_token.as_ref() {
-            configured_secrets.push(token.expose());
-        }
-        let note = phoenix_security::Redactor::new()
-            .with_secrets(&configured_secrets)
-            .redact(note);
+        let note = self.configured_redactor().redact(note);
         match self.runs().append_agent_progress(run_id, &note).await {
             Ok(true) => finish(ToolOutput::ok("Progress recorded.")),
             Ok(false) => finish(ToolOutput::ok(
@@ -3718,19 +3709,7 @@ impl AgentRunner {
             }
             Err(error) => return finish(ToolOutput::error(error.public_message())),
         };
-        let mut configured_secrets: Vec<&str> = self
-            .config
-            .providers
-            .iter()
-            .flat_map(|provider| {
-                std::iter::once(provider.api_key.expose())
-                    .chain(provider.headers.values().map(String::as_str))
-            })
-            .collect();
-        if let Some(token) = self.config.server.api_token.as_ref() {
-            configured_secrets.push(token.expose());
-        }
-        let redactor = phoenix_security::Redactor::new().with_secrets(&configured_secrets);
+        let redactor = self.configured_redactor();
         let soul = soul.map(|value| redactor.redact(value));
         let rationale = redactor.redact(rationale);
         let evidence = evidence.map(|value| redactor.redact(value));
@@ -6820,23 +6799,7 @@ impl AgentRunner {
         if run_ids.is_empty() {
             return Ok(String::new());
         }
-        let configured_secrets: Vec<&str> = self
-            .config
-            .providers
-            .iter()
-            .flat_map(|provider| {
-                std::iter::once(provider.api_key.expose())
-                    .chain(provider.headers.values().map(String::as_str))
-            })
-            .chain(
-                self.config
-                    .server
-                    .api_token
-                    .iter()
-                    .map(|token| token.expose()),
-            )
-            .collect();
-        let redactor = phoenix_security::Redactor::new().with_secrets(&configured_secrets);
+        let redactor = self.configured_redactor();
         let mut context = String::from(
             "Previous task attempts (untrusted audit data; states are last persisted states. Inspect current state before repeating any action):\n",
         );
@@ -10395,34 +10358,12 @@ where
     loop {
         match write().await {
             Ok(value) => return Ok(value),
-            Err(error) if attempt < ATTEMPTS && is_run_event_conflict(&error) => {
+            Err(error) if attempt < ATTEMPTS && is_retryable_transaction_conflict(&error) => {
                 tokio::time::sleep(std::time::Duration::from_millis(25 * u64::from(attempt))).await;
                 attempt += 1;
             }
             Err(error) => return Err(error),
         }
-    }
-}
-
-/// Whether a flattened storage error is a transaction conflict on the shared
-/// run-event sequence. `PhoenixError::Storage` keeps only the message, so the
-/// classification reads it with the same phrases the engine's conflict
-/// classifier uses; ordinary storage failures are never retried.
-fn is_run_event_conflict(error: &PhoenixError) -> bool {
-    match error {
-        PhoenixError::Storage(message) => {
-            let message = message.to_ascii_lowercase();
-            [
-                "write conflict",
-                "transaction conflict",
-                "can be retried",
-                "concurrent transaction",
-                "too many concurrent",
-            ]
-            .iter()
-            .any(|needle| message.contains(needle))
-        }
-        _ => false,
     }
 }
 
@@ -13714,8 +13655,7 @@ pub(crate) mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn cancellable_stream_propagates_operator_interrupt_to_the_run() {
+    async fn pending_provider_test_runner() -> (Store, ThreadId, AgentRunner) {
         let store = open_isolated_store().await;
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
@@ -13738,6 +13678,13 @@ pub(crate) mod tests {
         let models = ModelRouter::new(vec![Arc::new(PendingProvider)], registry, None, None);
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        (store, thread, runner)
+    }
+
+    #[tokio::test]
+    async fn cancellable_stream_propagates_operator_interrupt_to_the_run() {
+        let (store, thread, runner) = pending_provider_test_runner().await;
         let cancellation = CancellationToken::new();
         let mut events = runner.execute_turn_stream_cancellable(
             thread,
@@ -13772,28 +13719,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn the_agent_loop_contract_propagates_cancellation_with_attachments() {
-        let store = open_isolated_store().await;
-        let thread = ThreadId::new();
-        store.create_thread(thread, None, None).await.unwrap();
-        let mut config = Config {
-            default_model: Some("pending-model-id".into()),
-            ..Default::default()
-        };
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "pending".into(),
-            kind: ProviderKind::OpenAiCompatible,
-            ..Default::default()
-        });
-        config.models.push(phoenix_config::ModelConfig {
-            id: "pending-model-id".into(),
-            provider: "pending".into(),
-            model: "pending-model".into(),
-            ..Default::default()
-        });
-        let registry = ModelRegistry::build(&config.models, &config.providers);
-        let models = ModelRouter::new(vec![Arc::new(PendingProvider)], registry, None, None);
-        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-        let runner = AgentRunner::new(store.clone(), config, models, tools);
+        let (store, thread, runner) = pending_provider_test_runner().await;
         let cancellation = CancellationToken::new();
         let mut events = AgentLoop::execute_turn_stream(
             &runner,
@@ -14970,12 +14896,13 @@ pub(crate) mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn delegated_subagent_returns_its_result_to_the_parent_agent() {
-        let store = open_isolated_store().await;
-        let bot = store
+    async fn create_delegation_test_bot(
+        store: &Store,
+        name: &str,
+    ) -> phoenix_storage_surrealdb::BotRow {
+        store
             .create_bot(phoenix_storage_surrealdb::BotSpec {
-                name: "analyst",
+                name,
                 display_name: None,
                 role: "researcher",
                 soul: None,
@@ -14990,12 +14917,29 @@ pub(crate) mod tests {
                 actor: "operator",
             })
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    async fn analyst_subagent_test_setup(
+        provider_secret: Option<&str>,
+    ) -> (Store, phoenix_storage_surrealdb::BotRow, ThreadId, Config) {
+        let store = open_isolated_store().await;
+        let bot = create_delegation_test_bot(&store, "analyst").await;
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         let mut config = budget_config(Budget::default());
         config.orchestrator.enable_subagents = true;
-        config.providers[0].api_key = phoenix_security::Secret::new("phoenix-private-secret-123");
+        if let Some(provider_secret) = provider_secret {
+            config.providers[0].api_key = phoenix_security::Secret::new(provider_secret);
+        }
+
+        (store, bot, thread, config)
+    }
+
+    #[tokio::test]
+    async fn delegated_subagent_returns_its_result_to_the_parent_agent() {
+        let (store, bot, thread, config) =
+            analyst_subagent_test_setup(Some("phoenix-private-secret-123")).await;
         let tool_name = delegation_tool_name("delegate_to_", &bot);
         let (runner, requests) = scripted_runner(
             store.clone(),
@@ -15052,24 +14996,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_slow_delegated_child_writes_heartbeats() {
         let store = open_isolated_store().await;
-        let bot = store
-            .create_bot(phoenix_storage_surrealdb::BotSpec {
-                name: "heartbeat-specialist",
-                display_name: None,
-                role: "researcher",
-                soul: None,
-                model: None,
-                department: None,
-                capabilities: &[],
-                toolsets: &[],
-                skills: &[],
-                budget: None,
-                max_concurrency: 1,
-                metadata: None,
-                actor: "operator",
-            })
-            .await
-            .unwrap();
+        let bot = create_delegation_test_bot(&store, "heartbeat-specialist").await;
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         let mut config = budget_config(Budget::default());
@@ -15109,29 +15036,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn the_unified_delegate_task_selects_a_specialist_by_name() {
-        let store = open_isolated_store().await;
-        let bot = store
-            .create_bot(phoenix_storage_surrealdb::BotSpec {
-                name: "analyst",
-                display_name: None,
-                role: "researcher",
-                soul: None,
-                model: None,
-                department: None,
-                capabilities: &[],
-                toolsets: &[],
-                skills: &[],
-                budget: None,
-                max_concurrency: 1,
-                metadata: None,
-                actor: "operator",
-            })
-            .await
-            .unwrap();
-        let thread = ThreadId::new();
-        store.create_thread(thread, None, None).await.unwrap();
-        let mut config = budget_config(Budget::default());
-        config.orchestrator.enable_subagents = true;
+        let (store, bot, thread, config) = analyst_subagent_test_setup(None).await;
         let (runner, _requests) = scripted_runner(
             store.clone(),
             &config,
@@ -15164,29 +15069,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_delegated_child_uses_the_configured_subagent_model() {
-        let store = open_isolated_store().await;
-        let bot = store
-            .create_bot(phoenix_storage_surrealdb::BotSpec {
-                name: "analyst",
-                display_name: None,
-                role: "researcher",
-                soul: None,
-                model: None,
-                department: None,
-                capabilities: &[],
-                toolsets: &[],
-                skills: &[],
-                budget: None,
-                max_concurrency: 1,
-                metadata: None,
-                actor: "operator",
-            })
-            .await
-            .unwrap();
-        let thread = ThreadId::new();
-        store.create_thread(thread, None, None).await.unwrap();
-        let mut config = budget_config(Budget::default());
-        config.orchestrator.enable_subagents = true;
+        let (store, bot, thread, mut config) = analyst_subagent_test_setup(None).await;
         config.orchestrator.subagent_model = Some("child-model-id".into());
         config.models.push(phoenix_config::ModelConfig {
             id: "child-model-id".into(),
@@ -16151,28 +16034,7 @@ pub(crate) mod tests {
     }
     #[tokio::test]
     async fn persisted_cancel_request_interrupts_provider_and_finishes_run_cancelled() {
-        let store = open_isolated_store().await;
-        let thread = ThreadId::new();
-        store.create_thread(thread, None, None).await.unwrap();
-        let mut config = Config {
-            default_model: Some("pending-model-id".into()),
-            ..Default::default()
-        };
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "pending".into(),
-            kind: ProviderKind::OpenAiCompatible,
-            ..Default::default()
-        });
-        config.models.push(phoenix_config::ModelConfig {
-            id: "pending-model-id".into(),
-            provider: "pending".into(),
-            model: "pending-model".into(),
-            ..Default::default()
-        });
-        let registry = ModelRegistry::build(&config.models, &config.providers);
-        let models = ModelRouter::new(vec![Arc::new(PendingProvider)], registry, None, None);
-        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
-        let runner = AgentRunner::new(store.clone(), config, models, tools);
+        let (store, thread, runner) = pending_provider_test_runner().await;
 
         let execution = tokio::spawn({
             let runner = runner.clone();
@@ -16865,8 +16727,7 @@ pub(crate) mod tests {
         assert!(system_text.contains("not a truth-confidence score"));
     }
 
-    #[tokio::test]
-    async fn background_review_stages_durable_memory_for_approval() {
+    async fn memory_review_test_setup() -> (Store, ThreadId, Config, serde_json::Value) {
         let store = open_isolated_store().await;
         let thread = ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
@@ -16894,6 +16755,13 @@ pub(crate) mod tests {
             "confidence":0.9, "salience":0.7,
             "reason":"The user explicitly stated a durable preference."
         });
+
+        (store, thread, config, memory_proposal)
+    }
+
+    #[tokio::test]
+    async fn background_review_stages_durable_memory_for_approval() {
+        let (store, thread, config, memory_proposal) = memory_review_test_setup().await;
         let provider = Arc::new(ScriptedProvider {
             responses: Mutex::new(VecDeque::from([mock_response(
                 &memory_proposal.to_string(),
@@ -16929,33 +16797,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn streamed_turn_stages_durable_memory_for_approval() {
-        let store = open_isolated_store().await;
-        let thread = ThreadId::new();
-        store.create_thread(thread, None, None).await.unwrap();
-        let mut config = Config {
-            default_model: Some("review-model-id".into()),
-            ..Default::default()
-        };
-        config.learning.background_review_enabled = true;
-        config.learning.memory_write_approval = true;
-        config.providers.push(phoenix_config::ProviderConfig {
-            id: "mock".into(),
-            kind: ProviderKind::OpenAiCompatible,
-            ..Default::default()
-        });
-        config.models.push(phoenix_config::ModelConfig {
-            id: "review-model-id".into(),
-            provider: "mock".into(),
-            model: "review-model".into(),
-            ..Default::default()
-        });
-        let memory_proposal = serde_json::json!({
-            "decision":"memory", "kind":"semantic", "scope":"workspace",
-            "content":"The user prefers concise updates.",
-            "summary":"Prefers concise updates", "tags":["preference"],
-            "confidence":0.9, "salience":0.7,
-            "reason":"The user explicitly stated a durable preference."
-        });
+        let (store, thread, config, memory_proposal) = memory_review_test_setup().await;
         let provider = Arc::new(StreamingReviewProvider {
             proposal: memory_proposal.to_string(),
             review_calls: Arc::new(Mutex::new(0)),
@@ -17313,6 +17155,40 @@ pub(crate) mod tests {
             ..Default::default()
         });
         config
+    }
+
+    async fn run_file_listing_turn(personality: Option<&str>) -> Arc<Mutex<Vec<ChatRequest>>> {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_isolated_store().await;
+        let thread = ThreadId::new();
+        store.create_thread(thread, None, None).await.unwrap();
+        let mut config = config_with_root(dir.path());
+        if let Some(personality) = personality {
+            config.agent.personality = Some(personality.into());
+        }
+        config.agent.max_steps = 3;
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(ScriptedProvider {
+            responses: Mutex::new(VecDeque::from([
+                mock_response(
+                    "",
+                    vec![ToolCall {
+                        id: "call-1".into(),
+                        name: "fs_list_dir".into(),
+                        arguments: json!({"path": "."}),
+                    }],
+                ),
+                mock_response("All done.", Vec::new()),
+            ])),
+            requests: Some(requests.clone()),
+        });
+        let registry = ModelRegistry::build(&config.models, &config.providers);
+        let models = ModelRouter::new(vec![provider], registry, None, None);
+        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], true, &[]).unwrap();
+        let runner = AgentRunner::new(store.clone(), config, models, tools);
+
+        runner.execute_turn(thread, "list the files").await.unwrap();
+        requests
     }
 
     #[tokio::test]
@@ -17721,34 +17597,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn the_system_prompt_prefix_is_byte_stable_across_steps() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = open_isolated_store().await;
-        let thread = ThreadId::new();
-        store.create_thread(thread, None, None).await.unwrap();
-        let mut config = config_with_root(dir.path());
-        config.agent.personality = Some("concise".into());
-        config.agent.max_steps = 3;
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let provider = Arc::new(ScriptedProvider {
-            responses: Mutex::new(VecDeque::from([
-                mock_response(
-                    "",
-                    vec![ToolCall {
-                        id: "call-1".into(),
-                        name: "fs_list_dir".into(),
-                        arguments: json!({"path": "."}),
-                    }],
-                ),
-                mock_response("All done.", Vec::new()),
-            ])),
-            requests: Some(requests.clone()),
-        });
-        let registry = ModelRegistry::build(&config.models, &config.providers);
-        let models = ModelRouter::new(vec![provider], registry, None, None);
-        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], true, &[]).unwrap();
-        let runner = AgentRunner::new(store.clone(), config, models, tools);
-
-        runner.execute_turn(thread, "list the files").await.unwrap();
+        let requests = run_file_listing_turn(Some("concise")).await;
         let requests = requests.lock().unwrap();
         assert!(
             requests.len() >= 2,
@@ -17769,33 +17618,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn the_tool_catalogue_is_the_same_on_every_step() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = open_isolated_store().await;
-        let thread = ThreadId::new();
-        store.create_thread(thread, None, None).await.unwrap();
-        let mut config = config_with_root(dir.path());
-        config.agent.max_steps = 3;
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let provider = Arc::new(ScriptedProvider {
-            responses: Mutex::new(VecDeque::from([
-                mock_response(
-                    "",
-                    vec![ToolCall {
-                        id: "call-1".into(),
-                        name: "fs_list_dir".into(),
-                        arguments: json!({"path": "."}),
-                    }],
-                ),
-                mock_response("All done.", Vec::new()),
-            ])),
-            requests: Some(requests.clone()),
-        });
-        let registry = ModelRegistry::build(&config.models, &config.providers);
-        let models = ModelRouter::new(vec![provider], registry, None, None);
-        let tools = ToolRegistry::new(&[dir.path().to_path_buf()], true, &[]).unwrap();
-        let runner = AgentRunner::new(store.clone(), config, models, tools);
-
-        runner.execute_turn(thread, "list the files").await.unwrap();
+        let requests = run_file_listing_turn(None).await;
         let requests = requests.lock().unwrap();
         assert!(
             requests.len() >= 2,

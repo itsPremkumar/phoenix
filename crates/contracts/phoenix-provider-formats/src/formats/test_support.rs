@@ -9,6 +9,37 @@ use rmcp::model::{
 use rmcp::object;
 use serde_json::{json, Value};
 
+pub(crate) fn calculator_and_weather_tools() -> Vec<Tool> {
+    vec![
+        Tool::new(
+            "calculator",
+            "Calculate mathematical expressions",
+            object!({
+                "type": "object",
+                "properties": {
+                    "expression": {
+                        "type": "string",
+                        "description": "The mathematical expression to evaluate"
+                    }
+                }
+            }),
+        ),
+        Tool::new(
+            "weather",
+            "Get weather information",
+            object!({
+                "type": "object",
+                "properties": {
+                    "location": {
+                        "type": "string",
+                        "description": "The location to get weather for"
+                    }
+                }
+            }),
+        ),
+    ]
+}
+
 /// Tool-use response shared by the format contract tests.
 pub(crate) const OPENAI_TOOL_USE_RESPONSE: &str = r#"{
         "choices": [{

@@ -77,26 +77,15 @@ async fn load_or_create(
     state: &str,
     initial: Value,
 ) -> Result<phoenix_storage_surrealdb::capability_ledger::LedgerRecord, Response> {
-    for attempt in 0..2 {
-        match ledger.get(collection, id).await.map_err(map_error)? {
-            Some(record) => return Ok(record),
-            None => match ledger
-                .put(collection, id, state, initial.clone(), Some(0))
-                .await
-            {
-                Ok(record) => return Ok(record),
-                Err(phoenix_core::PhoenixError::Invalid(message))
-                    if message.starts_with("version_conflict") && attempt == 0 =>
-                {
-                    continue;
-                }
-                Err(error) => return Err(map_error(error)),
-            },
-        }
-    }
-    Err(conflict(
+    crate::ledger_helpers::load_or_create(
+        ledger,
+        collection,
+        id,
+        state,
+        initial,
         "the company record was created concurrently; retry the request",
-    ))
+    )
+    .await
 }
 
 fn org_initial() -> Value {

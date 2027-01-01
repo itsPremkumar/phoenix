@@ -528,12 +528,12 @@ impl Provider for AnthropicProvider {
     }
 
     async fn fetch_supported_model_info(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        let names = self.fetch_supported_models().await?;
-        Ok(crate::providers::base::merge_configured_model_info(
+        super::fetch_supported_model_info_with_custom(
             &self.name,
-            &names,
-            self.custom_models.as_deref().unwrap_or_default(),
-        ))
+            self.custom_models.as_deref(),
+            self.fetch_supported_models(),
+        )
+        .await
     }
 
     async fn stream(

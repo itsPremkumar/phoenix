@@ -45,6 +45,7 @@ use phoenix_core::{ApprovalId, Correlation, GoalId, PhoenixError, RunId, TaskId,
 use phoenix_memory::{MemoryKind, MemoryService};
 use phoenix_models::ModelRouter;
 use phoenix_plugins::PluginStatus;
+use phoenix_storage_surrealdb::repositories::common::is_retryable_transaction_conflict;
 use phoenix_storage_surrealdb::{GoalRow, RunRepository, Store, TaskRow};
 use phoenix_tools::ToolRegistry;
 use serde::Deserialize;
@@ -611,26 +612,11 @@ fn router_with_extras_and_frontend_dir(
         )
         .merge(route_report.mount_host_family("core", routes::core::router()))
         .merge(route_report.mount_host_family("company", routes::company::router()))
-        .merge(route_report.mount_host_family(
-            "collaboration",
-            routes::collaboration::router(),
-        ))
-        .merge(route_report.mount_host_family(
-            "cognitive",
-            routes::cognitive::router(),
-        ))
-        .merge(route_report.mount_host_family(
-            "governance",
-            routes::governance::router(),
-        ))
-        .merge(route_report.mount_host_family(
-            "integrations",
-            routes::integrations::router(),
-        ))
-        .merge(route_report.mount_host_family(
-            "execution",
-            routes::execution::router(),
-        ))
+        .merge(route_report.mount_host_family("collaboration", routes::collaboration::router()))
+        .merge(route_report.mount_host_family("cognitive", routes::cognitive::router()))
+        .merge(route_report.mount_host_family("governance", routes::governance::router()))
+        .merge(route_report.mount_host_family("integrations", routes::integrations::router()))
+        .merge(route_report.mount_host_family("execution", routes::execution::router()))
         // The parity surface composes HERE — inside the layer stack — because
         // the auth middleware below only wraps routes added BEFORE it. Merging
         // it after `router_with_extras` returned left every parity route
@@ -640,25 +626,15 @@ fn router_with_extras_and_frontend_dir(
         // the in-crate parity router directly. It is the same route surface and
         // keeps endpoints such as /api/multimodal/* and /api/peers/* reachable
         // under the auth + security layers.
-        .merge(route_report.mount_host_family(
-            "parity",
-            routes::parity::router(),
-        ))
-        .merge(route_report.mount_host_family(
-            "models_quota_claims",
-            routes::models_quota_claims::router(),
-        ))
-        .merge(route_report.mount_host_family(
-            "admin_config",
-            routes::admin_config::router(),
-        ))
-
+        .merge(route_report.mount_host_family("parity", routes::parity::router()))
+        .merge(
+            route_report
+                .mount_host_family("models_quota_claims", routes::models_quota_claims::router()),
+        )
+        .merge(route_report.mount_host_family("admin_config", routes::admin_config::router()))
         .merge(memory_routes)
         .merge(route_report.mount_host_family("workforce", workforce::router()))
-        .merge(route_report.mount_host_family(
-            "bot_settings",
-            bot_settings::router(),
-        ))
+        .merge(route_report.mount_host_family("bot_settings", bot_settings::router()))
         .merge(route_report.mount_host_family("bot_roster", bot_roster::router()))
         .layer(auth_middleware.clone());
     tracing::info!(
@@ -3214,14 +3190,8 @@ async fn list_run_tool_invocations(
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
     let owner = memory_owner_for_principal(&principal);
-    let run = match state.run_repository.as_ref() {
-        Some(repository) => repository.scoped_to(&owner).get_run(run_id).await,
-        None => state.store.get_run(run_id).await,
-    };
-    match run {
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-        Ok(Some(_)) => {}
+    if let Err(response) = require_owned_run(&state, &owner, run_id).await {
+        return response;
     }
     let invocations = match state.tool_ledger_repository.as_ref() {
         Some(repository) => {
@@ -3245,6 +3215,21 @@ struct ToolEffectReconciliationRequest {
     disposition: String,
     reason: String,
     evidence: Option<Value>,
+}
+
+async fn require_owned_run(state: &AppState, owner: &str, run_id: RunId) -> Result<(), Response> {
+    let run = match state.run_repository.as_ref() {
+        Some(repository) => repository.scoped_to(owner).get_run(run_id).await,
+        None => state.store.get_run(run_id).await,
+    };
+    match run {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "run not found")),
+        Err(error) => Err(api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            error.public_message(),
+        )),
+    }
 }
 
 async fn create_tool_effect_reconciliation(
@@ -3271,14 +3256,8 @@ async fn create_tool_effect_reconciliation(
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
     let owner = memory_owner_for_principal(&principal);
-    let run = match state.run_repository.as_ref() {
-        Some(repository) => repository.scoped_to(&owner).get_run(run_id).await,
-        None => state.store.get_run(run_id).await,
-    };
-    match run {
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-        Ok(Some(_)) => {}
+    if let Err(response) = require_owned_run(&state, &owner, run_id).await {
+        return response;
     }
     let Some(repository) = state.tool_ledger_repository.as_ref() else {
         return api_error(
@@ -3329,14 +3308,8 @@ async fn list_tool_effect_reconciliations(
         Err(_) => return api_error(StatusCode::BAD_REQUEST, "invalid run id"),
     };
     let owner = memory_owner_for_principal(&principal);
-    let run = match state.run_repository.as_ref() {
-        Some(repository) => repository.scoped_to(&owner).get_run(run_id).await,
-        None => state.store.get_run(run_id).await,
-    };
-    match run {
-        Ok(None) => return api_error(StatusCode::NOT_FOUND, "run not found"),
-        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
-        Ok(Some(_)) => {}
+    if let Err(response) = require_owned_run(&state, &owner, run_id).await {
+        return response;
     }
     let Some(repository) = state.tool_ledger_repository.as_ref() else {
         return api_error(
@@ -3557,8 +3530,8 @@ async fn cancel_run(
 /// transaction, so a concurrent commit can conflict. Cancellation is the
 /// explicit boundary and is idempotent in storage (a second request returns
 /// early once `cancel_requested` is set), so retrying cannot double-cancel; the
-/// error text is the only conflict classification the flattened
-/// `PhoenixError::Storage` variant preserves.
+/// shared storage classifier recognizes typed transaction conflicts and
+/// legacy storage messages without retrying unrelated conflicts.
 async fn request_run_cancellation_retrying(
     agent: &AgentRunner,
     run_id: RunId,
@@ -3567,31 +3540,13 @@ async fn request_run_cancellation_retrying(
     for attempt in 1..=ATTEMPTS {
         match agent.request_run_cancellation(run_id).await {
             Ok(()) => return Ok(()),
-            Err(error) if attempt < ATTEMPTS && is_transient_run_event_conflict(&error) => {
+            Err(error) if attempt < ATTEMPTS && is_retryable_transaction_conflict(&error) => {
                 tokio::time::sleep(std::time::Duration::from_millis(50 * u64::from(attempt))).await;
             }
             Err(error) => return Err(error),
         }
     }
     Ok(())
-}
-
-fn is_transient_run_event_conflict(error: &PhoenixError) -> bool {
-    match error {
-        PhoenixError::Storage(message) => {
-            let message = message.to_ascii_lowercase();
-            [
-                "write conflict",
-                "transaction conflict",
-                "can be retried",
-                "concurrent transaction",
-                "too many concurrent",
-            ]
-            .iter()
-            .any(|needle| message.contains(needle))
-        }
-        _ => false,
-    }
 }
 
 async fn cancel_thread_run(

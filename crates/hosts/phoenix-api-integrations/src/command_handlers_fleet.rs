@@ -863,7 +863,22 @@ async fn card_create(state: &AppState, arguments: &str, assignee: Option<&str>) 
             json!({}),
         );
     }
-    let row = phoenix_storage_surrealdb::TaskRow {
+    let row = pending_card_task_row(title, assignee);
+    match state.store.insert_task(&row).await {
+        Ok(()) => ok(
+            "card:create",
+            format!("Created card '{}'", title),
+            json!({ "card": task_row_card_json(&row) }),
+        ),
+        Err(error) => fail("card:create", error.to_string(), json!({ "title": title })),
+    }
+}
+
+fn pending_card_task_row(
+    title: &str,
+    assignee: Option<&str>,
+) -> phoenix_storage_surrealdb::TaskRow {
+    phoenix_storage_surrealdb::TaskRow {
         id: format!("card-{}", uuid::Uuid::new_v4()),
         goal_id: String::new(),
         parent_id: None,
@@ -899,14 +914,6 @@ async fn card_create(state: &AppState, arguments: &str, assignee: Option<&str>) 
         deadline: None,
         progress: None,
         payload: None,
-    };
-    match state.store.insert_task(&row).await {
-        Ok(()) => ok(
-            "card:create",
-            format!("Created card '{}'", title),
-            json!({ "card": task_row_card_json(&row) }),
-        ),
-        Err(error) => fail("card:create", error.to_string(), json!({ "title": title })),
     }
 }
 
@@ -1897,40 +1904,7 @@ async fn work(state: &AppState, owner: &str, arguments: &str) -> Response {
     if title.is_empty() {
         return fail("work", "usage: /work <title>".into(), json!({}));
     }
-    let row = phoenix_storage_surrealdb::TaskRow {
-        id: format!("card-{}", uuid::Uuid::new_v4()),
-        goal_id: String::new(),
-        parent_id: None,
-        title: title.to_string(),
-        description: None,
-        role: None,
-        state: "pending".into(),
-        priority: 1,
-        acceptance: None,
-        result: None,
-        error: None,
-        attempts: 0,
-        max_attempts: 1,
-        model: None,
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-        started_at: None,
-        ended_at: None,
-        tokens_in: 0,
-        tokens_out: 0,
-        cost_micros: 0,
-        owner_agent: None,
-        board_id: "default".into(),
-        column_id: "todo".into(),
-        project_id: None,
-        project_name: None,
-        company_id: None,
-        blocked_reason: None,
-        evidence: None,
-        deadline: None,
-        progress: None,
-        payload: None,
-    };
+    let row = pending_card_task_row(title, None);
     match state.store.insert_task(&row).await {
         Ok(()) => ok(
             "work",
@@ -2847,6 +2821,28 @@ async fn help_cmd(_state: &AppState, arguments: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_card_task_row_preserves_defaults_and_normalizes_assignee() {
+        let assigned = pending_card_task_row("Ship release", Some("  ops-agent  "));
+        assert!(assigned.id.starts_with("card-"));
+        assert_eq!(assigned.title, "Ship release");
+        assert_eq!(assigned.state, "pending");
+        assert_eq!(assigned.priority, 1);
+        assert_eq!(assigned.max_attempts, 1);
+        assert_eq!(assigned.owner_agent.as_deref(), Some("ops-agent"));
+        assert_eq!(assigned.board_id, "default");
+        assert_eq!(assigned.column_id, "todo");
+        assert!(chrono::DateTime::parse_from_rfc3339(&assigned.created_at).is_ok());
+        assert!(assigned.updated_at.is_none());
+        assert!(assigned.started_at.is_none());
+        assert!(assigned.ended_at.is_none());
+
+        let blank_assignee = pending_card_task_row("Unassigned", Some("   "));
+        let no_assignee = pending_card_task_row("Also unassigned", None);
+        assert!(blank_assignee.owner_agent.is_none());
+        assert!(no_assignee.owner_agent.is_none());
+    }
 
     #[test]
     fn v2_fleet_remapping_resolves_families() {

@@ -1063,13 +1063,7 @@ impl SurrealProactiveCandidateRepository {
                         let source = "phoenix_scheduled_run".to_owned();
                         let event_id = event.record_id.clone();
                         let signal_key = Self::signal_key(&owner_id, &source, &event_id);
-                        let mut exists = transaction.query("SELECT record_id FROM $id LIMIT 1;")
-                            .bind(("id", value(Self::id("proactive_signal_inbox", &signal_key))))
-                            .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                            .check().map_err(|error| SurrealError::Query(error.to_string()))?;
-                        if exists.take::<Vec<SignalInboxIdentity>>(0)
-                            .map_err(|error| SurrealError::Record(error.to_string()))?.is_empty()
-                        {
+                        if !signal_inbox_exists(transaction, &signal_key).await? {
                             let detail = Self::truncate_utf8(event.detail.as_deref().unwrap_or("No failure details were recorded."), 1_500);
                             let input = ProactiveCandidateInput {
                                 owner_id: owner_id.clone(),
@@ -1316,10 +1310,7 @@ impl SurrealProactiveCandidateRepository {
                     let event_id = goal.record_id.clone();
                     let source = "phoenix_goal_completion";
                     let signal_key = Self::signal_key(owner, source, &event_id);
-                    let mut exists = transaction.query("SELECT record_id FROM $id LIMIT 1;")
-                        .bind(("id", value(Self::id("proactive_signal_inbox", &signal_key))))
-                        .await.map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
-                    if exists.take::<Vec<SignalInboxIdentity>>(0).map_err(|error| SurrealError::Record(error.to_string()))?.is_empty() {
+                    if !signal_inbox_exists(transaction, &signal_key).await? {
                         let result = Self::truncate_utf8(goal.result.as_deref().unwrap_or("No final result summary was recorded."), 1_500);
                         let title = Self::truncate_utf8(&goal.title, 220);
                         let input = ProactiveCandidateInput {
@@ -1332,8 +1323,7 @@ impl SurrealProactiveCandidateRepository {
                         validate_candidate_input(&input).map_err(|error| SurrealError::Record(error.to_string()))?;
                         let now = Datetime::now();
                         let inbox = SignalInboxRecord { id: Self::id("proactive_signal_inbox", &signal_key), record_id: signal_key, owner_id: owner.to_owned(), source: source.into(), origin: Some("internal".into()), source_event_id: event_id, input_json: serde_json::to_string(&input).map_err(|error| SurrealError::Record(error.to_string()))?, status: "queued".into(), attempts: 0, cycle_attempts: 0, retry_cycles: 0, available_at: now, lease_until: None, lease_token: None, last_error: None, created_at: now, updated_at: now };
-                        transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;").bind(("record", value(inbox))).await
-                            .map_err(|error| SurrealError::Query(error.to_string()))?.check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                        insert_signal_inbox_ignore(transaction, inbox).await?;
                         enqueued += 1;
                     }
                 }
@@ -1382,12 +1372,9 @@ impl SurrealProactiveCandidateRepository {
                 let event_id = format!("{}:{}:{}", task.record_id, task.state, task.updated_at);
                 let source = "phoenix_task_stalled";
                 let signal_key = Self::signal_key(owner, source, &event_id);
-                let mut exists = transaction.query("SELECT record_id FROM $id LIMIT 1;")
-                    .bind(("id", value(Self::id("proactive_signal_inbox", &signal_key))))
-                    .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                    .check().map_err(|error| SurrealError::Query(error.to_string()))?;
-                if !exists.take::<Vec<SignalInboxIdentity>>(0)
-                    .map_err(|error| SurrealError::Record(error.to_string()))?.is_empty() { continue; }
+                if signal_inbox_exists(transaction, &signal_key).await? {
+                    continue;
+                }
                 let state_summary = match task.state.as_str() {
                     "blocked" => "blocked and may need an unblocker",
                     "waiting_dependency" => "waiting on a dependency",
@@ -1458,12 +1445,7 @@ impl SurrealProactiveCandidateRepository {
                 let event_id = format!("{}:{}", memory.record_id, memory.due_at);
                 let source = "phoenix_memory_due";
                 let signal_key = Self::signal_key(owner, source, &event_id);
-                let mut exists = transaction.query("SELECT record_id FROM $id LIMIT 1;")
-                    .bind(("id", value(Self::id("proactive_signal_inbox", &signal_key))))
-                    .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                    .check().map_err(|error| SurrealError::Query(error.to_string()))?;
-                if !exists.take::<Vec<SignalInboxIdentity>>(0)
-                    .map_err(|error| SurrealError::Record(error.to_string()))?.is_empty() {
+                if signal_inbox_exists(transaction, &signal_key).await? {
                     continue;
                 }
                 let title_intent = Self::truncate_utf8(&memory.intent, 200);
@@ -1660,20 +1642,8 @@ impl SurrealProactiveCandidateRepository {
                                 &input.source,
                                 event_id,
                             );
-                            let mut exists = transaction
-                                .query("SELECT record_id FROM $id LIMIT 1;")
-                                .bind((
-                                    "id",
-                                    value(Self::id("proactive_signal_inbox", &signal_key)),
-                                ))
-                                .await
-                                .map_err(|error| SurrealError::Query(error.to_string()))?
-                                .check()
-                                .map_err(|error| SurrealError::Query(error.to_string()))?;
-                            let already_queued = !exists
-                                .take::<Vec<SignalInboxIdentity>>(0)
-                                .map_err(|error| SurrealError::Record(error.to_string()))?
-                                .is_empty();
+                            let already_queued =
+                                signal_inbox_exists(transaction, &signal_key).await?;
                             if !already_queued {
                                 validate_candidate_input(&input)
                                     .map_err(|error| SurrealError::Record(error.to_string()))?;
@@ -1699,13 +1669,7 @@ impl SurrealProactiveCandidateRepository {
                                     created_at: now,
                                     updated_at: now,
                                 };
-                                transaction
-                                    .query("INSERT IGNORE INTO proactive_signal_inbox $record;")
-                                    .bind(("record", value(inbox)))
-                                    .await
-                                    .map_err(|error| SurrealError::Query(error.to_string()))?
-                                    .check()
-                                    .map_err(|error| SurrealError::Query(error.to_string()))?;
+                                insert_signal_inbox_ignore(transaction, inbox).await?;
                                 enqueued += 1;
                             }
                         } else {
@@ -1713,13 +1677,7 @@ impl SurrealProactiveCandidateRepository {
                             let source = "phoenix_task_event".to_owned();
                             let event_id = event.record_id.clone();
                             let signal_key = Self::signal_key(&owner_id, &source, &event_id);
-                            let mut exists = transaction.query("SELECT record_id FROM $id LIMIT 1;")
-                                .bind(("id", value(Self::id("proactive_signal_inbox", &signal_key))))
-                                .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                                .check().map_err(|error| SurrealError::Query(error.to_string()))?;
-                            if exists.take::<Vec<SignalInboxIdentity>>(0)
-                                .map_err(|error| SurrealError::Record(error.to_string()))?.is_empty()
-                            {
+                            if !signal_inbox_exists(transaction, &signal_key).await? {
                                 let input = ProactiveCandidateInput {
                                     owner_id: owner_id.clone(),
                                     project_id: None,
@@ -1764,10 +1722,7 @@ impl SurrealProactiveCandidateRepository {
                                     created_at: now,
                                     updated_at: now,
                                 };
-                                transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
-                                    .bind(("record", value(inbox)))
-                                    .await.map_err(|error| SurrealError::Query(error.to_string()))?
-                                    .check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                                insert_signal_inbox_ignore(transaction, inbox).await?;
                                 enqueued += 1;
                             }
                         }
@@ -1824,12 +1779,7 @@ impl SurrealProactiveCandidateRepository {
                 }
                 let source = "phoenix_task_ready";
                 let signal_key = Self::signal_key(&event.owner_id, source, &event.record_id);
-                let mut exists = transaction.query("SELECT record_id FROM $id LIMIT 1;")
-                    .bind(("id", value(Self::id("proactive_signal_inbox", &signal_key)))).await
-                    .map_err(|error| SurrealError::Query(error.to_string()))?
-                    .check().map_err(|error| SurrealError::Query(error.to_string()))?;
-                if exists.take::<Vec<SignalInboxIdentity>>(0)
-                    .map_err(|error| SurrealError::Record(error.to_string()))?.is_empty() {
+                if !signal_inbox_exists(transaction, &signal_key).await? {
                     let mut task_response = transaction.query("SELECT record_id, title, state, goal_id FROM $id WHERE owner_id = $owner LIMIT 1;")
                         .bind(("id", value(event.task_id.clone())))
                         .bind(("owner", value(event.owner_id.clone()))).await
@@ -1875,10 +1825,7 @@ impl SurrealProactiveCandidateRepository {
                             available_at: now, lease_until: None, lease_token: None,
                             last_error: None, created_at: now, updated_at: now,
                         };
-                        transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
-                            .bind(("record", value(inbox))).await
-                            .map_err(|error| SurrealError::Query(error.to_string()))?
-                            .check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                        insert_signal_inbox_ignore(transaction, inbox).await?;
                         enqueued += 1;
                     } else {
                         let input = ProactiveCandidateInput {
@@ -1911,10 +1858,7 @@ impl SurrealProactiveCandidateRepository {
                             last_error: Some("task-ready event references a missing or non-owner-scoped task record".into()),
                             created_at: now, updated_at: now,
                         };
-                        transaction.query("INSERT IGNORE INTO proactive_signal_inbox $record;")
-                            .bind(("record", value(inbox))).await
-                            .map_err(|error| SurrealError::Query(error.to_string()))?
-                            .check().map_err(|error| SurrealError::Query(error.to_string()))?;
+                        insert_signal_inbox_ignore(transaction, inbox).await?;
                         enqueued += 1;
                     }
                 }

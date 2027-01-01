@@ -171,7 +171,10 @@ impl ScorecardRepository for SurrealScorecardRepository {
         let rows: Vec<ScorecardRow> = self
             .engine
             .query_with(
-                &scorecard_select_query("", "ORDER BY created_at DESC, record_id DESC LIMIT $limit"),
+                &scorecard_select_query(
+                    "",
+                    "ORDER BY created_at DESC, record_id DESC LIMIT $limit",
+                ),
                 vec![
                     ("owner", Value::from_t(self.owner_id.clone())),
                     ("limit", Value::from_t(limit.clamp(1, 500) as i64)),

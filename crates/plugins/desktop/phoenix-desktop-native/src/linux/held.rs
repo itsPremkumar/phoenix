@@ -3,4 +3,5 @@
 //! The implementation is OS-neutral and shared with the Windows input path;
 //! it lives in `crate::held_input`.
 
-pub(crate) use crate::held_input::{Held, HeldInputs, PrimitiveSink};
+#[cfg(target_os = "linux")]
+pub(crate) use crate::held_input::{HeldInputs, PrimitiveSink};

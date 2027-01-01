@@ -70,18 +70,9 @@ impl SurrealError {
         if !matches!(self.kind(), "query" | "transaction") {
             return false;
         }
-        let message = self.to_string().to_ascii_lowercase();
-        [
-            "write conflict",
-            "transaction conflict",
-            "can be retried",
-            "concurrent transaction",
-            "too many concurrent",
-            "already exists",
-            "already contains",
-        ]
-        .iter()
-        .any(|needle| message.contains(needle))
+        let message = self.to_string();
+        is_retryable_conflict(&message)
+            || contains_any_phrase(&message, &["already exists", "already contains"])
     }
 }
 
@@ -89,18 +80,25 @@ impl SurrealError {
 ///
 /// Shared by the engine's transaction retry loops (which classify raw driver
 /// errors) and [`SurrealError::is_conflict`] (which classifies typed engine
-/// errors). Validation errors are never conflicts: retrying them cannot help.
-pub(crate) fn is_retryable_conflict(message: &str) -> bool {
+/// errors). Storage contracts use the same predicate after mapping errors to
+/// the shared [`PhoenixError`] type. Validation errors are never conflicts:
+/// retrying them cannot help.
+pub fn is_retryable_conflict(message: &str) -> bool {
+    contains_any_phrase(
+        message,
+        &[
+            "write conflict",
+            "transaction conflict",
+            "can be retried",
+            "concurrent transaction",
+            "too many concurrent",
+        ],
+    )
+}
+
+fn contains_any_phrase(message: &str, phrases: &[&str]) -> bool {
     let message = message.to_ascii_lowercase();
-    [
-        "write conflict",
-        "transaction conflict",
-        "can be retried",
-        "concurrent transaction",
-        "too many concurrent",
-    ]
-    .iter()
-    .any(|needle| message.contains(needle))
+    phrases.iter().any(|phrase| message.contains(phrase))
 }
 
 impl From<SurrealError> for PhoenixError {

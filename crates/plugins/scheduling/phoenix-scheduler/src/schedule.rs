@@ -629,6 +629,10 @@ mod tests {
 
     #[test]
     fn a_clock_time_is_parsed_in_several_shapes() {
+        assert_clock_time_shapes();
+    }
+
+    fn assert_clock_time_shapes() {
         assert_eq!(
             parse_clock_time("9am"),
             Some(ClockTime { hour: 9, minute: 0 })
@@ -685,29 +689,7 @@ mod tests {
 
     #[test]
     fn equiv_parser_p2_clock_shapes() {
-        assert_eq!(
-            parse_clock_time("9am"),
-            Some(ClockTime { hour: 9, minute: 0 })
-        );
-        assert_eq!(
-            parse_clock_time("09:30"),
-            Some(ClockTime {
-                hour: 9,
-                minute: 30
-            })
-        );
-        assert_eq!(
-            parse_clock_time("9:30pm"),
-            Some(ClockTime {
-                hour: 21,
-                minute: 30
-            })
-        );
-        assert_eq!(
-            parse_clock_time("12:00am"),
-            Some(ClockTime { hour: 0, minute: 0 })
-        );
-        assert_eq!(parse_clock_time("25:00"), None);
+        assert_clock_time_shapes();
 
         let Schedule::Cron(expr) = parse("every friday 9:30pm").unwrap() else {
             panic!("a clock phrase should be a cron schedule");

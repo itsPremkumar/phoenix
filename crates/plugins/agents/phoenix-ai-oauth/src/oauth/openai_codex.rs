@@ -1,16 +1,15 @@
 use std::fmt::Write as _;
 use std::future::Future;
 use std::pin::Pin;
-use std::time::Duration;
 
 use rand::Rng;
-use sha2::{Digest, Sha256};
 use url::Url;
 
 use phoenix_ai_types::oauth_token_fields::{validate_token_response, TokenFieldOptions};
 
 use super::callback::CodexCallbackServer;
-use super::pkce::base64url;
+use super::http_util::{now_ms, CANCEL_POLL_INTERVAL};
+use super::pkce::generate_pkce;
 use super::CodexHttp;
 
 pub const OPENAI_CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -24,7 +23,6 @@ pub const REFRESH_TIMEOUT_MS: u64 = 8_000;
 const AUTH_INSTRUCTIONS: &str = "A browser window should open. Complete login to finish.";
 const PROMPT_MESSAGE: &str = "Paste the authorization code (or full redirect URL):";
 pub const LOGIN_CANCELLED: &str = "Login cancelled";
-const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OAuthCredentials {
@@ -96,31 +94,16 @@ async fn wait_for_code(
     ui: &dyn CodexLoginUi,
     state: &str,
 ) -> Result<String, String> {
-    let manual = ui.on_manual_code_input();
-    let manual_available = manual.is_some();
-    let manual_answer = async {
-        match manual {
-            Some(future) => future.await,
-            None => std::future::pending::<Option<String>>().await,
-        }
-    };
-    tokio::pin!(manual_answer);
-    let wait = callback.wait_for_code();
-    tokio::pin!(wait);
-    let mut tick = tokio::time::interval(CANCEL_POLL_INTERVAL);
-    let raced = loop {
-        if ui.is_cancelled() {
-            return Err(LOGIN_CANCELLED.to_string());
-        }
-        tokio::select! {
-            _ = tick.tick() => {}
-            code = &mut wait => break CallbackOutcome::Code(code.map(|code| code.code)),
-            answer = &mut manual_answer => break CallbackOutcome::Manual(answer),
-        }
-    };
+    let (manual_available, mut manual_answer) =
+        super::manual_oauth_code_answer(ui.on_manual_code_input());
+    let raced = super::race_oauth_code_inputs(callback.wait_for_code(), &mut manual_answer, || {
+        ui.is_cancelled()
+    })
+    .await;
     let code: Option<String> = match raced {
-        CallbackOutcome::Code(Some(code)) => Some(code),
-        CallbackOutcome::Code(None) => {
+        super::OAuthCodeInputRace::Cancelled => return Err(LOGIN_CANCELLED.to_string()),
+        super::OAuthCodeInputRace::Callback(Some(code)) => Some(code.code),
+        super::OAuthCodeInputRace::Callback(None) => {
             if manual_available {
                 match answer_or_cancelled(ui, manual_answer).await {
                     Ok(Some(input)) => parse_paste(&input, state)?,
@@ -130,8 +113,8 @@ async fn wait_for_code(
                 None
             }
         }
-        CallbackOutcome::Manual(None) => return Err(LOGIN_CANCELLED.to_string()),
-        CallbackOutcome::Manual(Some(input)) => parse_paste(&input, state)?,
+        super::OAuthCodeInputRace::Manual(None) => return Err(LOGIN_CANCELLED.to_string()),
+        super::OAuthCodeInputRace::Manual(Some(input)) => parse_paste(&input, state)?,
     };
     if let Some(code) = code {
         return Ok(code);
@@ -166,17 +149,6 @@ fn parse_paste(input: &str, expected_state: &str) -> Result<Option<String>, Stri
         }
     }
     Ok(code)
-}
-
-enum CallbackOutcome {
-    Code(Option<String>),
-    Manual(Option<String>),
-}
-
-fn generate_pkce() -> (String, String) {
-    let verifier = base64url(&random_bytes(32));
-    let challenge = base64url(Sha256::digest(verifier.as_bytes()).as_slice());
-    (verifier, challenge)
 }
 
 fn create_state() -> String {
@@ -252,11 +224,7 @@ async fn token_post_bounded(
     let fields =
         validate_token_response(&json, TokenFieldOptions::codex(), None).map_err(|_| missing())?;
     // A pre-epoch clock must not fabricate a never-expiring credential.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        });
+    let now = now_ms();
     let ttl_ms = std::time::Duration::try_from_secs_f64(fields.ttl_seconds)
         .map_or(0, |ttl| i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX));
     let expires = now.saturating_add(ttl_ms);
@@ -306,11 +274,14 @@ async fn refresh_access_token(
 
 #[cfg(test)]
 mod tests {
+    use super::super::pkce::base64url;
     use super::*;
     use crate::oauth::CodexHttpResponse;
     use serde_json::json;
+    use sha2::{Digest, Sha256};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
     use tokio::io::AsyncWriteExt as _;
 
     static REDIRECT_PORT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

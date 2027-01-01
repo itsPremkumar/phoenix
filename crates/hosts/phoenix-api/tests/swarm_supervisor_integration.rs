@@ -11,62 +11,31 @@
 use axum::http::StatusCode;
 use axum::Router;
 use phoenix_core::TaskId;
-use phoenix_storage_surrealdb::{value, SurrealRepositories, TaskRow, LOCAL_OWNER_SCOPE};
+use phoenix_storage_surrealdb::{value, TaskRow, LOCAL_OWNER_SCOPE};
 use serde_json::{json, Value};
 
 mod support {
-    include!("support/request_simple_with_principal.rs");
+    include!("support/request_operator.rs");
     include!("support/json.rs");
+    include!("support/isolated_external_app.rs");
 }
 
-use support::{json, request_simple_with_principal};
-
-fn test_principal() -> phoenix_security::identity::Principal {
-    phoenix_security::identity::Principal::local_operator()
-}
-
-async fn request(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Option<serde_json::Value>,
-) -> axum::response::Response {
-    request_simple_with_principal(app, method, path, body, Some(test_principal())).await
-}
+use support::{isolated_external_app_with, json, request_operator as request};
 
 /// Opens the composed host router on a fresh isolated database of the
 /// external test store. Fails closed: there is no embedded fallback.
-async fn external_app() -> (Router, SurrealRepositories, String) {
-    let surreal = phoenix_storage_surrealdb::SurrealConfig::isolated_for_tests()
-        .expect("the isolated external SurrealDB test store is configured");
-    assert!(
-        matches!(
-            surreal.endpoint,
-            phoenix_storage_surrealdb::config::SurrealEndpoint::Remote { .. }
-        ),
-        "the supervisor tests run only against the external SurrealDB service"
-    );
-    let database = surreal.database.clone();
-    let repositories = SurrealRepositories::open(&surreal, LOCAL_OWNER_SCOPE)
-        .await
-        .expect("open the isolated external database");
-    let store = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
-    let config = phoenix_config::Config::default();
-    let models = phoenix_models::build_router(&config, None, None).expect("build the model router");
-    let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).expect("empty tool registry");
-    // The supervisor tick hard-requires the durable task repository
-    // (`swarm_task_repo` answers 503 without it), so this harness wires the
-    // isolated SurrealDB one into the host instead of accepting a 503 that
-    // would hide the defect under test.
-    let extras = phoenix_api::Extras {
-        task_repository: Some(repositories.tasks.clone()),
-        ..phoenix_api::Extras::default()
-    };
-    let app = phoenix_api::router_with_extras(store, config, models, tools, Vec::new(), extras);
-    (app, repositories, database)
+async fn external_app() -> (
+    axum::Router,
+    phoenix_storage_surrealdb::SurrealRepositories,
+    String,
+) {
+    isolated_external_app_with("swarm_supervisor", |repositories, _, extras| {
+        extras.task_repository = Some(repositories.tasks.clone());
+    })
+    .await
 }
 
-async fn cleanup(repositories: SurrealRepositories, database: String) {
+async fn cleanup(repositories: phoenix_storage_surrealdb::SurrealRepositories, database: String) {
     repositories
         .engine
         .remove_database(&database)

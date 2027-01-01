@@ -31,7 +31,90 @@ pub use xai::{
 };
 
 use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
+
+pub(crate) type ManualOAuthCodeFuture<'a> =
+    Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>>;
+
+pub(crate) enum OAuthCodeInputRace<T> {
+    Cancelled,
+    Callback(Option<T>),
+    Manual(Option<String>),
+}
+
+pub(crate) fn manual_oauth_code_answer<'a>(
+    manual: Option<ManualOAuthCodeFuture<'a>>,
+) -> (bool, ManualOAuthCodeFuture<'a>) {
+    let available = manual.is_some();
+    let answer = Box::pin(async move {
+        match manual {
+            Some(future) => future.await,
+            None => std::future::pending::<Option<String>>().await,
+        }
+    });
+    (available, answer)
+}
+
+pub(crate) async fn race_oauth_code_inputs<T, CallbackFuture>(
+    callback: CallbackFuture,
+    manual: &mut ManualOAuthCodeFuture<'_>,
+    mut is_cancelled: impl FnMut() -> bool,
+) -> OAuthCodeInputRace<T>
+where
+    CallbackFuture: Future<Output = Option<T>>,
+{
+    tokio::pin!(callback);
+    let mut tick = tokio::time::interval(http_util::CANCEL_POLL_INTERVAL);
+    loop {
+        if is_cancelled() {
+            return OAuthCodeInputRace::Cancelled;
+        }
+        tokio::select! {
+            _ = tick.tick() => {}
+            code = &mut callback => return OAuthCodeInputRace::Callback(code),
+            answer = manual.as_mut() => return OAuthCodeInputRace::Manual(answer),
+        }
+    }
+}
+
+#[cfg(test)]
+mod code_input_race_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn callback_result_wins_when_manual_input_is_pending() {
+        let (_, mut manual) = manual_oauth_code_answer(None);
+        let result =
+            race_oauth_code_inputs(std::future::ready(Some("code")), &mut manual, || false).await;
+
+        assert!(matches!(result, OAuthCodeInputRace::Callback(Some("code"))));
+    }
+
+    #[tokio::test]
+    async fn manual_input_wins_when_callback_is_pending() {
+        let (_, mut manual) =
+            manual_oauth_code_answer(Some(Box::pin(async { Some("pasted".to_string()) })));
+        let result =
+            race_oauth_code_inputs(std::future::pending::<Option<()>>(), &mut manual, || false)
+                .await;
+
+        assert!(matches!(
+            result,
+            OAuthCodeInputRace::Manual(Some(code)) if code == "pasted"
+        ));
+    }
+
+    #[tokio::test]
+    async fn cancellation_stops_the_code_input_race() {
+        let (_, mut manual) = manual_oauth_code_answer(None);
+        let result =
+            race_oauth_code_inputs(std::future::pending::<Option<()>>(), &mut manual, || true)
+                .await;
+
+        assert!(matches!(result, OAuthCodeInputRace::Cancelled));
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexHttpResponse {

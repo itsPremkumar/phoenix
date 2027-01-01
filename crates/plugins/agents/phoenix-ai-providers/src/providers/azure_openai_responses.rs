@@ -8,21 +8,22 @@ use crate::event_stream::{
     AssistantMessageEventWriter,
 };
 use crate::models::{clamp_thinking_level, supports_thinking};
+use crate::providers::merge_optional_header_overrides;
 use crate::providers::openai_responses_shared::{
-    convert_responses_messages, convert_responses_tools, ConvertResponsesMessagesOptions,
-    ConvertResponsesToolsOptions, ResponsesStreamHooks, AZURE_TOOL_CALL_PROVIDERS,
+    convert_responses_messages, convert_responses_tools, response_request_id_or_error,
+    ConvertResponsesMessagesOptions, ConvertResponsesToolsOptions, ResponsesStreamHooks,
+    AZURE_TOOL_CALL_PROVIDERS,
 };
 use crate::providers::simple_options::build_base_options;
+use crate::providers::{finish_assistant_stream, missing_api_key_stream};
 use crate::registry::Provider;
 use crate::types::{
-    done_reason, error_reason, AssistantMessage, CacheRetention, Context, Model, ModelExt,
-    ModelThinkingLevel, SimpleStreamOptions, StopReason, StreamOptions, Usage,
+    AssistantMessage, CacheRetention, Context, Model, ModelExt, ModelThinkingLevel,
+    SimpleStreamOptions, StopReason, StreamOptions, Usage,
 };
 use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
-use crate::utils_inner::stream_failure::{
-    format_stream_failure_message, record_stream_failure, ProviderError,
-};
+use crate::utils_inner::stream_failure::ProviderError;
 
 pub const API_AZURE_OPENAI_RESPONSES: &str = "azure-openai-responses";
 
@@ -272,33 +273,7 @@ pub fn stream_azure_openai_responses(
         let mut output = empty_assistant_message(&model, StopReason::Stop, None);
 
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
-        match result {
-            Ok(()) => {
-                writer.push(AssistantMessageEvent::Done {
-                    reason: done_reason(output.stop_reason),
-                    message: output,
-                });
-                writer.end(None);
-            }
-            Err(error) => {
-                output.stop_reason = if error == ProviderError::Aborted {
-                    StopReason::Aborted
-                } else {
-                    StopReason::Error
-                };
-                output.error_message = Some(format_stream_failure_message(&error));
-                record_stream_failure(
-                    (&model.provider, &model.id, &model.api),
-                    &mut output,
-                    &error,
-                );
-                writer.push(AssistantMessageEvent::Error {
-                    reason: error_reason(output.stop_reason),
-                    error: output.clone(),
-                });
-                writer.end(Some(output));
-            }
-        }
+        finish_assistant_stream(&model, output, result, &writer);
     });
 
     reader
@@ -334,12 +309,7 @@ async fn run_stream(
     for (name, value) in model.headers.iter().flatten() {
         headers.push((name.clone(), value.clone()));
     }
-    if let Some(options_headers) = &options.base.headers {
-        for (name, value) in options_headers {
-            headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-            headers.push((name.clone(), value.clone()));
-        }
-    }
+    merge_optional_header_overrides(&mut headers, options.base.headers.as_ref());
     headers.push(("api-key".into(), api_key));
 
     let mut response: HttpResponse = send(RequestOptions {
@@ -354,25 +324,9 @@ async fn run_stream(
     })
     .await?;
 
-    if let Some(on_response) = &options.base.on_response {
-        on_response(
-            crate::types::ProviderResponse {
-                status: response.status,
-                headers: response.headers.clone().into_iter().collect(),
-            },
-            model,
-        );
-    }
-    let request_id = response.headers.get("x-request-id").cloned();
-
-    if response.status >= 400 {
-        let body = response.read_all_text().await?;
-        return Err(ProviderError::from_http_status_body(
-            response.status,
-            &body,
-            response.headers.clone(),
-        ));
-    }
+    let request_id =
+        response_request_id_or_error(&mut response, options.base.on_response.as_ref(), model)
+            .await?;
 
     writer.push(AssistantMessageEvent::Start {
         partial: output.clone(),
@@ -408,18 +362,7 @@ pub fn stream_simple_azure_openai_responses(
         .and_then(|options| options.base.api_key.clone())
         .or_else(|| get_env_api_key(&model.provider));
     let Some(api_key) = api_key else {
-        let (writer, reader) = create_assistant_message_event_stream();
-        let message = empty_assistant_message(
-            model,
-            StopReason::Error,
-            Some(format!("No API key for provider: {}", model.provider)),
-        );
-        writer.push(AssistantMessageEvent::Error {
-            reason: crate::types::ErrorStopReason::Error,
-            error: message.clone(),
-        });
-        writer.end(Some(message));
-        return reader;
+        return missing_api_key_stream(model, API_AZURE_OPENAI_RESPONSES);
     };
     let base = build_base_options(model, options, Some(&api_key));
     let clamped_reasoning = options

@@ -514,54 +514,19 @@ mod tests {
 
     use super::*;
 
-    const MODELS: &str = r#"
-schema_version = 1
-
-[aliases]
-a = "p/m"
-b = "p/m"
-
-[[models]]
-canonical_id = "p/m"
-provider = "p"
-upstream_name = "m"
-display_name = "M"
-context_window = 1
-max_output_tokens = 1
-
-[models.cost_per_million]
-input = 0.0
-output = 0.0
-"#;
-
-    const PROVIDERS: &str = r#"
-schema_version = 1
-
-[[providers]]
-id = "p"
-base_url = "https://example.invalid/v1"
-"#;
-
-    fn operator(default_model: &str) -> String {
-        format!(
-            r#"
-schema_version = 1
-profile = "default"
-
-[defaults]
-default_provider = "p"
-
-[profiles.default]
-default_model = "{default_model}"
-"#
-        )
+    mod shared_fixtures {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/support/runtime_config_fixtures.rs"
+        ));
     }
+    use shared_fixtures::{operator, DEFAULT_MODEL, MODELS, PROVIDERS};
 
     fn seed(dir: &Path) {
         std::fs::create_dir_all(dir).expect("create temp dir");
         std::fs::write(dir.join(MODELS_FILE), MODELS).expect("write models");
         std::fs::write(dir.join(PROVIDERS_FILE), PROVIDERS).expect("write providers");
-        std::fs::write(dir.join(OPERATOR_FILE), operator("p/m")).expect("write operator");
+        std::fs::write(dir.join(OPERATOR_FILE), operator(DEFAULT_MODEL)).expect("write operator");
     }
 
     /// Explicit targets for the injected-target tests: every file, including

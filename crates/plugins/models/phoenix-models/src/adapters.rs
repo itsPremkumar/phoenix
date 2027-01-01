@@ -467,9 +467,7 @@ impl ProviderAdapter {
             .json(body)
             .send()
             .await
-            .map_err(|e| {
-                self.transport_error_recorded(self.completion_path(), body, started, e)
-            })?;
+            .map_err(|e| self.transport_error_recorded(self.completion_path(), body, started, e))?;
         let status = resp.status();
         self.record_capture(
             "provider-transport-stream",
@@ -745,7 +743,11 @@ impl ChatProvider for ProviderAdapter {
                 let body = json!({ "requests": requests });
                 let path = format!("/v1beta/models/{}:batchEmbedContents", model);
                 let v = self.post_json(&path, &body).await?;
-                Ok(embedding_vectors_from_array(&v, "embeddings", Some("values")))
+                Ok(embedding_vectors_from_array(
+                    &v,
+                    "embeddings",
+                    Some("values"),
+                ))
             }
             ProviderKind::Anthropic => Err(phoenix_core::PhoenixError::provider(
                 self.inner.id.clone(),

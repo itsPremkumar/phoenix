@@ -351,12 +351,7 @@ impl DelegationStrategy for TestOnlyStrategy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::budget::Budget;
-    use crate::events::InMemoryEventSink;
-    use crate::lineage::Lineage;
-    use crate::spawn::{CancelFlag, ProgressReporter, ResolvedSpec};
     use phoenix_core::RunId;
-    use std::sync::Arc;
     use std::sync::Mutex;
 
     struct FakeGate {
@@ -389,30 +384,7 @@ mod tests {
     }
 
     fn context(goal: &str, parameters: Vec<(&str, Value)>) -> ChildContext {
-        let run_id = RunId::new();
-        let mut request = SpawnRequest::new(goal);
-        for (key, value) in parameters {
-            request.parameters.insert(key.into(), value);
-        }
-        ChildContext {
-            run_id,
-            request,
-            spec: ResolvedSpec {
-                preset_id: None,
-                role_id: None,
-                soul: String::new(),
-                guidelines: Vec::new(),
-                toolsets: Vec::new(),
-                output_schema: None,
-            },
-            budget: Budget::default(),
-            lineage: Lineage::root(&run_id),
-            cancel: CancelFlag::new(),
-            progress: ProgressReporter::new(
-                run_id.to_string(),
-                Arc::new(InMemoryEventSink::new(64)),
-            ),
-        }
+        crate::runtime::test_support::child_context(goal, parameters, 64)
     }
 
     #[test]

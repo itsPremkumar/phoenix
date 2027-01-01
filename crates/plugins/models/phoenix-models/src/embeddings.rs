@@ -182,6 +182,48 @@ fn parse_vector(value: &Value) -> Result<Vec<f32>> {
     Ok(vector)
 }
 
+fn single_embedding(vectors: Vec<Vec<f32>>) -> Result<Vec<f32>> {
+    vectors
+        .into_iter()
+        .next()
+        .ok_or_else(|| PhoenixError::Provider {
+            provider: "embeddings".into(),
+            message: "the embedding response was empty".into(),
+            status: None,
+            retryable: false,
+        })
+}
+
+async fn embedding_payload(request: reqwest::RequestBuilder) -> Result<Value> {
+    let response = request
+        .send()
+        .await
+        .map_err(|error| PhoenixError::Provider {
+            provider: "embeddings".into(),
+            message: error.to_string(),
+            status: None,
+            retryable: true,
+        })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(PhoenixError::Provider {
+            provider: "embeddings".into(),
+            message: format!("the embedding endpoint answered {status}"),
+            status: Some(status.as_u16()),
+            retryable: status.as_u16() >= 500 || status.as_u16() == 429,
+        });
+    }
+    response
+        .json()
+        .await
+        .map_err(|error| PhoenixError::Provider {
+            provider: "embeddings".into(),
+            message: error.to_string(),
+            status: None,
+            retryable: true,
+        })
+}
+
 pub struct OpenAiCompatibleEmbedder {
     client: reqwest::Client,
     base_url: String,
@@ -210,15 +252,7 @@ impl OpenAiCompatibleEmbedder {
 impl Embedder for OpenAiCompatibleEmbedder {
     async fn embed(&self, text: &str) -> Result<Vec<f32>> {
         let vectors = self.embed_batch(&[text.to_string()]).await?;
-        vectors
-            .into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: "the embedding response was empty".into(),
-                status: None,
-                retryable: false,
-            })
+        single_embedding(vectors)
     }
 
     async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
@@ -238,33 +272,7 @@ impl Embedder for OpenAiCompatibleEmbedder {
         if let Some(api_key) = &self.api_key {
             request = request.bearer_auth(api_key.expose());
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: error.to_string(),
-                status: None,
-                retryable: true,
-            })?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: format!("the embedding endpoint answered {status}"),
-                status: Some(status.as_u16()),
-                retryable: status.as_u16() >= 500 || status.as_u16() == 429,
-            });
-        }
-        let payload: Value = response
-            .json()
-            .await
-            .map_err(|error| PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: error.to_string(),
-                status: None,
-                retryable: true,
-            })?;
+        let payload = embedding_payload(request).await?;
         let data = payload
             .get("data")
             .and_then(Value::as_array)
@@ -313,15 +321,7 @@ impl OllamaEmbedder {
 impl Embedder for OllamaEmbedder {
     async fn embed(&self, text: &str) -> Result<Vec<f32>> {
         let vectors = self.embed_batch(&[text.to_string()]).await?;
-        vectors
-            .into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: "the embedding response was empty".into(),
-                status: None,
-                retryable: false,
-            })
+        single_embedding(vectors)
     }
 
     async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
@@ -333,36 +333,12 @@ impl Embedder for OllamaEmbedder {
                 "an embedding batch may carry at most {MAX_BATCH} texts"
             )));
         }
-        let response = self
-            .client
-            .post(format!("{}/api/embed", self.base_url))
-            .json(&json!({"model": self.model, "input": texts}))
-            .send()
-            .await
-            .map_err(|error| PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: error.to_string(),
-                status: None,
-                retryable: true,
-            })?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: format!("the embedding endpoint answered {status}"),
-                status: Some(status.as_u16()),
-                retryable: status.as_u16() >= 500 || status.as_u16() == 429,
-            });
-        }
-        let payload: Value = response
-            .json()
-            .await
-            .map_err(|error| PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: error.to_string(),
-                status: None,
-                retryable: true,
-            })?;
+        let payload = embedding_payload(
+            self.client
+                .post(format!("{}/api/embed", self.base_url))
+                .json(&json!({"model": self.model, "input": texts})),
+        )
+        .await?;
         let embeddings = payload
             .get("embeddings")
             .and_then(Value::as_array)
@@ -412,15 +388,7 @@ impl GeminiEmbedder {
 impl Embedder for GeminiEmbedder {
     async fn embed(&self, text: &str) -> Result<Vec<f32>> {
         let vectors = self.embed_batch(&[text.to_string()]).await?;
-        vectors
-            .into_iter()
-            .next()
-            .ok_or_else(|| PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: "the embedding response was empty".into(),
-                status: None,
-                retryable: false,
-            })
+        single_embedding(vectors)
     }
 
     async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
@@ -444,33 +412,7 @@ impl Embedder for GeminiEmbedder {
         if let Some(api_key) = &self.api_key {
             request = request.query(&[("key", api_key.expose())]);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: error.to_string(),
-                status: None,
-                retryable: true,
-            })?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: format!("the embedding endpoint answered {status}"),
-                status: Some(status.as_u16()),
-                retryable: status.as_u16() >= 500 || status.as_u16() == 429,
-            });
-        }
-        let payload: Value = response
-            .json()
-            .await
-            .map_err(|error| PhoenixError::Provider {
-                provider: "embeddings".into(),
-                message: error.to_string(),
-                status: None,
-                retryable: true,
-            })?;
+        let payload = embedding_payload(request).await?;
         let embeddings = payload
             .get("embeddings")
             .and_then(Value::as_array)
@@ -498,4 +440,32 @@ impl Embedder for GeminiEmbedder {
 
 pub const fn max_response_bytes() -> usize {
     MAX_RESPONSE_BYTES
+}
+
+#[cfg(test)]
+mod tests {
+    use super::single_embedding;
+    use phoenix_core::PhoenixError;
+
+    #[test]
+    fn single_embedding_returns_the_first_vector() {
+        assert!(matches!(
+            single_embedding(vec![vec![0.1, 0.2], vec![0.3]]),
+            Ok(vector) if vector == vec![0.1, 0.2]
+        ));
+    }
+
+    #[test]
+    fn single_embedding_preserves_empty_response_error() {
+        let error = single_embedding(Vec::new()).err();
+        assert!(matches!(
+            error,
+            Some(PhoenixError::Provider {
+                provider,
+                message,
+                status: None,
+                retryable: false,
+            }) if provider == "embeddings" && message == "the embedding response was empty"
+        ));
+    }
 }

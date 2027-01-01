@@ -19,8 +19,8 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
 
-use phoenix_api_kernel::AppState;
 use super::supervision;
+use phoenix_api_kernel::AppState;
 
 const BATCHES: &str = "thread_subagent_batch";
 const MAX_BATCH_ITEMS: usize = 100;
@@ -832,7 +832,6 @@ async fn ensure_parent_thread(
         Err(error) => Err(phoenix_api_kernel::parity_helpers::map_error(error)),
     }
 }
-
 
 fn retryable_worker_error(response: &Response) -> bool {
     let status = response.status();
@@ -1824,7 +1823,9 @@ async fn advance_batch(
             }
             None if matches!(status, "leased" | "cancelling") => {
                 let leased_at = item.get("leased_at").and_then(Value::as_f64).unwrap_or(0.0);
-                if leased_at > 0.0 && supervision::timestamp_seconds() - leased_at >= STALE_LEASE_SECONDS {
+                if leased_at > 0.0
+                    && supervision::timestamp_seconds() - leased_at >= STALE_LEASE_SECONDS
+                {
                     let now = supervision::timestamp_seconds();
                     update_item(&mut body, &id, |item| {
                         if status == "cancelling" {

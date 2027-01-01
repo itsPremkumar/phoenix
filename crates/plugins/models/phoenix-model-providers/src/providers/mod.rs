@@ -39,3 +39,49 @@ pub mod typesafe;
 pub use declarative::declarative_providers::*;
 
 pub mod snowflake;
+
+async fn fetch_supported_model_info_with_custom(
+    provider_name: &str,
+    custom_models: Option<&[base::ModelInfo]>,
+    supported_models: impl std::future::Future<Output = Result<Vec<String>, errors::ProviderError>>,
+) -> Result<Vec<base::ModelInfo>, errors::ProviderError> {
+    let model_names = supported_models.await?;
+    Ok(base::merge_configured_model_info(
+        provider_name,
+        &model_names,
+        custom_models.unwrap_or_default(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{base, fetch_supported_model_info_with_custom};
+
+    #[tokio::test]
+    async fn fetched_model_names_keep_configured_metadata() {
+        let configured_models = vec![base::ModelInfo {
+            reasoning: true,
+            ..base::ModelInfo::new("static-model").with_context_limit(4096)
+        }];
+        let model_names =
+            async { Ok::<_, super::errors::ProviderError>(vec!["static-model".into()]) };
+
+        let models = fetch_supported_model_info_with_custom(
+            "test-provider",
+            Some(&configured_models),
+            model_names,
+        )
+        .await;
+
+        assert!(matches!(
+            models,
+            Ok(models)
+                if matches!(
+                    models.as_slice(),
+                    [model] if model.name == "static-model"
+                        && model.context_limit == Some(4096)
+                        && model.reasoning
+                )
+        ));
+    }
+}

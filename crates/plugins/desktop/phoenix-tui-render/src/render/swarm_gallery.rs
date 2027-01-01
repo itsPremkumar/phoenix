@@ -314,24 +314,7 @@ pub fn render_swarm_chat_cards(members: &[GalleryMember], width: usize) -> Vec<L
         {
             metadata.push(route);
         }
-        let mut tail = format!(" · {}", metadata.join(" · "));
-        while metadata.len() > 1 && disp_w(&lead) + disp_w(&label) + disp_w(&tail) > width {
-            metadata.pop();
-            tail = format!(" · {}", metadata.join(" · "));
-        }
-
-        let mut header = vec![
-            Span::styled(lead.clone(), Style::default().fg(rgb(255, 200, 100))),
-            Span::styled(
-                label.clone(),
-                Style::default().fg(accent).add_modifier(Modifier::BOLD),
-            ),
-        ];
-        let consumed = disp_w(&lead) + disp_w(&label);
-        if consumed + disp_w(&tail) <= width {
-            header.push(Span::styled(tail, Style::default().fg(rgb(150, 150, 160))));
-        }
-        out.push(Line::from(header));
+        out.push(swarm_card_header(lead, label, metadata, accent, width));
     }
 
     for line in &mut out {
@@ -379,6 +362,26 @@ pub fn render_swarm_live_card(
         status_glyph(&member.status, spinner_frame)
     );
     let label = member.label.clone();
+    let header = swarm_card_header(lead, label, metadata, accent, width);
+    let mut out = vec![header];
+    let body_budget = max_height.saturating_sub(1);
+    if body_budget > 0 {
+        out.extend(hovered_detail_body(member, None, width, body_budget, false));
+    }
+    out.truncate(max_height);
+    for line in &mut out {
+        clamp_line_to_width(line, width);
+    }
+    out
+}
+
+fn swarm_card_header(
+    lead: String,
+    label: String,
+    mut metadata: Vec<String>,
+    accent: Color,
+    width: usize,
+) -> Line<'static> {
     let mut tail = if metadata.is_empty() {
         String::new()
     } else {
@@ -400,17 +403,7 @@ pub fn render_swarm_live_card(
     if consumed + disp_w(&tail) <= width {
         header.push(Span::styled(tail, Style::default().fg(rgb(150, 150, 160))));
     }
-
-    let mut out = vec![Line::from(header)];
-    let body_budget = max_height.saturating_sub(1);
-    if body_budget > 0 {
-        out.extend(hovered_detail_body(member, None, width, body_budget, false));
-    }
-    out.truncate(max_height);
-    for line in &mut out {
-        clamp_line_to_width(line, width);
-    }
-    out
+    Line::from(header)
 }
 
 pub fn render_swarm_panel(

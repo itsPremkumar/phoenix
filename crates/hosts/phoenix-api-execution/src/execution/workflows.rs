@@ -431,11 +431,18 @@ async fn load_plan_or_404(
     {
         Ok(Some(plan)) => Ok(plan),
         Ok(None) => Err(api_error(StatusCode::NOT_FOUND, "plan version not found")),
-        Err(error) => Err(api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())),
+        Err(error) => Err(api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            error.to_string(),
+        )),
     }
 }
 
-async fn set_trigger_state_response(state: &AppState, trigger_id: &str, new_state: &str) -> Response {
+async fn set_trigger_state_response(
+    state: &AppState,
+    trigger_id: &str,
+    new_state: &str,
+) -> Response {
     match state
         .workflows()
         .set_workflow_trigger_state(trigger_id, new_state)
@@ -1016,10 +1023,12 @@ async fn sweep_waits(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let (run, events) = match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 1000).await {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
+    let (run, events) =
+        match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 1000).await
+        {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
     let waits = events
         .iter()
         .filter(|event| event.kind == "node.waiting")
@@ -1090,10 +1099,12 @@ async fn replay_run(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let (run, events) = match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 1000).await {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
+    let (run, events) =
+        match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 1000).await
+        {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
     let history = match events.iter().map(event_json).collect::<Result<Vec<_>, _>>() {
         Ok(history) => history,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
@@ -1255,10 +1266,12 @@ async fn run_history(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let (run, events) = match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 1000).await {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
+    let (run, events) =
+        match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 1000).await
+        {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
     let event_values = match events.iter().map(event_json).collect::<Result<Vec<_>, _>>() {
         Ok(events) => events,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
@@ -1279,10 +1292,13 @@ async fn run_events(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let (run, events) = match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 10_000).await {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
+    let (_, events) =
+        match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 10_000)
+            .await
+        {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
     json_list_response(&events, event_json)
 }
 
@@ -1291,10 +1307,12 @@ async fn run_events_durable(
     principal: Principal,
     Path(run_id): Path<String>,
 ) -> Response {
-    let (run, events) = match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 5000).await {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
+    let (run, events) =
+        match load_run_and_events_for_action(&state, &principal, &run_id, Action::Read, 5000).await
+        {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
     let event_values = match events.iter().map(event_json).collect::<Result<Vec<_>, _>>() {
         Ok(events) => events,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
@@ -1678,10 +1696,11 @@ async fn fire_trigger(
     principal: Principal,
     Path(trigger_id): Path<String>,
 ) -> Response {
-    let trigger = match load_trigger_for_action(&state, &principal, &trigger_id, Action::Execute).await {
-        Ok(trigger) => trigger,
-        Err(response) => return response,
-    };
+    let trigger =
+        match load_trigger_for_action(&state, &principal, &trigger_id, Action::Execute).await {
+            Ok(trigger) => trigger,
+            Err(response) => return response,
+        };
     // The atomic admission below re-checks this inside its transaction; the
     // early check only keeps the common refusal from doing that work.
     if !trigger.enabled {
@@ -1974,10 +1993,11 @@ async fn hydrate(
         .get("workflow_id")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let workflow = match load_workflow_for_action(&state, &principal, workflow_id, Action::Read).await {
-        Ok(workflow) => workflow,
-        Err(response) => return response,
-    };
+    let workflow =
+        match load_workflow_for_action(&state, &principal, workflow_id, Action::Read).await {
+            Ok(workflow) => workflow,
+            Err(response) => return response,
+        };
     let plans = match state.workflows().list_workflow_plans(&workflow.id).await {
         Ok(plans) => plans,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
@@ -2008,10 +2028,11 @@ async fn simulate(
         .get("workflow_id")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let workflow = match load_workflow_for_action(&state, &principal, workflow_id, Action::Read).await {
-        Ok(workflow) => workflow,
-        Err(response) => return response,
-    };
+    let workflow =
+        match load_workflow_for_action(&state, &principal, workflow_id, Action::Read).await {
+            Ok(workflow) => workflow,
+            Err(response) => return response,
+        };
     let graph = match serde_json::from_str::<Value>(&workflow.graph) {
         Ok(graph) => graph,
         Err(error) => {
@@ -2041,7 +2062,15 @@ async fn turns(
     Json(body): Json<Value>,
 ) -> Response {
     let run_id = body.get("run_id").and_then(Value::as_str).unwrap_or("");
-    let (run, events) = match load_run_and_events_for_action(&state, &principal, run_id, Action::Read, 1000).await {
+    let (run, events) = match load_run_and_events_for_action(
+        &state,
+        &principal,
+        run_id,
+        Action::Read,
+        1000,
+    )
+    .await
+    {
         Ok(value) => value,
         Err(response) => return response,
     };

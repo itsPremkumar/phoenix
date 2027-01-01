@@ -6,20 +6,21 @@ use crate::event_stream::{
     AssistantMessageEventStream, AssistantMessageEventWriter,
 };
 use crate::models::{clamp_thinking_level, supports_thinking};
-use crate::providers::finish_assistant_stream;
+use crate::providers::merge_optional_header_overrides;
 use crate::providers::openai_responses_shared::{
     apply_service_tier_pricing, convert_responses_messages, convert_responses_tools,
-    ConvertResponsesMessagesOptions, ConvertResponsesToolsOptions, ReasoningSummary,
-    ResponsesStreamHooks, OPENAI_TOOL_CALL_PROVIDERS,
+    response_request_id_or_error, ConvertResponsesMessagesOptions, ConvertResponsesToolsOptions,
+    ReasoningSummary, ResponsesStreamHooks, OPENAI_TOOL_CALL_PROVIDERS,
 };
+use crate::providers::openai_shared::build_base_headers;
 use crate::providers::resolve_cache_retention;
 use crate::providers::simple_options::build_base_options;
+use crate::providers::{finish_assistant_stream, missing_api_key_stream};
 use crate::registry::Provider;
 use crate::types::{
     AssistantMessage, CacheRetention, Context, Model, ModelExt, ModelThinkingLevel, ServiceTier,
-    SimpleStreamOptions, StopReason, StreamOptions, Usage,
+    SimpleStreamOptions, StopReason, StreamOptions,
 };
-use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::json_parse::{parse_json_with_repair, parse_streaming_json};
 use crate::utils_inner::sse::SseDecoder;
@@ -111,24 +112,14 @@ fn build_headers(
     cache_session_id: Option<&str>,
 ) -> Vec<(String, String)> {
     let compat = get_responses_compat(model);
-    let mut headers: Vec<(String, String)> =
-        vec![("Authorization".into(), format!("Bearer {api_key}"))];
-    for (name, value) in model.headers.iter().flatten() {
-        headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-        headers.push((name.clone(), value.clone()));
-    }
+    let mut headers = build_base_headers(api_key, model);
     if let Some(cache_session_id) = cache_session_id {
         if compat.send_session_id_header {
             headers.push(("session_id".into(), cache_session_id.to_string()));
         }
         headers.push(("x-client-request-id".into(), cache_session_id.to_string()));
     }
-    if let Some(options_headers) = &options.base.headers {
-        for (name, value) in options_headers {
-            headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-            headers.push((name.clone(), value.clone()));
-        }
-    }
+    merge_optional_header_overrides(&mut headers, options.base.headers.as_ref());
     crate::providers::opencode_headers::apply(
         &mut headers,
         &model.provider,
@@ -324,25 +315,9 @@ async fn run_stream(
     })
     .await?;
 
-    if let Some(on_response) = &options.base.on_response {
-        on_response(
-            crate::types::ProviderResponse {
-                status: response.status,
-                headers: response.headers.clone().into_iter().collect(),
-            },
-            model,
-        );
-    }
-    let request_id = response.headers.get("x-request-id").cloned();
-
-    if response.status >= 400 {
-        let body = response.read_all_text().await?;
-        return Err(ProviderError::from_http_status_body(
-            response.status,
-            &body,
-            response.headers.clone(),
-        ));
-    }
+    let request_id =
+        response_request_id_or_error(&mut response, options.base.on_response.as_ref(), model)
+            .await?;
 
     writer.push(AssistantMessageEvent::Start {
         partial: output.clone(),
@@ -386,28 +361,7 @@ pub fn stream_simple_openai_responses(
         .and_then(|options| options.base.api_key.clone())
         .or_else(|| get_env_api_key(&model.provider));
     let Some(api_key) = api_key else {
-        let (writer, reader) = create_assistant_message_event_stream();
-        let message = AssistantMessage {
-            content: Vec::new(),
-            api: model.api.clone(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Error,
-            stop_reason_raw: None,
-            error_message: Some(format!("No API key for provider: {}", model.provider)),
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
-        writer.push(AssistantMessageEvent::Error {
-            reason: crate::types::ErrorStopReason::Error,
-            error: message.clone(),
-        });
-        writer.end(Some(message));
-        return reader;
+        return missing_api_key_stream(model, &model.api);
     };
     let base = build_base_options(model, options, Some(&api_key));
     let clamped_reasoning = options

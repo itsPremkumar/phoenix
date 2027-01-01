@@ -108,7 +108,42 @@ filled, a described-but-not-performed calculation -- has not delivered that valu
 
 "#;
 
-pub const SURFACE_PHOENIX: &str = r#"# WHAT YOU CAN CHANGE
+macro_rules! define_surface_prompt {
+    ($name:ident, $prefix:literal) => {
+        pub const $name: &str = concat!(
+            $prefix,
+            r#"THE DELIVERABLE'S SHAPE BELONGS TO THE REQUEST, NOT TO YOU. A harness changes HOW the agent
+works; it must never change WHAT SHAPE it delivers. Where the task names fields, columns, sheets,
+sections or an order, that shape is part of what was asked for. A component that tells the agent
+to add explanatory columns, restate a derivation inside the artifact, rename a header for
+clarity, or surface intermediate values so a reviewer can check them is CHANGING THE DELIVERABLE
+-- and a downstream reader or importer keys on exact names and positions. Guidance that makes the
+agent's reasoning visible belongs in the harness text or the trajectory, never in the artifact.
+A value the task asks for must be delivered AS A VALUE: a formula, a placeholder or a
+described-but-unperformed calculation leaves the reader to finish the work.
+
+# HOW TO MAKE A CHANGE
+
+The harness is in `context/harness/`, and it is YOURS TO EDIT. Open the files, change them in
+place with your normal tools, and create new ones where a new component is the right lever.
+Your edits on disk ARE the proposal -- there is no separate format to reproduce them in, and
+nothing you write in this reply changes the harness.
+
+- Files you do not touch are inherited unchanged. Do not rewrite a file to keep it the same.
+- Delete a file to remove that component.
+- If the evidence does not argue for any change, leave everything as it is and say KEEP_BASE
+  in your notes. That is a real answer, not a failure: adaptation the evidence does not support
+  costs context and buys nothing.
+
+Then reply with ONE `<notes>` block and nothing else: for each change, the moment in a
+trajectory that motivated it. The notes are read by a person, not applied by a machine."#
+        );
+    };
+}
+
+define_surface_prompt!(
+    SURFACE_PHOENIX,
+    r#"# WHAT YOU CAN CHANGE
 
 The harness is a tree of components. Each has a different runtime cost and a different reach:
 
@@ -186,33 +221,12 @@ that fails it is thrown away entire.
    EDITABLE SURFACE and silently discarded. The one exception is a script the RUNTIME already
    provides in the workspace.
 
-THE DELIVERABLE'S SHAPE BELONGS TO THE REQUEST, NOT TO YOU. A harness changes HOW the agent
-works; it must never change WHAT SHAPE it delivers. Where the task names fields, columns, sheets,
-sections or an order, that shape is part of what was asked for. A component that tells the agent
-to add explanatory columns, restate a derivation inside the artifact, rename a header for
-clarity, or surface intermediate values so a reviewer can check them is CHANGING THE DELIVERABLE
--- and a downstream reader or importer keys on exact names and positions. Guidance that makes the
-agent's reasoning visible belongs in the harness text or the trajectory, never in the artifact.
-A value the task asks for must be delivered AS A VALUE: a formula, a placeholder or a
-described-but-unperformed calculation leaves the reader to finish the work.
+"#
+);
 
-# HOW TO MAKE A CHANGE
-
-The harness is in `context/harness/`, and it is YOURS TO EDIT. Open the files, change them in
-place with your normal tools, and create new ones where a new component is the right lever.
-Your edits on disk ARE the proposal -- there is no separate format to reproduce them in, and
-nothing you write in this reply changes the harness.
-
-- Files you do not touch are inherited unchanged. Do not rewrite a file to keep it the same.
-- Delete a file to remove that component.
-- If the evidence does not argue for any change, leave everything as it is and say KEEP_BASE
-  in your notes. That is a real answer, not a failure: adaptation the evidence does not support
-  costs context and buys nothing.
-
-Then reply with ONE `<notes>` block and nothing else: for each change, the moment in a
-trajectory that motivated it. The notes are read by a person, not applied by a machine."#;
-
-pub const SURFACE_OPENCODE: &str = r#"# WHAT YOU CAN CHANGE
+define_surface_prompt!(
+    SURFACE_OPENCODE,
+    r#"# WHAT YOU CAN CHANGE
 
 The harness is a tree of components. Each has a different runtime cost and a different reach:
 
@@ -285,33 +299,12 @@ that fails it is thrown away entire.
    EDITABLE SURFACE and silently discarded. The one exception is a script the RUNTIME already
    provides in the workspace.
 
-THE DELIVERABLE'S SHAPE BELONGS TO THE REQUEST, NOT TO YOU. A harness changes HOW the agent
-works; it must never change WHAT SHAPE it delivers. Where the task names fields, columns, sheets,
-sections or an order, that shape is part of what was asked for. A component that tells the agent
-to add explanatory columns, restate a derivation inside the artifact, rename a header for
-clarity, or surface intermediate values so a reviewer can check them is CHANGING THE DELIVERABLE
--- and a downstream reader or importer keys on exact names and positions. Guidance that makes the
-agent's reasoning visible belongs in the harness text or the trajectory, never in the artifact.
-A value the task asks for must be delivered AS A VALUE: a formula, a placeholder or a
-described-but-unperformed calculation leaves the reader to finish the work.
+"#
+);
 
-# HOW TO MAKE A CHANGE
-
-The harness is in `context/harness/`, and it is YOURS TO EDIT. Open the files, change them in
-place with your normal tools, and create new ones where a new component is the right lever.
-Your edits on disk ARE the proposal -- there is no separate format to reproduce them in, and
-nothing you write in this reply changes the harness.
-
-- Files you do not touch are inherited unchanged. Do not rewrite a file to keep it the same.
-- Delete a file to remove that component.
-- If the evidence does not argue for any change, leave everything as it is and say KEEP_BASE
-  in your notes. That is a real answer, not a failure: adaptation the evidence does not support
-  costs context and buys nothing.
-
-Then reply with ONE `<notes>` block and nothing else: for each change, the moment in a
-trajectory that motivated it. The notes are read by a person, not applied by a machine."#;
-
-pub const SURFACE_CODEX: &str = r#"# WHAT YOU CAN CHANGE
+define_surface_prompt!(
+    SURFACE_CODEX,
+    r#"# WHAT YOU CAN CHANGE
 
 The harness is a tree of components. Each has a different runtime cost and a different reach:
 
@@ -382,31 +375,8 @@ If a skill calls a helper script, ship it at `.agents/skills/<skill-name>/script
 A helper placed directly in the skill directory is OFF THE EDITABLE SURFACE and silently
 dropped, leaving the skill invoking a file that does not exist.
 
-THE DELIVERABLE'S SHAPE BELONGS TO THE REQUEST, NOT TO YOU. A harness changes HOW the agent
-works; it must never change WHAT SHAPE it delivers. Where the task names fields, columns, sheets,
-sections or an order, that shape is part of what was asked for. A component that tells the agent
-to add explanatory columns, restate a derivation inside the artifact, rename a header for
-clarity, or surface intermediate values so a reviewer can check them is CHANGING THE DELIVERABLE
--- and a downstream reader or importer keys on exact names and positions. Guidance that makes the
-agent's reasoning visible belongs in the harness text or the trajectory, never in the artifact.
-A value the task asks for must be delivered AS A VALUE: a formula, a placeholder or a
-described-but-unperformed calculation leaves the reader to finish the work.
-
-# HOW TO MAKE A CHANGE
-
-The harness is in `context/harness/`, and it is YOURS TO EDIT. Open the files, change them in
-place with your normal tools, and create new ones where a new component is the right lever.
-Your edits on disk ARE the proposal -- there is no separate format to reproduce them in, and
-nothing you write in this reply changes the harness.
-
-- Files you do not touch are inherited unchanged. Do not rewrite a file to keep it the same.
-- Delete a file to remove that component.
-- If the evidence does not argue for any change, leave everything as it is and say KEEP_BASE
-  in your notes. That is a real answer, not a failure: adaptation the evidence does not support
-  costs context and buys nothing.
-
-Then reply with ONE `<notes>` block and nothing else: for each change, the moment in a
-trajectory that motivated it. The notes are read by a person, not applied by a machine."#;
+"#
+);
 
 pub const GENERALIZE: &str = r#"# GROUND IT IN THIS WORKSPACE, SHAPE IT FOR THE {DOMAIN_WORD_UPPER}
 
@@ -1347,6 +1317,7 @@ pub fn known_surfaces() -> Vec<SurfaceSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::Digest as _;
 
     fn prompts() -> BenchPrompts {
         BenchPrompts {
@@ -1354,6 +1325,29 @@ mod tests {
             domain_word: "finance".to_string(),
             deliverable_word: "reconciliation".to_string(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn surface_prompt_constants_preserve_their_wire_bytes() {
+        for (surface, expected_sha256) in [
+            (
+                SURFACE_PHOENIX,
+                "1231496826cf6d2d63a5a81dfefd245e54bbf460a8529f7315b7660706fa1095",
+            ),
+            (
+                SURFACE_OPENCODE,
+                "90457071355dd4c7fb8424284ec00267851742c4d279453e50b1a1973bb3f8a2",
+            ),
+            (
+                SURFACE_CODEX,
+                "f6764e88a8d421529729ea06bd02ada256ca849381b14d134dfd32b1c8c4a1ef",
+            ),
+        ] {
+            assert_eq!(
+                hex::encode(sha2::Sha256::digest(surface.as_bytes())),
+                expected_sha256
+            );
         }
     }
 

@@ -3,6 +3,7 @@ use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use crate::engine::{optional, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
+use crate::repositories::common::{conflict_retry_decision, RetryDecision};
 use crate::repositories::swarm_repository::{PlanVersionRecord, SwarmPlanRevisionRecord};
 
 mod provider_key_repository;
@@ -679,18 +680,42 @@ async fn append_run_event_tx(
     payload: serde_json::Value,
     created_at: Datetime,
 ) -> SurrealResult<()> {
+    append_run_event_tx_with_context(
+        transaction,
+        run_id,
+        owner_id,
+        kind,
+        payload,
+        Some(created_at),
+        "run journal cursor",
+        "run journal event",
+    )
+    .await
+}
+
+async fn append_run_event_tx_with_context(
+    transaction: &mut surrealdb::method::Transaction<surrealdb::engine::any::Any>,
+    run_id: &RecordId,
+    owner_id: &str,
+    kind: &str,
+    payload: serde_json::Value,
+    created_at: Option<Datetime>,
+    cursor_context: &str,
+    append_context: &str,
+) -> SurrealResult<()> {
     let mut cursor_response = transaction
         .query("SELECT seq FROM run_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1;")
         .bind(("run", value(run_id.clone())))
         .await
-        .map_err(|error| SurrealError::Query(format!("cannot read run journal cursor: {error}")))?
+        .map_err(|error| SurrealError::Query(format!("cannot read {cursor_context}: {error}")))?
         .check()
-        .map_err(|error| SurrealError::Query(format!("cannot read run journal cursor: {error}")))?;
-    let prior: Vec<RunEventCursor> = cursor_response.take(0).map_err(|error| {
-        SurrealError::Query(format!("cannot decode run journal cursor: {error}"))
-    })?;
+        .map_err(|error| SurrealError::Query(format!("cannot read {cursor_context}: {error}")))?;
+    let prior: Vec<RunEventCursor> = cursor_response
+        .take(0)
+        .map_err(|error| SurrealError::Query(format!("cannot decode {cursor_context}: {error}")))?;
     let seq = prior.first().map_or(1, |entry| entry.seq + 1);
     let record_id = format!("event_{}", uuid::Uuid::now_v7());
+    let created_at = created_at.unwrap_or_else(Datetime::now);
     let event = RunEventRecord {
         id: RecordId::new("run_event", record_id.clone()),
         record_id: record_id.clone(),
@@ -706,11 +731,9 @@ async fn append_run_event_tx(
         .bind(("id", value(RecordId::new("run_event", record_id))))
         .bind(("event", value(event)))
         .await
-        .map_err(|error| SurrealError::Query(format!("cannot append run journal event: {error}")))?
+        .map_err(|error| SurrealError::Query(format!("cannot append {append_context}: {error}")))?
         .check()
-        .map_err(|error| {
-            SurrealError::Query(format!("cannot append run journal event: {error}"))
-        })?;
+        .map_err(|error| SurrealError::Query(format!("cannot append {append_context}: {error}")))?;
     Ok(())
 }
 
@@ -1159,6 +1182,8 @@ impl SurrealCoreStore {
         let owner_id = owner_id.to_string();
         let worker_id = worker_id.to_string();
         let mut attempt = 0;
+        // Includes the initial attempt and the three bounded retries.
+        const TASK_CLAIM_ATTEMPTS: u32 = 4;
         loop {
             let owner_id = owner_id.clone();
             let worker_id = worker_id.clone();
@@ -1400,16 +1425,16 @@ impl SurrealCoreStore {
             }).await;
             match result {
                 Ok(value) => return Ok(value),
-                Err(error) if attempt < 3 && error.is_conflict() => {
-                    tokio::time::sleep(std::time::Duration::from_millis(10_u64 << attempt)).await;
-                    attempt += 1;
+                Err(error) => {
+                    match conflict_retry_decision("task claim", attempt, TASK_CLAIM_ATTEMPTS, error)
+                    {
+                        RetryDecision::RetryAfter(delay) => {
+                            tokio::time::sleep(delay).await;
+                            attempt += 1;
+                        }
+                        RetryDecision::Return(error) => return Err(error),
+                    }
                 }
-                Err(error) if error.is_conflict() => {
-                    return Err(SurrealError::Transaction(
-                        "retry budget exhausted for task claim".into(),
-                    ));
-                }
-                Err(error) => return Err(error),
             }
         }
     }
@@ -2987,48 +3012,21 @@ impl SurrealCoreStore {
                             SurrealError::Query(format!("cannot update run state: {error}"))
                         })?;
 
-                    let mut cursor_response = transaction
-                        .query("SELECT seq FROM run_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1;")
-                        .bind(("run", value(run_id.clone())))
-                        .await
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot read run event cursor: {error}"))
-                        })?
-                        .check()
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot read run event cursor: {error}"))
-                        })?;
-                    let prior: Vec<RunEventCursor> = cursor_response.take(0).map_err(|error| {
-                        SurrealError::Query(format!("cannot decode run event cursor: {error}"))
-                    })?;
-                    let seq = prior.first().map_or(1, |row| row.seq + 1);
-                    let event_id = format!("event_{}", uuid::Uuid::now_v7());
-                    let event = RunEventRecord {
-                        id: Self::id("run_event", &event_id),
-                        record_id: event_id.clone(),
-                        owner_id: owner_id.clone(),
-                        run_id: run_id.clone(),
-                        seq,
-                        kind: "run.state_changed".to_string(),
-                        payload: Some(serde_json::json!({
+                    append_run_event_tx_with_context(
+                        transaction,
+                        &run_id,
+                        &owner_id,
+                        "run.state_changed",
+                        serde_json::json!({
                             "from": current_state.as_str(),
                             "to": target_state.as_str(),
                             "error": error,
-                        }).to_string()),
-                        created_at: Datetime::now(),
-                    };
-                    transaction
-                        .query("CREATE $id CONTENT $event;")
-                        .bind(("id", value(Self::id("run_event", &event_id))))
-                        .bind(("event", value(event)))
-                        .await
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot append state transition event: {error}"))
-                        })?
-                        .check()
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot append state transition event: {error}"))
-                        })?;
+                        }),
+                        None,
+                        "run event cursor",
+                        "state transition event",
+                    )
+                    .await?;
                     Ok(())
                 })
                 }
@@ -3309,94 +3307,79 @@ impl SurrealCoreStore {
                 let output = output.clone();
                 move |transaction| {
                     Box::pin(async move {
-                    let mut response = transaction
-                        .query("SELECT * FROM $id WHERE owner_id = $owner;")
-                        .bind(("id", value(run_id.clone())))
-                        .bind(("owner", value(owner_id.clone())))
-                        .await
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot read run before completion: {error}"))
-                        })?
-                        .check()
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot read run before completion: {error}"))
+                        let mut response = transaction
+                            .query("SELECT * FROM $id WHERE owner_id = $owner;")
+                            .bind(("id", value(run_id.clone())))
+                            .bind(("owner", value(owner_id.clone())))
+                            .await
+                            .map_err(|error| {
+                                SurrealError::Query(format!(
+                                    "cannot read run before completion: {error}"
+                                ))
+                            })?
+                            .check()
+                            .map_err(|error| {
+                                SurrealError::Query(format!(
+                                    "cannot read run before completion: {error}"
+                                ))
+                            })?;
+                        let runs: Vec<RunRecord> = response.take(0).map_err(|error| {
+                            SurrealError::Query(format!(
+                                "cannot decode run before completion: {error}"
+                            ))
                         })?;
-                    let runs: Vec<RunRecord> = response.take(0).map_err(|error| {
-                        SurrealError::Query(format!("cannot decode run before completion: {error}"))
-                    })?;
-                    let Some(current) = runs.into_iter().next() else {
-                        return Err(SurrealError::Record("run does not exist for owner".into()));
-                    };
-                    let current_state = phoenix_core::RunState::parse(&current.state)
-                        .ok_or_else(|| SurrealError::Record("invalid persisted run state".into()))?;
-                    current_state
-                        .transition_to(phoenix_core::RunState::Completed)
-                        .map_err(|error| {
-                            SurrealError::Record(format!("invalid run state transition: {error}"))
-                        })?;
-                    transaction
-                        .query(
-                            "UPDATE $id SET state = 'completed', output = $output, \
+                        let Some(current) = runs.into_iter().next() else {
+                            return Err(SurrealError::Record(
+                                "run does not exist for owner".into(),
+                            ));
+                        };
+                        let current_state = phoenix_core::RunState::parse(&current.state)
+                            .ok_or_else(|| {
+                                SurrealError::Record("invalid persisted run state".into())
+                            })?;
+                        current_state
+                            .transition_to(phoenix_core::RunState::Completed)
+                            .map_err(|error| {
+                                SurrealError::Record(format!(
+                                    "invalid run state transition: {error}"
+                                ))
+                            })?;
+                        transaction
+                            .query(
+                                "UPDATE $id SET state = 'completed', output = $output, \
                              updated_at = time::now(), ended_at = time::now(), \
                              finished_at = time::now(), checkpoint = NONE \
                              WHERE owner_id = $owner;",
-                        )
-                        .bind(("id", value(run_id.clone())))
-                        .bind(("owner", value(owner_id.clone())))
-                        .bind(("output", value(output.clone())))
-                        .await
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot complete run: {error}"))
-                        })?
-                        .check()
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot complete run: {error}"))
-                        })?;
+                            )
+                            .bind(("id", value(run_id.clone())))
+                            .bind(("owner", value(owner_id.clone())))
+                            .bind(("output", value(output.clone())))
+                            .await
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot complete run: {error}"))
+                            })?
+                            .check()
+                            .map_err(|error| {
+                                SurrealError::Query(format!("cannot complete run: {error}"))
+                            })?;
 
-                    let mut cursor_response = transaction
-                        .query("SELECT seq FROM run_event WHERE run_id = $run ORDER BY seq DESC LIMIT 1;")
-                        .bind(("run", value(run_id.clone())))
-                        .await
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot read run event cursor: {error}"))
-                        })?
-                        .check()
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot read run event cursor: {error}"))
-                        })?;
-                    let prior: Vec<RunEventCursor> = cursor_response.take(0).map_err(|error| {
-                        SurrealError::Query(format!("cannot decode run event cursor: {error}"))
-                    })?;
-                    let seq = prior.first().map_or(1, |row| row.seq + 1);
-                    let event_id = format!("event_{}", uuid::Uuid::now_v7());
-                    let event = RunEventRecord {
-                        id: Self::id("run_event", &event_id),
-                        record_id: event_id.clone(),
-                        owner_id: owner_id.clone(),
-                        run_id: run_id.clone(),
-                        seq,
-                        kind: "run.state_changed".into(),
-                        payload: Some(serde_json::json!({
-                            "from": current_state.as_str(),
-                            "to": "completed",
-                            "has_output": true,
-                        }).to_string()),
-                        created_at: Datetime::now(),
-                    };
-                    transaction
-                        .query("CREATE $id CONTENT $event;")
-                        .bind(("id", value(Self::id("run_event", &event_id))))
-                        .bind(("event", value(event)))
-                        .await
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot append completion event: {error}"))
-                        })?
-                        .check()
-                        .map_err(|error| {
-                            SurrealError::Query(format!("cannot append completion event: {error}"))
-                        })?;
-                    Ok(())
-                })
+                        append_run_event_tx_with_context(
+                            transaction,
+                            &run_id,
+                            &owner_id,
+                            "run.state_changed",
+                            serde_json::json!({
+                                "from": current_state.as_str(),
+                                "to": "completed",
+                                "has_output": true,
+                            }),
+                            None,
+                            "run event cursor",
+                            "completion event",
+                        )
+                        .await?;
+                        Ok(())
+                    })
                 }
             })
             .await

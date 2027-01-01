@@ -15,6 +15,8 @@
 
 mod events;
 #[cfg(any(windows, target_os = "linux", test))]
+mod frame_geometry;
+#[cfg(any(windows, target_os = "linux", test))]
 mod held_input;
 #[cfg(any(target_os = "linux", test))]
 mod linux;

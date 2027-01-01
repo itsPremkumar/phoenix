@@ -122,11 +122,7 @@ impl SurrealAssistantRepository {
         Ok(())
     }
 
-    async fn select_one_by_compat_id<T>(
-        &self,
-        table: &str,
-        compat_id: &str,
-    ) -> Result<Option<T>>
+    async fn select_one_by_compat_id<T>(&self, table: &str, compat_id: &str) -> Result<Option<T>>
     where
         T: surrealdb::types::SurrealValue,
     {

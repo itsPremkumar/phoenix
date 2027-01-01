@@ -17,6 +17,7 @@ use crate::event_stream::{
     AssistantMessageEventWriter,
 };
 use crate::models::calculate_cost;
+use crate::providers::finish_assistant_stream_with_provider_error;
 use crate::providers::mistral::convert::{
     build_chat_payload, derive_mistral_tool_call_id, MistralToolCallIdNormalizer,
 };
@@ -26,8 +27,8 @@ use crate::providers::transform_messages::{
 };
 use crate::providers::usage_guard;
 use crate::types::{
-    done_reason, error_reason, AssistantContent, AssistantMessage, Context, Model, StopReason,
-    TextContent, ThinkingContent, ToolCall, Usage,
+    AssistantContent, AssistantMessage, Context, Model, StopReason, TextContent, ThinkingContent,
+    ToolCall, Usage,
 };
 use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
@@ -37,7 +38,7 @@ use crate::utils_inner::json_parse::{
 use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
 use crate::utils_inner::sse::SseDecoder;
 use crate::utils_inner::stream_failure::{
-    record_stream_failure, stream_failure_from_stop_reason, ProviderError, ProviderHttpError,
+    stream_failure_from_stop_reason, ProviderError, ProviderHttpError,
 };
 
 const MAX_MISTRAL_ERROR_BODY_CHARS: usize = 4000;
@@ -71,33 +72,7 @@ pub fn stream_mistral(
         };
 
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
-        match result {
-            Ok(()) => {
-                writer.push(AssistantMessageEvent::Done {
-                    reason: done_reason(output.stop_reason),
-                    message: output,
-                });
-                writer.end(None);
-            }
-            Err(error) => {
-                output.stop_reason = if error == ProviderError::Aborted {
-                    StopReason::Aborted
-                } else {
-                    StopReason::Error
-                };
-                output.error_message = Some(error.to_string());
-                record_stream_failure(
-                    (&model.provider, &model.id, &model.api),
-                    &mut output,
-                    &error,
-                );
-                writer.push(AssistantMessageEvent::Error {
-                    reason: error_reason(output.stop_reason),
-                    error: output.clone(),
-                });
-                writer.end(Some(output));
-            }
-        }
+        finish_assistant_stream_with_provider_error(&model, output, result, &writer);
     });
 
     reader

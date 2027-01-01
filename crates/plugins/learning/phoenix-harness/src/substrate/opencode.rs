@@ -197,7 +197,7 @@ fn frontmatter_desc(body: &str) -> String {
 }
 
 fn component_index(staged: &Path, pattern: &str) -> String {
-    let mut found = glob_files(staged, pattern);
+    let mut found = crate::context::glob_files(staged, pattern);
     found.sort_by_key(|path| {
         path.parent()
             .and_then(|parent| parent.file_name())
@@ -217,24 +217,6 @@ fn component_index(staged: &Path, pattern: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn glob_files(root: &Path, pattern: &str) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = Vec::new();
-    for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
-        let Ok(entry) = entry else { continue };
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let Ok(rel) = entry.path().strip_prefix(root) else {
-            continue;
-        };
-        let rel = rel.to_string_lossy().replace('\\', "/");
-        if crate::context::glob_matches(&rel, pattern) {
-            found.push(entry.path().to_path_buf());
-        }
-    }
-    found
 }
 
 pub fn compose_prompt(staged: &Path) -> String {
@@ -262,7 +244,7 @@ pub fn compose_prompt(staged: &Path) -> String {
             "# AVAILABLE SUBAGENTS\nDelegate with the `task` tool when the situation matches:\n{index}"
         ));
     }
-    let mut scripts: Vec<String> = glob_files(staged, "scripts/*.py")
+    let mut scripts: Vec<String> = crate::context::glob_files(staged, "scripts/*.py")
         .iter()
         .map(|path| {
             path.file_name()

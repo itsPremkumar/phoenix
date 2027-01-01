@@ -14,17 +14,14 @@ use crate::providers::google_shared::{
 };
 use crate::providers::usage_guard;
 use crate::types::{
-    done_reason, error_reason, AssistantContent, AssistantMessage, Model, StopReason,
-    StreamOptions, TextContent, ThinkingContent, ToolCall, Usage, UsageCost,
+    AssistantContent, AssistantMessage, Model, StopReason, StreamOptions, TextContent,
+    ThinkingContent, ToolCall, Usage, UsageCost,
 };
 use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::json_parse::parse_json_with_repair;
 use crate::utils_inner::sse::SseDecoder;
-use crate::utils_inner::stream_failure::{
-    format_stream_failure_message, record_stream_failure, stream_failure_from_stop_reason,
-    ProviderError,
-};
+use crate::utils_inner::stream_failure::{stream_failure_from_stop_reason, ProviderError};
 
 #[derive(Debug)]
 pub struct GoogleStreamState {
@@ -349,41 +346,6 @@ pub(crate) fn initial_google_message(model: &Model, api: &str) -> AssistantMessa
         error_message: None,
         timestamp: now_ms(),
         rest: Map::default(),
-    }
-}
-
-pub(crate) fn finalize_google_stream_result(
-    result: Result<(), ProviderError>,
-    model: &Model,
-    mut output: AssistantMessage,
-    writer: &AssistantMessageEventWriter,
-) {
-    match result {
-        Ok(()) => {
-            writer.push(AssistantMessageEvent::Done {
-                reason: done_reason(output.stop_reason),
-                message: output,
-            });
-            writer.end(None);
-        }
-        Err(error) => {
-            output.stop_reason = if error == ProviderError::Aborted {
-                StopReason::Aborted
-            } else {
-                StopReason::Error
-            };
-            output.error_message = Some(format_stream_failure_message(&error));
-            record_stream_failure(
-                (&model.provider, &model.id, &model.api),
-                &mut output,
-                &error,
-            );
-            writer.push(AssistantMessageEvent::Error {
-                reason: error_reason(output.stop_reason),
-                error: output.clone(),
-            });
-            writer.end(Some(output));
-        }
     }
 }
 

@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+#[cfg(test)]
+use super::http_util::percent_decode;
+use super::http_util::{escape_html, query_param, read_request_head, write_response};
 use tokio::net::TcpListener;
 
 pub(crate) const CALLBACK_HOST_ENV: &str = "PI_OAUTH_CALLBACK_HOST";
@@ -153,31 +156,6 @@ async fn serve_callback(mut stream: tokio::net::TcpStream, shared: &CallbackShar
             .await;
         }
     }
-}
-
-async fn read_request_head(stream: &mut tokio::net::TcpStream) -> Option<String> {
-    super::http_util::read_request_head(stream).await
-}
-
-async fn write_response(
-    stream: &mut tokio::net::TcpStream,
-    status: &str,
-    body: String,
-) -> std::io::Result<()> {
-    super::http_util::write_response(stream, status, body).await
-}
-
-fn query_param(query: &str, name: &str) -> Option<String> {
-    super::http_util::query_param(query, name)
-}
-
-#[cfg(test)]
-fn percent_decode(value: &str) -> String {
-    super::http_util::percent_decode(value)
-}
-
-fn escape_html(value: &str) -> String {
-    super::http_util::escape_html(value)
 }
 
 fn render_page(title: &str, message: &str) -> String {

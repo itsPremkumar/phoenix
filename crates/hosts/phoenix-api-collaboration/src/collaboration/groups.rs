@@ -14,8 +14,12 @@ use phoenix_storage_surrealdb::{
     GroupPresenceRow, GroupRow, GroupRuleRow, ProjectCrewRow, ProjectRow, TaskRow,
 };
 
-use phoenix_api_kernel::{AppState, Principal};
+use super::presence::{
+    activity_from_presence, health_from_presence, record_activity_tallies, rfc3339_seconds,
+    tone_from_activity,
+};
 use super::supervision;
+use phoenix_api_kernel::{AppState, Principal};
 
 /// Handles that request sharing with every active member of the room.
 ///
@@ -2301,18 +2305,7 @@ async fn list_activity(
     let mut by_tone = BTreeMap::<String, usize>::new();
     let mut activity_by_bot = BTreeMap::<String, String>::new();
     for agent in &agents {
-        let activity = agent
-            .get("activity")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_owned();
-        let tone = agent
-            .get("tone")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_owned();
-        *by_activity.entry(activity.clone()).or_default() += 1;
-        *by_tone.entry(tone).or_default() += 1;
+        let activity = record_activity_tallies(&mut by_activity, &mut by_tone, agent);
         if let Some(bot) = agent.get("bot_name").and_then(Value::as_str) {
             activity_by_bot.insert(bot.to_owned(), activity);
         }
@@ -2369,45 +2362,6 @@ async fn activity_for_bot(
     Ok(data_list_response(&activity, activity_json))
 }
 
-/// Map a recorded presence word to the activity vocabulary the messages UI
-/// renders. Mirrors `group_coordination::activity_from_presence`; the two must
-/// speak the same words until the mapping has one owner.
-fn activity_from_presence(status: &str) -> &'static str {
-    match status.trim().to_ascii_lowercase().as_str() {
-        "working" | "busy" | "running" => "working",
-        "idle" | "online" | "ready" | "available" => "idle",
-        "blocked" | "waiting" | "waiting_approval" | "paused" => "blocked",
-        "unresponsive" | "stale" | "stalled" => "unresponsive",
-        "crashed" | "dead" => "crashed",
-        "offline" | "sleeping" | "away" => "offline",
-        _ => "unknown",
-    }
-}
-
-fn tone_of_activity(activity: &str) -> &'static str {
-    match activity {
-        "working" => "busy",
-        "idle" => "ok",
-        "blocked" | "unresponsive" => "warn",
-        "crashed" => "bad",
-        "offline" => "off",
-        _ => "unknown",
-    }
-}
-
-/// Health is a separate axis from activity: only words Phoenix records as a
-/// health verdict are reported, everything else stays null.
-fn health_from_presence(status: &str) -> Option<&'static str> {
-    match status.trim().to_ascii_lowercase().as_str() {
-        "healthy" => Some("healthy"),
-        "stale" => Some("stale"),
-        "stalled" => Some("stalled"),
-        "sleeping" => Some("sleeping"),
-        "dead" => Some("dead"),
-        _ => None,
-    }
-}
-
 /// Most-urgent-first rank, matching the frontend's `urgencyRank`, so a page cap
 /// never hides a crashed bot behind idle ones.
 fn urgency_rank(activity: &str) -> u8 {
@@ -2421,12 +2375,6 @@ fn urgency_rank(activity: &str) -> u8 {
         "offline" => 6,
         _ => 7,
     }
-}
-
-fn rfc3339_seconds(value: &str) -> Option<f64> {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|at| at.timestamp_millis() as f64 / 1000.0)
 }
 
 /// One bot's activity, derived only from what the room recorded: a presence
@@ -2495,7 +2443,7 @@ fn measured_agent_json(
         "bot_name": bot,
         "activity": activity,
         "detail": detail,
-        "tone": tone_of_activity(activity),
+        "tone": tone_from_activity(activity),
         "since": since,
         "run_id": Value::Null,
         "claim_ids": claim_ids,

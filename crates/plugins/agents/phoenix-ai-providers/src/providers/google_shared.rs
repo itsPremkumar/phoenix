@@ -1,4 +1,5 @@
 use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::providers::transform_messages::transform_messages_with_normalizer;
 use crate::types::{AssistantContent, Context, Model, ModelExt, StopReason, ThinkingBudgets, Tool};
@@ -6,6 +7,27 @@ use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
 
 pub const API_GOOGLE_GENERATIVE_AI: &str = "google-generative-ai";
 pub const API_GOOGLE_VERTEX: &str = "google-vertex";
+
+pub(crate) fn merge_google_headers(
+    model_headers: Option<&BTreeMap<String, String>>,
+    request_headers: Option<&HashMap<String, String>>,
+) -> Vec<(String, String)> {
+    let mut headers = Vec::new();
+    headers.extend(
+        model_headers
+            .iter()
+            .flat_map(|headers| headers.iter())
+            .map(|(name, value)| (name.clone(), value.clone())),
+    );
+    crate::providers::merge_header_overrides(
+        &mut headers,
+        request_headers
+            .iter()
+            .flat_map(|headers| headers.iter())
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    );
+    headers
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -565,6 +587,45 @@ pub fn budget_effort(effort: crate::types::ModelThinkingLevel) -> GoogleBudgetTh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_headers_override_model_values_case_insensitively() {
+        let model_headers = BTreeMap::from([
+            ("Authorization".to_string(), "model-token".to_string()),
+            ("X-Case".to_string(), "upper-model-value".to_string()),
+            ("x-case".to_string(), "lower-model-value".to_string()),
+            ("x-model".to_string(), "model-value".to_string()),
+        ]);
+        let request_headers = HashMap::from([
+            ("authorization".to_string(), "request-token".to_string()),
+            ("x-request".to_string(), "request-value".to_string()),
+        ]);
+        let headers = merge_google_headers(Some(&model_headers), Some(&request_headers));
+
+        assert_eq!(
+            headers
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                .count(),
+            1
+        );
+        assert!(headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("authorization") && value == "request-token"
+        }));
+        assert!(headers
+            .iter()
+            .any(|(name, value)| name == "x-model" && value == "model-value"));
+        assert!(headers
+            .iter()
+            .any(|(name, value)| name == "x-request" && value == "request-value"));
+        assert_eq!(
+            headers
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case("x-case"))
+                .count(),
+            2
+        );
+    }
 
     #[test]
     fn thinking_budgets_per_model() {

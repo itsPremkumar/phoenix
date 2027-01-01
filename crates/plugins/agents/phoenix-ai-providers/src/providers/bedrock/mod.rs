@@ -26,18 +26,18 @@ pub(crate) use crate::providers::bedrock::convert::{
 };
 use crate::providers::bedrock::events::{handle_event, BedrockStreamState};
 use crate::providers::bedrock::eventstream::EventStreamDecoder;
+use crate::providers::finish_assistant_stream_with_provider_error;
 use crate::providers::resolve_cache_retention;
 use crate::providers::simple_options::{build_base_options, clamp_reasoning};
 use crate::registry::Provider;
 use crate::types::{
-    done_reason, error_reason, AssistantMessage, Context, Model, ModelThinkingLevel,
-    SimpleStreamOptions, StopReason, StreamOptions, ThinkingBudgets, Usage,
+    error_reason, AssistantMessage, Context, Model, ModelThinkingLevel, SimpleStreamOptions,
+    StopReason, StreamOptions, ThinkingBudgets, Usage,
 };
 use crate::utils_inner::diagnostics::now_ms;
 use crate::utils_inner::http::{send, HttpResponse, RequestOptions};
 use crate::utils_inner::stream_failure::{
-    record_stream_failure, stream_failure_from_stop_reason, ConnectionErrorProfile, ProviderError,
-    ProviderHttpError,
+    stream_failure_from_stop_reason, ConnectionErrorProfile, ProviderError, ProviderHttpError,
 };
 
 pub const API_BEDROCK_CONVERSE_STREAM: &str = "bedrock-converse-stream";
@@ -237,33 +237,7 @@ pub fn stream_bedrock(
         };
 
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
-        match result {
-            Ok(()) => {
-                writer.push(AssistantMessageEvent::Done {
-                    reason: done_reason(output.stop_reason),
-                    message: output,
-                });
-                writer.end(None);
-            }
-            Err(error) => {
-                output.stop_reason = if error == ProviderError::Aborted {
-                    StopReason::Aborted
-                } else {
-                    StopReason::Error
-                };
-                output.error_message = Some(error.to_string());
-                record_stream_failure(
-                    (&model.provider, &model.id, &model.api),
-                    &mut output,
-                    &error,
-                );
-                writer.push(AssistantMessageEvent::Error {
-                    reason: error_reason(output.stop_reason),
-                    error: output.clone(),
-                });
-                writer.end(Some(output));
-            }
-        }
+        finish_assistant_stream_with_provider_error(&model, output, result, &writer);
     });
 
     reader

@@ -641,6 +641,24 @@ pub fn glob_matches(path: &str, pattern: &str) -> bool {
     glob_match(tail, &pattern) || glob_match(path, &format!("*/{pattern}"))
 }
 
+pub(crate) fn glob_files(root: &Path, pattern: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
+        let Ok(entry) = entry else { continue };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(relative_path) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let relative_path = relative_path.to_string_lossy().replace('\\', "/");
+        if glob_matches(&relative_path, pattern) {
+            found.push(entry.path().to_path_buf());
+        }
+    }
+    found
+}
+
 fn glob_match(text: &str, pattern: &str) -> bool {
     let text: Vec<char> = text.chars().collect();
     let pattern: Vec<char> = pattern.chars().collect();

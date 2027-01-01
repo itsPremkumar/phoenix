@@ -457,34 +457,9 @@ impl SessionUi {
                         return;
                     }
                 };
-                let switched = self
-                    .bounded_request(
-                        Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
-                        DaemonCommand::SetServiceTier {
-                            id: None,
-                            active_session_id: self.active_session_id.clone(),
-                            service_tier: Some(tier),
-                            rest: Map::default(),
-                        },
-                    )
-                    .await;
-                if let Err(error) = switched {
-                    self.error_row(&format!("{error:#}"), view);
-                    return;
-                }
-                let Some(state) = self.connection_state(view).await else {
+                let Some(applied) = self.switch_service_tier(view, tier).await else {
                     return;
                 };
-                let Some(applied) = state
-                    .get("serviceTier")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                else {
-                    return;
-                };
-                self.service_tier = Some(applied.clone());
-                view.chrome.service_tier = Some(applied.clone());
-                self.update_model_eligibility_filters(view);
                 self.note(
                     &format!("Default service tier: {value} (session: {applied})"),
                     view,

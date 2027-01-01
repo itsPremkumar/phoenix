@@ -5,6 +5,7 @@ use crate::event_stream::{
     create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
 };
 use crate::models::clamp_thinking_level;
+use crate::providers::missing_api_key_stream;
 use crate::providers::resolve_cache_retention;
 use crate::providers::simple_options::{adjust_max_tokens_for_thinking, build_base_options};
 use crate::registry::Provider;
@@ -417,28 +418,7 @@ pub fn stream_simple_anthropic(
         .and_then(|options| options.base.api_key.clone())
         .or_else(|| get_env_api_key(&model.provider));
     let Some(api_key) = api_key else {
-        let (writer, reader) = create_assistant_message_event_stream();
-        let message = AssistantMessage {
-            content: Vec::new(),
-            api: model.api.clone(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Error,
-            stop_reason_raw: None,
-            error_message: Some(format!("No API key for provider: {}", model.provider)),
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
-        writer.push(AssistantMessageEvent::Error {
-            reason: crate::types::ErrorStopReason::Error,
-            error: message.clone(),
-        });
-        writer.end(Some(message));
-        return reader;
+        return missing_api_key_stream(model, &model.api);
     };
 
     let base = build_base_options(model, options, Some(&api_key));

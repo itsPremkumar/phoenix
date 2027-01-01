@@ -1,17 +1,12 @@
-use serde_json::Map;
-
 use crate::env_api_keys::get_env_api_key;
-use crate::event_stream::{
-    create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
-};
+use crate::event_stream::AssistantMessageEventStream;
 use crate::models::clamp_thinking_level;
 use crate::providers::simple_options::build_base_options;
-use crate::registry::Provider;
-use crate::types::{
-    error_reason, AssistantMessage, Context, Model, ModelThinkingLevel, SimpleStreamOptions,
-    StopReason, StreamOptions, Usage,
+use crate::providers::{
+    merge_header_overrides, merge_optional_header_overrides, missing_api_key_stream,
 };
-use crate::utils_inner::diagnostics::now_ms;
+use crate::registry::Provider;
+use crate::types::{Context, Model, ModelThinkingLevel, SimpleStreamOptions, StreamOptions};
 use serde_json::{json, Value};
 
 mod convert;
@@ -53,7 +48,6 @@ impl MistralPromptMode {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum MistralToolChoice {
     Auto,
@@ -104,16 +98,15 @@ pub(crate) fn build_request_headers(
 ) -> Vec<(String, String)> {
     let mut headers: Vec<(String, String)> =
         vec![("authorization".into(), format!("Bearer {api_key}"))];
-    for (name, value) in model.headers.iter().flatten() {
-        headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-        headers.push((name.clone(), value.clone()));
-    }
-    if let Some(options_headers) = &options.base.headers {
-        for (name, value) in options_headers {
-            headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-            headers.push((name.clone(), value.clone()));
-        }
-    }
+    merge_header_overrides(
+        &mut headers,
+        model
+            .headers
+            .iter()
+            .flatten()
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    );
+    merge_optional_header_overrides(&mut headers, options.base.headers.as_ref());
     if let Some(session_id) = &options.base.session_id {
         if !headers.iter().any(|(name, _)| name == "x-affinity") {
             headers.push(("x-affinity".into(), session_id.clone()));
@@ -156,30 +149,7 @@ pub fn stream_simple_mistral(
         .filter(|key| !key.is_empty())
         .or_else(|| get_env_api_key(&model.provider));
     let Some(api_key) = api_key else {
-        let (writer, reader) = create_assistant_message_event_stream();
-        let mut error = AssistantMessage {
-            content: Vec::new(),
-            api: API_MISTRAL_CONVERSATIONS.to_string(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Error,
-            stop_reason_raw: None,
-            error_message: Some(format!("No API key for provider: {}", model.provider)),
-            timestamp: now_ms(),
-            rest: Map::default(),
-        };
-        let message = error.error_message.clone().unwrap_or_default();
-        writer.push(AssistantMessageEvent::Error {
-            reason: error_reason(StopReason::Error),
-            error: error.clone(),
-        });
-        error.error_message = Some(message);
-        writer.end(Some(error));
-        return reader;
+        return missing_api_key_stream(model, API_MISTRAL_CONVERSATIONS);
     };
 
     let base = build_base_options(model, options, Some(&api_key));

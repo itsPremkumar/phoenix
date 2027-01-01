@@ -1362,6 +1362,7 @@ mod document_tests {
 mod tests {
     use super::*;
     use crate::conversation::message::{Message, MessageContent};
+    use crate::formats::test_support;
     use crate::model::ModelConfig;
     use rmcp::object;
     use serde_json::json;
@@ -1646,34 +1647,7 @@ mod tests {
 
     #[test]
     fn test_tools_to_anthropic_spec() {
-        let tools = vec![
-            Tool::new(
-                "calculator",
-                "Calculate mathematical expressions",
-                object!({
-                    "type": "object",
-                    "properties": {
-                        "expression": {
-                            "type": "string",
-                            "description": "The mathematical expression to evaluate"
-                        }
-                    }
-                }),
-            ),
-            Tool::new(
-                "weather",
-                "Get weather information",
-                object!({
-                    "type": "object",
-                    "properties": {
-                        "location": {
-                            "type": "string",
-                            "description": "The location to get weather for"
-                        }
-                    }
-                }),
-            ),
-        ];
+        let tools = test_support::calculator_and_weather_tools();
 
         let spec = format_tools(&tools, &AnthropicFormatOptions::default());
 

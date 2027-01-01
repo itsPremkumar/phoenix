@@ -4030,46 +4030,29 @@ fn spawn_memory_maintenance(
     consolidation: phoenix_memory::ConsolidationService,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
-    if !config.memory.consolidation_enabled {
+    let Some(interval) = memory_consolidation_interval(config) else {
         return;
-    }
-    let interval = Duration::from_secs(
-        config
-            .memory
-            .consolidation_interval_hours
-            .clamp(1, 24 * 365)
-            * 3600,
-    );
+    };
     let scope = config.memory.scope_name();
-    let consolidation = consolidation.clone();
-    spawn_supervised("memory-maintenance", shutdown.clone(), move || {
+    spawn_periodic_memory_worker("memory-maintenance", interval, shutdown, move || {
         let consolidation = consolidation.clone();
         let scope = scope.clone();
-        let shutdown = shutdown.clone();
-        Box::pin(async move {
-            let mut ticker = tokio::time::interval(interval);
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            ticker.tick().await;
-            loop {
-                tokio::select! {
-                    _ = shutdown.cancelled() => break,
-                    _ = ticker.tick() => {
-                        match consolidation.consolidate(&scope).await {
-                            Ok(report) => tracing::info!(
-                                scope=%scope,
-                                expired=report.expired,
-                                deduplicated=report.deduplicated,
-                                promoted=report.promoted.len(),
-                                conflicts=report.conflicts.len(),
-                                trimmed=report.trimmed,
-                                "memory maintenance pass finished"
-                            ),
-                            Err(error) => tracing::warn!(%error, scope=%scope, "memory maintenance pass failed"),
-                        }
-                    }
+        async move {
+            match consolidation.consolidate(&scope).await {
+                Ok(report) => tracing::info!(
+                    scope=%scope,
+                    expired=report.expired,
+                    deduplicated=report.deduplicated,
+                    promoted=report.promoted.len(),
+                    conflicts=report.conflicts.len(),
+                    trimmed=report.trimmed,
+                    "memory maintenance pass finished"
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, scope=%scope, "memory maintenance pass failed")
                 }
             }
-        })
+        }
     });
 }
 
@@ -4081,16 +4064,9 @@ fn spawn_memory_lifecycle(
     >,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
-    if !config.memory.consolidation_enabled {
+    let Some(interval) = memory_consolidation_interval(config) else {
         return;
-    }
-    let interval = Duration::from_secs(
-        config
-            .memory
-            .consolidation_interval_hours
-            .clamp(1, 24 * 365)
-            * 3600,
-    );
+    };
     let workspace = config.memory.scope_name();
     let owners = if config.memory.maintenance_owners.is_empty() {
         vec![phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()]
@@ -4310,44 +4286,106 @@ fn spawn_memory_sentinel(
     sentinel: phoenix_memory::Sentinel,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
-    if !config.memory.consolidation_enabled {
+    let Some(interval) = memory_consolidation_interval(config) else {
         return;
-    }
-    let interval = Duration::from_secs(
-        config
-            .memory
-            .consolidation_interval_hours
-            .clamp(1, 24 * 365)
-            * 3600,
-    );
+    };
     let scope = config.memory.scope_name();
     let sentinel = std::sync::Arc::new(sentinel);
-    spawn_supervised("memory-sentinel", shutdown.clone(), move || {
+    spawn_periodic_memory_worker("memory-sentinel", interval, shutdown, move || {
         let sentinel = sentinel.clone();
         let scope = scope.clone();
-        let shutdown = shutdown.clone();
-        Box::pin(async move {
-            let mut ticker = tokio::time::interval(interval);
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            ticker.tick().await;
-            loop {
-                tokio::select! {
-                    _ = shutdown.cancelled() => break,
-                    _ = ticker.tick() => {
-                        match sentinel.repair(&scope).await {
-                            Ok(report) if !report.is_clean() => {
-                                tracing::info!(scope=%scope, "{}", report.summary());
-                            }
-                            Ok(_) => {}
-                            Err(error) => {
-                                tracing::warn!(%error, scope=%scope, "the memory sentinel pass failed");
-                            }
-                        }
-                    }
+        async move {
+            match sentinel.repair(&scope).await {
+                Ok(report) if !report.is_clean() => {
+                    tracing::info!(scope=%scope, "{}", report.summary());
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, scope=%scope, "the memory sentinel pass failed");
                 }
             }
-        })
+        }
     });
+}
+
+fn memory_consolidation_interval(config: &Config) -> Option<Duration> {
+    config.memory.consolidation_enabled.then(|| {
+        Duration::from_secs(
+            config
+                .memory
+                .consolidation_interval_hours
+                .clamp(1, 24 * 365)
+                * 3600,
+        )
+    })
+}
+
+fn spawn_periodic_memory_worker<F, Fut>(
+    name: &'static str,
+    interval: Duration,
+    shutdown: tokio_util::sync::CancellationToken,
+    operation: F,
+) where
+    F: Fn() -> Fut + Clone + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    spawn_supervised(
+        name,
+        shutdown.clone(),
+        move || -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+            let shutdown = shutdown.clone();
+            let operation = operation.clone();
+            Box::pin(async move {
+                let mut ticker = tokio::time::interval(interval);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                ticker.tick().await;
+                loop {
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = ticker.tick() => operation().await,
+                    }
+                }
+            })
+        },
+    );
+}
+
+#[cfg(test)]
+mod memory_schedule_tests {
+    use super::{memory_consolidation_interval, Config};
+    use std::time::Duration;
+
+    #[test]
+    fn disabled_memory_consolidation_has_no_periodic_interval() {
+        let mut config = Config::default();
+        config.memory.consolidation_enabled = false;
+
+        assert_eq!(memory_consolidation_interval(&config), None);
+    }
+
+    #[test]
+    fn enabled_memory_consolidation_keeps_the_existing_hour_bounds() {
+        let mut config = Config::default();
+        config.memory.consolidation_enabled = true;
+
+        config.memory.consolidation_interval_hours = 0;
+        assert_eq!(
+            memory_consolidation_interval(&config),
+            Some(Duration::from_secs(60 * 60))
+        );
+
+        config.memory.consolidation_interval_hours = 8;
+        assert_eq!(
+            memory_consolidation_interval(&config),
+            Some(Duration::from_secs(8 * 60 * 60))
+        );
+
+        config.memory.consolidation_interval_hours = 24 * 366;
+        assert_eq!(
+            memory_consolidation_interval(&config),
+            Some(Duration::from_secs(24 * 365 * 60 * 60))
+        );
+    }
 }
 
 fn spawn_skill_curator(config: &Config, shutdown: tokio_util::sync::CancellationToken) {

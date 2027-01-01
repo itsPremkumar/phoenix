@@ -27,7 +27,6 @@ phoenix-scheduler.workspace = true
 tokio-util.workspace = true
 axum.workspace = true
 async-trait.workspace = true
-aes-gcm.workspace = true
 base64.workspace = true
 chrono.workspace = true
 serde.workspace = true

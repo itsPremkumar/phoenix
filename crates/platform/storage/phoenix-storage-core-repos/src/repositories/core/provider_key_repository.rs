@@ -188,7 +188,10 @@ impl ProviderKeyRepository for SurrealProviderKeyRepository {
             .query_with(
                 "SELECT * FROM $id WHERE owner_id = $owner LIMIT 1;",
                 vec![
-                    ("id", value(Self::id(&Self::record_key(owner_id, provider, name)))),
+                    (
+                        "id",
+                        value(Self::id(&Self::record_key(owner_id, provider, name))),
+                    ),
                     ("owner", value(owner_id.to_owned())),
                 ],
             )
@@ -239,21 +242,17 @@ impl ProviderKeyRepository for SurrealProviderKeyRepository {
             .engine()
             .query_with(
                 "DELETE $id RETURN BEFORE;",
-                vec![
-                    ("id", value(Self::id(&Self::record_key(owner_id, provider, name)))),
-                ],
+                vec![(
+                    "id",
+                    value(Self::id(&Self::record_key(owner_id, provider, name))),
+                )],
             )
             .await
             .map_err(storage_error)?;
         Ok(!rows.is_empty())
     }
 
-    async fn has_provider_key(
-        &self,
-        owner_id: &str,
-        provider: &str,
-        name: &str,
-    ) -> Result<bool> {
+    async fn has_provider_key(&self, owner_id: &str, provider: &str, name: &str) -> Result<bool> {
         Self::validate_key(owner_id, provider, name)?;
         let rows: Vec<ProviderKeyIdRecord> = self
             .core
@@ -261,7 +260,10 @@ impl ProviderKeyRepository for SurrealProviderKeyRepository {
             .query_with(
                 "SELECT record_id FROM $id WHERE owner_id = $owner LIMIT 1;",
                 vec![
-                    ("id", value(Self::id(&Self::record_key(owner_id, provider, name)))),
+                    (
+                        "id",
+                        value(Self::id(&Self::record_key(owner_id, provider, name))),
+                    ),
                     ("owner", value(owner_id.to_owned())),
                 ],
             )

@@ -34,10 +34,7 @@ use crate::providers::openai_compatible::{
 };
 use crate::providers::request_log::{start_log, LoggerHandleExt};
 use crate::providers::retry::ProviderRetry;
-use crate::providers::retry::{
-    RetryConfig, DEFAULT_BACKOFF_MULTIPLIER, DEFAULT_INITIAL_RETRY_INTERVAL_MS,
-    DEFAULT_MAX_RETRIES, DEFAULT_MAX_RETRY_INTERVAL_MS,
-};
+use crate::providers::retry::RetryConfig;
 use crate::providers::thinking::ThinkingEffort;
 use rmcp::model::Tool;
 
@@ -189,28 +186,7 @@ impl DatabricksV2Provider {
     }
 
     pub fn load_retry_config(get_param: impl Fn(&str) -> Option<String>) -> RetryConfig {
-        let max_retries = get_param("DATABRICKS_MAX_RETRIES")
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(DEFAULT_MAX_RETRIES);
-
-        let initial_interval_ms = get_param("DATABRICKS_INITIAL_RETRY_INTERVAL_MS")
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(DEFAULT_INITIAL_RETRY_INTERVAL_MS);
-
-        let backoff_multiplier = get_param("DATABRICKS_BACKOFF_MULTIPLIER")
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(DEFAULT_BACKOFF_MULTIPLIER);
-
-        let max_interval_ms = get_param("DATABRICKS_MAX_RETRY_INTERVAL_MS")
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(DEFAULT_MAX_RETRY_INTERVAL_MS);
-
-        RetryConfig::new(
-            max_retries,
-            initial_interval_ms,
-            backoff_multiplier,
-            max_interval_ms,
-        )
+        super::databricks::load_databricks_retry_config(get_param)
     }
 
     fn route_for_model(model_name: &str) -> DatabricksV2Route {

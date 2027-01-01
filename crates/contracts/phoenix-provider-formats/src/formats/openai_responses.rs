@@ -1068,6 +1068,28 @@ fn sse_field_name(line: &str) -> Option<&str> {
     field_like.then_some(field)
 }
 
+fn streamed_text_delta(
+    delta: &str,
+    accumulated_text: &mut String,
+    response_id: &Option<String>,
+) -> Option<Message> {
+    let delta = strip_unicode_tags(delta);
+    if delta.is_empty() {
+        return None;
+    }
+
+    accumulated_text.push_str(&delta);
+    let mut message = Message::new(
+        Role::Assistant,
+        chrono::Utc::now().timestamp(),
+        vec![MessageContentBlock::text(&delta)],
+    );
+    if let Some(id) = response_id {
+        message = message.with_id(id.clone());
+    }
+    Some(message)
+}
+
 pub fn responses_api_to_streaming_message<S>(
     mut stream: S,
 ) -> impl Stream<Item = anyhow::Result<(Option<Message>, Option<ProviderUsage>)>> + 'static
@@ -1122,21 +1144,10 @@ where
 
                 ResponsesStreamEvent::OutputTextDelta { delta, .. } => {
                     is_text_response = true;
-                    let delta = strip_unicode_tags(&delta);
-                    if !delta.is_empty() {
-                        accumulated_text.push_str(&delta);
-
-                        let mut msg = Message::new(
-                            Role::Assistant,
-                            chrono::Utc::now().timestamp(),
-                            vec![MessageContentBlock::text(&delta)],
-                        );
-
-                        if let Some(id) = &response_id {
-                            msg = msg.with_id(id.clone());
-                        }
-
-                        yield (Some(msg), None);
+                    if let Some(message) =
+                        streamed_text_delta(&delta, &mut accumulated_text, &response_id)
+                    {
+                        yield (Some(message), None);
                     }
                 }
 
@@ -1209,21 +1220,10 @@ where
 
                 ResponsesStreamEvent::RefusalDelta { delta, .. } => {
                     is_text_response = true;
-                    let delta = strip_unicode_tags(&delta);
-                    if !delta.is_empty() {
-                        accumulated_text.push_str(&delta);
-
-                        let mut msg = Message::new(
-                            Role::Assistant,
-                            chrono::Utc::now().timestamp(),
-                            vec![MessageContentBlock::text(&delta)],
-                        );
-
-                        if let Some(id) = &response_id {
-                            msg = msg.with_id(id.clone());
-                        }
-
-                        yield (Some(msg), None);
+                    if let Some(message) =
+                        streamed_text_delta(&delta, &mut accumulated_text, &response_id)
+                    {
+                        yield (Some(message), None);
                     }
                 }
 
@@ -1319,10 +1319,40 @@ mod document_tests {
 mod tests {
     use super::*;
     use crate::conversation::message::MessageContentBlock;
+    use crate::maybe_send::MaybeSend;
     use crate::model::ModelConfig;
+    use futures::Stream;
     use futures::StreamExt;
     use rmcp::model::CallToolRequestParams;
     use rmcp::object;
+
+    async fn collect_stream_text_and_usage<S>(
+        response_stream: S,
+    ) -> anyhow::Result<(String, Option<ProviderUsage>)>
+    where
+        S: Stream<Item = anyhow::Result<String>> + Unpin + MaybeSend + 'static,
+    {
+        let messages = responses_api_to_streaming_message(response_stream);
+        futures::pin_mut!(messages);
+
+        let mut text = String::new();
+        let mut usage = None;
+        while let Some(item) = messages.next().await {
+            let (message, maybe_usage) = item?;
+            if let Some(message) = message {
+                for content in message.content {
+                    if let MessageContentBlock::Text(text_part) = content {
+                        text.push_str(&text_part.text);
+                    }
+                }
+            }
+            if let Some(final_usage) = maybe_usage {
+                usage = Some(final_usage);
+            }
+        }
+
+        Ok((text, usage))
+    }
 
     #[tokio::test]
     async fn test_responses_stream_ignores_keepalive_event() -> anyhow::Result<()> {
@@ -1336,27 +1366,9 @@ mod tests {
         ];
 
         let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
-        let messages = responses_api_to_streaming_message(response_stream);
-        futures::pin_mut!(messages);
+        let (text, usage) = collect_stream_text_and_usage(response_stream).await?;
 
-        let mut text_parts = Vec::new();
-        let mut usage: Option<ProviderUsage> = None;
-
-        while let Some(item) = messages.next().await {
-            let (message, maybe_usage) = item?;
-            if let Some(msg) = message {
-                for content in msg.content {
-                    if let MessageContentBlock::Text(text) = content {
-                        text_parts.push(text.text.clone());
-                    }
-                }
-            }
-            if let Some(final_usage) = maybe_usage {
-                usage = Some(final_usage);
-            }
-        }
-
-        assert_eq!(text_parts.concat(), "Hello world");
+        assert_eq!(text, "Hello world");
         let usage = usage.expect("usage should be present at completion");
         assert_eq!(usage.model, "gpt-5.2-pro");
         assert_eq!(usage.usage.input_tokens, Some(10));
@@ -1385,22 +1397,9 @@ mod tests {
         ];
 
         let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
-        let messages = responses_api_to_streaming_message(response_stream);
-        futures::pin_mut!(messages);
+        let (text, _) = collect_stream_text_and_usage(response_stream).await?;
 
-        let mut text_parts = Vec::new();
-        while let Some(item) = messages.next().await {
-            let (message, _) = item?;
-            if let Some(msg) = message {
-                for content in msg.content {
-                    if let MessageContentBlock::Text(text) = content {
-                        text_parts.push(text.text.clone());
-                    }
-                }
-            }
-        }
-
-        assert_eq!(text_parts.concat(), "Hello world");
+        assert_eq!(text, "Hello world");
         Ok(())
     }
 
@@ -1415,27 +1414,9 @@ mod tests {
         ];
 
         let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
-        let messages = responses_api_to_streaming_message(response_stream);
-        futures::pin_mut!(messages);
+        let (text, usage) = collect_stream_text_and_usage(response_stream).await?;
 
-        let mut text_parts = Vec::new();
-        let mut usage: Option<ProviderUsage> = None;
-
-        while let Some(item) = messages.next().await {
-            let (message, maybe_usage) = item?;
-            if let Some(msg) = message {
-                for content in msg.content {
-                    if let MessageContentBlock::Text(text) = content {
-                        text_parts.push(text.text.clone());
-                    }
-                }
-            }
-            if let Some(final_usage) = maybe_usage {
-                usage = Some(final_usage);
-            }
-        }
-
-        assert_eq!(text_parts.concat(), "Hello world");
+        assert_eq!(text, "Hello world");
         let usage = usage.expect("usage should be present at completion");
         assert_eq!(usage.model, "gpt-5.2-pro");
         assert_eq!(usage.usage.input_tokens, Some(10));
@@ -1456,22 +1437,9 @@ mod tests {
         ];
 
         let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
-        let messages = responses_api_to_streaming_message(response_stream);
-        futures::pin_mut!(messages);
+        let (text, _) = collect_stream_text_and_usage(response_stream).await?;
 
-        let mut text_parts = Vec::new();
-        while let Some(item) = messages.next().await {
-            let (message, _) = item?;
-            if let Some(msg) = message {
-                for content in msg.content {
-                    if let MessageContentBlock::Text(text) = content {
-                        text_parts.push(text.text.clone());
-                    }
-                }
-            }
-        }
-
-        assert_eq!(text_parts.concat(), "Hello world");
+        assert_eq!(text, "Hello world");
 
         Ok(())
     }
@@ -1581,27 +1549,9 @@ mod tests {
         ];
 
         let response_stream = tokio_stream::iter(lines.into_iter().map(Ok));
-        let messages = responses_api_to_streaming_message(response_stream);
-        futures::pin_mut!(messages);
+        let (text, usage) = collect_stream_text_and_usage(response_stream).await?;
 
-        let mut text_parts = Vec::new();
-        let mut usage: Option<ProviderUsage> = None;
-
-        while let Some(item) = messages.next().await {
-            let (message, maybe_usage) = item?;
-            if let Some(msg) = message {
-                for content in msg.content {
-                    if let MessageContentBlock::Text(text) = content {
-                        text_parts.push(text.text.clone());
-                    }
-                }
-            }
-            if let Some(final_usage) = maybe_usage {
-                usage = Some(final_usage);
-            }
-        }
-
-        assert_eq!(text_parts.concat(), "Hello world");
+        assert_eq!(text, "Hello world");
         let usage = usage.expect("usage should be present at completion");
         assert_eq!(usage.model, "gpt-5.2-pro");
         assert_eq!(usage.usage.input_tokens, Some(10));

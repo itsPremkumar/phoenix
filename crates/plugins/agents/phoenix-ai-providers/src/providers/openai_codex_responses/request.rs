@@ -60,6 +60,28 @@ pub(crate) fn create_codex_request_id() -> String {
     )
 }
 
+fn configured_headers(
+    model_headers: Option<&std::collections::BTreeMap<String, String>>,
+    additional_headers: Option<&std::collections::HashMap<String, String>>,
+) -> Vec<(String, String)> {
+    let mut headers = Vec::new();
+    crate::providers::merge_header_overrides(
+        &mut headers,
+        model_headers
+            .iter()
+            .flat_map(|headers| headers.iter())
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    );
+    crate::providers::merge_header_overrides(
+        &mut headers,
+        additional_headers
+            .iter()
+            .flat_map(|headers| headers.iter())
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    );
+    headers
+}
+
 pub(crate) fn build_sse_headers(
     model_headers: Option<&std::collections::BTreeMap<String, String>>,
     additional_headers: Option<&std::collections::HashMap<String, String>>,
@@ -67,23 +89,29 @@ pub(crate) fn build_sse_headers(
     token: &str,
     session_id: Option<&str>,
 ) -> Vec<(String, String)> {
-    let mut headers: Vec<(String, String)> = Vec::new();
-    for (name, value) in model_headers.iter().flat_map(|headers| headers.iter()) {
-        set_header(&mut headers, name, value);
-    }
-    for (name, value) in additional_headers.iter().flat_map(|headers| headers.iter()) {
-        set_header(&mut headers, name, value);
-    }
-    set_header(&mut headers, "Authorization", &format!("Bearer {token}"));
-    set_header(&mut headers, "chatgpt-account-id", account_id);
-    set_header(&mut headers, "originator", "pi");
-    set_header(&mut headers, "User-Agent", &platform_user_agent());
-    set_header(&mut headers, "OpenAI-Beta", "responses=experimental");
-    set_header(&mut headers, "accept", "text/event-stream");
-    set_header(&mut headers, "content-type", "application/json");
+    let mut headers = configured_headers(model_headers, additional_headers);
+    let authorization = format!("Bearer {token}");
+    let user_agent = platform_user_agent();
+    crate::providers::merge_header_overrides(
+        &mut headers,
+        [
+            ("Authorization", authorization.as_str()),
+            ("chatgpt-account-id", account_id),
+            ("originator", "pi"),
+            ("User-Agent", user_agent.as_str()),
+            ("OpenAI-Beta", "responses=experimental"),
+            ("accept", "text/event-stream"),
+            ("content-type", "application/json"),
+        ],
+    );
     if let Some(session_id) = session_id {
-        set_header(&mut headers, "session_id", session_id);
-        set_header(&mut headers, "x-client-request-id", session_id);
+        crate::providers::merge_header_overrides(
+            &mut headers,
+            [
+                ("session_id", session_id),
+                ("x-client-request-id", session_id),
+            ],
+        );
     }
     headers
 }
@@ -95,30 +123,22 @@ pub(crate) fn build_websocket_headers(
     token: &str,
     request_id: &str,
 ) -> Vec<(String, String)> {
-    let mut headers: Vec<(String, String)> = Vec::new();
-    for (name, value) in model_headers.iter().flat_map(|headers| headers.iter()) {
-        set_header(&mut headers, name, value);
-    }
-    for (name, value) in additional_headers.iter().flat_map(|headers| headers.iter()) {
-        set_header(&mut headers, name, value);
-    }
-    set_header(&mut headers, "Authorization", &format!("Bearer {token}"));
-    set_header(&mut headers, "chatgpt-account-id", account_id);
-    set_header(&mut headers, "originator", "pi");
-    set_header(&mut headers, "User-Agent", &platform_user_agent());
-    set_header(
+    let mut headers = configured_headers(model_headers, additional_headers);
+    let authorization = format!("Bearer {token}");
+    let user_agent = platform_user_agent();
+    crate::providers::merge_header_overrides(
         &mut headers,
-        "OpenAI-Beta",
-        OPENAI_BETA_RESPONSES_WEBSOCKETS,
+        [
+            ("Authorization", authorization.as_str()),
+            ("chatgpt-account-id", account_id),
+            ("originator", "pi"),
+            ("User-Agent", user_agent.as_str()),
+            ("OpenAI-Beta", OPENAI_BETA_RESPONSES_WEBSOCKETS),
+            ("x-client-request-id", request_id),
+            ("session_id", request_id),
+        ],
     );
-    set_header(&mut headers, "x-client-request-id", request_id);
-    set_header(&mut headers, "session_id", request_id);
     headers
-}
-
-fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
-    headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-    headers.push((name.to_string(), value.to_string()));
 }
 
 fn platform_user_agent() -> String {

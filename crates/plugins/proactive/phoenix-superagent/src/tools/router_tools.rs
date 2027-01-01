@@ -268,6 +268,27 @@ pub fn ticket_view_from(ticket: &Ticket, assignment: Option<&Assignment>) -> Tic
     }
 }
 
+async fn load_ticket_operational_view(
+    repository: &SuperagentRepository,
+    ticket_id: &str,
+) -> Result<(Ticket, Option<Assignment>, TicketView), ToolOutput> {
+    let ticket = match repository.get_ticket(ticket_id).await {
+        Ok(Some(ticket)) => ticket,
+        Ok(None) => return Err(ToolOutput::error(format!("ticket {ticket_id} not found"))),
+        Err(error) => return Err(ToolOutput::error(error)),
+    };
+    let assignment = match repository.get_active_assignment_for_ticket(ticket_id).await {
+        Ok(assignment) => assignment,
+        Err(error) => return Err(ToolOutput::error(error)),
+    };
+    let mut view = ticket_view_from(&ticket, assignment.as_ref());
+    view.approval_pending = match repository.get_pending_ticket_approval(&ticket.id).await {
+        Ok(approval) => approval.is_some(),
+        Err(error) => return Err(ToolOutput::error(error)),
+    };
+    Ok((ticket, assignment, view))
+}
+
 pub fn report_state(status: ReportStatus) -> ReportState {
     match status {
         ReportStatus::Ready => ReportState::Ready,
@@ -1138,21 +1159,11 @@ impl PhoenixTool for SuperagentTicketRetryTool {
             return ToolOutput::error("ticket_id is required");
         }
 
-        let ticket = match self.repo.get_ticket(&args.ticket_id).await {
-            Ok(Some(ticket)) => ticket,
-            Ok(None) => return ToolOutput::error(format!("ticket {} not found", args.ticket_id)),
-            Err(err) => return ToolOutput::error(err),
-        };
-        let assignment = self
-            .repo
-            .get_active_assignment_for_ticket(&args.ticket_id)
-            .await
-            .unwrap_or(None);
-        let mut view = ticket_view_from(&ticket, assignment.as_ref());
-        view.approval_pending = match self.repo.get_pending_ticket_approval(&ticket.id).await {
-            Ok(approval) => approval.is_some(),
-            Err(error) => return ToolOutput::error(error),
-        };
+        let (ticket, _assignment, view) =
+            match load_ticket_operational_view(&self.repo, &args.ticket_id).await {
+                Ok(ticket_view) => ticket_view,
+                Err(output) => return output,
+            };
 
         if let Err(err) = refuse_ended(&ticket) {
             return ToolOutput::error(err);
@@ -1219,21 +1230,11 @@ impl PhoenixTool for SuperagentTicketStatusTool {
             return ToolOutput::error("ticket_id is required");
         }
 
-        let ticket = match self.repo.get_ticket(&args.ticket_id).await {
-            Ok(Some(ticket)) => ticket,
-            Ok(None) => return ToolOutput::error(format!("ticket {} not found", args.ticket_id)),
-            Err(err) => return ToolOutput::error(err),
-        };
-        let assignment = self
-            .repo
-            .get_active_assignment_for_ticket(&args.ticket_id)
-            .await
-            .unwrap_or(None);
-        let mut view = ticket_view_from(&ticket, assignment.as_ref());
-        view.approval_pending = match self.repo.get_pending_ticket_approval(&ticket.id).await {
-            Ok(approval) => approval.is_some(),
-            Err(error) => return ToolOutput::error(error),
-        };
+        let (ticket, assignment, view) =
+            match load_ticket_operational_view(&self.repo, &args.ticket_id).await {
+                Ok(ticket_view) => ticket_view,
+                Err(output) => return output,
+            };
         let stage = ticket_stage(&view);
 
         ToolOutput::ok(format!("Ticket {} is at stage {}.", args.ticket_id, stage)).with_structured(

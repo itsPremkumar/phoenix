@@ -8,6 +8,8 @@ use surrealdb::types::{Datetime, RecordId, RecordIdKey, Value};
 
 use crate::error::{SurrealError, SurrealResult};
 
+const RECORD_KEY_SERIALIZATION_ERROR_PREFIX: &str = "phoenix-record-key-serialization-error:";
+
 /// Map a storage-layer error into the core error type without flattening its
 /// kind: a retryable write conflict stays a [`PhoenixError::Conflict`], an
 /// unreachable or unhealthy datastore is [`PhoenixError::Unavailable`], and
@@ -20,6 +22,20 @@ pub fn storage_error(error: SurrealError) -> PhoenixError {
         "connect" | "locked" | "health" => PhoenixError::Unavailable(error.to_string()),
         _ => PhoenixError::Storage(error.to_string()),
     }
+}
+
+/// Whether a flattened storage error describes a transient transaction conflict.
+///
+/// Retry callers use this after repository boundaries have converted a
+/// [`SurrealError`] into [`PhoenixError`]. Both the typed conflict variant and
+/// legacy storage errors are checked, while unrelated optimistic conflicts and
+/// ordinary storage failures remain non-retryable.
+pub fn is_retryable_transaction_conflict(error: &PhoenixError) -> bool {
+    let message = match error {
+        PhoenixError::Conflict(message) | PhoenixError::Storage(message) => message,
+        _ => return false,
+    };
+    phoenix_surreal_engine::error::is_retryable_conflict(message)
 }
 
 /// Declares the standard two-field repository constructor (N-03).
@@ -59,7 +75,10 @@ pub fn record_key_from_key_ref(key: &RecordIdKey) -> String {
         RecordIdKey::String(value) => value.clone(),
         RecordIdKey::Uuid(value) => value.to_string(),
         RecordIdKey::Number(value) => value.to_string(),
-        other => serde_json::to_string(other).unwrap_or_default(),
+        other => match serde_json::to_string(other) {
+            Ok(serialized) => serialized,
+            Err(error) => format!("{RECORD_KEY_SERIALIZATION_ERROR_PREFIX}{error}"),
+        },
     }
 }
 
@@ -83,16 +102,28 @@ pub fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
         .map_err(|error| SurrealError::Record(format!("invalid RFC3339 datetime: {error}")))
 }
 
+fn lowercase_hex_digit(nibble: u8) -> char {
+    let nibble = nibble & 0x0f;
+    if nibble < 10 {
+        char::from(b'0' + nibble)
+    } else {
+        char::from(b'a' + (nibble - 10))
+    }
+}
+
 /// Lowercase hex encoding of a byte string (used for deterministic key material).
 pub fn hex_encode(value: &str) -> String {
     value
         .as_bytes()
         .iter()
-        .fold(String::new(), |mut encoded, byte| {
-            use std::fmt::Write as _;
-            let _ = write!(encoded, "{byte:02x}");
-            encoded
+        .flat_map(|byte| {
+            let byte = *byte;
+            [
+                lowercase_hex_digit(byte >> 4),
+                lowercase_hex_digit(byte & 0x0f),
+            ]
         })
+        .collect()
 }
 
 /// The recall-weight contract shared by the memory substrate and recall paths
@@ -154,7 +185,7 @@ pub fn conflict_retry_decision(
     if !error.is_conflict() {
         return RetryDecision::Return(error);
     }
-    if attempt + 1 >= attempts.max(1) {
+    if attempt.saturating_add(1) >= attempts.max(1) {
         return RetryDecision::Return(SurrealError::Transaction(format!(
             "retry budget exhausted for {operation}: {error}"
         )));
@@ -180,5 +211,51 @@ mod tests {
 
         let storage = storage_error(SurrealError::Query("syntax error".into()));
         assert!(matches!(storage, PhoenixError::Storage(_)));
+    }
+
+    #[test]
+    fn retryable_transaction_conflicts_include_typed_and_legacy_storage_errors() {
+        let typed_conflict = storage_error(SurrealError::Transaction(
+            "Transaction conflict while committing".into(),
+        ));
+        let legacy_storage_conflict = PhoenixError::Storage("write conflict can be retried".into());
+
+        assert!(is_retryable_transaction_conflict(&typed_conflict));
+        assert!(is_retryable_transaction_conflict(&legacy_storage_conflict));
+    }
+
+    #[test]
+    fn ordinary_conflicts_and_storage_errors_are_not_retryable() {
+        let non_transient_conflict = PhoenixError::Conflict("optimistic version mismatch".into());
+        let unique_key_conflict = PhoenixError::Conflict("record already exists".into());
+        let storage_failure = PhoenixError::Storage("record decoding failed".into());
+        let unavailable_conflict = PhoenixError::Unavailable("transaction conflict".into());
+
+        assert!(!is_retryable_transaction_conflict(&non_transient_conflict));
+        assert!(!is_retryable_transaction_conflict(&unique_key_conflict));
+        assert!(!is_retryable_transaction_conflict(&storage_failure));
+        assert!(!is_retryable_transaction_conflict(&unavailable_conflict));
+    }
+
+    #[test]
+    fn retry_budget_check_does_not_overflow_at_maximum_attempt() {
+        let decision = conflict_retry_decision(
+            "persist",
+            u32::MAX,
+            u32::MAX,
+            SurrealError::Transaction("Transaction conflict".into()),
+        );
+
+        assert!(matches!(
+            decision,
+            RetryDecision::Return(SurrealError::Transaction(message))
+                if message.contains("retry budget exhausted for persist")
+        ));
+    }
+
+    #[test]
+    fn hex_encoding_is_lowercase_and_uses_utf8_bytes() {
+        assert_eq!(hex_encode("Phoenix"), "50686f656e6978");
+        assert_eq!(hex_encode("é"), "c3a9");
     }
 }

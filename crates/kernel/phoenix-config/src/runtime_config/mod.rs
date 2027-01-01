@@ -19,6 +19,9 @@ pub mod snapshot;
 pub mod view;
 pub mod watch;
 
+#[cfg(test)]
+mod test_support;
+
 pub use coordinator::{Applied, ConfigCoordinator, ReloadRejected, ReloadSource};
 pub use handle::{RuntimeConfigHandle, VersionReceiver};
 pub use precedence::{

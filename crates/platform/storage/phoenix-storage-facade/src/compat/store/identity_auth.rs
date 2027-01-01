@@ -379,68 +379,59 @@ impl crate::IdentityRepository for Store {
         password_hash: &str,
         roles: &[String],
     ) -> phoenix_core::Result<()> {
-        self.repositories
-            .identity
-            .create_user(id, email, display_name, password_hash, roles)
-            .await
+        Store::create_user(self, id, email, display_name, password_hash, roles).await
     }
     async fn get_user(
         &self,
         id: phoenix_security::identity::UserId,
     ) -> phoenix_core::Result<Option<crate::identity::UserRow>> {
-        self.repositories.identity.get_user(id).await
+        Store::get_user(self, id).await
     }
     async fn get_user_by_email(
         &self,
         email: &str,
     ) -> phoenix_core::Result<Option<crate::identity::UserRow>> {
-        self.repositories.identity.get_user_by_email(email).await
+        Store::get_user_by_email(self, email).await
     }
     async fn count_users(&self) -> phoenix_core::Result<usize> {
-        self.repositories.identity.count_users().await
+        Store::count_users(self).await
     }
     async fn list_users(&self) -> phoenix_core::Result<Vec<crate::identity::UserRow>> {
-        self.repositories.identity.list_users().await
+        Store::list_users(self).await
     }
     async fn set_user_password(
         &self,
         id: phoenix_security::identity::UserId,
         password_hash: &str,
     ) -> phoenix_core::Result<()> {
-        self.repositories
-            .identity
-            .set_user_password(id, password_hash)
-            .await
+        Store::set_user_password(self, id, password_hash).await
     }
     async fn set_user_roles(
         &self,
         id: phoenix_security::identity::UserId,
         roles: &[String],
     ) -> phoenix_core::Result<()> {
-        self.repositories.identity.set_user_roles(id, roles).await
+        Store::set_user_roles(self, id, roles).await
     }
     async fn set_user_status(
         &self,
         id: phoenix_security::identity::UserId,
         status: &str,
     ) -> phoenix_core::Result<()> {
-        self.repositories.identity.set_user_status(id, status).await
+        Store::set_user_status(self, id, status).await
     }
     async fn set_user_display_name(
         &self,
         id: phoenix_security::identity::UserId,
         display_name: Option<&str>,
     ) -> phoenix_core::Result<()> {
-        self.repositories
-            .identity
-            .set_user_display_name(id, display_name)
-            .await
+        Store::set_user_display_name(self, id, display_name).await
     }
     async fn touch_user_login(
         &self,
         id: phoenix_security::identity::UserId,
     ) -> phoenix_core::Result<()> {
-        self.repositories.identity.touch_user_login(id).await
+        Store::touch_user_login(self, id).await
     }
     async fn create_session(
         &self,
@@ -451,40 +442,28 @@ impl crate::IdentityRepository for Store {
         user_agent: Option<&str>,
         ip: Option<&str>,
     ) -> phoenix_core::Result<()> {
-        self.repositories
-            .identity
-            .create_session(id, user_id, token_hash, expires_at, user_agent, ip)
-            .await
+        Store::create_session(self, id, user_id, token_hash, expires_at, user_agent, ip).await
     }
     async fn get_session_by_token_hash(
         &self,
         token_hash: &str,
     ) -> phoenix_core::Result<Option<crate::identity::SessionRow>> {
-        self.repositories
-            .identity
-            .get_session_by_token_hash(token_hash)
-            .await
+        Store::get_session_by_token_hash(self, token_hash).await
     }
     async fn revoke_session(
         &self,
         id: phoenix_security::identity::SessionId,
     ) -> phoenix_core::Result<bool> {
-        self.repositories.identity.revoke_session(id).await
+        Store::revoke_session(self, id).await
     }
     async fn revoke_user_sessions(
         &self,
         user_id: phoenix_security::identity::UserId,
     ) -> phoenix_core::Result<usize> {
-        self.repositories
-            .identity
-            .revoke_user_sessions(user_id)
-            .await
+        Store::revoke_user_sessions(self, user_id).await
     }
     async fn purge_expired_sessions(&self, before: &str) -> phoenix_core::Result<usize> {
-        self.repositories
-            .identity
-            .purge_expired_sessions(before)
-            .await
+        Store::purge_expired_sessions(self, before).await
     }
     async fn create_personal_access_token(
         &self,
@@ -495,47 +474,33 @@ impl crate::IdentityRepository for Store {
         scopes: &[String],
         expires_at: Option<&str>,
     ) -> phoenix_core::Result<()> {
-        self.repositories
-            .identity
-            .create_personal_access_token(id, user_id, name, token_hash, scopes, expires_at)
+        Store::create_personal_access_token(self, id, user_id, name, token_hash, scopes, expires_at)
             .await
     }
     async fn get_personal_access_token_by_hash(
         &self,
         token_hash: &str,
     ) -> phoenix_core::Result<Option<crate::identity::PersonalAccessTokenRow>> {
-        self.repositories
-            .identity
-            .get_personal_access_token_by_hash(token_hash)
-            .await
+        Store::get_personal_access_token_by_hash(self, token_hash).await
     }
     async fn touch_personal_access_token(
         &self,
         id: phoenix_security::identity::TokenId,
     ) -> phoenix_core::Result<()> {
-        self.repositories
-            .identity
-            .touch_personal_access_token(id)
-            .await
+        Store::touch_personal_access_token(self, id).await
     }
     async fn list_personal_access_tokens(
         &self,
         user_id: phoenix_security::identity::UserId,
     ) -> phoenix_core::Result<Vec<crate::identity::PersonalAccessTokenSummary>> {
-        self.repositories
-            .identity
-            .list_personal_access_tokens(user_id)
-            .await
+        Store::list_personal_access_tokens(self, user_id).await
     }
     async fn revoke_personal_access_token(
         &self,
         id: phoenix_security::identity::TokenId,
         user_id: phoenix_security::identity::UserId,
     ) -> phoenix_core::Result<bool> {
-        self.repositories
-            .identity
-            .revoke_personal_access_token(id, user_id)
-            .await
+        Store::revoke_personal_access_token(self, id, user_id).await
     }
     async fn kv_get(&self, key: &str) -> phoenix_core::Result<Option<String>> {
         self.repositories.identity.kv_get(key).await
@@ -550,7 +515,7 @@ impl crate::IdentityRepository for Store {
         &self,
         owner: phoenix_security::identity::UserId,
     ) -> phoenix_core::Result<Vec<(crate::OwnedResource, usize)>> {
-        self.repositories.identity.claim_legacy_rows(owner).await
+        Store::claim_legacy_rows(self, owner).await
     }
 }
 
@@ -561,10 +526,7 @@ impl crate::OwnershipRepository for Store {
         resource: crate::ownership::OwnedResource,
         id: &str,
     ) -> phoenix_core::Result<Option<String>> {
-        self.repositories
-            .ownership
-            .resource_owner(resource, id)
-            .await
+        Store::resource_owner(self, resource, id).await
     }
     async fn check_ownership(
         &self,
@@ -572,10 +534,7 @@ impl crate::OwnershipRepository for Store {
         id: &str,
         principal: &phoenix_security::identity::Principal,
     ) -> phoenix_core::Result<crate::ownership::Ownership> {
-        self.repositories
-            .ownership
-            .check_ownership(resource, id, principal)
-            .await
+        Store::check_ownership(self, resource, id, principal).await
     }
     async fn set_resource_owner(
         &self,
@@ -583,10 +542,7 @@ impl crate::OwnershipRepository for Store {
         id: &str,
         owner: &str,
     ) -> phoenix_core::Result<bool> {
-        self.repositories
-            .ownership
-            .set_resource_owner(resource, id, owner)
-            .await
+        Store::set_resource_owner(self, resource, id, owner).await
     }
     async fn claim_legacy_rows(
         &self,
@@ -595,7 +551,7 @@ impl crate::OwnershipRepository for Store {
         self.repositories.ownership.claim_legacy_rows(owner).await
     }
     async fn count_legacy_rows(&self) -> phoenix_core::Result<usize> {
-        self.repositories.ownership.count_legacy_rows().await
+        Store::count_legacy_rows(self).await
     }
     async fn list_owned_ids(
         &self,
@@ -603,9 +559,6 @@ impl crate::OwnershipRepository for Store {
         owner: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<String>> {
-        self.repositories
-            .ownership
-            .list_owned_ids(resource, owner, limit)
-            .await
+        Store::list_owned_ids(self, resource, owner, limit).await
     }
 }

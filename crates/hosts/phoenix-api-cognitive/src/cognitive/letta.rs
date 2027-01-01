@@ -49,6 +49,13 @@ fn scope_of(query: &ScopeQuery) -> String {
         .unwrap_or_else(|| "workspace".to_string())
 }
 
+fn discovery_roots() -> (&'static std::path::Path, Option<std::path::PathBuf>) {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from);
+    (std::path::Path::new("."), home)
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct ScopeQuery {
     pub scope: Option<String>,
@@ -494,13 +501,8 @@ async fn list_subagents(State(state): State<AppState>) -> Response {
     let Some(_service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let catalogue = phoenix_memory::letta::discover_subagents(
-        Some(std::path::Path::new(".")),
-        std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(std::path::PathBuf::from)
-            .as_deref(),
-    );
+    let (project_root, home) = discovery_roots();
+    let catalogue = phoenix_memory::letta::discover_subagents(Some(project_root), home.as_deref());
     Json(json!({
         "data": {
             "subagents": catalogue
@@ -527,13 +529,8 @@ async fn list_commands(State(state): State<AppState>) -> Response {
     let Some(_service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let catalogue = phoenix_memory::letta::commands::discover(
-        Some(std::path::Path::new(".")),
-        std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(std::path::PathBuf::from)
-            .as_deref(),
-    );
+    let (project_root, home) = discovery_roots();
+    let catalogue = phoenix_memory::letta::commands::discover(Some(project_root), home.as_deref());
     Json(json!({
         "data": {
             "commands": catalogue
@@ -563,13 +560,8 @@ async fn expand_command(
         return unavailable();
     };
     let _ = principal;
-    let catalogue = phoenix_memory::letta::commands::discover(
-        Some(std::path::Path::new(".")),
-        std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(std::path::PathBuf::from)
-            .as_deref(),
-    );
+    let (project_root, home) = discovery_roots();
+    let catalogue = phoenix_memory::letta::commands::discover(Some(project_root), home.as_deref());
     let Some(command) = catalogue.get(&name) else {
         return phoenix_api_kernel::api_error(StatusCode::NOT_FOUND, "no command with that name");
     };
@@ -858,13 +850,8 @@ async fn list_mods(State(state): State<AppState>) -> Response {
     let Some(_service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let registry = phoenix_memory::letta::mods::discover(
-        Some(std::path::Path::new(".")),
-        std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(std::path::PathBuf::from)
-            .as_deref(),
-    );
+    let (project_root, home) = discovery_roots();
+    let registry = phoenix_memory::letta::mods::discover(Some(project_root), home.as_deref());
     Json(json!({
         "data": {
             "mods": registry

@@ -1,16 +1,48 @@
 use serde_json::{json, Map, Value};
 
+use crate::providers::merge_header_overrides;
 use crate::providers::transform_messages::transform_messages_with_normalizer;
 use crate::types::{
-    AssistantContent, AssistantMessage, Context, Model, ModelExt, TextSignaturePhase, Tool,
+    AssistantContent, AssistantMessage, Context, Model, ModelExt, OnResponseHook, ProviderResponse,
+    TextSignaturePhase, Tool,
 };
 use crate::utils_inner::hash::short_hash;
+use crate::utils_inner::http::HttpResponse;
 use crate::utils_inner::sanitize_unicode::sanitize_surrogates;
+use crate::utils_inner::stream_failure::ProviderError;
 
 pub use crate::providers::openai_responses_hooks::ReasoningSummary;
 pub use crate::providers::openai_responses_stream::{
     apply_service_tier_pricing, ResponsesStreamHooks, ResponsesStreamProcessor,
 };
+
+pub(crate) async fn response_request_id_or_error(
+    response: &mut HttpResponse,
+    on_response: Option<&OnResponseHook>,
+    model: &Model,
+) -> Result<Option<String>, ProviderError> {
+    if let Some(on_response) = on_response {
+        on_response(
+            ProviderResponse {
+                status: response.status,
+                headers: response.headers.clone().into_iter().collect(),
+            },
+            model,
+        );
+    }
+    let request_id = response.headers.get("x-request-id").cloned();
+
+    if response.status >= 400 {
+        let body = response.read_all_text().await?;
+        return Err(ProviderError::from_http_status_body(
+            response.status,
+            &body,
+            response.headers.clone(),
+        ));
+    }
+
+    Ok(request_id)
+}
 
 pub(crate) fn encode_text_signature_v1(id: &str, phase: Option<TextSignaturePhase>) -> String {
     let mut payload = Map::new();
@@ -372,10 +404,36 @@ pub fn convert_responses_tools(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::merge_optional_header_overrides;
     use crate::test_support::{assert_no_empty_ids, user_message as user};
     use crate::types::{
         Message, StopReason, TextContent, ToolCall, ToolResultMessage, Usage, UserOrToolContent,
     };
+
+    #[test]
+    fn header_overrides_replace_all_case_insensitive_matches_and_append_in_order() {
+        let mut model = codex_model();
+        model.headers = Some(std::collections::BTreeMap::from([
+            ("AUTHORIZATION".to_string(), "Bearer model".to_string()),
+            ("x-existing".to_string(), "kept".to_string()),
+        ]));
+        let mut headers = crate::providers::openai_shared::build_base_headers("default", &model);
+        let caller_headers = std::collections::HashMap::from([(
+            "authorization".to_string(),
+            "Bearer caller".to_string(),
+        )]);
+        merge_optional_header_overrides(&mut headers, Some(&caller_headers));
+        merge_header_overrides(&mut headers, [("x-request", "request-value")]);
+
+        assert_eq!(
+            headers,
+            vec![
+                ("x-existing".to_string(), "kept".to_string()),
+                ("authorization".to_string(), "Bearer caller".to_string()),
+                ("x-request".to_string(), "request-value".to_string()),
+            ]
+        );
+    }
 
     fn codex_model() -> Model {
         Model {

@@ -1,6 +1,4 @@
 use std::collections::BTreeSet;
-use std::fmt;
-use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -14,85 +12,9 @@ pub struct IdParseError {
     pub value: String,
 }
 
-macro_rules! id_type {
-    ($(#[$meta:meta])* $name:ident, $prefix:literal, $kind:literal) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub struct $name(Uuid);
-
-        impl $name {
-            #[doc = concat!("Create a new time-ordered `", stringify!($name), "`.")]
-            pub fn new() -> Self {
-                Self(Uuid::now_v7())
-            }
-
-            pub fn from_uuid(uuid: Uuid) -> Self {
-                Self(uuid)
-            }
-
-            pub fn as_uuid(&self) -> Uuid {
-                self.0
-            }
-
-            pub const PREFIX: &'static str = $prefix;
-
-            pub fn simple(&self) -> String {
-                self.0.to_string()
-            }
-        }
-
-        impl Default for $name {
-            fn default() -> Self {
-                Self::new()
-            }
-        }
-
-        impl fmt::Display for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(f, "{}_{}", $prefix, self.0)
-            }
-        }
-
-        impl fmt::Debug for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(f, "{}_{}", $prefix, self.0)
-            }
-        }
-
-        impl FromStr for $name {
-            type Err = IdParseError;
-
-            fn from_str(value: &str) -> Result<Self, Self::Err> {
-                let stripped = value
-                    .strip_prefix(concat!($prefix, "_"))
-                    .unwrap_or(value);
-                Uuid::parse_str(stripped)
-                    .map(Self)
-                    .map_err(|_| IdParseError {
-                        kind: $kind,
-                        value: value.to_string(),
-                    })
-            }
-        }
-
-        impl Serialize for $name {
-            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                serializer.serialize_str(&self.to_string())
-            }
-        }
-
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let raw = String::deserialize(deserializer)?;
-                raw.parse().map_err(serde::de::Error::custom)
-            }
-        }
-    };
-}
-
-id_type!(UserId, "usr", "user");
-id_type!(SessionId, "ses", "session");
-id_type!(TokenId, "pat", "token");
+phoenix_core::id_type!(UserId, "usr", "user", IdParseError);
+phoenix_core::id_type!(SessionId, "ses", "session", IdParseError);
+phoenix_core::id_type!(TokenId, "pat", "token", IdParseError);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -217,7 +139,13 @@ mod tests {
 
     #[test]
     fn ids_reject_garbage() {
-        assert!("not-a-uuid".parse::<UserId>().is_err());
+        assert_eq!(
+            "not-a-uuid".parse::<UserId>(),
+            Err(IdParseError {
+                kind: "user",
+                value: "not-a-uuid".to_string(),
+            })
+        );
     }
 
     #[test]

@@ -149,9 +149,7 @@ impl SurrealMcpTaskRepository {
             .map_err(tx_query_err)?
             .check()
             .map_err(tx_query_err)?;
-        let existing: Vec<serde_json::Value> = existing
-            .take(0)
-            .map_err(tx_query_err)?;
+        let existing: Vec<serde_json::Value> = existing.take(0).map_err(tx_query_err)?;
         if existing.is_empty() {
             transaction
                 .query("CREATE type::record('ops_notification', $record_key) CONTENT { record_id: $id, owner_id: $owner, kind: 'mcp_task', title: $title, body: $body, subject: $subject, state: 'unread', read_at: NONE, created_at: $created_at } RETURN AFTER;")

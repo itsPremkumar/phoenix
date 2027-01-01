@@ -11,9 +11,10 @@
 use axum::http::StatusCode;
 use axum::Router;
 use phoenix_storage_surrealdb::SurrealRepositories;
-use serde_json::{json, Value};
+use serde_json::json;
 
 mod support {
+    include!("support/external_app.rs");
     include!("support/request_simple_with_principal.rs");
     include!("support/json.rs");
 }
@@ -34,64 +35,7 @@ async fn request(
 }
 
 async fn external_app() -> (Router, SurrealRepositories, String) {
-    use phoenix_storage_surrealdb::config::DatabaseSettings;
-
-    let mut settings = DatabaseSettings {
-        namespace: phoenix_surreal_engine::config::TEST_SURREAL_NAMESPACE.into(),
-        database: format!("api_bot_settings_reach_{}", uuid::Uuid::new_v4().simple()),
-        ..Default::default()
-    };
-    if settings.endpoint.is_none() && settings.path.is_none() {
-        settings.endpoint = std::env::var("PHOENIX_SURREAL_ENDPOINT").ok();
-        if settings.endpoint.is_none() {
-            let endpoints = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../config/endpoints.json");
-            if let Ok(content) = std::fs::read_to_string(endpoints) {
-                let value: Value =
-                    serde_json::from_str(&content).expect("endpoints config is valid JSON");
-                let host = value["host"].as_str().expect("endpoint host is configured");
-                let port = value["surreal"]
-                    .as_u64()
-                    .expect("SurrealDB port is configured");
-                settings.endpoint = Some(format!("ws://{host}:{port}"));
-            }
-        }
-    }
-    settings
-        .apply_env_overrides()
-        .expect("resolve external database settings");
-    settings
-        .resolve_credentials()
-        .expect("resolve database credentials");
-    let database = settings.database.clone();
-    let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&settings)
-        .expect("configured external SurrealDB");
-    assert!(
-        matches!(
-            surreal.endpoint,
-            phoenix_storage_surrealdb::config::SurrealEndpoint::Remote { .. }
-        ),
-        "bot settings route tests require the configured external SurrealDB service"
-    );
-    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(
-        &surreal,
-        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
-    )
-    .await
-    .expect("open isolated external database");
-    let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
-    let config = phoenix_config::Config::default();
-    let models = phoenix_models::build_router(&config, None, None).expect("build the model router");
-    let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).expect("empty tool registry");
-    let app = phoenix_api::router_with_extras(
-        store,
-        config,
-        models,
-        tools,
-        Vec::new(),
-        phoenix_api::Extras::default(),
-    );
-    (app, repositories, database)
+    support::external_app_with("api_bot_settings_reach", |_, _, _| {}).await
 }
 
 /// Create one bot through the compat store facade, exactly as the workforce

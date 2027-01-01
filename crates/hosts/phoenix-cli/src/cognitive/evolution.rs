@@ -1,8 +1,9 @@
 use anyhow::{bail, Context, Result};
 use phoenix_config::Config;
 use phoenix_evolution::{
-    build_dataset, CandidateRegistry, DatasetSource, DecisionRecord, EvalExample, EvolutionConfig,
-    EvolutionOutcome, EvolutionService, EvolutionTarget, StoredVersion, TargetKind,
+    build_dataset, Candidate, CandidateRegistry, DatasetSource, DecisionRecord, EvalExample,
+    EvolutionConfig, EvolutionOutcome, EvolutionService, EvolutionTarget, StoredVersion,
+    TargetKind,
 };
 use serde_json::{json, Value};
 
@@ -44,6 +45,31 @@ fn live_version(versions: &[StoredVersion]) -> Option<&StoredVersion> {
 /// The live version number, or 0 when the target has no live version.
 fn live_version_number(versions: &[StoredVersion]) -> i64 {
     live_version(versions).map_or(0, |version| version.version)
+}
+
+fn candidate_report(candidate: &Candidate) -> Value {
+    json!({
+        "id": candidate.id,
+        "iteration": candidate.iteration,
+        "state": candidate.state.as_str(),
+        "composite": candidate.composite,
+        "rejection_reason": candidate.rejection_reason,
+        "rationale": candidate.rationale,
+    })
+}
+
+fn decision_report(decision: &DecisionRecord) -> Value {
+    json!({
+        "candidate_id": decision.candidate_id,
+        "decision": decision.decision,
+        "reason": decision.reason,
+        "decided_by": decision.decided_by,
+        "actor_role": decision.actor_role,
+        "baseline_version": decision.baseline_version,
+        "candidate_digest": decision.candidate_digest,
+        "result_version": decision.result_version,
+        "created_at": decision.created_at,
+    })
 }
 
 /// The body of a stored skill version.
@@ -285,31 +311,14 @@ pub async fn show(experiment_id: &str) -> Result<()> {
         "best_score": experiment.best_score,
         "error": experiment.error,
         "created_at": experiment.created_at,
-        "candidates": candidates.iter().map(|candidate| json!({
-            "id": candidate.id,
-            "iteration": candidate.iteration,
-            "state": candidate.state.as_str(),
-            "composite": candidate.composite,
-            "rejection_reason": candidate.rejection_reason,
-            "rationale": candidate.rationale,
-        })).collect::<Vec<_>>(),
+        "candidates": candidates.iter().map(candidate_report).collect::<Vec<_>>(),
         "versions": versions.iter().map(|version| json!({
             "version": version.version,
             "live": version.live,
             "source_candidate_id": version.source_candidate_id,
             "created_at": version.created_at,
         })).collect::<Vec<_>>(),
-        "decisions": decisions.iter().map(|decision| json!({
-            "candidate_id": decision.candidate_id,
-            "decision": decision.decision,
-            "reason": decision.reason,
-            "decided_by": decision.decided_by,
-            "actor_role": decision.actor_role,
-            "baseline_version": decision.baseline_version,
-            "candidate_digest": decision.candidate_digest,
-            "result_version": decision.result_version,
-            "created_at": decision.created_at,
-        })).collect::<Vec<_>>(),
+        "decisions": decisions.iter().map(decision_report).collect::<Vec<_>>(),
     });
     println!("{}", serde_json::to_string_pretty(&payload)?);
     Ok(())
@@ -604,14 +613,7 @@ pub async fn report(experiment_id: &str) -> Result<()> {
             "error": experiment.error,
             "created_at": experiment.created_at,
         },
-        "candidates": candidates.iter().map(|candidate| json!({
-            "id": candidate.id,
-            "iteration": candidate.iteration,
-            "state": candidate.state.as_str(),
-            "composite": candidate.composite,
-            "rejection_reason": candidate.rejection_reason,
-            "rationale": candidate.rationale,
-        })).collect::<Vec<_>>(),
+        "candidates": candidates.iter().map(candidate_report).collect::<Vec<_>>(),
         "evaluations": evaluations.iter().map(|row| json!({
             "id": row.id,
             "candidate_id": row.candidate_id,
@@ -619,17 +621,7 @@ pub async fn report(experiment_id: &str) -> Result<()> {
             "examples": row.examples,
             "score": row.score,
         })).collect::<Vec<_>>(),
-        "decisions": decisions.iter().map(|decision| json!({
-            "candidate_id": decision.candidate_id,
-            "decision": decision.decision,
-            "reason": decision.reason,
-            "decided_by": decision.decided_by,
-            "actor_role": decision.actor_role,
-            "baseline_version": decision.baseline_version,
-            "candidate_digest": decision.candidate_digest,
-            "result_version": decision.result_version,
-            "created_at": decision.created_at,
-        })).collect::<Vec<_>>(),
+        "decisions": decisions.iter().map(decision_report).collect::<Vec<_>>(),
     });
     println!("{}", serde_json::to_string_pretty(&payload)?);
     Ok(())
@@ -725,6 +717,45 @@ fn format_score(value: Option<f64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_projection_keeps_candidate_and_decision_fields() {
+        let candidate = Candidate::proposed(
+            "candidate-a",
+            "experiment-a",
+            4,
+            TargetKind::Skill,
+            "release",
+            "Step one",
+        );
+        assert_eq!(
+            candidate_report(&candidate),
+            json!({
+                "id": "candidate-a",
+                "iteration": 4,
+                "state": "proposed",
+                "composite": null,
+                "rejection_reason": null,
+                "rationale": null,
+            })
+        );
+
+        let decision = decision("approved", Some("candidate-a"), Some(3));
+        assert_eq!(
+            decision_report(&decision),
+            json!({
+                "candidate_id": "candidate-a",
+                "decision": "approved",
+                "reason": null,
+                "decided_by": "usr_reviewer",
+                "actor_role": "operator",
+                "baseline_version": 3,
+                "candidate_digest": "digest",
+                "result_version": null,
+                "created_at": "2026-12-23T00:00:00Z",
+            })
+        );
+    }
 
     fn version(number: i64, body: &str, live: bool) -> StoredVersion {
         StoredVersion {

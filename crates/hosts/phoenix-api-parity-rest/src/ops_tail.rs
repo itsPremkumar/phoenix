@@ -282,20 +282,34 @@ fn assistant_repository(
     })
 }
 
+fn assistant_lookup_result(
+    assistant_id: &str,
+    result: phoenix_core::Result<Option<phoenix_storage_surrealdb::assistants::AssistantCompatRow>>,
+) -> Result<phoenix_storage_surrealdb::assistants::AssistantCompatRow, Response> {
+    match result {
+        Ok(Some(row)) => Ok(row),
+        Ok(None) => Err(not_found(format!("assistant `{assistant_id}`"))),
+        Err(error) => Err(map_error(error)),
+    }
+}
+
+async fn assistant_by_id(
+    state: &AppState,
+    assistant_id: &str,
+) -> Result<phoenix_storage_surrealdb::assistants::AssistantCompatRow, Response> {
+    let repository = assistant_repository(state)?;
+    assistant_lookup_result(assistant_id, repository.get_assistant(assistant_id).await)
+}
+
 async fn get_assistant(
     State(state): State<AppState>,
     principal: Principal,
     Path(assistant_id): Path<String>,
 ) -> Response {
     let _ = principal;
-    let repository = match assistant_repository(&state) {
-        Ok(repository) => repository,
-        Err(response) => return response,
-    };
-    match repository.get_assistant(&assistant_id).await {
-        Ok(Some(row)) => ok(json!({"assistant": assistant_json(&row)})),
-        Ok(None) => not_found(format!("assistant `{assistant_id}`")),
-        Err(error) => map_error(error),
+    match assistant_by_id(&state, &assistant_id).await {
+        Ok(row) => ok(json!({"assistant": assistant_json(&row)})),
+        Err(response) => response,
     }
 }
 
@@ -305,14 +319,9 @@ async fn assistant_graph(
     Path(assistant_id): Path<String>,
 ) -> Response {
     let _ = principal;
-    let repository = match assistant_repository(&state) {
-        Ok(repository) => repository,
+    let row = match assistant_by_id(&state, &assistant_id).await {
+        Ok(row) => row,
         Err(response) => return response,
-    };
-    let row = match repository.get_assistant(&assistant_id).await {
-        Ok(Some(row)) => row,
-        Ok(None) => return not_found(format!("assistant `{assistant_id}`")),
-        Err(error) => return map_error(error),
     };
     let value = assistant_json(&row);
     let mut nodes = vec![
@@ -346,12 +355,8 @@ async fn assistant_schemas(
     Path(assistant_id): Path<String>,
 ) -> Response {
     let _ = principal;
-    let repository = match assistant_repository(&state) {
-        Ok(repository) => repository,
-        Err(response) => return response,
-    };
-    match repository.get_assistant(&assistant_id).await {
-        Ok(Some(_)) => ok(json!({
+    match assistant_by_id(&state, &assistant_id).await {
+        Ok(_) => ok(json!({
             "assistant_id": assistant_id,
             "schemas": {
                 "assistant": {
@@ -379,8 +384,7 @@ async fn assistant_schemas(
             },
             "detail": "the OpenAI-compatible schemas these routes implement",
         })),
-        Ok(None) => not_found(format!("assistant `{assistant_id}`")),
-        Err(error) => map_error(error),
+        Err(response) => response,
     }
 }
 
@@ -431,4 +435,52 @@ async fn search_assistants(
         "query": needle,
         "scanned": "bounded by the repository page size",
     }))
+}
+
+#[cfg(test)]
+mod assistant_lookup_tests {
+    use super::assistant_lookup_result;
+    use phoenix_storage_surrealdb::assistants::AssistantCompatRow;
+
+    #[test]
+    fn assistant_lookup_preserves_found_rows() {
+        let row = AssistantCompatRow {
+            id: "asst_1".into(),
+            bot_id: "bot_1".into(),
+            name: "Researcher".into(),
+            model: "provider/model".into(),
+            instructions: "Research carefully".into(),
+            state: "active".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+        };
+
+        let result = assistant_lookup_result("asst_1", Ok(Some(row.clone())))
+            .map(|actual| actual.id)
+            .map_err(|response| response.status());
+
+        assert_eq!(result, Ok(row.id));
+    }
+
+    #[test]
+    fn assistant_lookup_maps_missing_rows_to_not_found() {
+        let status = assistant_lookup_result("missing", Ok(None))
+            .err()
+            .map(|response| response.status());
+
+        assert_eq!(status, Some(axum::http::StatusCode::NOT_FOUND));
+    }
+
+    #[test]
+    fn assistant_lookup_preserves_typed_repository_errors() {
+        let status = assistant_lookup_result(
+            "asst_1",
+            Err(phoenix_core::PhoenixError::PermissionDenied(
+                "assistant access is denied".into(),
+            )),
+        )
+        .err()
+        .map(|response| response.status());
+
+        assert_eq!(status, Some(axum::http::StatusCode::FORBIDDEN));
+    }
 }

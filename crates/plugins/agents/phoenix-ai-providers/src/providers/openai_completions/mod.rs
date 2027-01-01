@@ -1,15 +1,14 @@
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::env_api_keys::get_env_api_key;
-use crate::event_stream::{
-    create_assistant_message_event_stream, AssistantMessageEvent, AssistantMessageEventStream,
-};
+use crate::event_stream::AssistantMessageEventStream;
 use crate::models::clamp_thinking_level;
+use crate::providers::missing_api_key_stream;
 use crate::providers::simple_options::build_base_options;
 use crate::registry::Provider;
 use crate::types::{
-    AssistantContent, AssistantMessage, CacheRetention, Context, Model, ModelExt,
-    ModelThinkingLevel, SimpleStreamOptions, StopReason, StreamOptions, Usage, UsageCost,
+    AssistantContent, CacheRetention, Context, Model, ModelExt, ModelThinkingLevel,
+    SimpleStreamOptions, StreamOptions,
 };
 
 mod convert;
@@ -309,29 +308,7 @@ pub fn stream_simple_openai_completions(
         .and_then(|options| options.base.api_key.clone())
         .or_else(|| get_env_api_key(&model.provider));
     let Some(api_key) = api_key else {
-        let (writer, reader) = create_assistant_message_event_stream();
-        let mut message = AssistantMessage {
-            content: Vec::new(),
-            api: model.api.clone(),
-            provider: model.provider.clone(),
-            model: model.id.clone(),
-            response_model: None,
-            response_id: None,
-            diagnostics: None,
-            usage: Usage::default(),
-            stop_reason: StopReason::Error,
-            stop_reason_raw: None,
-            error_message: Some(format!("No API key for provider: {}", model.provider)),
-            timestamp: crate::utils_inner::diagnostics::now_ms(),
-            rest: Map::default(),
-        };
-        message.usage.cost = UsageCost::default();
-        writer.push(AssistantMessageEvent::Error {
-            reason: crate::types::ErrorStopReason::Error,
-            error: message.clone(),
-        });
-        writer.end(Some(message));
-        return reader;
+        return missing_api_key_stream(model, &model.api);
     };
 
     let base = build_base_options(model, options, Some(&api_key));

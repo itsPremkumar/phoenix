@@ -5,12 +5,13 @@ use serde_json::Value;
 use crate::event_stream::{
     create_assistant_message_event_stream, AssistantMessageEventStream, AssistantMessageEventWriter,
 };
+use crate::providers::finish_assistant_stream;
 use crate::providers::google::{
     build_generate_content_params, resolve_simple_thinking, GoogleOptions,
 };
-use crate::providers::google_shared::API_GOOGLE_VERTEX;
+use crate::providers::google_shared::{merge_google_headers, API_GOOGLE_VERTEX};
 use crate::providers::google_stream::{
-    consume_google_generate_content_sse, finalize_google_stream_result, initial_google_message,
+    consume_google_generate_content_sse, initial_google_message,
     send_google_generate_content_request,
 };
 use crate::providers::simple_options::build_base_options;
@@ -136,7 +137,7 @@ pub fn stream_google_vertex(
     tokio::spawn(async move {
         let mut output = initial_google_message(&model, API_GOOGLE_VERTEX);
         let result = run_stream(&model, &context, options.as_ref(), &mut output, &writer).await;
-        finalize_google_stream_result(result, &model, output, &writer);
+        finish_assistant_stream(&model, output, result, &writer);
     });
 
     reader
@@ -201,16 +202,7 @@ async fn run_stream(
         )
     };
 
-    let mut headers: Vec<(String, String)> = Vec::new();
-    for (name, value) in model.headers.iter().flatten() {
-        headers.push((name.clone(), value.clone()));
-    }
-    if let Some(options_headers) = &options.base.headers {
-        for (name, value) in options_headers {
-            headers.retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
-            headers.push((name.clone(), value.clone()));
-        }
-    }
+    let mut headers = merge_google_headers(model.headers.as_ref(), options.base.headers.as_ref());
     let api_key = resolve_api_key(&options);
     if let Some(api_key) = api_key {
         headers.push(("x-goog-api-key".into(), api_key));

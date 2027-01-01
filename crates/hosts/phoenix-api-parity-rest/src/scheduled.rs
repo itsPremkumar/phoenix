@@ -5,6 +5,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
+use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 use serde_json::{json, Value};
 
 use phoenix_security::identity::Principal;
@@ -17,6 +18,22 @@ use super::{
 use crate::AppState;
 
 const BLUEPRINTS: &str = "scheduled_blueprint";
+
+async fn list_job_ledger_records(
+    ledger: &dyn CapabilityLedger,
+    collection: &str,
+    job_id: &str,
+) -> Result<Vec<Value>, Response> {
+    let rows = ledger
+        .list(collection, None, 500)
+        .await
+        .map_err(map_error)?;
+    Ok(rows
+        .iter()
+        .filter(|record| record.body.get("job_id").and_then(Value::as_str) == Some(job_id))
+        .map(record_json)
+        .collect())
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -1051,20 +1068,16 @@ async fn list_deliveries(
     if let Err(response) = require_task(&repository, &job_id).await {
         return response;
     }
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    match ledger.list(DELIVERY, None, 500).await {
-        Ok(rows) => {
-            let deliveries: Vec<Value> = rows
-                .iter()
-                .filter(|record| {
-                    record.body.get("job_id").and_then(Value::as_str) == Some(job_id.as_str())
-                })
-                .map(record_json)
-                .collect();
-            ok(json!({"job_id": job_id, "deliveries": deliveries, "count": deliveries.len()}))
-        }
-        Err(error) => map_error(error),
-    }
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let deliveries = match list_job_ledger_records(ledger.as_ref(), DELIVERY, &job_id).await {
+        Ok(deliveries) => deliveries,
+        Err(response) => return response,
+    };
+    let count = deliveries.len();
+    ok(json!({"job_id": job_id, "deliveries": deliveries, "count": count}))
 }
 
 async fn claim_delivery(
@@ -1160,20 +1173,16 @@ async fn list_incidents(
     if let Err(response) = require_task(&repository, &job_id).await {
         return response;
     }
-    crate::routes::require_ledger!(ledger, &state, &principal);
-    match ledger.list(INCIDENT, None, 500).await {
-        Ok(rows) => {
-            let incidents: Vec<Value> = rows
-                .iter()
-                .filter(|record| {
-                    record.body.get("job_id").and_then(Value::as_str) == Some(job_id.as_str())
-                })
-                .map(record_json)
-                .collect();
-            ok(json!({"job_id": job_id, "incidents": incidents, "count": incidents.len()}))
-        }
-        Err(error) => map_error(error),
-    }
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let incidents = match list_job_ledger_records(ledger.as_ref(), INCIDENT, &job_id).await {
+        Ok(incidents) => incidents,
+        Err(response) => return response,
+    };
+    let count = incidents.len();
+    ok(json!({"job_id": job_id, "incidents": incidents, "count": count}))
 }
 
 async fn resolve_incident(

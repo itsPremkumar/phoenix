@@ -99,36 +99,16 @@ pub(crate) fn parse_deadline(value: &str) -> Option<DateTime<Utc>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_card_at;
     use super::*;
-    use crate::board::BoardCard;
     use crate::policy::ProactiveConfig;
     use crate::signal::{Severity, SignalKind};
-    use chrono::{DateTime, Duration, Utc};
-
-    fn card(id: &str, status: &str, updated_at: DateTime<Utc>) -> BoardCard {
-        BoardCard {
-            id: id.to_string(),
-            board_id: "default".to_string(),
-            title: format!("Card {id}"),
-            status: status.to_string(),
-            assignee: None,
-            priority: "medium".to_string(),
-            project_id: None,
-            company_id: None,
-            dependencies: Vec::new(),
-            deadline: None,
-            blocked_reason: None,
-            evidence: None,
-            progress: None,
-            created_at: updated_at.to_rfc3339(),
-            updated_at: updated_at.to_rfc3339(),
-        }
-    }
+    use chrono::{Duration, Utc};
 
     #[test]
     fn a_card_due_within_the_window_signals_with_its_deadline() {
         let now = Utc::now();
-        let mut card = card("card-3", "in_progress", now);
+        let mut card = test_card_at("card-3", "in_progress", now);
         card.deadline = Some((now + chrono::Duration::hours(24)).to_rfc3339());
         let signals = detect(&[card], &ProactiveConfig::default(), now);
         assert_eq!(signals.len(), 1);
@@ -141,7 +121,7 @@ mod tests {
     #[test]
     fn date_only_deadlines_parse_at_end_of_day_and_done_cards_are_quiet() {
         let now = Utc::now();
-        let mut card = card("card-4", "in_progress", now);
+        let mut card = test_card_at("card-4", "in_progress", now);
         card.deadline = Some(
             (now + chrono::Duration::days(1))
                 .format("%Y-%m-%d")
@@ -158,7 +138,7 @@ mod tests {
     #[test]
     fn distant_and_unparseable_deadlines_are_quiet() {
         let now = Utc::now();
-        let mut card = card("card-5", "in_progress", now);
+        let mut card = test_card_at("card-5", "in_progress", now);
         card.deadline = Some((now + chrono::Duration::days(10)).to_rfc3339());
         assert!(detect(&[card.clone()], &ProactiveConfig::default(), now).is_empty());
         card.deadline = Some("next sprint".into());
@@ -169,7 +149,7 @@ mod tests {
     fn a_deadline_exactly_at_the_window_boundary_signals_once() {
         let now = Utc::now();
         let config = ProactiveConfig::default();
-        let mut at_boundary = card("card-6", "in_progress", now);
+        let mut at_boundary = test_card_at("card-6", "in_progress", now);
         at_boundary.deadline =
             Some((now + Duration::hours(i64::from(config.board_deadline_hours))).to_rfc3339());
         assert_eq!(detect(&[at_boundary], &config, now).len(), 1);
@@ -179,7 +159,7 @@ mod tests {
     fn the_signature_is_stable_across_ticks_and_moves_with_the_deadline() {
         let now = Utc::now();
         let config = ProactiveConfig::default();
-        let mut card = card("card-7", "in_progress", now);
+        let mut card = test_card_at("card-7", "in_progress", now);
         card.deadline = Some((now + Duration::hours(10)).to_rfc3339());
         let first = detect(std::slice::from_ref(&card), &config, now);
         let next_tick = detect(
@@ -199,12 +179,12 @@ mod tests {
     fn an_overdue_deadline_is_urgent_while_a_future_one_stays_notable() {
         let now = Utc::now();
         let config = ProactiveConfig::default();
-        let mut soon = card("card-8", "in_progress", now);
+        let mut soon = test_card_at("card-8", "in_progress", now);
         soon.deadline = Some((now + Duration::hours(2)).to_rfc3339());
         let signals = detect(&[soon], &config, now);
         assert_eq!(signals.len(), 1);
         assert_eq!(signals[0].severity, Severity::Notable);
-        let mut overdue = card("card-9", "in_progress", now);
+        let mut overdue = test_card_at("card-9", "in_progress", now);
         overdue.deadline = Some((now - Duration::hours(2)).to_rfc3339());
         let signals = detect(&[overdue], &config, now);
         assert_eq!(signals.len(), 1);
@@ -214,7 +194,7 @@ mod tests {
     #[test]
     fn rfc3339_offsets_are_honored() {
         let now = Utc::now();
-        let mut card = card("card-11", "in_progress", now);
+        let mut card = test_card_at("card-11", "in_progress", now);
         // The same instant as now + 48h, written at +02:00. A parser that
         // dropped the offset would read it as now + 50h and miss the window.
         card.deadline = Some(
@@ -229,7 +209,7 @@ mod tests {
     fn a_card_without_a_deadline_is_quiet() {
         let now = Utc::now();
         assert!(detect(
-            &[card("card-13", "in_progress", now)],
+            &[test_card_at("card-13", "in_progress", now)],
             &ProactiveConfig::default(),
             now
         )
@@ -239,7 +219,7 @@ mod tests {
     #[test]
     fn the_signature_is_scoped_by_project_when_the_card_has_one() {
         let now = Utc::now();
-        let mut scoped = card("card-12", "in_progress", now);
+        let mut scoped = test_card_at("card-12", "in_progress", now);
         scoped.project_id = Some("proj-a".to_string());
         scoped.deadline = Some((now + Duration::hours(3)).to_rfc3339());
         let signals = detect(&[scoped], &ProactiveConfig::default(), now);

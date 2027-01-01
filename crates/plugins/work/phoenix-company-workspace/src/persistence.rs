@@ -176,32 +176,7 @@ impl CompanyWorkspace {
 
     pub fn snapshot(&self, company_id: &str) -> Result<WorkspaceSnapshot, WorkspaceError> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let company = state
-            .companies
-            .get(company_id)
-            .cloned()
-            .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
-        Ok(WorkspaceSnapshot {
-            version: SNAPSHOT_VERSION,
-            company,
-            bots: state.bots.get(company_id).cloned().unwrap_or_default(),
-            projects: state.projects.get(company_id).cloned().unwrap_or_default(),
-            board: state
-                .boards
-                .get(company_id)
-                .cloned()
-                .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?,
-            rooms: state.rooms.get(company_id).cloned().unwrap_or_default(),
-            policy: state.policies.get(company_id).cloned().unwrap_or_default(),
-            rules: state
-                .automation
-                .get(company_id)
-                .cloned()
-                .unwrap_or_else(AutomationRuleSet::shipped),
-            members: state.members.get(company_id).cloned().unwrap_or_default(),
-            wip: state.wip.get(company_id).cloned().unwrap_or_default(),
-            audit: bounded_audit(state.audit.get(company_id).cloned().unwrap_or_default()),
-        })
+        snapshot_from_state(&state, company_id)
     }
 
     pub async fn save_now(&self, company_id: &str) -> Result<(), WorkspaceError> {

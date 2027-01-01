@@ -1,18 +1,18 @@
+use std::net::SocketAddr;
+
 use serde_json::{json, Map};
 
 use crate::event_stream::AssistantMessageEventExt;
 use crate::providers::anthropic::{stream_anthropic, AnthropicOptions};
+use crate::providers::stream_test_support::{request_head_from_capture, serve_sse_capturing_head};
 use crate::test_support::wire_header_values;
 use crate::types::{
-    AssistantContent, Context, Model, StopReason, StreamOptions, ThinkingContent, ToolCall,
+    AssistantContent, AssistantMessageEvent, Context, Model, StopReason, StreamOptions,
+    ThinkingContent, ToolCall,
 };
 
-#[tokio::test]
-#[allow(clippy::too_many_lines)]
-async fn stream_events_snapshot_current_content() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let mut sse = [
+fn anthropic_snapshot_sse() -> String {
+    [
         r#"event: message_start
 data: {"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":1,"output_tokens":2}}}"#,
         r#"event: content_block_start
@@ -34,50 +34,52 @@ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"outpu
         r#"event: message_stop
 data: {"type":"message_stop"}"#,
     ]
-    .join("\n\n");
-    sse.push_str("\n\n");
-    tokio::spawn(async move {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let mut request = vec![0; 8192];
-        let _ = socket.read(&mut request).await.unwrap();
-        socket
-            .write_all(
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{sse}",
-                    sse.len()
-                )
-                .as_bytes(),
-            )
-            .await
-            .unwrap();
-    });
-    let model: Model = serde_json::from_value(json!({
+    .join("\n\n")
+        + "\n\n"
+}
+
+fn anthropic_test_model(addr: SocketAddr) -> anyhow::Result<Model> {
+    serde_json::from_value(json!({
         "id": "claude-test", "name": "Claude Test", "api": "anthropic-messages",
         "provider": "anthropic", "baseUrl": format!("http://{addr}"), "reasoning": false,
         "input": ["text"],
         "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
         "contextWindow": 128_000, "maxTokens": 8192
     }))
-    .unwrap();
-    let options = AnthropicOptions::from_base(StreamOptions {
+    .map_err(Into::into)
+}
+
+fn anthropic_test_options(
+    headers: Option<std::collections::HashMap<String, String>>,
+) -> AnthropicOptions {
+    AnthropicOptions::from_base(StreamOptions {
         api_key: Some("sk-ant-api-test".into()),
+        headers,
         ..Default::default()
-    });
+    })
+}
+
+async fn collect_anthropic_events(
+    model: &Model,
+    options: &AnthropicOptions,
+) -> Vec<AssistantMessageEvent> {
     let mut reader = stream_anthropic(
-        &model,
+        model,
         &Context {
             system_prompt: None,
             messages: vec![],
             tools: None,
         },
-        Some(&options),
+        Some(options),
     );
     let mut events = Vec::new();
     while let Some(event) = reader.next_event().await {
         events.push(event);
     }
+    events
+}
 
+fn expected_snapshot_events() -> Vec<(&'static str, Vec<AssistantContent>)> {
     let thinking_base = ThinkingContent {
         thinking: String::new(),
         thinking_signature: Some(String::new()),
@@ -100,159 +102,95 @@ data: {"type":"message_stop"}"#,
         thought_signature: None,
         rest: Map::default(),
     };
+    let mut arguments = Map::new();
+    arguments.insert("a".into(), json!(1));
     let tool_call_args = AssistantContent::ToolCall(ToolCall {
-        arguments: json!({"a": 1}).as_object().cloned().unwrap(),
+        arguments,
         ..tool_call_base.clone()
     });
-    assert_eq!(
-        events
-            .iter()
-            .map(|event| (event.event_type(), event.partial().content.clone()))
-            .collect::<Vec<_>>(),
-        vec![
-            ("start", vec![]),
-            (
-                "thinking_start",
-                vec![AssistantContent::Thinking(thinking_base)]
-            ),
-            ("thinking_delta", vec![thinking_delta]),
-            ("thinking_end", vec![thinking_signed.clone()]),
-            (
-                "toolcall_start",
-                vec![
-                    thinking_signed.clone(),
-                    AssistantContent::ToolCall(tool_call_base),
-                ],
-            ),
-            (
-                "toolcall_delta",
-                vec![thinking_signed.clone(), tool_call_args.clone()]
-            ),
-            (
-                "toolcall_end",
-                vec![thinking_signed.clone(), tool_call_args.clone()]
-            ),
-            ("done", vec![thinking_signed, tool_call_args]),
-        ]
-    );
-    assert_eq!(
-        events.last().unwrap().partial().stop_reason,
-        StopReason::ToolUse
-    );
+
+    vec![
+        ("start", vec![]),
+        (
+            "thinking_start",
+            vec![AssistantContent::Thinking(thinking_base)],
+        ),
+        ("thinking_delta", vec![thinking_delta]),
+        ("thinking_end", vec![thinking_signed.clone()]),
+        (
+            "toolcall_start",
+            vec![
+                thinking_signed.clone(),
+                AssistantContent::ToolCall(tool_call_base),
+            ],
+        ),
+        (
+            "toolcall_delta",
+            vec![thinking_signed.clone(), tool_call_args.clone()],
+        ),
+        (
+            "toolcall_end",
+            vec![thinking_signed.clone(), tool_call_args.clone()],
+        ),
+        ("done", vec![thinking_signed, tool_call_args]),
+    ]
 }
 
-async fn serve_sse_capturing_head(
-    sse: String,
-) -> (std::net::SocketAddr, tokio::sync::oneshot::Receiver<String>) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (head_tx, head_rx) = tokio::sync::oneshot::channel::<String>();
-    tokio::spawn(async move {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let mut captured = String::new();
-        let mut buffer = [0u8; 4096];
-        loop {
-            let read = socket.read(&mut buffer).await.unwrap();
-            if read == 0 {
-                break;
-            }
-            captured.push_str(&String::from_utf8_lossy(&buffer[..read]));
-            if captured.contains("\r\n\r\n") {
-                break;
-            }
-        }
-        drop(head_tx.send(captured));
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{sse}",
-            sse.len()
-        );
-        socket.write_all(response.as_bytes()).await.unwrap();
-    });
-    (addr, head_rx)
+#[tokio::test]
+async fn stream_events_snapshot_current_content() -> anyhow::Result<()> {
+    let (addr, head_rx, server) = serve_sse_capturing_head(anthropic_snapshot_sse(), false).await?;
+    let model = anthropic_test_model(addr)?;
+    let options = anthropic_test_options(None);
+    let events = collect_anthropic_events(&model, &options).await;
+    let _captured_head = head_rx.await?;
+    server.await??;
+
+    let actual = events
+        .iter()
+        .map(|event| (event.event_type(), event.partial().content.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected_snapshot_events());
+    let last_event = events
+        .last()
+        .ok_or_else(|| anyhow::anyhow!("Anthropic stream did not produce events"))?;
+    assert_eq!(last_event.partial().stop_reason, StopReason::ToolUse);
+    Ok(())
 }
 
 async fn stream_capture_head(
     options_headers: Option<std::collections::HashMap<String, String>>,
-) -> String {
-    let mut sse = [
-        r#"event: message_start
-data: {"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":1,"output_tokens":2}}}"#,
-        r#"event: content_block_start
-data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
-        r#"event: content_block_delta
-data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"think"}}"#,
-        r#"event: content_block_delta
-data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}"#,
-        r#"event: content_block_stop
-data: {"type":"content_block_stop","index":0}"#,
-        r#"event: content_block_start
-data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"lookup","input":{}}}"#,
-        r#"event: content_block_delta
-data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"a\":1}"}}"#,
-        r#"event: content_block_stop
-data: {"type":"content_block_stop","index":1}"#,
-        r#"event: message_delta
-data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}"#,
-        r#"event: message_stop
-data: {"type":"message_stop"}"#,
-    ]
-    .join("\n\n");
-    sse.push_str("\n\n");
-
-    let (addr, head_rx) = serve_sse_capturing_head(sse).await;
-    let model: Model = serde_json::from_value(json!({
-        "id": "claude-test", "name": "Claude Test", "api": "anthropic-messages",
-        "provider": "anthropic", "baseUrl": format!("http://{addr}"), "reasoning": false,
-        "input": ["text"],
-        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-        "contextWindow": 128_000, "maxTokens": 8192
-    }))
-    .unwrap();
-    let options = AnthropicOptions::from_base(StreamOptions {
-        api_key: Some("sk-ant-api-test".into()),
-        headers: options_headers,
-        ..Default::default()
-    });
-    let mut reader = stream_anthropic(
-        &model,
-        &Context {
-            system_prompt: None,
-            messages: vec![],
-            tools: None,
-        },
-        Some(&options),
-    );
-    while (reader.next_event().await).is_some() {}
-
-    let captured = head_rx.await.unwrap();
-    captured
-        .split("\r\n\r\n")
-        .next()
-        .unwrap_or(&captured)
-        .to_string()
+) -> anyhow::Result<String> {
+    let (addr, head_rx, server) = serve_sse_capturing_head(anthropic_snapshot_sse(), false).await?;
+    let model = anthropic_test_model(addr)?;
+    let options = anthropic_test_options(options_headers);
+    let _events = collect_anthropic_events(&model, &options).await;
+    let captured = head_rx.await?;
+    server.await??;
+    Ok(request_head_from_capture(captured))
 }
 
 #[tokio::test]
-async fn wire_carries_one_content_type_application_json() {
-    let head = stream_capture_head(None).await;
+async fn wire_carries_one_content_type_application_json() -> anyhow::Result<()> {
+    let head = stream_capture_head(None).await?;
     assert_eq!(
         wire_header_values(&head, "content-type"),
         vec!["application/json"],
         "the wire head: {head}"
     );
+    Ok(())
 }
 
 #[tokio::test]
-async fn wire_caller_content_type_override_wins() {
+async fn wire_caller_content_type_override_wins() -> anyhow::Result<()> {
     let headers = std::collections::HashMap::from([(
         "Content-Type".to_string(),
         "application/vnd.anthropic+json".to_string(),
     )]);
-    let head = stream_capture_head(Some(headers)).await;
+    let head = stream_capture_head(Some(headers)).await?;
     assert_eq!(
         wire_header_values(&head, "content-type"),
         vec!["application/vnd.anthropic+json"],
         "the wire head: {head}"
     );
+    Ok(())
 }

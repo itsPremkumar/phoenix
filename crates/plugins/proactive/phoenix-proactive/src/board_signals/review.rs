@@ -70,36 +70,16 @@ pub fn detect(cards: &[BoardCard], config: &ProactiveConfig, now: DateTime<Utc>)
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_card_at;
     use super::*;
-    use crate::board::BoardCard;
     use crate::policy::ProactiveConfig;
     use crate::signal::{Severity, SignalKind};
-    use chrono::{DateTime, Duration, Utc};
-
-    fn card(id: &str, status: &str, updated_at: DateTime<Utc>) -> BoardCard {
-        BoardCard {
-            id: id.to_string(),
-            board_id: "default".to_string(),
-            title: format!("Card {id}"),
-            status: status.to_string(),
-            assignee: None,
-            priority: "medium".to_string(),
-            project_id: None,
-            company_id: None,
-            dependencies: Vec::new(),
-            deadline: None,
-            blocked_reason: None,
-            evidence: None,
-            progress: None,
-            created_at: updated_at.to_rfc3339(),
-            updated_at: updated_at.to_rfc3339(),
-        }
-    }
+    use chrono::{Duration, Utc};
 
     #[test]
     fn a_card_stuck_in_review_past_the_threshold_signals_once_with_the_reviewer() {
         let now = Utc::now();
-        let mut card = card("card-9", "review", now - chrono::Duration::hours(25));
+        let mut card = test_card_at("card-9", "review", now - chrono::Duration::hours(25));
         card.assignee = Some("reviewer-a".into());
         let signals = detect(&[card], &ProactiveConfig::default(), now);
         assert_eq!(signals.len(), 1);
@@ -113,13 +93,17 @@ mod tests {
         let now = Utc::now();
         let config = ProactiveConfig::default();
         assert!(detect(
-            &[card("c1", "review", now - chrono::Duration::hours(24))],
+            &[test_card_at(
+                "c1",
+                "review",
+                now - chrono::Duration::hours(24)
+            )],
             &config,
             now
         )
         .is_empty());
         assert!(detect(
-            &[card(
+            &[test_card_at(
                 "c2",
                 "in_progress",
                 now - chrono::Duration::hours(100)
@@ -134,7 +118,7 @@ mod tests {
     fn review_evidence_names_the_assignee_and_the_severity_is_notable() {
         let now = Utc::now();
         let updated = now - Duration::hours(30);
-        let mut card = card("card-11", "review", updated);
+        let mut card = test_card_at("card-11", "review", updated);
         card.assignee = Some("reviewer-b".to_string());
         let signals = detect(&[card], &ProactiveConfig::default(), now);
         assert_eq!(signals.len(), 1);
@@ -159,7 +143,7 @@ mod tests {
     #[test]
     fn the_signature_is_scoped_by_project_when_the_card_has_one() {
         let now = Utc::now();
-        let mut scoped = card("card-10", "review", now - Duration::hours(30));
+        let mut scoped = test_card_at("card-10", "review", now - Duration::hours(30));
         scoped.project_id = Some("proj-a".to_string());
         let signals = detect(&[scoped], &ProactiveConfig::default(), now);
         assert_eq!(signals.len(), 1);
@@ -169,7 +153,7 @@ mod tests {
     #[test]
     fn an_unparseable_updated_at_is_skipped_not_guessed() {
         let now = Utc::now();
-        let mut broken = card("card-12", "review", now - Duration::hours(100));
+        let mut broken = test_card_at("card-12", "review", now - Duration::hours(100));
         broken.updated_at = "not a timestamp".to_string();
         assert!(detect(&[broken], &ProactiveConfig::default(), now).is_empty());
     }

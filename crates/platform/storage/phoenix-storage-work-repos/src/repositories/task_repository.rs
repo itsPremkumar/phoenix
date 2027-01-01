@@ -51,6 +51,105 @@ impl SurrealTaskRepository {
             .map_err(|error| PhoenixError::Invalid(format!("invalid {field} timestamp: {error}")))
     }
 
+    fn task_record(
+        task: &TaskRow,
+        owner_id: &str,
+        goal_id: Option<RecordId>,
+        lease_owner: Option<String>,
+        started_at: Option<Datetime>,
+        ended_at: Option<Datetime>,
+    ) -> Result<TaskRecord> {
+        Ok(TaskRecord {
+            id: RecordId::new("task", task.id.as_str()),
+            record_id: task.id.clone(),
+            owner_id: owner_id.to_owned(),
+            goal_id,
+            parent_id: task
+                .parent_id
+                .as_deref()
+                .map(|id| RecordId::new("task", id)),
+            title: task.title.clone(),
+            description: task.description.clone(),
+            state: task.state.clone(),
+            role: task.role.clone(),
+            priority: task.priority,
+            acceptance: task.acceptance.clone(),
+            lease_owner,
+            lease_expires: None,
+            attempt: task.attempts,
+            max_attempts: task.max_attempts,
+            model: task.model.clone(),
+            result: task.result.clone(),
+            error: task.error.clone(),
+            started_at,
+            ended_at,
+            tokens_in: task.tokens_in,
+            tokens_out: task.tokens_out,
+            cost_micros: task.cost_micros,
+            assigned_bot: None,
+            cancel_requested: false,
+            owner_agent: task.owner_agent.clone(),
+            board_id: task.board_id.clone(),
+            column_id: task.column_id.clone(),
+            project_id: task.project_id.clone(),
+            project_name: task.project_name.clone(),
+            company_id: task.company_id.clone(),
+            blocked_reason: task.blocked_reason.clone(),
+            evidence: task.evidence.clone(),
+            deadline: task.deadline.clone(),
+            progress: task.progress,
+            payload: task.payload.clone(),
+            created_at: Self::parse_time(&task.created_at, "created_at")?,
+            updated_at: task
+                .updated_at
+                .as_deref()
+                .map(|raw| Self::parse_time(raw, "updated_at"))
+                .transpose()?
+                .unwrap_or_else(Datetime::now),
+        })
+    }
+
+    fn task_record_for_insert(task: &TaskRow, owner_id: &str) -> Result<TaskRecord> {
+        let goal_id = if task.goal_id.is_empty() {
+            None
+        } else {
+            Some(RecordId::new("goal", task.goal_id.as_str()))
+        };
+        let started_at = task
+            .started_at
+            .as_deref()
+            .map(|raw| Self::parse_time(raw, "started_at"))
+            .transpose()?;
+        let ended_at = task
+            .ended_at
+            .as_deref()
+            .map(|raw| Self::parse_time(raw, "ended_at"))
+            .transpose()?;
+        Self::task_record(
+            task,
+            owner_id,
+            goal_id,
+            task.owner_agent.clone(),
+            started_at,
+            ended_at,
+        )
+    }
+
+    fn task_record_for_goal_plan(
+        task: &TaskRow,
+        owner_id: &str,
+        goal_id: phoenix_core::GoalId,
+    ) -> Result<TaskRecord> {
+        Self::task_record(
+            task,
+            owner_id,
+            Some(RecordId::new("goal", goal_id.to_string())),
+            None,
+            None,
+            None,
+        )
+    }
+
     fn row(task: TaskRecord) -> TaskRow {
         TaskRow {
             id: task.record_id,
@@ -556,66 +655,7 @@ impl TaskRepository for SurrealTaskRepository {
     }
 
     async fn insert_task(&self, task: &TaskRow) -> Result<()> {
-        let record = TaskRecord {
-            id: RecordId::new("task", task.id.as_str()),
-            record_id: task.id.clone(),
-            owner_id: self.owner_id.clone(),
-            goal_id: if task.goal_id.is_empty() {
-                None
-            } else {
-                Some(RecordId::new("goal", task.goal_id.as_str()))
-            },
-            parent_id: task
-                .parent_id
-                .as_deref()
-                .map(|id| RecordId::new("task", id)),
-            title: task.title.clone(),
-            description: task.description.clone(),
-            state: task.state.clone(),
-            role: task.role.clone(),
-            priority: task.priority,
-            acceptance: task.acceptance.clone(),
-            lease_owner: task.owner_agent.clone(),
-            lease_expires: None,
-            attempt: task.attempts,
-            max_attempts: task.max_attempts,
-            model: task.model.clone(),
-            result: task.result.clone(),
-            error: task.error.clone(),
-            started_at: task
-                .started_at
-                .as_deref()
-                .map(|raw| Self::parse_time(raw, "started_at"))
-                .transpose()?,
-            ended_at: task
-                .ended_at
-                .as_deref()
-                .map(|raw| Self::parse_time(raw, "ended_at"))
-                .transpose()?,
-            tokens_in: task.tokens_in,
-            tokens_out: task.tokens_out,
-            cost_micros: task.cost_micros,
-            assigned_bot: None,
-            cancel_requested: false,
-            owner_agent: task.owner_agent.clone(),
-            board_id: task.board_id.clone(),
-            column_id: task.column_id.clone(),
-            project_id: task.project_id.clone(),
-            project_name: task.project_name.clone(),
-            company_id: task.company_id.clone(),
-            blocked_reason: task.blocked_reason.clone(),
-            evidence: task.evidence.clone(),
-            deadline: task.deadline.clone(),
-            progress: task.progress,
-            payload: task.payload.clone(),
-            created_at: Self::parse_time(&task.created_at, "created_at")?,
-            updated_at: task
-                .updated_at
-                .as_deref()
-                .map(|raw| Self::parse_time(raw, "updated_at"))
-                .transpose()?
-                .unwrap_or_else(Datetime::now),
-        };
+        let record = Self::task_record_for_insert(task, &self.owner_id)?;
         self.core.create_task(&record).await.map_err(Self::error)
     }
 
@@ -791,54 +831,11 @@ impl TaskRepository for SurrealTaskRepository {
     ) -> Result<()> {
         let mut records = Vec::with_capacity(tasks.len());
         for task in &tasks {
-            records.push(TaskRecord {
-                id: RecordId::new("task", task.id.as_str()),
-                record_id: task.id.clone(),
-                owner_id: self.owner_id.clone(),
-                goal_id: Some(RecordId::new("goal", goal_id.to_string())),
-                parent_id: task
-                    .parent_id
-                    .as_deref()
-                    .map(|id| RecordId::new("task", id)),
-                title: task.title.clone(),
-                description: task.description.clone(),
-                state: task.state.clone(),
-                role: task.role.clone(),
-                priority: task.priority,
-                acceptance: task.acceptance.clone(),
-                lease_owner: None,
-                lease_expires: None,
-                attempt: task.attempts,
-                max_attempts: task.max_attempts,
-                model: task.model.clone(),
-                result: task.result.clone(),
-                error: task.error.clone(),
-                started_at: None,
-                ended_at: None,
-                tokens_in: task.tokens_in,
-                tokens_out: task.tokens_out,
-                cost_micros: task.cost_micros,
-                assigned_bot: None,
-                cancel_requested: false,
-                owner_agent: task.owner_agent.clone(),
-                board_id: task.board_id.clone(),
-                column_id: task.column_id.clone(),
-                project_id: task.project_id.clone(),
-                project_name: task.project_name.clone(),
-                company_id: task.company_id.clone(),
-                blocked_reason: task.blocked_reason.clone(),
-                evidence: task.evidence.clone(),
-                deadline: task.deadline.clone(),
-                progress: task.progress,
-                payload: task.payload.clone(),
-                created_at: Self::parse_time(&task.created_at, "created_at")?,
-                updated_at: task
-                    .updated_at
-                    .as_deref()
-                    .map(|raw| Self::parse_time(raw, "updated_at"))
-                    .transpose()?
-                    .unwrap_or_else(Datetime::now),
-            });
+            records.push(Self::task_record_for_goal_plan(
+                task,
+                &self.owner_id,
+                goal_id,
+            )?);
         }
         let dependencies = dependencies
             .into_iter()
@@ -1070,5 +1067,64 @@ fn task_event_row(event: TaskEventRecord) -> TaskEventRow {
         worker_id: event.worker_id,
         detail: event.detail,
         created_at: event.created_at.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SurrealTaskRepository;
+    use crate::TaskRow;
+
+    fn task_row() -> TaskRow {
+        TaskRow {
+            id: "task-1".to_owned(),
+            goal_id: "row-goal".to_owned(),
+            title: "review implementation".to_owned(),
+            state: "queued".to_owned(),
+            created_at: "2026-01-01T01:00:00Z".to_owned(),
+            updated_at: Some("2026-01-01T01:01:00Z".to_owned()),
+            started_at: Some("2026-01-01T01:02:00Z".to_owned()),
+            ended_at: Some("2026-01-01T01:03:00Z".to_owned()),
+            owner_agent: Some("bot-1".to_owned()),
+            board_id: "board-1".to_owned(),
+            column_id: "in_progress".to_owned(),
+            ..TaskRow::default()
+        }
+    }
+
+    #[test]
+    fn task_record_contexts_preserve_their_distinct_goal_and_lease_semantics(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let task = task_row();
+        let inserted = SurrealTaskRepository::task_record_for_insert(&task, "owner-1")?;
+
+        assert_eq!(inserted.record_id, task.id);
+        assert_eq!(inserted.owner_id, "owner-1");
+        assert_eq!(
+            inserted.goal_id.as_ref().map(SurrealTaskRepository::key),
+            Some(task.goal_id.clone())
+        );
+        assert_eq!(inserted.lease_owner, task.owner_agent);
+        assert!(inserted.started_at.is_some());
+        assert!(inserted.ended_at.is_some());
+        assert_eq!(inserted.board_id, task.board_id);
+        assert_eq!(inserted.column_id, task.column_id);
+
+        let plan_goal = phoenix_core::GoalId::new();
+        let planned =
+            SurrealTaskRepository::task_record_for_goal_plan(&task, "owner-1", plan_goal)?;
+
+        assert_eq!(planned.owner_id, "owner-1");
+        assert_eq!(
+            planned.goal_id.as_ref().map(SurrealTaskRepository::key),
+            Some(plan_goal.to_string())
+        );
+        assert_eq!(planned.lease_owner, None);
+        assert_eq!(planned.started_at, None);
+        assert_eq!(planned.ended_at, None);
+        assert_eq!(planned.record_id, task.id);
+        assert_eq!(planned.board_id, task.board_id);
+        assert_eq!(planned.column_id, task.column_id);
+        Ok(())
     }
 }

@@ -1485,50 +1485,82 @@ mod tests {
         .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
     }
 
-    async fn insert_goal_and_verified_task(store: &Store, goal_title: &str) -> (GoalId, TaskId) {
+    fn test_goal_row(id: &GoalId, title: &str, state: GoalState) -> GoalRow {
+        GoalRow {
+            id: id.to_string(),
+            title: title.into(),
+            description: None,
+            state: state.as_str().into(),
+            plan: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: None,
+            completed_at: None,
+            budget: None,
+            result: None,
+        }
+    }
+
+    async fn insert_test_goal(store: &Store, title: &str, state: GoalState) -> GoalId {
         let goal_id = GoalId::new();
-        store
-            .insert_goal(&GoalRow {
-                id: goal_id.to_string(),
-                title: goal_title.into(),
-                description: None,
-                state: GoalState::Active.as_str().into(),
-                plan: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                completed_at: None,
-                budget: None,
-                result: None,
-            })
-            .await
-            .unwrap();
+        let inserted = store
+            .insert_goal(&test_goal_row(&goal_id, title, state))
+            .await;
+        assert!(
+            inserted.is_ok(),
+            "failed to insert test goal {goal_id}: {inserted:?}"
+        );
+        goal_id
+    }
+
+    fn test_task_row(
+        id: &TaskId,
+        goal_id: &GoalId,
+        title: &str,
+        role: Option<&str>,
+        priority: i64,
+        acceptance: Option<&str>,
+        max_attempts: i64,
+    ) -> TaskRow {
+        TaskRow {
+            id: id.to_string(),
+            goal_id: goal_id.to_string(),
+            parent_id: None,
+            title: title.into(),
+            description: None,
+            role: role.map(str::to_owned),
+            state: TaskState::Pending.as_str().into(),
+            priority,
+            acceptance: acceptance.map(str::to_owned),
+            result: None,
+            error: None,
+            attempts: 0,
+            max_attempts,
+            model: None,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            updated_at: None,
+            started_at: None,
+            ended_at: None,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_micros: 0,
+            owner_agent: None,
+            ..TaskRow::default()
+        }
+    }
+
+    async fn insert_goal_and_verified_task(store: &Store, goal_title: &str) -> (GoalId, TaskId) {
+        let goal_id = insert_test_goal(store, goal_title, GoalState::Active).await;
         let task_id = TaskId::new();
         store
-            .insert_task(&TaskRow {
-                id: task_id.to_string(),
-                goal_id: goal_id.to_string(),
-                parent_id: None,
-                title: "Verified task".into(),
-                description: None,
-                role: None,
-                state: TaskState::Pending.as_str().into(),
-                priority: 1,
-                acceptance: Some("title matches".into()),
-                result: None,
-                error: None,
-                attempts: 0,
-                max_attempts: 2,
-                model: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                started_at: None,
-                ended_at: None,
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_micros: 0,
-                owner_agent: None,
-                ..TaskRow::default()
-            })
+            .insert_task(&test_task_row(
+                &task_id,
+                &goal_id,
+                "Verified task",
+                None,
+                1,
+                Some("title matches"),
+                2,
+            ))
             .await
             .unwrap();
         (goal_id, task_id)
@@ -1876,49 +1908,18 @@ mod tests {
             .store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
         };
         let store = open_store().await;
-        let goal_id = GoalId::new();
-        store
-            .insert_goal(&GoalRow {
-                id: goal_id.to_string(),
-                title: "Restart recovery test".into(),
-                description: None,
-                state: GoalState::Active.as_str().into(),
-                plan: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                completed_at: None,
-                budget: None,
-                result: None,
-            })
-            .await
-            .unwrap();
+        let goal_id = insert_test_goal(&store, "Restart recovery test", GoalState::Active).await;
         let task_id = TaskId::new();
         store
-            .insert_task(&TaskRow {
-                id: task_id.to_string(),
-                goal_id: goal_id.to_string(),
-                parent_id: None,
-                title: "Recover after the worker stops".into(),
-                description: None,
-                role: None,
-                state: TaskState::Pending.as_str().into(),
-                priority: 1,
-                acceptance: None,
-                result: None,
-                error: None,
-                attempts: 0,
-                max_attempts: 3,
-                model: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                started_at: None,
-                ended_at: None,
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_micros: 0,
-                owner_agent: None,
-                ..TaskRow::default()
-            })
+            .insert_task(&test_task_row(
+                &task_id,
+                &goal_id,
+                "Recover after the worker stops",
+                None,
+                1,
+                None,
+                3,
+            ))
             .await
             .unwrap();
 
@@ -2000,49 +2001,18 @@ mod tests {
     #[tokio::test]
     async fn live_swarm_budget_is_shared_with_the_agent_loop_and_stops_further_model_calls() {
         let store = test_store().await;
-        let goal_id = GoalId::new();
-        store
-            .insert_goal(&GoalRow {
-                id: goal_id.to_string(),
-                title: "Budget test".into(),
-                description: None,
-                state: GoalState::Active.as_str().into(),
-                plan: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                completed_at: None,
-                budget: None,
-                result: None,
-            })
-            .await
-            .unwrap();
+        let goal_id = insert_test_goal(&store, "Budget test", GoalState::Active).await;
         let task_id = TaskId::new();
         store
-            .insert_task(&TaskRow {
-                id: task_id.to_string(),
-                goal_id: goal_id.to_string(),
-                parent_id: None,
-                title: "Spend within the shared budget".into(),
-                description: None,
-                role: None,
-                state: TaskState::Pending.as_str().into(),
-                priority: 0,
-                acceptance: None,
-                result: None,
-                error: None,
-                attempts: 0,
-                max_attempts: 1,
-                model: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                started_at: None,
-                ended_at: None,
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_micros: 0,
-                owner_agent: None,
-                ..TaskRow::default()
-            })
+            .insert_task(&test_task_row(
+                &task_id,
+                &goal_id,
+                "Spend within the shared budget",
+                None,
+                0,
+                None,
+                1,
+            ))
             .await
             .unwrap();
         let bot = store
@@ -2135,49 +2105,18 @@ mod tests {
     #[tokio::test]
     async fn task_cancel_request_stops_active_executor_without_retrying() {
         let store = test_store().await;
-        let goal_id = GoalId::new();
-        store
-            .insert_goal(&GoalRow {
-                id: goal_id.to_string(),
-                title: "Worker cancellation test".into(),
-                description: None,
-                state: GoalState::Active.as_str().into(),
-                plan: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                completed_at: None,
-                budget: None,
-                result: None,
-            })
-            .await
-            .unwrap();
+        let goal_id = insert_test_goal(&store, "Worker cancellation test", GoalState::Active).await;
         let task_id = TaskId::new();
         store
-            .insert_task(&TaskRow {
-                id: task_id.to_string(),
-                goal_id: goal_id.to_string(),
-                parent_id: None,
-                title: "Long running task".into(),
-                description: None,
-                role: None,
-                state: TaskState::Pending.as_str().into(),
-                priority: 0,
-                acceptance: None,
-                result: None,
-                error: None,
-                attempts: 0,
-                max_attempts: 3,
-                model: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                started_at: None,
-                ended_at: None,
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_micros: 0,
-                owner_agent: None,
-                ..TaskRow::default()
-            })
+            .insert_task(&test_task_row(
+                &task_id,
+                &goal_id,
+                "Long running task",
+                None,
+                0,
+                None,
+                3,
+            ))
             .await
             .unwrap();
 
@@ -2229,49 +2168,18 @@ mod tests {
     #[tokio::test]
     async fn autonomous_worker_retries_rejected_task_within_attempt_budget() {
         let store = test_store().await;
-        let goal_id = GoalId::new();
-        store
-            .insert_goal(&GoalRow {
-                id: goal_id.to_string(),
-                title: "Worker retry test".into(),
-                description: None,
-                state: GoalState::Active.as_str().into(),
-                plan: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                completed_at: None,
-                budget: None,
-                result: None,
-            })
-            .await
-            .unwrap();
+        let goal_id = insert_test_goal(&store, "Worker retry test", GoalState::Active).await;
         let task_id = TaskId::new();
         store
-            .insert_task(&TaskRow {
-                id: task_id.to_string(),
-                goal_id: goal_id.to_string(),
-                parent_id: None,
-                title: "Rejected task".into(),
-                description: None,
-                role: None,
-                state: TaskState::Pending.as_str().into(),
-                priority: 1,
-                acceptance: Some("cannot pass".into()),
-                result: None,
-                error: None,
-                attempts: 0,
-                max_attempts: 2,
-                model: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                started_at: None,
-                ended_at: None,
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_micros: 0,
-                owner_agent: None,
-                ..TaskRow::default()
-            })
+            .insert_task(&test_task_row(
+                &task_id,
+                &goal_id,
+                "Rejected task",
+                None,
+                1,
+                Some("cannot pass"),
+                2,
+            ))
             .await
             .unwrap();
 
@@ -2312,49 +2220,18 @@ mod tests {
     #[tokio::test]
     async fn unverified_task_is_parked_without_spending_retries_or_claiming_success() {
         let store = test_store().await;
-        let goal_id = GoalId::new();
-        store
-            .insert_goal(&GoalRow {
-                id: goal_id.to_string(),
-                title: "Unverified worker test".into(),
-                description: None,
-                state: GoalState::Active.as_str().into(),
-                plan: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                completed_at: None,
-                budget: None,
-                result: None,
-            })
-            .await
-            .unwrap();
+        let goal_id = insert_test_goal(&store, "Unverified worker test", GoalState::Active).await;
         let task_id = TaskId::new();
         store
-            .insert_task(&TaskRow {
-                id: task_id.to_string(),
-                goal_id: goal_id.to_string(),
-                parent_id: None,
-                title: "Requires human evidence".into(),
-                description: None,
-                role: None,
-                state: TaskState::Pending.as_str().into(),
-                priority: 1,
-                acceptance: Some("the result meets the goal".into()),
-                result: None,
-                error: None,
-                attempts: 0,
-                max_attempts: 3,
-                model: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                started_at: None,
-                ended_at: None,
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_micros: 0,
-                owner_agent: None,
-                ..TaskRow::default()
-            })
+            .insert_task(&test_task_row(
+                &task_id,
+                &goal_id,
+                "Requires human evidence",
+                None,
+                1,
+                Some("the result meets the goal"),
+                3,
+            ))
             .await
             .unwrap();
 
@@ -2408,78 +2285,31 @@ mod tests {
     #[tokio::test]
     async fn agent_execution_renews_task_lease_past_its_initial_expiry() {
         let store = test_store().await;
-        let goal_id = GoalId::new();
-        store
-            .insert_goal(&GoalRow {
-                id: goal_id.to_string(),
-                title: "Heartbeat test".into(),
-                description: None,
-                state: GoalState::Active.as_str().into(),
-                plan: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                completed_at: None,
-                budget: None,
-                result: None,
-            })
-            .await
-            .unwrap();
+        let goal_id = insert_test_goal(&store, "Heartbeat test", GoalState::Active).await;
         let task_id = TaskId::new();
         store
-            .insert_task(&TaskRow {
-                id: task_id.to_string(),
-                goal_id: goal_id.to_string(),
-                parent_id: None,
-                title: "Wait and answer".into(),
-                description: None,
-                role: None,
-                state: TaskState::Pending.as_str().into(),
-                priority: 0,
-                acceptance: None,
-                result: None,
-                error: None,
-                attempts: 0,
-                max_attempts: 2,
-                model: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                started_at: None,
-                ended_at: None,
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_micros: 0,
-                owner_agent: None,
-                ..TaskRow::default()
-            })
+            .insert_task(&test_task_row(
+                &task_id,
+                &goal_id,
+                "Wait and answer",
+                None,
+                0,
+                None,
+                2,
+            ))
             .await
             .unwrap();
         let prerequisite_id = TaskId::new();
         store
-            .insert_task(&TaskRow {
-                id: prerequisite_id.to_string(),
-                goal_id: goal_id.to_string(),
-                parent_id: None,
-                title: "Research source".into(),
-                description: None,
-                role: None,
-                state: TaskState::Pending.as_str().into(),
-                priority: 0,
-                acceptance: None,
-                result: None,
-                error: None,
-                attempts: 0,
-                max_attempts: 2,
-                model: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                started_at: None,
-                ended_at: None,
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_micros: 0,
-                owner_agent: None,
-                ..TaskRow::default()
-            })
+            .insert_task(&test_task_row(
+                &prerequisite_id,
+                &goal_id,
+                "Research source",
+                None,
+                0,
+                None,
+                2,
+            ))
             .await
             .unwrap();
         store
@@ -2592,44 +2422,23 @@ mod tests {
             ));
         let goal_id = GoalId::new();
         repository
-            .insert_goal(&GoalRow {
-                id: goal_id.to_string(),
-                title: "repository-backed executor".into(),
-                description: None,
-                state: GoalState::Planning.as_str().into(),
-                plan: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: None,
-                completed_at: None,
-                budget: None,
-                result: None,
-            })
+            .insert_goal(&test_goal_row(
+                &goal_id,
+                "repository-backed executor",
+                GoalState::Planning,
+            ))
             .await
             .unwrap();
-        let task = |id: TaskId, title: &str| TaskRow {
-            id: id.to_string(),
-            goal_id: goal_id.to_string(),
-            parent_id: None,
-            title: title.into(),
-            description: None,
-            role: Some("general".into()),
-            state: TaskState::Pending.as_str().into(),
-            priority: 0,
-            acceptance: Some("produce a verified result".into()),
-            result: None,
-            error: None,
-            attempts: 0,
-            max_attempts: 1,
-            model: None,
-            created_at: chrono::Utc::now().to_rfc3339(),
-            updated_at: None,
-            started_at: None,
-            ended_at: None,
-            tokens_in: 0,
-            tokens_out: 0,
-            cost_micros: 0,
-            owner_agent: None,
-            ..TaskRow::default()
+        let task = |id: TaskId, title: &str| {
+            test_task_row(
+                &id,
+                &goal_id,
+                title,
+                Some("general"),
+                0,
+                Some("produce a verified result"),
+                1,
+            )
         };
         let prerequisite = TaskId::new();
         let dependent = TaskId::new();

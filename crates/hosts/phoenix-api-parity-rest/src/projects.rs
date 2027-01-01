@@ -1041,6 +1041,80 @@ fn meta_lineage_body(project_id: &str, record: Option<&LedgerRecord>) -> Value {
     })
 }
 
+fn meta_has_revision(record: &LedgerRecord, revision: i64) -> bool {
+    record
+        .body
+        .get("revisions")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.get("revision").and_then(Value::as_i64) == Some(revision))
+        })
+}
+
+fn meta_has_benchmark(record: &LedgerRecord, revision: i64) -> bool {
+    record
+        .body
+        .get("benchmarks")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.get("revision").and_then(Value::as_i64) == Some(revision))
+        })
+}
+
+async fn update_meta_record_with_retry(
+    ledger: &std::sync::Arc<dyn CapabilityLedger>,
+    project_id: &str,
+    validate_current: impl Fn(&LedgerRecord) -> Result<(), Response>,
+    event_kind: &str,
+    event_body: Value,
+    update_body: impl Fn(&mut Value),
+) -> Result<LedgerRecord, Response> {
+    let mut updated = None;
+    for attempt in 0..2 {
+        let current = match ledger.get(META, project_id).await {
+            Ok(Some(record)) => record,
+            Ok(None) => return Err(not_found(format!("meta compiler project `{project_id}`"))),
+            Err(error) => return Err(map_error(error)),
+        };
+        validate_current(&current)?;
+        let mut body = current.body.clone();
+        update_body(&mut body);
+        match ledger
+            .put_and_append_event(
+                META,
+                project_id,
+                &current.state,
+                body,
+                Some(current.version),
+                event_kind,
+                event_body.clone(),
+            )
+            .await
+        {
+            Ok((record, _)) => {
+                updated = Some(record);
+                break;
+            }
+            Err(phoenix_core::PhoenixError::Invalid(message))
+                if message.starts_with("version_conflict") && attempt == 0 =>
+            {
+                continue
+            }
+            Err(error) => return Err(map_error(error)),
+        }
+    }
+    match updated {
+        Some(record) => Ok(record),
+        None => Err(conflict(format!(
+            "meta compiler project `{project_id}` changed concurrently; retry"
+        ))),
+    }
+}
+
 async fn meta_benchmark(
     State(state): State<AppState>,
     principal: Principal,
@@ -1068,81 +1142,39 @@ async fn meta_benchmark(
         Ok(record) => record,
         Err(response) => return response,
     };
-    let known = record
-        .body
-        .get("revisions")
-        .and_then(Value::as_array)
-        .map(|revisions| {
-            revisions
-                .iter()
-                .any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision))
-        })
-        .unwrap_or(false);
-    if !known {
+    if !meta_has_revision(&record, revision) {
         return bad(format!("revision {revision} has not been compiled"));
     }
-    let mut updated = None;
-    for attempt in 0..2 {
-        let current = match ledger.get(META, &project_id).await {
-            Ok(Some(record)) => record,
-            Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
-            Err(error) => return map_error(error),
-        };
-        let still_known = current
-            .body
-            .get("revisions")
-            .and_then(Value::as_array)
-            .is_some_and(|revisions| {
-                revisions
-                    .iter()
-                    .any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision))
-            });
-        if !still_known {
-            return bad(format!("revision {revision} has not been compiled"));
-        }
-        let mut body = current.body.clone();
-        let detail = body.get("detail").cloned().unwrap_or(Value::Null);
-        push(
-            &mut body,
-            "benchmarks",
-            json!({
-                "revision": revision,
-                "score": score,
-                "detail": detail,
-                "at": crate::routes::iso_now(),
-            }),
-        );
-        match ledger
-            .put_and_append_event(
-                META,
-                &project_id,
-                &current.state,
+    let updated = match update_meta_record_with_retry(
+        &ledger,
+        &project_id,
+        |current| {
+            if meta_has_revision(current, revision) {
+                Ok(())
+            } else {
+                Err(bad(format!("revision {revision} has not been compiled")))
+            }
+        },
+        "meta_benchmarked",
+        json!({"revision": revision, "score": score}),
+        |body| {
+            let detail = body.get("detail").cloned().unwrap_or(Value::Null);
+            push(
                 body,
-                Some(current.version),
-                "meta_benchmarked",
-                json!({"revision": revision, "score": score}),
-            )
-            .await
-        {
-            Ok((record, _)) => {
-                updated = Some(record);
-                break;
-            }
-            Err(phoenix_core::PhoenixError::Invalid(message))
-                if message.starts_with("version_conflict") && attempt == 0 =>
-            {
-                continue
-            }
-            Err(error) => return map_error(error),
-        }
-    }
-    let updated = match updated {
-        Some(record) => record,
-        None => {
-            return conflict(format!(
-                "meta compiler project `{project_id}` changed concurrently; retry"
-            ))
-        }
+                "benchmarks",
+                json!({
+                    "revision": revision,
+                    "score": score,
+                    "detail": detail,
+                    "at": crate::routes::iso_now(),
+                }),
+            );
+        },
+    )
+    .await
+    {
+        Ok(record) => record,
+        Err(response) => return response,
     };
     ok(record_json(&updated))
 }
@@ -1170,88 +1202,38 @@ async fn meta_hotswap(
         Ok(record) => record,
         Err(response) => return response,
     };
-    let benchmarked = record
-        .body
-        .get("benchmarks")
-        .and_then(Value::as_array)
-        .map(|benchmarks| {
-            benchmarks
-                .iter()
-                .any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision))
-        })
-        .unwrap_or(false);
-    if !benchmarked {
+    if !meta_has_benchmark(&record, revision) {
         return conflict("hotswap requires a benchmark for the target revision");
     }
-    let mut updated = None;
-    for attempt in 0..2 {
-        let current = match ledger.get(META, &project_id).await {
-            Ok(Some(record)) => record,
-            Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
-            Err(error) => return map_error(error),
-        };
-        let still_benchmarked = current
-            .body
-            .get("benchmarks")
-            .and_then(Value::as_array)
-            .is_some_and(|items| {
-                items
-                    .iter()
-                    .any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision))
-            });
-        let still_compiled = current
-            .body
-            .get("revisions")
-            .and_then(Value::as_array)
-            .is_some_and(|items| {
-                items
-                    .iter()
-                    .any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(revision))
-            });
-        if !still_compiled {
-            return bad(format!("revision {revision} has not been compiled"));
-        }
-        if !still_benchmarked {
-            return conflict("hotswap requires a benchmark for the target revision");
-        }
-        let mut body = current.body.clone();
-        body["active_revision"] = json!(revision);
-        push(
-            &mut body,
-            "hotswaps",
-            json!({"revision": revision, "at": crate::routes::iso_now()}),
-        );
-        match ledger
-            .put_and_append_event(
-                META,
-                &project_id,
-                &current.state,
+    let updated = match update_meta_record_with_retry(
+        &ledger,
+        &project_id,
+        |current| {
+            if !meta_has_revision(current, revision) {
+                return Err(bad(format!("revision {revision} has not been compiled")));
+            }
+            if !meta_has_benchmark(current, revision) {
+                return Err(conflict(
+                    "hotswap requires a benchmark for the target revision",
+                ));
+            }
+            Ok(())
+        },
+        "meta_hotswapped",
+        json!({"revision": revision}),
+        |body| {
+            body["active_revision"] = json!(revision);
+            push(
                 body,
-                Some(current.version),
-                "meta_hotswapped",
-                json!({"revision": revision}),
-            )
-            .await
-        {
-            Ok((record, _)) => {
-                updated = Some(record);
-                break;
-            }
-            Err(phoenix_core::PhoenixError::Invalid(message))
-                if message.starts_with("version_conflict") && attempt == 0 =>
-            {
-                continue
-            }
-            Err(error) => return map_error(error),
-        }
-    }
-    let updated = match updated {
-        Some(record) => record,
-        None => {
-            return conflict(format!(
-                "meta compiler project `{project_id}` changed concurrently; retry"
-            ))
-        }
+                "hotswaps",
+                json!({"revision": revision, "at": crate::routes::iso_now()}),
+            );
+        },
+    )
+    .await
+    {
+        Ok(record) => record,
+        Err(response) => return response,
     };
     ok(record_json(&updated))
 }
@@ -1279,80 +1261,38 @@ async fn meta_rollback(
         Ok(record) => record,
         Err(response) => return response,
     };
-    let known = record
-        .body
-        .get("revisions")
-        .and_then(Value::as_array)
-        .map(|revisions| {
-            revisions
-                .iter()
-                .any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(target))
-        })
-        .unwrap_or(false);
-    if !known {
+    if !meta_has_revision(&record, target) {
         return bad(format!("revision {target} has never been compiled"));
     }
-    let mut updated = None;
-    for attempt in 0..2 {
-        let current = match ledger.get(META, &project_id).await {
-            Ok(Some(record)) => record,
-            Ok(None) => return not_found(format!("meta compiler project `{project_id}`")),
-            Err(error) => return map_error(error),
-        };
-        let still_known = current
-            .body
-            .get("revisions")
-            .and_then(Value::as_array)
-            .is_some_and(|items| {
-                items
-                    .iter()
-                    .any(|entry| entry.get("revision").and_then(Value::as_i64) == Some(target))
-            });
-        if !still_known {
-            return bad(format!("revision {target} has never been compiled"));
-        }
-        let mut body = current.body.clone();
-        body["active_revision"] = json!(target);
-        push(
-            &mut body,
-            "hotswaps",
-            json!({
-                "revision": target,
-                "rollback": true,
-                "at": crate::routes::iso_now(),
-            }),
-        );
-        match ledger
-            .put_and_append_event(
-                META,
-                &project_id,
-                &current.state,
+    let updated = match update_meta_record_with_retry(
+        &ledger,
+        &project_id,
+        |current| {
+            if meta_has_revision(current, target) {
+                Ok(())
+            } else {
+                Err(bad(format!("revision {target} has never been compiled")))
+            }
+        },
+        "meta_rolled_back",
+        json!({"revision": target}),
+        |body| {
+            body["active_revision"] = json!(target);
+            push(
                 body,
-                Some(current.version),
-                "meta_rolled_back",
-                json!({"revision": target}),
-            )
-            .await
-        {
-            Ok((record, _)) => {
-                updated = Some(record);
-                break;
-            }
-            Err(phoenix_core::PhoenixError::Invalid(message))
-                if message.starts_with("version_conflict") && attempt == 0 =>
-            {
-                continue
-            }
-            Err(error) => return map_error(error),
-        }
-    }
-    let updated = match updated {
-        Some(record) => record,
-        None => {
-            return conflict(format!(
-                "meta compiler project `{project_id}` changed concurrently; retry"
-            ))
-        }
+                "hotswaps",
+                json!({
+                    "revision": target,
+                    "rollback": true,
+                    "at": crate::routes::iso_now(),
+                }),
+            );
+        },
+    )
+    .await
+    {
+        Ok(record) => record,
+        Err(response) => return response,
     };
     ok(record_json(&updated))
 }
@@ -1984,8 +1924,141 @@ async fn add_perpetual_goal(
 mod tests {
     use super::*;
     use crate::office::test_support::ReadOnlyLedger;
+    use async_trait::async_trait;
+    use phoenix_core::PhoenixError;
+    use phoenix_storage_surrealdb::capability_ledger::LedgerEvent;
     use serde_json::json;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex, MutexGuard};
+
+    #[derive(Clone)]
+    struct MetaWriteLedger {
+        state: Arc<Mutex<MetaWriteState>>,
+    }
+
+    #[derive(Clone)]
+    struct MetaWriteState {
+        record: Option<LedgerRecord>,
+        version_conflicts_remaining: usize,
+        put_calls: usize,
+        events: Vec<LedgerEvent>,
+    }
+
+    impl MetaWriteLedger {
+        fn new(record: LedgerRecord, version_conflicts_remaining: usize) -> Self {
+            Self {
+                state: Arc::new(Mutex::new(MetaWriteState {
+                    record: Some(record),
+                    version_conflicts_remaining,
+                    put_calls: 0,
+                    events: Vec::new(),
+                })),
+            }
+        }
+
+        fn lock_state(&self) -> phoenix_core::Result<MutexGuard<'_, MetaWriteState>> {
+            self.state.lock().map_err(|_| {
+                PhoenixError::Unavailable("test ledger state lock was poisoned".into())
+            })
+        }
+
+        fn snapshot(&self) -> phoenix_core::Result<MetaWriteState> {
+            self.lock_state().map(|state| state.clone())
+        }
+    }
+
+    #[async_trait]
+    impl CapabilityLedger for MetaWriteLedger {
+        fn scoped_to(&self, _owner_id: &str) -> Arc<dyn CapabilityLedger> {
+            Arc::new(self.clone())
+        }
+
+        async fn put(
+            &self,
+            _collection: &str,
+            record_id: &str,
+            state_name: &str,
+            body: Value,
+            expected_version: Option<u64>,
+        ) -> phoenix_core::Result<LedgerRecord> {
+            let mut state = self.lock_state()?;
+            state.put_calls += 1;
+            if state.version_conflicts_remaining > 0 {
+                state.version_conflicts_remaining -= 1;
+                return Err(PhoenixError::Invalid("version_conflict: test retry".into()));
+            }
+
+            let Some(record) = state.record.as_mut() else {
+                return Err(PhoenixError::NotFound {
+                    entity: "capability record",
+                    id: record_id.to_owned(),
+                });
+            };
+            if expected_version != Some(record.version) {
+                return Err(PhoenixError::Invalid(
+                    "version_conflict: stale test version".into(),
+                ));
+            }
+
+            record.version = record.version.saturating_add(1);
+            record.state = state_name.to_owned();
+            record.body = body;
+            Ok(record.clone())
+        }
+
+        async fn get(
+            &self,
+            _collection: &str,
+            _record_id: &str,
+        ) -> phoenix_core::Result<Option<LedgerRecord>> {
+            self.lock_state().map(|state| state.record.clone())
+        }
+
+        async fn list(
+            &self,
+            _collection: &str,
+            _state: Option<&str>,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<LedgerRecord>> {
+            Ok(Vec::new())
+        }
+
+        async fn delete(&self, _collection: &str, _record_id: &str) -> phoenix_core::Result<bool> {
+            Ok(false)
+        }
+
+        async fn append_event(
+            &self,
+            collection: &str,
+            record_id: &str,
+            kind: &str,
+            body: Value,
+        ) -> phoenix_core::Result<LedgerEvent> {
+            let mut state = self.lock_state()?;
+            let seq = u64::try_from(state.events.len() + 1)
+                .map_err(|_| PhoenixError::Unavailable("test event sequence overflowed".into()))?;
+            let event = LedgerEvent {
+                event_id: format!("test-event-{seq}"),
+                collection: collection.to_owned(),
+                record_id: record_id.to_owned(),
+                seq,
+                kind: kind.to_owned(),
+                body,
+                at: "2026-01-01T00:00:00Z".to_owned(),
+            };
+            state.events.push(event.clone());
+            Ok(event)
+        }
+
+        async fn events(
+            &self,
+            _collection: &str,
+            _record_id: &str,
+            _after_seq: u64,
+            _limit: usize,
+        ) -> phoenix_core::Result<Vec<LedgerEvent>> {
+            self.lock_state().map(|state| state.events.clone())
+        }
+    }
 
     #[test]
     fn optional_manual_note_accepts_missing_and_null_but_rejects_invalid_values() {
@@ -2096,5 +2169,106 @@ mod tests {
         let body = meta_lineage_body("p1", Some(&record));
         assert_eq!(body["active_revision"], json!(2));
         assert_eq!(body["revisions"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn meta_rollback_update_retries_once_and_appends_one_event() {
+        let fake = MetaWriteLedger::new(
+            stored(
+                META,
+                "compiled",
+                json!({"active_revision": 3, "revisions": [{"revision": 2}]}),
+            ),
+            1,
+        );
+        let ledger: Arc<dyn CapabilityLedger> = Arc::new(fake.clone());
+
+        let update = update_meta_record_with_retry(
+            &ledger,
+            "p1",
+            |current| {
+                if meta_has_revision(current, 2) {
+                    Ok(())
+                } else {
+                    Err(bad("revision 2 has never been compiled"))
+                }
+            },
+            "meta_rolled_back",
+            json!({"revision": 2}),
+            |body| {
+                body["active_revision"] = json!(2);
+                push(
+                    body,
+                    "hotswaps",
+                    json!({"revision": 2, "rollback": true, "at": "test"}),
+                );
+            },
+        )
+        .await;
+
+        assert!(update.is_ok());
+        let updated = match update {
+            Ok(record) => record,
+            Err(_) => return,
+        };
+        assert_eq!(updated.body["active_revision"], json!(2));
+        let rollback = updated
+            .body
+            .get("hotswaps")
+            .and_then(Value::as_array)
+            .and_then(|hotswaps| hotswaps.first())
+            .and_then(|entry| entry.get("rollback"))
+            .and_then(Value::as_bool);
+        assert_eq!(rollback, Some(true));
+
+        let snapshot = fake.snapshot();
+        assert!(snapshot.is_ok());
+        let snapshot = match snapshot {
+            Ok(snapshot) => snapshot,
+            Err(_) => return,
+        };
+        assert_eq!(snapshot.put_calls, 2);
+        assert_eq!(snapshot.events.len(), 1);
+        let event = snapshot.events.first();
+        assert!(event.is_some());
+        if let Some(event) = event {
+            assert_eq!(event.kind, "meta_rolled_back");
+            assert_eq!(event.body, json!({"revision": 2}));
+        }
+    }
+
+    #[tokio::test]
+    async fn meta_update_stops_after_a_second_version_conflict() {
+        let fake = MetaWriteLedger::new(
+            stored(META, "compiled", json!({"revisions": [{"revision": 2}]})),
+            2,
+        );
+        let ledger: Arc<dyn CapabilityLedger> = Arc::new(fake.clone());
+
+        let update = update_meta_record_with_retry(
+            &ledger,
+            "p1",
+            |_| Ok(()),
+            "meta_rolled_back",
+            json!({"revision": 2}),
+            |_| {},
+        )
+        .await;
+
+        assert!(update.is_err());
+        let response = match update {
+            Err(response) => response,
+            Ok(_) => return,
+        };
+        assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+
+        let snapshot = fake.snapshot();
+        assert!(snapshot.is_ok());
+        let snapshot = match snapshot {
+            Ok(snapshot) => snapshot,
+            Err(_) => return,
+        };
+        assert_eq!(snapshot.put_calls, 2);
+        assert!(snapshot.events.is_empty());
     }
 }

@@ -7,59 +7,25 @@
 //! on this harness.
 
 use axum::http::StatusCode;
-use axum::Router;
-use phoenix_storage_surrealdb::{SurrealRepositories, LOCAL_OWNER_SCOPE};
+use phoenix_storage_surrealdb::SurrealRepositories;
 use serde_json::json;
 
 mod support {
-    include!("support/request_simple_with_principal.rs");
+    include!("support/request_operator.rs");
     include!("support/json.rs");
+    include!("support/isolated_external_app.rs");
 }
 
-use support::{json, request_simple_with_principal};
-
-fn test_principal() -> phoenix_security::identity::Principal {
-    phoenix_security::identity::Principal::local_operator()
-}
-
-async fn request(
-    app: &axum::Router,
-    method: &str,
-    path: &str,
-    body: Option<serde_json::Value>,
-) -> axum::response::Response {
-    request_simple_with_principal(app, method, path, body, Some(test_principal())).await
-}
+use support::{isolated_external_app_with, json, request_operator as request};
 
 /// Opens the composed host router on a fresh isolated database of the
 /// external test store. Fails closed: there is no embedded fallback.
-async fn external_app() -> (Router, SurrealRepositories, String) {
-    let surreal = phoenix_storage_surrealdb::SurrealConfig::isolated_for_tests()
-        .expect("the isolated external SurrealDB test store is configured");
-    assert!(
-        matches!(
-            surreal.endpoint,
-            phoenix_storage_surrealdb::config::SurrealEndpoint::Remote { .. }
-        ),
-        "the harness runs only against the external SurrealDB service"
-    );
-    let database = surreal.database.clone();
-    let repositories = SurrealRepositories::open(&surreal, LOCAL_OWNER_SCOPE)
-        .await
-        .expect("open the isolated external database");
-    let store = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
-    let config = phoenix_config::Config::default();
-    let models = phoenix_models::build_router(&config, None, None).expect("build the model router");
-    let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).expect("empty tool registry");
-    let app = phoenix_api::router_with_extras(
-        store,
-        config,
-        models,
-        tools,
-        Vec::new(),
-        phoenix_api::Extras::default(),
-    );
-    (app, repositories, database)
+async fn external_app() -> (
+    axum::Router,
+    phoenix_storage_surrealdb::SurrealRepositories,
+    String,
+) {
+    isolated_external_app_with("subagent_swarm_batch", |_, _, _| {}).await
 }
 
 async fn cleanup(repositories: SurrealRepositories, database: String) {

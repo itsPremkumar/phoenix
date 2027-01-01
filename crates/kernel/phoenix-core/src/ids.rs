@@ -1,7 +1,3 @@
-use std::fmt;
-use std::str::FromStr;
-
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -11,23 +7,32 @@ pub struct IdParseError {
     pub value: String,
 }
 
+/// Define a UUID identifier with a readable prefix and an explicit parse-error type.
+///
+/// Invoke this macro as `id_type!(Name, "prefix", "kind", ErrorType)`. The final
+/// argument must be a type identifier with public `kind: &'static str` and
+/// `value: String` fields that implements `Display`. The generated identifier
+/// uses that type as its `FromStr` error and for serde parse errors.
+///
+/// The invoking crate must provide `serde` and `uuid` dependencies.
+#[macro_export]
 macro_rules! id_type {
-    ($(#[$meta:meta])* $name:ident, $prefix:literal, $kind:literal) => {
+    ($(#[$meta:meta])* $name:ident, $prefix:literal, $kind:literal, $error_type:ident) => {
         $(#[$meta])*
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub struct $name(Uuid);
+        pub struct $name(::uuid::Uuid);
 
         impl $name {
             #[doc = concat!("Create a new time-ordered `", stringify!($name), "`.")]
             pub fn new() -> Self {
-                Self(Uuid::now_v7())
+                Self(::uuid::Uuid::now_v7())
             }
 
-            pub fn from_uuid(uuid: Uuid) -> Self {
+            pub fn from_uuid(uuid: ::uuid::Uuid) -> Self {
                 Self(uuid)
             }
 
-            pub fn as_uuid(&self) -> Uuid {
+            pub fn as_uuid(&self) -> ::uuid::Uuid {
                 self.0
             }
 
@@ -44,59 +49,67 @@ macro_rules! id_type {
             }
         }
 
-        impl fmt::Display for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        impl ::std::fmt::Display for $name {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
                 write!(f, "{}_{}", $prefix, self.0)
             }
         }
 
-        impl fmt::Debug for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        impl ::std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
                 write!(f, "{}_{}", $prefix, self.0)
             }
         }
 
-        impl FromStr for $name {
-            type Err = IdParseError;
+        impl ::std::str::FromStr for $name {
+            type Err = $error_type;
 
-            fn from_str(s: &str) -> Result<Self, Self::Err> {
-                let stripped = s
+            fn from_str(input: &str) -> ::std::result::Result<Self, Self::Err> {
+                let stripped = input
                     .strip_prefix(concat!($prefix, "_"))
-                    .unwrap_or(s);
-                Uuid::parse_str(stripped)
+                    .unwrap_or(input);
+                ::uuid::Uuid::parse_str(stripped)
                     .map(Self)
-                    .map_err(|_| IdParseError { kind: $kind, value: s.to_string() })
+                    .map_err(|_| $error_type {
+                        kind: $kind,
+                        value: input.to_string(),
+                    })
             }
         }
 
-        impl Serialize for $name {
-            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        impl ::serde::Serialize for $name {
+            fn serialize<S: ::serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> ::std::result::Result<S::Ok, S::Error> {
                 serializer.serialize_str(&self.to_string())
             }
         }
 
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let raw = String::deserialize(deserializer)?;
-                raw.parse().map_err(serde::de::Error::custom)
+        impl<'de> ::serde::Deserialize<'de> for $name {
+            fn deserialize<D: ::serde::Deserializer<'de>>(
+                deserializer: D,
+            ) -> ::std::result::Result<Self, D::Error> {
+                let raw = <String as ::serde::Deserialize<'de>>::deserialize(deserializer)?;
+                raw.parse().map_err(::serde::de::Error::custom)
             }
         }
     };
 }
 
-id_type!(ThreadId, "thr", "thread");
-id_type!(RunId, "run", "run");
-id_type!(GoalId, "goal", "goal");
-id_type!(TaskId, "task", "task");
-id_type!(MessageId, "msg", "message");
-id_type!(MemoryId, "mem", "memory");
-id_type!(AgentId, "agt", "agent");
-id_type!(SwarmId, "swm", "swarm");
-id_type!(AgentMessageId, "amsg", "agent message");
-id_type!(EventId, "evt", "event");
-id_type!(ApprovalId, "apr", "approval");
-id_type!(ArtifactId, "art", "artifact");
-id_type!(AutomationId, "auto", "automation");
+crate::id_type!(ThreadId, "thr", "thread", IdParseError);
+crate::id_type!(RunId, "run", "run", IdParseError);
+crate::id_type!(GoalId, "goal", "goal", IdParseError);
+crate::id_type!(TaskId, "task", "task", IdParseError);
+crate::id_type!(MessageId, "msg", "message", IdParseError);
+crate::id_type!(MemoryId, "mem", "memory", IdParseError);
+crate::id_type!(AgentId, "agt", "agent", IdParseError);
+crate::id_type!(SwarmId, "swm", "swarm", IdParseError);
+crate::id_type!(AgentMessageId, "amsg", "agent message", IdParseError);
+crate::id_type!(EventId, "evt", "event", IdParseError);
+crate::id_type!(ApprovalId, "apr", "approval", IdParseError);
+crate::id_type!(ArtifactId, "art", "artifact", IdParseError);
+crate::id_type!(AutomationId, "auto", "automation", IdParseError);
 
 /// Mint a short, prefixed identifier: `{prefix}-{first `len` hex chars of a UUID v4}`.
 ///
@@ -145,6 +158,7 @@ mod tests {
     fn rejects_garbage() {
         let err = "not-a-uuid".parse::<GoalId>().unwrap_err();
         assert_eq!(err.kind, "goal");
+        assert_eq!(err.value, "not-a-uuid");
     }
 
     #[test]

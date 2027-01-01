@@ -403,9 +403,7 @@ impl Store {
         rule_id: &str,
         reason: &str,
     ) -> phoenix_core::Result<crate::mods::ModHold> {
-        self.repositories
-            .mods
-            .enqueue_hold(command, arguments, rule_id, reason)
+        <Store as crate::ModRepository>::enqueue_hold(self, command, arguments, rule_id, reason)
             .await
     }
 
@@ -473,55 +471,40 @@ impl crate::AssistantRepository for Store {
         name: Option<&str>,
         instructions: Option<&str>,
     ) -> phoenix_core::Result<crate::assistants::AssistantCompatRow> {
-        self.repositories
-            .assistants
-            .create_assistant(model, name, instructions)
-            .await
+        Store::create_assistant(self, model, name, instructions).await
     }
     async fn list_assistants(
         &self,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::assistants::AssistantCompatRow>> {
-        self.repositories.assistants.list_assistants(limit).await
+        Store::list_assistants(self, limit).await
     }
     async fn get_assistant(
         &self,
         compat_id: &str,
     ) -> phoenix_core::Result<Option<crate::assistants::AssistantCompatRow>> {
-        self.repositories.assistants.get_assistant(compat_id).await
+        Store::get_assistant(self, compat_id).await
     }
     async fn delete_assistant(&self, compat_id: &str) -> phoenix_core::Result<bool> {
-        self.repositories
-            .assistants
-            .delete_assistant(compat_id)
-            .await
+        Store::delete_assistant(self, compat_id).await
     }
     async fn open_compat_thread(
         &self,
         assistant_id: Option<&str>,
     ) -> phoenix_core::Result<crate::assistants::CompatThreadRow> {
-        self.repositories
-            .assistants
-            .open_compat_thread(assistant_id)
-            .await
+        Store::open_compat_thread(self, assistant_id).await
     }
     async fn get_compat_thread(
         &self,
         compat_id: &str,
     ) -> phoenix_core::Result<Option<crate::assistants::CompatThreadRow>> {
-        self.repositories
-            .assistants
-            .get_compat_thread(compat_id)
-            .await
+        Store::get_compat_thread(self, compat_id).await
     }
     async fn list_compat_threads(
         &self,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::assistants::CompatThreadRow>> {
-        self.repositories
-            .assistants
-            .list_compat_threads(limit)
-            .await
+        Store::list_compat_threads(self, limit).await
     }
     async fn add_compat_message(
         &self,
@@ -529,20 +512,14 @@ impl crate::AssistantRepository for Store {
         role: &str,
         text: &str,
     ) -> phoenix_core::Result<(String, String)> {
-        self.repositories
-            .assistants
-            .add_compat_message(thread_id, role, text)
-            .await
+        Store::add_compat_message(self, thread_id, role, text).await
     }
     async fn list_compat_messages(
         &self,
         thread_id: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<(String, String, String, String)>> {
-        self.repositories
-            .assistants
-            .list_compat_messages(thread_id, limit)
-            .await
+        Store::list_compat_messages(self, thread_id, limit).await
     }
     async fn open_compat_run(
         &self,
@@ -550,39 +527,27 @@ impl crate::AssistantRepository for Store {
         assistant_id: Option<&str>,
         input: &str,
     ) -> phoenix_core::Result<crate::assistants::CompatRunRow> {
-        self.repositories
-            .assistants
-            .open_compat_run(thread_id, assistant_id, input)
-            .await
+        Store::open_compat_run(self, thread_id, assistant_id, input).await
     }
     async fn list_compat_runs(
         &self,
         thread_id: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::assistants::CompatRunRow>> {
-        self.repositories
-            .assistants
-            .list_compat_runs(thread_id, limit)
-            .await
+        Store::list_compat_runs(self, thread_id, limit).await
     }
     async fn compat_run_state(
         &self,
         compat_id: &str,
     ) -> phoenix_core::Result<Option<(crate::assistants::CompatRunRow, String)>> {
-        self.repositories
-            .assistants
-            .compat_run_state(compat_id)
-            .await
+        Store::compat_run_state(self, compat_id).await
     }
 }
 
 #[async_trait::async_trait]
 impl crate::ContextWindowRepository for Store {
     async fn next_context_window_seq(&self, thread_id: &str) -> phoenix_core::Result<i64> {
-        self.repositories
-            .context_windows
-            .next_context_window_seq(thread_id)
-            .await
+        Store::next_context_window_seq(self, thread_id).await
     }
     async fn count_thread_messages(&self, thread_id: &str) -> phoenix_core::Result<i64> {
         self.repositories
@@ -595,39 +560,27 @@ impl crate::ContextWindowRepository for Store {
         window: &crate::context_windows::ContextWindowRow,
         messages: &[crate::context_windows::ContextWindowMessageRow],
     ) -> phoenix_core::Result<()> {
-        self.repositories
-            .context_windows
-            .insert_context_window(window, messages)
-            .await
+        Store::insert_context_window(self, window, messages).await
     }
     async fn list_context_windows(
         &self,
         thread_id: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::context_windows::ContextWindowRow>> {
-        self.repositories
-            .context_windows
-            .list_context_windows(thread_id, limit)
-            .await
+        Store::list_context_windows(self, thread_id, limit).await
     }
     async fn get_context_window(
         &self,
         id: &str,
     ) -> phoenix_core::Result<Option<crate::context_windows::ContextWindowRow>> {
-        self.repositories
-            .context_windows
-            .get_context_window(id)
-            .await
+        Store::get_context_window(self, id).await
     }
     async fn get_context_window_at(
         &self,
         thread_id: &str,
         seq: i64,
     ) -> phoenix_core::Result<Option<crate::context_windows::ContextWindowRow>> {
-        self.repositories
-            .context_windows
-            .get_context_window_at(thread_id, seq)
-            .await
+        Store::get_context_window_at(self, thread_id, seq).await
     }
     async fn list_context_window_messages(
         &self,
@@ -635,16 +588,10 @@ impl crate::ContextWindowRepository for Store {
         offset: usize,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::context_windows::ContextWindowMessageRow>> {
-        self.repositories
-            .context_windows
-            .list_context_window_messages(window_id, offset, limit)
-            .await
+        Store::list_context_window_messages(self, window_id, offset, limit).await
     }
     async fn count_context_window_messages(&self, window_id: &str) -> phoenix_core::Result<i64> {
-        self.repositories
-            .context_windows
-            .count_context_window_messages(window_id)
-            .await
+        Store::count_context_window_messages(self, window_id).await
     }
     async fn search_context_window_messages(
         &self,
@@ -652,10 +599,7 @@ impl crate::ContextWindowRepository for Store {
         query: &str,
         limit: usize,
     ) -> phoenix_core::Result<(Vec<crate::context_windows::ContextWindowHit>, &'static str)> {
-        self.repositories
-            .context_windows
-            .search_context_window_messages(thread_id, query, limit)
-            .await
+        Store::search_context_window_messages(self, thread_id, query, limit).await
     }
     async fn prune_context_windows(
         &self,
@@ -678,10 +622,7 @@ impl crate::ConversationRepository for Store {
         title: Option<&str>,
         workspace: Option<&str>,
     ) -> phoenix_core::Result<()> {
-        self.repositories
-            .conversations
-            .create_thread(id, title, workspace)
-            .await
+        Store::create_thread(self, id, title, workspace).await
     }
     async fn get_thread(
         &self,
@@ -756,10 +697,7 @@ impl crate::ConversationRepository for Store {
         title: Option<&str>,
         workspace: Option<&str>,
     ) -> phoenix_core::Result<bool> {
-        self.repositories
-            .conversations
-            .update_thread(id, title, workspace)
-            .await
+        Store::update_thread(self, id, title, workspace).await
     }
     async fn fork_thread(
         &self,
@@ -989,10 +927,7 @@ impl crate::ConversationRepository for Store {
         role: Option<&str>,
         status: &str,
     ) -> phoenix_core::Result<()> {
-        self.repositories
-            .conversations
-            .upsert_thread_agent_roster(thread_id, agent_name, role, status)
-            .await
+        Store::upsert_thread_agent_roster(self, thread_id, agent_name, role, status).await
     }
     async fn list_thread_agent_roster(
         &self,
@@ -1070,74 +1005,47 @@ impl crate::CrossSessionRepository for Store {
         &self,
         peer: &crate::cross_session::SessionPeerRow,
     ) -> phoenix_core::Result<()> {
-        self.repositories
-            .cross_session
-            .register_session_peer(peer)
-            .await
+        Store::register_session_peer(self, peer).await
     }
     async fn list_session_peers(
         &self,
         only_bound: bool,
     ) -> phoenix_core::Result<Vec<crate::cross_session::SessionPeerRow>> {
-        self.repositories
-            .cross_session
-            .list_session_peers(only_bound)
-            .await
+        Store::list_session_peers(self, only_bound).await
     }
     async fn resolve_session_peer(
         &self,
         name: &str,
     ) -> phoenix_core::Result<crate::cross_session::PeerResolution> {
-        self.repositories
-            .cross_session
-            .resolve_session_peer(name)
-            .await
+        Store::resolve_session_peer(self, name).await
     }
     async fn touch_session_peer(&self, name: &str, status: &str) -> phoenix_core::Result<bool> {
-        self.repositories
-            .cross_session
-            .touch_session_peer(name, status)
-            .await
+        Store::touch_session_peer(self, name, status).await
     }
     async fn unregister_session_peer(&self, name: &str) -> phoenix_core::Result<bool> {
-        self.repositories
-            .cross_session
-            .unregister_session_peer(name)
-            .await
+        Store::unregister_session_peer(self, name).await
     }
     async fn reap_stale_session_peers(&self, older_than: &str) -> phoenix_core::Result<usize> {
-        self.repositories
-            .cross_session
-            .reap_stale_session_peers(older_than)
-            .await
+        Store::reap_stale_session_peers(self, older_than).await
     }
     async fn insert_session_message(
         &self,
         message: &crate::cross_session::SessionMessageRow,
     ) -> phoenix_core::Result<()> {
-        self.repositories
-            .cross_session
-            .insert_session_message(message)
-            .await
+        Store::insert_session_message(self, message).await
     }
     async fn list_session_messages(
         &self,
         to_session_id: &str,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::cross_session::SessionMessageRow>> {
-        self.repositories
-            .cross_session
-            .list_session_messages(to_session_id, limit)
-            .await
+        Store::list_session_messages(self, to_session_id, limit).await
     }
     async fn list_unread_session_messages(
         &self,
         to_session_id: &str,
     ) -> phoenix_core::Result<Vec<crate::cross_session::SessionMessageRow>> {
-        self.repositories
-            .cross_session
-            .list_unread_session_messages(to_session_id)
-            .await
+        Store::list_unread_session_messages(self, to_session_id).await
     }
     async fn set_session_message_status(
         &self,
@@ -1145,28 +1053,16 @@ impl crate::CrossSessionRepository for Store {
         status: crate::cross_session::MessageStatus,
         reason: Option<&str>,
     ) -> phoenix_core::Result<bool> {
-        self.repositories
-            .cross_session
-            .set_session_message_status(id, status, reason)
-            .await
+        Store::set_session_message_status(self, id, status, reason).await
     }
     async fn mark_session_message_read(&self, id: &str) -> phoenix_core::Result<bool> {
-        self.repositories
-            .cross_session
-            .mark_session_message_read(id)
-            .await
+        Store::mark_session_message_read(self, id).await
     }
     async fn expire_held_session_messages(&self, now: &str) -> phoenix_core::Result<usize> {
-        self.repositories
-            .cross_session
-            .expire_held_session_messages(now)
-            .await
+        Store::expire_held_session_messages(self, now).await
     }
     async fn count_held_session_messages(&self, to_session_id: &str) -> phoenix_core::Result<i64> {
-        self.repositories
-            .cross_session
-            .count_held_session_messages(to_session_id)
-            .await
+        Store::count_held_session_messages(self, to_session_id).await
     }
 }
 
@@ -1179,32 +1075,26 @@ impl crate::PeerRepository for Store {
         name: &str,
         addresses: &[String],
     ) -> phoenix_core::Result<crate::peers::PeerIdentityRow> {
-        self.repositories
-            .peers
-            .upsert_peer_identity(fingerprint, name, addresses)
-            .await
+        Store::upsert_peer_identity(self, fingerprint, name, addresses).await
     }
     async fn peer_identity(
         &self,
         fingerprint: &str,
     ) -> phoenix_core::Result<Option<crate::peers::PeerIdentityRow>> {
-        self.repositories.peers.peer_identity(fingerprint).await
+        Store::peer_identity(self, fingerprint).await
     }
     async fn ensure_local_peer_identity(
         &self,
         _name: &str,
         _addresses: &[String],
     ) -> phoenix_core::Result<crate::peers::PeerIdentityRow> {
-        self.repositories
-            .peers
-            .ensure_local_peer_identity(_name, _addresses)
-            .await
+        Store::ensure_local_peer_identity(self, _name, _addresses).await
     }
     async fn list_peer_identities(
         &self,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::peers::PeerIdentityRow>> {
-        self.repositories.peers.list_peer_identities(limit).await
+        Store::list_peer_identities(self, limit).await
     }
     async fn create_peer_invite(
         &self,
@@ -1212,15 +1102,12 @@ impl crate::PeerRepository for Store {
         created_by: Option<&str>,
         ttl_secs: i64,
     ) -> phoenix_core::Result<crate::peers::PeerInviteRow> {
-        self.repositories
-            .peers
-            .create_peer_invite(suggested_name, created_by, ttl_secs)
-            .await
+        Store::create_peer_invite(self, suggested_name, created_by, ttl_secs).await
     }
     async fn latest_open_peer_invite(
         &self,
     ) -> phoenix_core::Result<Option<crate::peers::PeerInviteRow>> {
-        self.repositories.peers.latest_open_peer_invite().await
+        Store::latest_open_peer_invite(self).await
     }
     async fn peer_invite_by_code(
         &self,
@@ -1245,10 +1132,7 @@ impl crate::PeerRepository for Store {
         peer_id: &str,
         peer_name: &str,
     ) -> phoenix_core::Result<(crate::peers::PeerInviteRow, crate::peers::PeerPairingRow)> {
-        self.repositories
-            .peers
-            .accept_peer_invite(code, peer_id, peer_name)
-            .await
+        Store::accept_peer_invite(self, code, peer_id, peer_name).await
     }
     async fn accept_peer_invite_with_identity(
         &self,
@@ -1269,10 +1153,7 @@ impl crate::PeerRepository for Store {
         scope: &str,
         hide_from_ui: bool,
     ) -> phoenix_core::Result<crate::peers::PeerPairingRow> {
-        self.repositories
-            .peers
-            .pair_with_peer(peer_id, scope, hide_from_ui)
-            .await
+        Store::pair_with_peer(self, peer_id, scope, hide_from_ui).await
     }
     async fn establish_outbound_pairing(
         &self,
@@ -1301,13 +1182,13 @@ impl crate::PeerRepository for Store {
         &self,
         peer_id: &str,
     ) -> phoenix_core::Result<Option<crate::peers::PeerPairingRow>> {
-        self.repositories.peers.peer_pairing(peer_id).await
+        Store::peer_pairing(self, peer_id).await
     }
     async fn list_peer_pairings(&self) -> phoenix_core::Result<Vec<crate::peers::PeerPairingRow>> {
-        self.repositories.peers.list_peer_pairings().await
+        Store::list_peer_pairings(self).await
     }
     async fn revoke_peer_pairing(&self, peer_id: &str) -> phoenix_core::Result<bool> {
-        self.repositories.peers.revoke_peer_pairing(peer_id).await
+        Store::revoke_peer_pairing(self, peer_id).await
     }
     async fn bind_peer_inbound_token(
         &self,
@@ -1351,20 +1232,14 @@ impl crate::PeerRepository for Store {
         state: &str,
         detail: Option<&str>,
     ) -> phoenix_core::Result<crate::peers::PeerReceiptRow> {
-        self.repositories
-            .peers
-            .record_peer_receipt(message_id, to_peer_id, state, detail)
-            .await
+        Store::record_peer_receipt(self, message_id, to_peer_id, state, detail).await
     }
     async fn peer_receipt(
         &self,
         message_id: &str,
         to_peer_id: &str,
     ) -> phoenix_core::Result<Option<crate::peers::PeerReceiptRow>> {
-        self.repositories
-            .peers
-            .peer_receipt(message_id, to_peer_id)
-            .await
+        Store::peer_receipt(self, message_id, to_peer_id).await
     }
 }
 
@@ -1375,10 +1250,7 @@ impl crate::SessionSearchRepository for Store {
         &self,
         request: &crate::SearchQuery,
     ) -> phoenix_core::Result<crate::SearchResults> {
-        self.repositories
-            .session_search
-            .search_sessions(request)
-            .await
+        Store::search_sessions(self, request).await
     }
 }
 

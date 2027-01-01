@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use serde_json::json;
 use url::Url;
 
@@ -22,7 +20,6 @@ const AUTH_INSTRUCTIONS: &str =
     "Complete login in your browser. If the browser is on another machine, paste the final redirect URL here.";
 const PROMPT_MESSAGE: &str = "Paste the authorization code or full redirect URL:";
 pub const LOGIN_CANCELLED: &str = "Login cancelled";
-const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnthropicCredentials {
@@ -106,31 +103,16 @@ async fn wait_for_code(
     ui: &dyn OAuthLoginUi,
     verifier: &str,
 ) -> Result<CallbackCode, String> {
-    let manual = ui.on_manual_code_input();
-    let manual_available = manual.is_some();
-    let manual_answer = async {
-        match manual {
-            Some(future) => future.await,
-            None => std::future::pending::<Option<String>>().await,
-        }
-    };
-    tokio::pin!(manual_answer);
-    let wait = server.wait_for_code();
-    tokio::pin!(wait);
-    let mut tick = tokio::time::interval(CANCEL_POLL_INTERVAL);
-    let raced = loop {
-        if ui.is_cancelled() {
-            return Err(LOGIN_CANCELLED.to_string());
-        }
-        tokio::select! {
-            _ = tick.tick() => {}
-            code = &mut wait => break RaceOutcome::Callback(code),
-            answer = &mut manual_answer => break RaceOutcome::Manual(answer),
-        }
-    };
+    let (manual_available, mut manual_answer) =
+        super::manual_oauth_code_answer(ui.on_manual_code_input());
+    let raced = super::race_oauth_code_inputs(server.wait_for_code(), &mut manual_answer, || {
+        ui.is_cancelled()
+    })
+    .await;
     let code: Option<CallbackCode> = match raced {
-        RaceOutcome::Callback(Some(code)) => Some(code),
-        RaceOutcome::Callback(None) => {
+        super::OAuthCodeInputRace::Cancelled => return Err(LOGIN_CANCELLED.to_string()),
+        super::OAuthCodeInputRace::Callback(Some(code)) => Some(code),
+        super::OAuthCodeInputRace::Callback(None) => {
             if manual_available {
                 match manual_answer.await {
                     None => return Err(LOGIN_CANCELLED.to_string()),
@@ -140,8 +122,8 @@ async fn wait_for_code(
                 None
             }
         }
-        RaceOutcome::Manual(None) => return Err(LOGIN_CANCELLED.to_string()),
-        RaceOutcome::Manual(Some(input)) => parse_paste(&input, verifier)?,
+        super::OAuthCodeInputRace::Manual(None) => return Err(LOGIN_CANCELLED.to_string()),
+        super::OAuthCodeInputRace::Manual(Some(input)) => parse_paste(&input, verifier)?,
     };
     if let Some(code) = code {
         return Ok(code);
@@ -155,11 +137,6 @@ async fn wait_for_code(
         .await;
     let input = answer.ok_or_else(|| LOGIN_CANCELLED.to_string())?;
     parse_paste(&input, verifier)?.ok_or_else(|| "Missing authorization code".to_string())
-}
-
-enum RaceOutcome {
-    Callback(Option<CallbackCode>),
-    Manual(Option<String>),
 }
 
 fn parse_paste(input: &str, verifier: &str) -> Result<Option<CallbackCode>, String> {
@@ -295,6 +272,7 @@ mod tests {
     use std::pin::Pin;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
     use tokio::io::AsyncWriteExt as _;
 
     struct ScriptedHttp {

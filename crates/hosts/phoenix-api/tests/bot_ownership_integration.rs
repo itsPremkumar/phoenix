@@ -10,86 +10,20 @@
 //! The negative direction is always paired with the positive one: a refusal is
 //! only meaningful when the owner still sees their own bot.
 
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use axum::response::Response;
+use axum::http::StatusCode;
 use axum::Router;
-use phoenix_bot::{BotService, SurrealBotStore};
-use phoenix_security::identity::{Principal, Role, UserId};
-use phoenix_storage_surrealdb::{SurrealConfig, SurrealRepositories};
+use phoenix_security::identity::Principal;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
-use std::sync::Arc;
-use tower::ServiceExt as _;
 
 mod support {
     include!("support/json.rs");
 }
 
 use support::json;
+#[path = "support/bot_plugin_fixture.rs"]
+mod bot_plugin_fixture;
 
-struct Fixture {
-    app: Router,
-    repositories: SurrealRepositories,
-    database: String,
-}
-
-impl Fixture {
-    async fn open() -> Result<Fixture, Box<dyn std::error::Error>> {
-        let surreal = SurrealConfig::isolated_for_tests()?;
-        let database = surreal.database.clone();
-        let repositories =
-            SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
-                .await?;
-        let store = Arc::new(
-            SurrealBotStore::new(repositories.bots.clone())
-                .with_config(repositories.bot_config.clone())
-                .with_messages(repositories.agent_messages.clone()),
-        );
-        let app = phoenix_bot::create_bot_router(Arc::new(BotService::new(store)));
-        Ok(Fixture {
-            app,
-            repositories,
-            database,
-        })
-    }
-
-    async fn cleanup(self) -> Result<(), Box<dyn std::error::Error>> {
-        self.repositories
-            .engine
-            .remove_database(&self.database)
-            .await?;
-        Ok(())
-    }
-}
-
-/// One human caller: an owning session principal.
-fn caller(email: &str) -> Principal {
-    let mut roles = BTreeSet::new();
-    roles.insert(Role::Owner);
-    Principal::user(UserId::new(), email, roles)
-}
-
-async fn request(
-    app: &Router,
-    method: &str,
-    path: &str,
-    body: Option<Value>,
-    caller: Option<&Principal>,
-) -> Result<Response, Box<dyn std::error::Error>> {
-    let mut builder = Request::builder().method(method).uri(path);
-    if let Some(caller) = caller {
-        builder = builder.extension(caller.clone());
-    }
-    let body = match body {
-        Some(body) => {
-            builder = builder.header(axum::http::header::CONTENT_TYPE, "application/json");
-            Body::from(body.to_string())
-        }
-        None => Body::empty(),
-    };
-    Ok(app.clone().oneshot(builder.body(body)?).await?)
-}
+use bot_plugin_fixture::{caller, request, Fixture};
 
 /// Create one bot through the plugin router as `caller` and return the route's
 /// answer (`{ "bot": ..., "data": ... }`).

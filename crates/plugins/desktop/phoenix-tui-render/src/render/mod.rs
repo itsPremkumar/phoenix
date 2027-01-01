@@ -73,34 +73,7 @@ pub fn truncate_line_to_width(line: &Line<'static>, width: usize) -> Line<'stati
         return Line::from("");
     }
 
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    let mut remaining = width;
-    for span in &line.spans {
-        if remaining == 0 {
-            break;
-        }
-        let text = span.content.as_ref();
-        let span_width = unicode_width::UnicodeWidthStr::width(text);
-        if span_width <= remaining {
-            spans.push(span.clone());
-            remaining -= span_width;
-        } else {
-            let mut clipped = String::new();
-            let mut used = 0;
-            for ch in text.chars() {
-                let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-                if used + cw > remaining {
-                    break;
-                }
-                clipped.push(ch);
-                used += cw;
-            }
-            if !clipped.is_empty() {
-                spans.push(Span::styled(clipped, span.style));
-            }
-            remaining = 0;
-        }
-    }
+    let (spans, _) = truncate_spans_to_width(line, width);
 
     if spans.is_empty() {
         Line::from("")
@@ -120,43 +93,51 @@ pub fn truncate_line_with_ellipsis_to_width(line: &Line<'static>, width: usize) 
         return Line::from(Span::raw("…"));
     }
 
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    let mut remaining = width.saturating_sub(1);
-    let mut ellipsis_style = Style::default();
-
-    for span in &line.spans {
-        if remaining == 0 {
-            break;
-        }
-        let text = span.content.as_ref();
-        let span_width = unicode_width::UnicodeWidthStr::width(text);
-        if span_width <= remaining {
-            spans.push(span.clone());
-            remaining -= span_width;
-            ellipsis_style = span.style;
-        } else {
-            let mut clipped = String::new();
-            let mut used = 0;
-            for ch in text.chars() {
-                let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-                if used + cw > remaining {
-                    break;
-                }
-                clipped.push(ch);
-                used += cw;
-            }
-            if !clipped.is_empty() {
-                spans.push(Span::styled(clipped, span.style));
-                ellipsis_style = span.style;
-            }
-            break;
-        }
-    }
+    let (mut spans, ellipsis_style) = truncate_spans_to_width(line, width.saturating_sub(1));
 
     spans.push(Span::styled("…", ellipsis_style));
     let mut truncated = Line::from(spans);
     truncated.alignment = line.alignment;
     truncated
+}
+
+fn truncate_spans_to_width(line: &Line<'static>, width: usize) -> (Vec<Span<'static>>, Style) {
+    let mut spans = Vec::new();
+    let mut remaining = width;
+    let mut last_style = Style::default();
+
+    for span in &line.spans {
+        if remaining == 0 {
+            break;
+        }
+
+        let text = span.content.as_ref();
+        let span_width = unicode_width::UnicodeWidthStr::width(text);
+        if span_width <= remaining {
+            spans.push(span.clone());
+            remaining -= span_width;
+            last_style = span.style;
+            continue;
+        }
+
+        let mut clipped = String::new();
+        let mut used = 0;
+        for ch in text.chars() {
+            let char_width = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            if used + char_width > remaining {
+                break;
+            }
+            clipped.push(ch);
+            used += char_width;
+        }
+        if !clipped.is_empty() {
+            spans.push(Span::styled(clipped, span.style));
+            last_style = span.style;
+        }
+        break;
+    }
+
+    (spans, last_style)
 }
 
 pub fn truncate_line_preserving_suffix_to_width(
@@ -199,4 +180,54 @@ pub fn line_plain_text(line: &Line<'_>) -> String {
         .iter()
         .map(|span| span.content.as_ref())
         .collect::<String>()
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::prelude::{Alignment, Color, Modifier, Span, Style};
+
+    use super::{line_plain_text, truncate_line_to_width, truncate_line_with_ellipsis_to_width};
+
+    #[test]
+    fn truncation_preserves_span_styles_and_does_not_split_wide_characters() {
+        let style = Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD);
+        let line = ratatui::prelude::Line::from(vec![Span::styled("ab", style), Span::raw("界z")]);
+
+        let truncated = truncate_line_to_width(&line, 3);
+
+        assert_eq!(line_plain_text(&truncated), "ab");
+        assert_eq!(truncated.spans.first().map(|span| span.style), Some(style));
+    }
+
+    #[test]
+    fn ellipsis_uses_the_last_retained_span_style_and_preserves_alignment() {
+        let first_style = Style::default().fg(Color::Green);
+        let last_style = Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::ITALIC);
+        let mut line = ratatui::prelude::Line::from(vec![
+            Span::styled("a", first_style),
+            Span::styled("bcdef", last_style),
+        ]);
+        line.alignment = Some(Alignment::Right);
+
+        let truncated = truncate_line_with_ellipsis_to_width(&line, 4);
+
+        assert_eq!(line_plain_text(&truncated), "abc…");
+        assert_eq!(
+            truncated.spans.first().map(|span| span.style),
+            Some(first_style)
+        );
+        assert_eq!(
+            truncated.spans.get(1).map(|span| span.style),
+            Some(last_style)
+        );
+        assert_eq!(
+            truncated.spans.get(2).map(|span| span.style),
+            Some(last_style)
+        );
+        assert_eq!(truncated.alignment, Some(Alignment::Right));
+    }
 }
