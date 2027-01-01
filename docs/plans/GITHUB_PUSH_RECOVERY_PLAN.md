@@ -17,7 +17,9 @@ Two corrective commits are already present on local `main`.
 
 The latest full push-hook attempt completed its frontend, PowerShell, SurrealQL, documentation, security, integrity, formatting, and other listed checks. Its only failing step was `changed-scope-rust`, which ran `cargo check --workspace --all-targets --locked -j 1` and reached the gate's 60-minute timeout. The log did not report a Rust compiler diagnostic. That run therefore failed verification and did not push.
 
-At the time this plan was drafted, the same workspace check was being run manually against the gate's worktree and target directory. Its final exit code must be recorded before the push retry. The manual run is diagnostic and cache-warming work. It does not replace the hook run.
+At the time this plan was first drafted, the same workspace check was being run manually against the gate's worktree and target directory. It later exited with code 101 while compiling the `phoenix-cli` test target. The compiler reported that `tests/support/runtime_config_fixtures.rs` could not be found. Both `phoenix-cli` and `phoenix-config` test modules include that shared fixture, while the fixture existed only as an untracked local file. The file contains synthetic TOML inputs and an `example.invalid` URL. It is not ignored by Git and contains no live configuration. The next corrective change is to track this required fixture and verify the exact workspace command again.
+
+The manual run is diagnostic and cache-warming work. It does not replace the hook run. After the missing fixture is committed, rerun the same check on the new revision and record its final exit code before the push retry.
 
 ## Delivery decision
 
@@ -46,7 +48,7 @@ Before a retry, confirm no previous Cargo process is still active. Phoenix seria
 
 ## Phase 2 — Finish the blocking Rust verification
 
-Keep the current manual workspace check running to its real exit status. It must use the same revision, target directory, warning policy, and command as the failed pre-push step.
+After tracking the shared fixture, rerun the manual workspace check to its real exit status. Use the same revision, target directory, warning policy, and command as the failed pre-push step.
 
 ```powershell
 if (-not $env:PHOENIX_TARGET_DIR) {
