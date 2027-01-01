@@ -51,7 +51,7 @@ jobs:
           rust-version: ${{ steps.versions.outputs.rust }}
           rust-verification-components: 'true'
       - name: Install Rust verification tools
-        uses: taiki-e/install-action@82cd3e7658a6f96c86c0234aeeda1748937cb0a1 # v2.85.13
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: cargo-nextest,cargo-deny
       - name: Native Linux dependencies
@@ -312,7 +312,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install cargo-audit
-        uses: taiki-e/install-action@82cd3e7658a6f96c86c0234aeeda1748937cb0a1 # v2.85.13
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: cargo-audit
       - name: Audit the locked dependency graph
