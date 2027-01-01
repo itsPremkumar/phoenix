@@ -1,6 +1,5 @@
 use serde_json::{json, Map, Value};
 
-use crate::providers::merge_header_overrides;
 use crate::providers::transform_messages::transform_messages_with_normalizer;
 use crate::types::{
     AssistantContent, AssistantMessage, Context, Model, ModelExt, OnResponseHook, ProviderResponse,
@@ -404,6 +403,7 @@ pub fn convert_responses_tools(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::merge_header_overrides;
     use crate::providers::merge_optional_header_overrides;
     use crate::test_support::{assert_no_empty_ids, user_message as user};
     use crate::types::{
