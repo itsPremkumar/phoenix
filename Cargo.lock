@@ -141,7 +141,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -787,38 +786,11 @@ dependencies = [
 
 [[package]]
 name = "axum"
-version = "0.7.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edca88bc138befd0323b20752846e6587272d3b03b0343c8ea28a6f819e6e71f"
-dependencies = [
- "async-trait",
- "axum-core 0.4.5",
- "bytes",
- "futures-util",
- "http",
- "http-body",
- "http-body-util",
- "itoa",
- "matchit 0.7.3",
- "memchr",
- "mime",
- "percent-encoding",
- "pin-project-lite",
- "rustversion",
- "serde",
- "sync_wrapper",
- "tower 0.5.3",
- "tower-layer",
- "tower-service",
-]
-
-[[package]]
-name = "axum"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
- "axum-core 0.5.6",
+ "axum-core",
  "axum-macros",
  "base64 0.22.1",
  "bytes",
@@ -830,7 +802,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "itoa",
- "matchit 0.8.4",
+ "matchit",
  "memchr",
  "mime",
  "multer",
@@ -844,30 +816,10 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-tungstenite 0.29.0",
- "tower 0.5.3",
+ "tower",
  "tower-layer",
  "tower-service",
  "tracing",
-]
-
-[[package]]
-name = "axum-core"
-version = "0.4.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09f2bd6146b97ae3359fa0cc6d6b376d9539582c7b4220f041a33ec24c226199"
-dependencies = [
- "async-trait",
- "bytes",
- "futures-util",
- "http",
- "http-body",
- "http-body-util",
- "mime",
- "pin-project-lite",
- "rustversion",
- "sync_wrapper",
- "tower-layer",
- "tower-service",
 ]
 
 [[package]]
@@ -1961,22 +1913,23 @@ dependencies = [
 
 [[package]]
 name = "console-api"
-version = "0.8.1"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8030735ecb0d128428b64cd379809817e620a40e5001c54465b99ec5feec2857"
+checksum = "e8599749b6667e2f0c910c1d0dff6901163ff698a52d5a39720f61b5be4b20d3"
 dependencies = [
  "futures-core",
- "prost 0.13.5",
- "prost-types 0.13.5",
- "tonic 0.12.3",
+ "prost",
+ "prost-types",
+ "tonic",
+ "tonic-prost",
  "tracing-core",
 ]
 
 [[package]]
 name = "console-subscriber"
-version = "0.4.1"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6539aa9c6a4cd31f4b1c040f860a1eac9aa80e7df6b05d506a6e7179936d6a01"
+checksum = "fb4915b7d8dd960457a1b6c380114c2944f728e7c65294ab247ae6b6f1f37592"
 dependencies = [
  "console-api",
  "crossbeam-channel",
@@ -1985,14 +1938,14 @@ dependencies = [
  "hdrhistogram",
  "humantime",
  "hyper-util",
- "prost 0.13.5",
- "prost-types 0.13.5",
+ "prost",
+ "prost-types",
  "serde",
  "serde_json",
  "thread_local",
  "tokio",
  "tokio-stream",
- "tonic 0.12.3",
+ "tonic",
  "tracing",
  "tracing-core",
  "tracing-subscriber",
@@ -2481,7 +2434,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 1.0.109",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3116,7 +3069,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3434,7 +3387,7 @@ checksum = "7faf4684e58845f735514afb09ff7404ab7c26faf9f4d84dbc783a691256ee07"
 dependencies = [
  "io-lifetimes 2.0.4",
  "rustix 1.1.7",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -4221,7 +4174,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.6.7",
+ "socket2",
  "sync_wrapper",
  "tokio",
  "tower-service",
@@ -4723,7 +4676,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "174362052ac8354d7e0c8be593872c476f204f83e6c4987d9ba760a3d801de26"
 dependencies = [
  "io-lifetimes 3.0.2",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -4744,7 +4697,7 @@ version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7abb1e07b0e8d30f90c5555a8201d19176373d6a6bad988f7a44bbe89d3877b8"
 dependencies = [
- "socket2 0.6.7",
+ "socket2",
  "widestring",
  "windows-link 0.101.0",
  "windows-registry",
@@ -5588,12 +5541,6 @@ dependencies = [
 
 [[package]]
 name = "matchit"
-version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e7465ac9959cc2b1404e8e2367b43684a6d13790fe23056cc8c6c5a6b7bcb94"
-
-[[package]]
-name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
@@ -5636,7 +5583,7 @@ dependencies = [
  "log",
  "mio",
  "socket-pktinfo",
- "socket2 0.6.7",
+ "socket2",
 ]
 
 [[package]]
@@ -6060,7 +6007,7 @@ dependencies = [
  "objc2-system-configuration",
  "pin-project-lite",
  "serde",
- "socket2 0.6.7",
+ "socket2",
  "tokio",
  "tokio-util",
  "tracing",
@@ -6140,7 +6087,7 @@ dependencies = [
  "pin-project-lite",
  "rustc-hash",
  "rustls",
- "socket2 0.6.7",
+ "socket2",
  "thiserror 2.0.24",
  "tokio",
  "tokio-stream",
@@ -6184,7 +6131,7 @@ checksum = "644078bb3d5ba45fcc5319a86bef2edcfbfd513affa0ac0a4d81a0d7a9079684"
 dependencies = [
  "cfg_aliases 0.2.2",
  "libc",
- "socket2 0.6.7",
+ "socket2",
  "tracing",
  "windows-sys 0.61.2",
 ]
@@ -7399,7 +7346,7 @@ name = "phoenix-a2a"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-acp",
  "phoenix-core",
@@ -7432,7 +7379,7 @@ version = "0.1.0"
 dependencies = [
  "async-stream",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "futures-util",
  "hex",
@@ -7567,7 +7514,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "socket2 0.6.7",
+ "socket2",
  "thiserror 2.0.24",
  "tokio",
 ]
@@ -7588,7 +7535,7 @@ dependencies = [
  "dirs",
  "libc",
  "serde",
- "socket2 0.6.7",
+ "socket2",
  "tempfile",
  "tokio",
 ]
@@ -7683,7 +7630,7 @@ dependencies = [
  "aes-gcm",
  "async-stream",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "futures-util",
@@ -7761,7 +7708,7 @@ dependencies = [
  "tokio-stream",
  "tokio-tungstenite 0.30.0",
  "tokio-util",
- "tower 0.5.3",
+ "tower",
  "tower-http 0.7.1",
  "tracing",
  "url",
@@ -7774,7 +7721,7 @@ version = "0.1.0"
 dependencies = [
  "async-stream",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "hex",
  "phoenix-api-kernel",
@@ -7800,7 +7747,7 @@ name = "phoenix-api-collaboration"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "futures-util",
  "hex",
@@ -7829,7 +7776,7 @@ name = "phoenix-api-company-apex"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "futures-util",
  "hex",
@@ -7853,7 +7800,7 @@ dependencies = [
 name = "phoenix-api-company-core"
 version = "0.1.0"
 dependencies = [
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-api-kernel",
  "phoenix-company-workspace",
@@ -7871,7 +7818,7 @@ name = "phoenix-api-company-enterprise"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "futures-util",
  "hex",
@@ -7900,7 +7847,7 @@ version = "0.1.0"
 dependencies = [
  "async-stream",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "futures-util",
  "hex",
@@ -7938,7 +7885,7 @@ dependencies = [
 name = "phoenix-api-core"
 version = "0.1.0"
 dependencies = [
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-api-kernel",
  "phoenix-config",
@@ -7954,7 +7901,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "tower 0.5.3",
+ "tower",
  "tracing",
  "uuid",
 ]
@@ -7964,7 +7911,7 @@ name = "phoenix-api-evolution"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-agent",
  "phoenix-api-kernel",
@@ -7983,7 +7930,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "tokio",
- "tower 0.5.3",
+ "tower",
  "tracing",
  "url",
 ]
@@ -7993,7 +7940,7 @@ name = "phoenix-api-execution"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "hex",
  "phoenix-agent",
@@ -8021,7 +7968,7 @@ name = "phoenix-api-governance"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "phoenix-agent",
  "phoenix-api-kernel",
  "phoenix-channels",
@@ -8041,7 +7988,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "tower 0.5.3",
+ "tower",
  "tracing",
 ]
 
@@ -8051,7 +7998,7 @@ version = "0.1.0"
 dependencies = [
  "async-stream",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "futures-util",
@@ -8094,7 +8041,7 @@ name = "phoenix-api-kernel"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-agent",
  "phoenix-bot",
@@ -8131,7 +8078,7 @@ dependencies = [
 name = "phoenix-api-parity-completion"
 version = "0.1.0"
 dependencies = [
- "axum 0.8.9",
+ "axum",
  "hex",
  "phoenix-api-kernel",
  "phoenix-core",
@@ -8150,7 +8097,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "futures-util",
@@ -8199,7 +8146,7 @@ name = "phoenix-api-parity-peer-ext"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "futures-util",
  "hex",
@@ -8229,7 +8176,7 @@ name = "phoenix-api-parity-rest"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "futures-util",
@@ -8266,7 +8213,7 @@ dependencies = [
 name = "phoenix-api-shared-helpers"
 version = "0.1.0"
 dependencies = [
- "axum 0.8.9",
+ "axum",
  "phoenix-agent",
  "phoenix-api-kernel",
  "phoenix-core",
@@ -8311,7 +8258,7 @@ name = "phoenix-bot"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-core",
  "phoenix-kanban",
@@ -8333,7 +8280,7 @@ name = "phoenix-browser"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "flate2",
@@ -8361,7 +8308,7 @@ name = "phoenix-channels"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "hex",
@@ -8385,7 +8332,7 @@ dependencies = [
  "anyhow",
  "async-stream",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "clap",
@@ -8499,7 +8446,7 @@ name = "phoenix-company"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "parking_lot 0.13.0",
  "phoenix-core",
@@ -8519,7 +8466,7 @@ name = "phoenix-company-workspace"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-bot",
  "phoenix-company",
@@ -8554,7 +8501,7 @@ name = "phoenix-computer-use"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "phoenix-core",
  "phoenix-plugin-sdk",
  "serde",
@@ -8562,7 +8509,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tokio-util",
- "tower 0.5.3",
+ "tower",
  "tracing",
 ]
 
@@ -8748,7 +8695,7 @@ dependencies = [
 name = "phoenix-durable-api"
 version = "0.1.0"
 dependencies = [
- "axum 0.8.9",
+ "axum",
  "futures-util",
  "phoenix-durable-core",
  "serde",
@@ -8851,7 +8798,7 @@ name = "phoenix-evals"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-agent-types",
  "phoenix-core",
@@ -8878,7 +8825,7 @@ name = "phoenix-evolution"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "hex",
  "phoenix-agent",
@@ -8945,7 +8892,7 @@ name = "phoenix-fleet"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "parking_lot 0.13.0",
  "phoenix-core",
@@ -8956,7 +8903,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "tokio",
- "tower 0.5.3",
+ "tower",
  "tracing",
 ]
 
@@ -8981,7 +8928,7 @@ name = "phoenix-goals-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-core",
  "phoenix-plugin-sdk",
@@ -8989,7 +8936,7 @@ dependencies = [
  "phoenix-storage-surrealdb",
  "serde_json",
  "tokio",
- "tower 0.5.3",
+ "tower",
  "tracing",
 ]
 
@@ -8998,7 +8945,7 @@ name = "phoenix-governance"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-core",
  "phoenix-plugins",
@@ -9017,7 +8964,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "parking_lot 0.13.0",
  "phoenix-codegraph",
@@ -9124,7 +9071,7 @@ name = "phoenix-host-composition"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-agent",
  "phoenix-api-kernel",
@@ -9174,7 +9121,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
- "tower 0.5.3",
+ "tower",
  "tracing",
 ]
 
@@ -9204,7 +9151,7 @@ name = "phoenix-kanban"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "futures-util",
  "phoenix-core",
@@ -9226,7 +9173,7 @@ name = "phoenix-learning"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "hex",
  "phoenix-core",
@@ -9314,7 +9261,7 @@ name = "phoenix-memory"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-config",
  "phoenix-core",
@@ -9366,7 +9313,7 @@ name = "phoenix-memory-cognition"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-config",
  "phoenix-core",
@@ -9394,7 +9341,7 @@ name = "phoenix-memory-cognition-engine"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-config",
  "phoenix-core",
@@ -9421,7 +9368,7 @@ name = "phoenix-memory-letta"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "hex",
  "phoenix-config",
@@ -9447,7 +9394,7 @@ name = "phoenix-memory-retrieval"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-config",
  "phoenix-core",
@@ -9475,7 +9422,7 @@ name = "phoenix-memory-service"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "hex",
  "phoenix-config",
@@ -9502,7 +9449,7 @@ name = "phoenix-memory-support"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "hex",
  "phoenix-config",
@@ -9534,7 +9481,7 @@ name = "phoenix-memory-types"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-config",
  "phoenix-core",
@@ -9556,7 +9503,7 @@ name = "phoenix-messages"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-core",
  "phoenix-plugin-sdk",
@@ -9587,7 +9534,7 @@ dependencies = [
  "anyhow",
  "async-stream",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "env-lock",
@@ -9627,7 +9574,7 @@ dependencies = [
  "anyhow",
  "async-stream",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "bytes",
  "chrono",
@@ -9668,7 +9615,7 @@ dependencies = [
  "tokio-stream",
  "tokio-util",
  "toml 1.2.3+spec-1.1.0",
- "tower 0.5.3",
+ "tower",
  "tracing",
  "url",
  "urlencoding",
@@ -9828,7 +9775,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "chrono-tz",
  "phoenix-contracts",
@@ -9839,7 +9786,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "tokio",
- "tower 0.5.3",
+ "tower",
  "tracing",
  "uuid",
 ]
@@ -9849,7 +9796,7 @@ name = "phoenix-projects"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-core",
  "phoenix-plugin-sdk",
@@ -10045,7 +9992,7 @@ name = "phoenix-scheduler"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "chrono-tz",
  "phoenix-config",
@@ -10095,7 +10042,7 @@ dependencies = [
  "aes-gcm",
  "argon2 0.6.0",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "cap-fs-ext",
  "cap-std",
@@ -10237,7 +10184,7 @@ name = "phoenix-storage-continuity"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-core",
  "phoenix-plugin-sdk",
@@ -10341,7 +10288,7 @@ dependencies = [
  "aes-gcm",
  "anyhow",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "chrono-tz",
@@ -10489,7 +10436,7 @@ name = "phoenix-storage-persistence"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-core",
  "phoenix-plugin-sdk",
@@ -10530,7 +10477,7 @@ dependencies = [
  "aes-gcm",
  "anyhow",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "chrono-tz",
@@ -10646,7 +10593,7 @@ name = "phoenix-superagent"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "futures-util",
  "hex",
@@ -10743,7 +10690,7 @@ version = "0.1.0"
 dependencies = [
  "async-stream",
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "futures-util",
@@ -10769,7 +10716,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tokio-util",
- "tower 0.5.3",
+ "tower",
  "tracing",
  "uuid",
 ]
@@ -10793,7 +10740,7 @@ name = "phoenix-tools"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "futures-util",
@@ -10997,7 +10944,7 @@ name = "phoenix-utils"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "dirs",
  "dunce",
@@ -11096,7 +11043,7 @@ name = "phoenix-vitals"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "phoenix-core",
  "phoenix-plugin-sdk",
@@ -11112,7 +11059,7 @@ name = "phoenix-voice"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.23.1",
  "chrono",
  "hex",
@@ -11161,7 +11108,7 @@ name = "phoenix-workforce"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "chrono",
  "parking_lot 0.13.0",
  "phoenix-bot",
@@ -11405,7 +11352,7 @@ dependencies = [
  "rand 0.10.5",
  "serde",
  "smallvec",
- "socket2 0.6.7",
+ "socket2",
  "tokio",
  "tokio-util",
  "tracing",
@@ -11571,35 +11518,12 @@ dependencies = [
 
 [[package]]
 name = "prost"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2796faa41db3ec313a31f7624d9286acf277b52de526150b7e69f3debf891ee5"
-dependencies = [
- "bytes",
- "prost-derive 0.13.5",
-]
-
-[[package]]
-name = "prost"
 version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ef0b569d1d907ab3a28596aee62cf1f61dacb0529a4bedcd8e7460e2d5228b4"
 dependencies = [
  "bytes",
- "prost-derive 0.14.6",
-]
-
-[[package]]
-name = "prost-derive"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
-dependencies = [
- "anyhow",
- "itertools 0.14.0",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
+ "prost-derive",
 ]
 
 [[package]]
@@ -11617,20 +11541,11 @@ dependencies = [
 
 [[package]]
 name = "prost-types"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52c2c1bf36ddb1a1c396b3601a3cec27c2462e45f07c386894ec3ccf5332bd16"
-dependencies = [
- "prost 0.13.5",
-]
-
-[[package]]
-name = "prost-types"
 version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b"
 dependencies = [
- "prost 0.14.6",
+ "prost",
 ]
 
 [[package]]
@@ -11669,14 +11584,14 @@ dependencies = [
  "anyhow",
  "derive_builder",
  "parking_lot 0.12.5",
- "prost 0.14.6",
- "prost-types 0.14.6",
+ "prost",
+ "prost-types",
  "semver",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
  "tokio",
- "tonic 0.14.11",
+ "tonic",
  "tonic-prost",
 ]
 
@@ -11726,7 +11641,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls",
- "socket2 0.6.7",
+ "socket2",
  "thiserror 2.0.24",
  "tokio",
  "tracing",
@@ -11765,9 +11680,9 @@ dependencies = [
  "cfg_aliases 0.2.2",
  "libc",
  "once_cell",
- "socket2 0.6.7",
+ "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -12178,7 +12093,7 @@ dependencies = [
  "tokio-native-tls",
  "tokio-rustls",
  "tokio-util",
- "tower 0.5.3",
+ "tower",
  "tower-http 0.6.11",
  "tower-service",
  "url",
@@ -12577,7 +12492,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -12590,7 +12505,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -12659,7 +12574,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -12877,7 +12792,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5b55fb86dfd3a2f5f76ea78310a88f96c4ea21a3031f8d212443d56123fd0521"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -13373,18 +13288,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebed71a43801aa9e62b6d9a28c5b22802537920532af04b57138973e82961d26"
 dependencies = [
  "libc",
- "socket2 0.6.7",
+ "socket2",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "socket2"
-version = "0.5.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e22376abed350d73dd1cd119b57ffccad95b4e585a7cda43e286245ce23c0678"
-dependencies = [
- "libc",
- "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -13595,7 +13500,7 @@ dependencies = [
  "tokio-tungstenite 0.29.0",
  "tokio-tungstenite-wasm",
  "tokio-util",
- "tonic 0.14.11",
+ "tonic",
  "tracing",
  "url",
  "uuid",
@@ -14032,10 +13937,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.7",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -14403,7 +14308,7 @@ dependencies = [
  "mio",
  "pin-project-lite",
  "signal-hook-registry",
- "socket2 0.6.7",
+ "socket2",
  "tokio-macros",
  "tracing",
  "windows-link 0.101.0",
@@ -14673,42 +14578,12 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tonic"
-version = "0.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "877c5b330756d856ffcc4553ab34a5684481ade925ecc54bcd1bf02b1d0d4d52"
-dependencies = [
- "async-stream",
- "async-trait",
- "axum 0.7.9",
- "base64 0.22.1",
- "bytes",
- "h2",
- "http",
- "http-body",
- "http-body-util",
- "hyper",
- "hyper-timeout",
- "hyper-util",
- "percent-encoding",
- "pin-project",
- "prost 0.13.5",
- "socket2 0.5.10",
- "tokio",
- "tokio-stream",
- "tower 0.4.13",
- "tower-layer",
- "tower-service",
- "tracing",
-]
-
-[[package]]
-name = "tonic"
 version = "0.14.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1dfb7aff91a5e87d127cd57d64b28c318ecce73f8c494cdfa3dede165eaa5064"
 dependencies = [
  "async-trait",
- "axum 0.8.9",
+ "axum",
  "base64 0.22.1",
  "bytes",
  "flate2",
@@ -14722,13 +14597,13 @@ dependencies = [
  "percent-encoding",
  "pin-project",
  "rustls-native-certs",
- "socket2 0.6.7",
+ "socket2",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
  "tokio-stream",
  "tokio-util",
- "tower 0.5.3",
+ "tower",
  "tower-layer",
  "tower-service",
  "tracing",
@@ -14742,28 +14617,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b9b1c05c69c6c411668895468406dc13fe15785ca349e50d3817ccc24b21dbc"
 dependencies = [
  "bytes",
- "prost 0.14.6",
- "tonic 0.14.11",
-]
-
-[[package]]
-name = "tower"
-version = "0.4.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8fa9be0de6cf49e536ce1851f987bd21a43b771b09473c3549a6c853db37c1c"
-dependencies = [
- "futures-core",
- "futures-util",
- "indexmap 1.9.3",
- "pin-project",
- "pin-project-lite",
- "rand 0.8.8",
- "slab",
- "tokio",
- "tokio-util",
- "tower-layer",
- "tower-service",
- "tracing",
+ "prost",
+ "tonic",
 ]
 
 [[package]]
@@ -14802,7 +14657,7 @@ dependencies = [
  "pin-project-lite",
  "tokio",
  "tokio-util",
- "tower 0.5.3",
+ "tower",
  "tower-layer",
  "tower-service",
  "url",
@@ -15855,7 +15710,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -16422,7 +16277,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "18e241e21bf0690cf99541caedf959c02c24f36f0bafec8f142ed4e6505ba774"
 dependencies = [
  "bitflags 2.13.2",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
