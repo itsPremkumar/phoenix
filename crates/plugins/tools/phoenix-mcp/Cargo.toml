@@ -42,7 +42,7 @@ rmcp = { version = "3", features = ["server", "client", "transport-io", "macros"
 base64.workspace = true
 schemars = { version = "1", features = ["derive"] }
 indoc = { version = "2", optional = true }
-etcetera = "0.10"
+etcetera = "0.11"
 include_dir = { version = "0.7", optional = true }
 lopdf = { version = "0.45", default-features = false, optional = true }
 docx-rs = { version = "0.4.18", default-features = false, features = ["image"], optional = true }
