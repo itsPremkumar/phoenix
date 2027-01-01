@@ -58,16 +58,9 @@ fn is_false(value: &bool) -> bool {
 pub enum GateState {
     Pending,
     Passed,
-    Blocked {
-        reason: String,
-    },
-    Retrying {
-        attempt: u32,
-        reason: String,
-    },
-    Escalated {
-        reason: String,
-    },
+    Blocked { reason: String },
+    Retrying { attempt: u32, reason: String },
+    Escalated { reason: String },
 }
 
 impl GateState {
@@ -100,12 +93,8 @@ impl GateState {
 #[serde(rename_all = "snake_case")]
 pub enum GateOutcome {
     Pass,
-    Fail {
-        reason: String,
-    },
-    HumanApprove {
-        note: String,
-    },
+    Fail { reason: String },
+    HumanApprove { note: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,7 +261,10 @@ impl LaneGateBoard {
                 return serde_json::from_str(text).map_err(|e| GateError::Serde(e.to_string()));
             }
         }
-        Err(GateError::Io(format!("gate board not found for {}", path.display())))
+        Err(GateError::Io(format!(
+            "gate board not found for {}",
+            path.display()
+        )))
     }
 
     pub fn status_summary(&self) -> Vec<GateStatusLine> {
@@ -642,10 +634,8 @@ mod tests {
         board.save_to_dir(dir.path()).unwrap();
         let loaded = LaneGateBoard::load_from_dir(dir.path()).unwrap();
         let summary = loaded.status_summary();
-        assert!(
-            summary
-                .iter()
-                .any(|l| l.gate_id == "scout-findings" && l.state == "blocked")
-        );
+        assert!(summary
+            .iter()
+            .any(|l| l.gate_id == "scout-findings" && l.state == "blocked"));
     }
 }

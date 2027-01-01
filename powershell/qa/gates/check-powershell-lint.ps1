@@ -22,6 +22,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
 . (Join-Path $PSScriptRoot '..\lib\qa-source-scan.ps1')
 $Root = Resolve-QaRoot -Root $Root -ScriptPath $MyInvocation.MyCommand.Path
 if (-not $ScanPath) { $ScanPath = Join-Path $Root 'powershell' }

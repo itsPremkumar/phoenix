@@ -1,5 +1,6 @@
 # Plain-assertion tests for the shared pinned-asset integrity helpers.
 $ErrorActionPreference = 'Stop'
+Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $PSScriptRoot 'Phoenix.TestSupport.ps1')
 . (Join-Path $root 'powershell/shared/Phoenix.Asset.ps1')

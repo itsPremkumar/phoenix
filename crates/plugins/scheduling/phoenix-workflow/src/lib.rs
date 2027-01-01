@@ -22,58 +22,59 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use elevation::{
-    DEFAULT_HIGH_BUDGET_THRESHOLD, ElevationOptions, PlanRiskHint, WorkflowPlanElevation,
     assess_plan_risk_string, assess_workflow_elevation, is_shell_tool, is_write_tool,
+    ElevationOptions, PlanRiskHint, WorkflowPlanElevation, DEFAULT_HIGH_BUDGET_THRESHOLD,
 };
 pub use fleet_exact::{
-    EXACT_FLEET_SCHEMA_KIND, EXACT_FLEET_SCHEMA_REVISION, ExactFleet, ExactFleetError, ExactMember,
-    FrozenRoute, LEGACY_FLEET_SCHEMA_KIND, ROLE_ALIASES, ROUTER_PUBLIC_ID, ROUTER_PUBLIC_ROLE,
-    ReasoningTier, RequestedReasoning, RouterMember, canonical_member_key, canonical_role_key,
+    canonical_member_key, canonical_role_key, ExactFleet, ExactFleetError, ExactMember,
+    FrozenRoute, ReasoningTier, RequestedReasoning, RouterMember, EXACT_FLEET_SCHEMA_KIND,
+    EXACT_FLEET_SCHEMA_REVISION, LEGACY_FLEET_SCHEMA_KIND, ROLE_ALIASES, ROUTER_PUBLIC_ID,
+    ROUTER_PUBLIC_ROLE,
 };
 pub use fleet_preflight::{
     CredentialReadiness, EndpointIdentity, PreflightError, PreflightedRoute, RoutePreflight,
 };
 pub use fleet_reasoning::{
-    EffectiveReasoning, EffectiveReasoningSource, FAITHFUL_WIRE_TIERS, ReceiptRouting,
-    FleetTaskReceipt,
-    ProviderEffectiveReasoning, ProviderReasoningControl, ROUTER_CALL_REASONING,
-    ROUTER_MAX_OUTPUT_TOKENS, ROUTER_REASONING_FIELD, ROUTER_SUMMARY_MAX_CHARS, ROUTING_SCOPE,
-    ReasoningCapability, ReasoningResolveError, ResolvedReasoning, RouterAvailability,
+    bounded_routing_payload, parse_router_decision, resolve_exact_member_reasoning,
+    resolve_legacy_reasoning, router_call_plan, router_system_prompt, router_user_message,
+    transport_disclosure, EffectiveReasoning, EffectiveReasoningSource, FleetTaskReceipt,
+    ProviderEffectiveReasoning, ProviderReasoningControl, ReasoningCapability,
+    ReasoningResolveError, ReceiptRouting, ResolvedReasoning, RouterAvailability,
     RouterCallDisclosure, RouterCallInput, RouterCallPlan, RouterDecision, RouterDecisionError,
-    RouterIdentity, RoutingDisclosure, RoutingPayload, TaskShape, bounded_routing_payload,
-    parse_router_decision, resolve_exact_member_reasoning, resolve_legacy_reasoning,
-    router_call_plan, router_system_prompt, router_user_message, transport_disclosure,
+    RouterIdentity, RoutingDisclosure, RoutingPayload, TaskShape, FAITHFUL_WIRE_TIERS,
+    ROUTER_CALL_REASONING, ROUTER_MAX_OUTPUT_TOKENS, ROUTER_REASONING_FIELD,
+    ROUTER_SUMMARY_MAX_CHARS, ROUTING_SCOPE,
 };
 pub use fleet_snapshot::{
-    FleetSnapshot, FleetSnapshotLegacyRole, FleetSnapshotMember, FleetSnapshotRouter,
-    QualifiedFleetId, captured_legacy_inline_router, verify_snapshot_content_hash,
+    captured_legacy_inline_router, verify_snapshot_content_hash, FleetSnapshot,
+    FleetSnapshotLegacyRole, FleetSnapshotMember, FleetSnapshotRouter, QualifiedFleetId,
 };
 pub use gates::{
-    GateError, GateKind, GateOn, GateOnFail, GateOutcome, GateSpec, GateState, GateStatusLine,
-    HandoffArtifact, LaneGateBoard, stopship_gate_pipeline,
+    stopship_gate_pipeline, GateError, GateKind, GateOn, GateOnFail, GateOutcome, GateSpec,
+    GateState, GateStatusLine, HandoffArtifact, LaneGateBoard,
 };
 pub use js_authoring::{
-    JavascriptWorkflowError, JavascriptWorkflowResult, compile_javascript_workflow,
-    compile_typescript_workflow,
+    compile_javascript_workflow, compile_typescript_workflow, JavascriptWorkflowError,
+    JavascriptWorkflowResult,
 };
 pub use model_policy::*;
 pub use named_fleet::{
-    FleetDocument, FleetSchema, FleetSearchRoot, NamedFleet, NamedFleetError,
-    STOPSHIP_REQUIRED_ROLES, exact_schema_revision, load_named_fleet, load_named_fleet_file,
-    parse_named_fleet, split_qualified_fleet_name, validate_fleet_file_stem,
+    exact_schema_revision, load_named_fleet, load_named_fleet_file, parse_named_fleet,
+    split_qualified_fleet_name, validate_fleet_file_stem, FleetDocument, FleetSchema,
+    FleetSearchRoot, NamedFleet, NamedFleetError, STOPSHIP_REQUIRED_ROLES,
 };
 pub use reasoning_router::{
-    CapturedReasoningRouter, FleetRouterRef, LEGACY_INLINE_ROUTER_ORIGIN, QualifiedRouterId,
-    REASONING_ROUTER_DIR, REASONING_ROUTER_SCHEMA_KIND, REASONING_ROUTER_SERVICE_KIND,
-    ReasoningRouterError, ReasoningRouterProfile, RouterCallReasoning,
+    CapturedReasoningRouter, FleetRouterRef, QualifiedRouterId, ReasoningRouterError,
+    ReasoningRouterProfile, RouterCallReasoning, LEGACY_INLINE_ROUTER_ORIGIN, REASONING_ROUTER_DIR,
+    REASONING_ROUTER_SCHEMA_KIND, REASONING_ROUTER_SERVICE_KIND,
 };
 pub use redaction::{
-    REDACTION_ABSOLUTE_PATH, REDACTION_RELATIVE_PATH, REDACTION_SECRET, Redaction,
-    redact_for_disclosure,
+    redact_for_disclosure, Redaction, REDACTION_ABSOLUTE_PATH, REDACTION_RELATIVE_PATH,
+    REDACTION_SECRET,
 };
 pub use role_resolve::{
-    FleetRoleMap, FleetRoleResolveError, ResolvedWorkflowAgent, normalize_token,
-    resolve_workflow_agent, validate_role_token,
+    normalize_token, resolve_workflow_agent, validate_role_token, FleetRoleMap,
+    FleetRoleResolveError, ResolvedWorkflowAgent,
 };
 
 pub const DEFAULT_FLEET_WORKFLOW_MAX_AGENTS: usize = 0;
@@ -2550,18 +2551,9 @@ mod tests {
     #[test]
     fn isolation_auto_defaults_parallel_write_to_worktree() {
         assert_eq!(IsolationMode::default(), IsolationMode::Auto);
-        assert_eq!(
-            IsolationMode::Auto.resolve( true),
-            IsolationMode::Worktree
-        );
-        assert_eq!(
-            IsolationMode::Auto.resolve( false),
-            IsolationMode::Shared
-        );
-        assert_eq!(
-            IsolationMode::Shared.resolve( true),
-            IsolationMode::Shared
-        );
+        assert_eq!(IsolationMode::Auto.resolve(true), IsolationMode::Worktree);
+        assert_eq!(IsolationMode::Auto.resolve(false), IsolationMode::Shared);
+        assert_eq!(IsolationMode::Shared.resolve(true), IsolationMode::Shared);
         assert!(IsolationMode::Worktree.wants_worktree(false));
         assert!(!IsolationMode::Shared.wants_worktree(true));
     }
@@ -3349,12 +3341,10 @@ mod tests {
 
         assert_eq!(execution.status, WorkflowRunStatus::Succeeded);
         assert_eq!(execution.leaf_results.len(), 2);
-        assert!(
-            execution
-                .leaf_results
-                .iter()
-                .all(|result| result.status == WorkflowRunStatus::Succeeded)
-        );
+        assert!(execution
+            .leaf_results
+            .iter()
+            .all(|result| result.status == WorkflowRunStatus::Succeeded));
     }
 
     #[test]
@@ -3438,13 +3428,11 @@ mod tests {
             execution.leaf_results[0].status,
             WorkflowRunStatus::BudgetExceeded
         );
-        assert!(
-            execution.leaf_results[0]
-                .output
-                .as_deref()
-                .unwrap_or_default()
-                .contains("token budget exhausted")
-        );
+        assert!(execution.leaf_results[0]
+            .output
+            .as_deref()
+            .unwrap_or_default()
+            .contains("token budget exhausted"));
     }
 
     #[test]
@@ -3482,13 +3470,11 @@ mod tests {
             execution.leaf_results[0].status,
             WorkflowRunStatus::BudgetExceeded
         );
-        assert!(
-            execution.leaf_results[0]
-                .output
-                .as_deref()
-                .unwrap_or_default()
-                .contains("token budget exhausted")
-        );
+        assert!(execution.leaf_results[0]
+            .output
+            .as_deref()
+            .unwrap_or_default()
+            .contains("token budget exhausted"));
     }
 
     #[test]
@@ -3788,12 +3774,10 @@ mod tests {
             report.candidates[0].status,
             TeacherCandidateStatus::Proposed
         );
-        assert!(
-            report.candidates[0]
-                .evidence
-                .iter()
-                .any(|line| line.contains("tokens=42"))
-        );
+        assert!(report.candidates[0]
+            .evidence
+            .iter()
+            .any(|line| line.contains("tokens=42")));
     }
 
     #[test]
@@ -3824,12 +3808,10 @@ mod tests {
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].kind, TeacherCandidateKind::RegressionTest);
         assert_eq!(candidates[0].status, TeacherCandidateStatus::Proposed);
-        assert!(
-            candidates[0]
-                .evidence
-                .iter()
-                .any(|line| { line.contains("cargo test failed with a replay mismatch") })
-        );
+        assert!(candidates[0]
+            .evidence
+            .iter()
+            .any(|line| { line.contains("cargo test failed with a replay mismatch") }));
     }
 
     #[test]
@@ -3874,12 +3856,10 @@ mod tests {
         let rejected = gate.evaluate_replay("teacher-review:branch-a", &weak_replay);
         assert!(!rejected.promoted());
         assert_eq!(rejected.status, TeacherCandidateStatus::Rejected);
-        assert!(
-            rejected
-                .reasons
-                .iter()
-                .any(|reason| reason.contains("below required 3"))
-        );
+        assert!(rejected
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("below required 3")));
     }
 
     #[test]
@@ -3912,30 +3892,22 @@ mod tests {
         let decision = gate.evaluate_replay("teacher-review:branch-a", &replay);
 
         assert_eq!(decision.status, TeacherCandidateStatus::Rejected);
-        assert!(
-            decision
-                .reasons
-                .iter()
-                .any(|reason| { reason.contains("cost delta 20 exceeds allowed 10") })
-        );
-        assert!(
-            decision
-                .reasons
-                .iter()
-                .any(|reason| { reason.contains("required test `required regression` failed") })
-        );
-        assert!(
-            decision
-                .reasons
-                .iter()
-                .any(|reason| { reason.contains("policy violation: writes outside file scope") })
-        );
-        assert!(
-            decision
-                .reasons
-                .iter()
-                .any(|reason| { reason.contains("student replay result is stale") })
-        );
+        assert!(decision
+            .reasons
+            .iter()
+            .any(|reason| { reason.contains("cost delta 20 exceeds allowed 10") }));
+        assert!(decision
+            .reasons
+            .iter()
+            .any(|reason| { reason.contains("required test `required regression` failed") }));
+        assert!(decision
+            .reasons
+            .iter()
+            .any(|reason| { reason.contains("policy violation: writes outside file scope") }));
+        assert!(decision
+            .reasons
+            .iter()
+            .any(|reason| { reason.contains("student replay result is stale") }));
     }
 
     #[test]

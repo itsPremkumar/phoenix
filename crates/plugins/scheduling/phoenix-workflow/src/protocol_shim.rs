@@ -21,7 +21,11 @@ pub mod fleet {
 
         #[must_use]
         pub fn min_with(self, other: Self) -> Self {
-            if self <= other { self } else { other }
+            if self <= other {
+                self
+            } else {
+                other
+            }
         }
     }
 

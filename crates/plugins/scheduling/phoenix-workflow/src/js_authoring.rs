@@ -2,9 +2,9 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use crate::{
-    BranchSpec, BudgetSpec, CondSpec, ExpandSpec, GateSpec, LeafSpec, LoopUntilSpec, ModelPolicy,
-    PermissionSpec, PromotionPolicy, ReduceSpec, SequenceSpec, TeacherReviewSpec, WorkflowNode,
-    WorkflowSpec, validate_workflow_nodes,
+    validate_workflow_nodes, BranchSpec, BudgetSpec, CondSpec, ExpandSpec, GateSpec, LeafSpec,
+    LoopUntilSpec, ModelPolicy, PermissionSpec, PromotionPolicy, ReduceSpec, SequenceSpec,
+    TeacherReviewSpec, WorkflowNode, WorkflowSpec,
 };
 
 pub type JavascriptWorkflowResult<T> = std::result::Result<T, JavascriptWorkflowError>;
@@ -782,11 +782,9 @@ workflow({
             )
             .expect("failed verifier updates its gate");
         assert!(matches!(failure, GateState::Blocked { .. }));
-        assert!(
-            board
-                .role_is_blocked(&workflow.gates, "release_lead")
-                .is_some()
-        );
+        assert!(board
+            .role_is_blocked(&workflow.gates, "release_lead")
+            .is_some());
     }
 
     #[test]

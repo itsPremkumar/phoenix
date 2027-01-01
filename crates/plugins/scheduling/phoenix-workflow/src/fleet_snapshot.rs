@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::fleet_exact::{
-    ExactFleet, ExactFleetError, FrozenRoute, RequestedReasoning, canonical_member_key,
-    canonical_role_key,
+    canonical_member_key, canonical_role_key, ExactFleet, ExactFleetError, FrozenRoute,
+    RequestedReasoning,
 };
 use crate::named_fleet::{FleetDocument, FleetSchema};
 use crate::protocol_shim::fleet::PermissionCeiling;
@@ -535,8 +535,8 @@ mod tests {
     use super::*;
     use crate::protocol_shim::fleet::ShellCeiling;
     use crate::reasoning_router::{
-        LEGACY_INLINE_ROUTER_ORIGIN, REASONING_ROUTER_SERVICE_KIND, ReasoningRouterProfile,
-        RouterCallReasoning,
+        ReasoningRouterProfile, RouterCallReasoning, LEGACY_INLINE_ROUTER_ORIGIN,
+        REASONING_ROUTER_SERVICE_KIND,
     };
 
     const EXACT: &str = r#"
@@ -773,12 +773,10 @@ call_reasoning = "low"
         assert!(snapshot.router().is_none());
         assert!(!snapshot.has_auto_member());
         assert_eq!(snapshot.legacy_roles().len(), 2);
-        assert!(
-            snapshot
-                .legacy_roles()
-                .iter()
-                .any(|role| role.role == "implementer" && role.profile == "builder")
-        );
+        assert!(snapshot
+            .legacy_roles()
+            .iter()
+            .any(|role| role.role == "implementer" && role.profile == "builder"));
     }
 
     #[test]

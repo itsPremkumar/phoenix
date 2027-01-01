@@ -6,8 +6,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::fleet_exact::{
-    EXACT_FLEET_SCHEMA_KIND, EXACT_FLEET_SCHEMA_REVISION, ExactFleet, ExactFleetError,
-    LEGACY_FLEET_SCHEMA_KIND, declared_schema_kind,
+    declared_schema_kind, ExactFleet, ExactFleetError, EXACT_FLEET_SCHEMA_KIND,
+    EXACT_FLEET_SCHEMA_REVISION, LEGACY_FLEET_SCHEMA_KIND,
 };
 use crate::fleet_snapshot::QualifiedFleetId;
 
@@ -554,10 +554,9 @@ release_lead = "manager"
                 matches!(err, NamedFleetError::InvalidName),
                 "{name}: expected InvalidName, got {err:?}"
             );
-            assert!(
-                !err.to_string()
-                    .contains(tmp.path().to_string_lossy().as_ref())
-            );
+            assert!(!err
+                .to_string()
+                .contains(tmp.path().to_string_lossy().as_ref()));
         }
         let err = load_named_fleet("../outside", std::slice::from_ref(&ws)).expect_err("legacy");
         assert!(matches!(err, NamedFleetError::InvalidName), "{err:?}");

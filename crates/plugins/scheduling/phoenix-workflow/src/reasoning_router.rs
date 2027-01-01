@@ -334,7 +334,9 @@ pub enum ReasoningRouterError {
         "reasoning router schema revision {revision} is not supported (this build reads {supported})"
     )]
     UnsupportedRevision { revision: u32, supported: u32 },
-    #[error("{field} must be a non-empty token without whitespace, quotes, or `=` (got `{value}`)")]
+    #[error(
+        "{field} must be a non-empty token without whitespace, quotes, or `=` (got `{value}`)"
+    )]
     InvalidToken { field: String, value: String },
     #[error("reasoning router name mismatch: file declares `{declared}`, expected `{expected}`")]
     NameMismatch { declared: String, expected: String },

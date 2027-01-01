@@ -540,7 +540,9 @@ pub enum ExactFleetError {
         "exact fleet schema revision {revision} is not supported (this build reads {supported})"
     )]
     UnsupportedRevision { revision: u32, supported: u32 },
-    #[error("{field} must be a non-empty token without whitespace, quotes, or `=` (got `{value}`)")]
+    #[error(
+        "{field} must be a non-empty token without whitespace, quotes, or `=` (got `{value}`)"
+    )]
     InvalidToken { field: String, value: String },
     #[error("duplicate fleet member id `{id}`")]
     DuplicateMember { id: String },
