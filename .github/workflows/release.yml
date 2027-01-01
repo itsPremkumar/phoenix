@@ -58,7 +58,7 @@ jobs:
           bun --cwd frontend install --frozen-lockfile
           bun --cwd frontend run build
 
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # pinned from mutable @master on 2026-11-15; update deliberately
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # pinned from mutable @master on 2026-11-15; update deliberately
         with:
           toolchain: ${{ steps.release-tools.outputs.rust }}
           targets: ${{ matrix.target }}
@@ -132,7 +132,7 @@ jobs:
         id: release-tools
         uses: ./.github/actions/setup-release-js
 
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # pinned from mutable @master on 2026-11-15; update deliberately
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # pinned from mutable @master on 2026-11-15; update deliberately
         with:
           toolchain: ${{ steps.release-tools.outputs.rust }}
           targets: x86_64-pc-windows-msvc
